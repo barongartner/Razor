@@ -1,0 +1,105 @@
+//! `razor-cli`: Razor without the UI, for the render helper (Debian 13 box at 10.0.0.9,
+//! HD 8570 over Vulkan). Exports, test renders and analysis run here with the same Rust code
+//! as the app, so an export matches the preview. Installed to `~/razor/bin/razor-cli` by
+//! `helper/deploy.sh`.
+//!
+//! # Usage
+//!
+//! ```text
+//! razor-cli info [--backend vulkan|gl|all] [--adapter SPEC]
+//!     List every GPU adapter, which one `--adapter` would pick, the linked FFmpeg and its
+//!     encoders, and host RAM. One `info` event carries it all.
+//!
+//! razor-cli test-frame <out.png> [--adapter SPEC] [--size WxH]
+//!     Clear plus a shader test pattern (color bars, ramp, ellipse), read back, checked pixel
+//!     by pixel against the same pattern computed on the CPU, saved as PNG. Default 1280x720.
+//!
+//! razor-cli render-frame <project.razor> <seconds> <out.png>
+//!                        [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
+//!     One frame of a sequence (the active one unless --sequence s3) at the frame containing
+//!     <seconds>, at the sequence size unless --size. Until razor-render is linked only the
+//!     background and full-frame Color Mattes draw; anything else is refused (kind
+//!     "unsupported") with a list of what couldn't be drawn.
+//!
+//! razor-cli export <job.json> [--adapter SPEC] [--dry-run]
+//!     Render and encode a sequence. Job file (razor_core::helper::HelperExportJob):
+//!       {"project": "/home/baron/razor/jobs/x/Reel.razor",
+//!        "remap": [["C:\\Users\\Baron\\Videos", "/home/baron/razor/media/x"]],
+//!        "preset": {...razor-export's preset, passed through untouched...},
+//!        "range": [0.0, 30.0] or null,
+//!        "output": "/home/baron/razor/jobs/x/Reel.mp4",
+//!        "sequence": "s3" (optional)}
+//!     project and output may be Windows paths; the remap applies to them too. range null
+//!     means the sequence's in/out marks, else the whole sequence. Every media file the
+//!     sequence uses (nested sequences and multicam angles included) must exist after
+//!     remapping, or it stops with "missing_media" before touching the GPU. --dry-run stops
+//!     after those checks and reports the plan (frames, size, fps, media list). Until
+//!     razor-export is linked a real run ends with "not_linked" (exit 3).
+//!
+//! razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
+//!     kind: transcript, silences, scenes, beats, loudness, waveform, thumbnails, stabilize,
+//!     color_stats, subject. Result defaults to <media>.<kind>.json next to the media.
+//!     Ends with "not_linked" until razor-analysis is linked.
+//!
+//! razor-cli demo <out.razor>
+//!     Write a small project the fallback can draw fully (see demo.rs), for smoke tests.
+//! ```
+//!
+//! SPEC: `auto` (default: best non-CPU adapter that can render Rgba16Float frames, Vulkan
+//! first), `vulkan`, `gl`, `cpu` (llvmpipe, only when asked), `#N` / `N` from `info`, or part
+//! of the adapter name (`OLAND`, `TURKS`). `RAZOR_ADAPTER` sets the default.
+//!
+//! Remap rules are `FROM=TO`, split at the last `=`; matching ignores case and slash
+//! direction and only matches whole path components; the longest rule wins
+//! (razor_core::helper::PathRemap).
+//!
+//! On the helper the HD 7670 (no Vulkan) is only reachable over GL like this:
+//! `EGL_PLATFORM=surfaceless only7670 ~/razor/bin/razor-cli test-frame t.png --adapter gl`
+//!
+//! # Output
+//!
+//! stdout carries one JSON object per line (razor_core::helper::HelperEvent, tagged by
+//! "event"); human-readable notes go to stderr (silence them with RAZOR_QUIET=1).
+//!
+//! ```text
+//! {"event":"start","command":"export","version":"0.1.0","detail":{...}}     always first
+//! {"event":"gpu","name":"AMD Radeon R7 200 Series (RADV OLAND)","backend":"vulkan",
+//!  "device_type":"discrete_gpu","driver":"radv","driver_info":"Mesa 25.0.7-2+deb13u1"}
+//! {"event":"info","data":{"adapters":[...],"selected":1,"ffmpeg":{...},"host":{...}}}  info only
+//! {"event":"progress","stage":"render","done":120,"total":900,"fps":31.5,"eta_s":24.8}
+//! {"event":"warn","message":"no remap rule for F:\\Space\\Razor\\Cache"}
+//! {"event":"done","elapsed_s":28.61,"output":"/home/baron/razor/jobs/x/Reel.mp4","detail":{...}}
+//! {"event":"error","kind":"missing_media","message":"missing on the helper: /home/..."}
+//! ```
+//!
+//! Progress events come at most about 4 times a second per stage, plus one when done equals
+//! total. The last line is always `done` or `error` (a panic also prints an `error` line with
+//! kind "internal"). Error kinds: usage, io, project, gpu, unsupported, missing_media,
+//! not_linked, internal.
+//!
+//! Exit codes: 0 done, 1 error, 2 usage, 3 not linked yet, 101 panic.
+
+use razor_cli::commands;
+use razor_cli::progress::Progress;
+use razor_core::helper::HelperEvent;
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let ev = HelperEvent::Error { kind: "internal".into(), message: format!("panic: {info}") };
+        if let Ok(s) = serde_json::to_string(&ev) {
+            println!("{s}");
+        }
+        eprintln!("razor-cli panicked: {info}");
+    }));
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut out = Progress::stdout();
+    out.echo = std::env::var("RAZOR_QUIET").map(|v| v != "1").unwrap_or(true);
+    let code = match commands::run(&argv, &mut out) {
+        Ok(()) => 0,
+        Err(e) => {
+            out.error(&e);
+            e.exit_code()
+        }
+    };
+    std::process::exit(code);
+}

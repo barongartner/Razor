@@ -10,6 +10,7 @@
 //! - The renderer never walks tracks itself: it asks `graph::resolve_frame` what to draw.
 
 pub mod graph;
+pub mod helper;
 pub mod history;
 pub mod ids;
 pub mod media;
