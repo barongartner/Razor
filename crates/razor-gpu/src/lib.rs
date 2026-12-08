@@ -125,3 +125,32 @@ pub fn open(prefer: Option<&str>) -> anyhow::Result<Gpu> {
     }))?;
     Ok(Gpu { device, queue, adapter_info: Arc::new(info) })
 }
+
+/// A transition between two layers. `from`/`to` are None for a fade from or to nothing
+/// (the compositor then shows the layers below through the transparent side).
+pub trait TransitionPass: Send + Sync {
+    fn kinds(&self) -> &'static [&'static str];
+    fn apply(
+        &self,
+        ctx: &mut PassCtx,
+        kind: &str,
+        params: &std::collections::BTreeMap<String, razor_core::Value>,
+        progress: f32,
+        from: Option<&Frame>,
+        to: Option<&Frame>,
+        output: &Frame,
+    ) -> anyhow::Result<()>;
+}
+
+/// Draws a generator item (color matte, gradient, bars, noise) into `output`.
+pub trait GeneratorPass: Send + Sync {
+    fn kinds(&self) -> &'static [&'static str];
+    fn apply(&self, ctx: &mut PassCtx, effect: &ResolvedEffect, output: &Frame) -> anyhow::Result<()>;
+}
+
+// Each effect crate exposes constructors the compositor calls once at startup:
+//   razor_fx::passes(&Gpu) -> Vec<Box<dyn VideoPass>>
+//   razor_fx::transitions(&Gpu) -> Vec<Box<dyn TransitionPass>>
+//   razor_fx::generators(&Gpu) -> Vec<Box<dyn GeneratorPass>>
+//   razor_color::passes(&Gpu) -> Vec<Box<dyn VideoPass>>
+//   razor_color::Scopes (waveform, vectorscope, parade, histogram)
