@@ -249,17 +249,21 @@ pub fn eval_curve(c: &Curve, x: f64) -> f64 {
     Curve { points: ext, periodic: false }.eval(x.rem_euclid(1.0))
 }
 
-/// True when the curve is the identity line (nothing to do).
+/// True when the curve is the identity line (nothing to do). The monotone cubic through points
+/// that all sit on y = x is that line, so checking the points is enough (no allocation, so it is
+/// fine to call every frame).
 pub fn is_identity(c: &Curve) -> bool {
-    (0..=16).all(|i| {
-        let x = i as f64 / 16.0;
-        (eval_curve(c, x) - x).abs() < 1e-6
-    })
+    let p = &c.points;
+    if c.periodic || p.len() < 2 {
+        return p.is_empty() && !c.periodic;
+    }
+    let (lo, hi) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q[0]), hi.max(q[0])));
+    lo <= 1e-6 && hi >= 1.0 - 1e-6 && p.iter().all(|q| (q[1] - q[0]).abs() < 1e-6)
 }
 
-/// True when the curve is flat at `y` everywhere.
+/// True when the curve is flat at `y` everywhere: every point has that y.
 pub fn is_flat(c: &Curve, y: f64) -> bool {
-    (0..=32).all(|i| (eval_curve(c, i as f64 / 32.0) - y).abs() < 1e-6)
+    !c.points.is_empty() && c.points.iter().all(|q| (q[1] - y).abs() < 1e-6)
 }
 
 // ---- Half floats ---------------------------------------------------------------------------

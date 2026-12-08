@@ -20,7 +20,7 @@ pub fn upload(gpu: &Gpu, width: u32, height: u32, rgba: &[[f32; 4]]) -> Frame {
 
 /// Uploads 8-bit RGBA (sRGB display values, straight alpha).
 pub fn upload_rgba8(gpu: &Gpu, width: u32, height: u32, rgba: &[u8]) -> Frame {
-    let px: Vec<[f32; 4]> = rgba.chunks_exact(4).map(|p| p.map(|v| v as f32 / 255.0).try_into().unwrap()).collect();
+    let px: Vec<[f32; 4]> = rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]].map(|v| v as f32 / 255.0)).collect();
     upload(gpu, width, height, &px)
 }
 
