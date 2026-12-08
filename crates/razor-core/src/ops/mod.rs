@@ -9,10 +9,14 @@
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //!   rate stretch, speed, gaps, add clip
 //! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
+//! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
+//!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
+//!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
 //!   `lib.rs` docs as they arrive
 
 mod effects;
+pub mod smart;
 mod timeline;
 
 pub use timeline::*;
