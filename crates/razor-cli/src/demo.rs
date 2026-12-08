@@ -8,7 +8,9 @@
 //! So t=1 is red, t=3 is (233, 115, 56), t=7 is the background.
 
 use razor_core::ops::PlaceMode;
-use razor_core::{Item, ItemKind, Project, Rgba, SequenceId, Time, TrackId, Value};
+use razor_core::{
+    Item, ItemKind, MediaId, MediaInfo, MediaItem, MediaKind, Project, Rate, Rgba, SequenceId, Time, TrackId, Value, VideoInfo,
+};
 
 pub const BACKGROUND: &str = "#14213d";
 pub const RED: &str = "#d62828";
@@ -47,6 +49,42 @@ fn place(p: &mut Project, s: SequenceId, t: TrackId, item: Item) {
     p.place_item(s, t, item, PlaceMode::Overwrite).expect("demo items fit their tracks");
 }
 
+/// Add `path` to the bin as a 3 s 640x360 30 fps clip (no probing: razor-media isn't linked
+/// here) and put it on V1 from 6 to 9 s. `razor-cli demo --with-media` uses this to make a
+/// project with a real media reference for remap and missing-media checks; the fallback
+/// renderer refuses that stretch of the timeline.
+pub fn add_media_clip(p: &mut Project, path: &str) -> MediaId {
+    let id: MediaId = p.alloc();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    p.media.push(MediaItem {
+        id,
+        path: path.to_string(),
+        name: name.clone(),
+        bin: None,
+        info: MediaInfo {
+            kind: MediaKind::Video,
+            duration: Time::from_secs(3.0),
+            video: Some(VideoInfo { width: 640, height: 360, rate: Rate::FPS_30, codec: "h264".into(), pix_fmt: "yuv420p".into(), bit_depth: 8, ..Default::default() }),
+            audio: Vec::new(),
+            container: "mp4".into(),
+            creation_time: None,
+            timecode: None,
+            file_size: 0,
+        },
+        proxy: None,
+        label: Default::default(),
+        rating: Default::default(),
+        notes: String::new(),
+        analysis: Default::default(),
+        offline: false,
+        markers: Vec::new(),
+    });
+    let s = p.active_sequence.expect("new projects have a sequence");
+    let v1 = p.seq(s).expect("active sequence exists").video_tracks[0].id;
+    p.add_clip(s, id, None, Time::from_secs(6.0), Some(v1), None, PlaceMode::Overwrite).expect("clip fits after the mattes");
+    id
+}
+
 pub fn demo_project() -> Project {
     let mut p = Project::new("Razor CLI Demo");
     let s = p.active_sequence.expect("new projects have a sequence");
@@ -76,5 +114,17 @@ mod tests {
         let s = q.active().unwrap();
         assert_eq!(s.duration(), Time::from_secs(6.0));
         assert_eq!(s.video_tracks[1].items.len(), 1);
+    }
+
+    #[test]
+    fn media_clip_lands_after_the_mattes() {
+        let mut p = demo_project();
+        let m = add_media_clip(&mut p, r"C:\Users\Baron\Videos\clip 1.mov");
+        let s = p.active().unwrap();
+        assert_eq!(s.duration(), Time::from_secs(9.0));
+        assert_eq!(p.media(m).unwrap().name, "clip 1.mov");
+        assert_eq!(p.media_used(s.id), vec![m]);
+        let it = &s.video_tracks[0].items[1];
+        assert_eq!((it.start, it.media()), (Time::from_secs(6.0), Some(m)));
     }
 }

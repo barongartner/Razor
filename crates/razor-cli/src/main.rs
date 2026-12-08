@@ -46,8 +46,10 @@
 //!     Render one frame N times (default 120) without and then with a readback per frame,
 //!     and report fps and readback MB/s. No project: the demo at t=3, 1080x1920.
 //!
-//! razor-cli demo <out.razor>
+//! razor-cli demo <out.razor> [--with-media PATH]
 //!     Write a small project the fallback can draw fully (see demo.rs), for smoke tests.
+//!     --with-media adds that file (any path, Windows ones too) as a clip at 6 to 9 s, to
+//!     exercise remapping and the missing-media checks.
 //! ```
 //!
 //! SPEC: `auto` (default: best non-CPU adapter that can render Rgba16Float frames, Vulkan

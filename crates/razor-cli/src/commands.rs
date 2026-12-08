@@ -27,7 +27,7 @@ razor-cli: headless Razor for the render helper
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
   razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
                   [--sequence ID] [--remap FROM=TO]...
-  razor-cli demo <out.razor>
+  razor-cli demo <out.razor> [--with-media PATH]
 
 SPEC: auto (default), vulkan, gl, cpu, #N from `info`, or part of the adapter name.
 Env: RAZOR_ADAPTER (default SPEC), RAZOR_QUIET=1 (no stderr echo), WGPU_* (wgpu's own).
@@ -394,15 +394,17 @@ fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
 }
 
 fn demo_cmd<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let a = args::parse(argv, &Spec { values: &[], flags: &[] })?;
-    let pos = a.positionals(1, "razor-cli demo <out.razor>")?;
+    let a = args::parse(argv, &Spec { values: &["with-media"], flags: &[] })?;
+    let pos = a.positionals(1, "razor-cli demo <out.razor> [--with-media PATH]")?;
     let path = PathBuf::from(&pos[0]);
     out.start("demo", json!({}));
     mkparent(&path)?;
-    demo::demo_project().save(&path).map_err(|e| CliError::io(path.display(), e))?;
+    let mut p = demo::demo_project();
+    let media = a.value("with-media").map(|m| demo::add_media_clip(&mut p, m).to_string());
+    p.save(&path).map_err(|e| CliError::io(path.display(), e))?;
     out.done(
         Some(path.display().to_string()),
-        json!({"expect": {"1.0": demo::RED, "3.0": "#e97338", "7.0": demo::BACKGROUND}, "size": [1080, 1920]}),
+        json!({"expect": {"1.0": demo::RED, "3.0": "#e97338", "7.0": demo::BACKGROUND}, "size": [1080, 1920], "media": media}),
     );
     Ok(())
 }
