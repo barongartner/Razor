@@ -115,22 +115,31 @@ fn plan_layer(l: &Layer, why: &mut Vec<String>) -> Option<[f32; 4]> {
     ok.then(|| premultiply(color, opacity))
 }
 
-/// Pure: the draw list for `graph`, or every reason the fallback can't draw it.
-pub fn plan(graph: &FrameGraph) -> Result<Plan, Vec<String>> {
-    let mut why = Vec::new();
-    let mut layers = Vec::with_capacity(graph.layers.len());
+/// Fill `out` with the draw list for `graph`, reusing its storage. Reasons the fallback can't
+/// draw the frame go to `why` (empty means `out` is good).
+pub fn plan_into(graph: &FrameGraph, out: &mut Plan, why: &mut Vec<String>) {
+    why.clear();
+    out.layers.clear();
+    out.clear = premultiply(graph.background, 1.0);
     for l in &graph.layers {
-        if let Some(c) = plan_layer(l, &mut why) {
-            layers.push(c);
+        if let Some(c) = plan_layer(l, why) {
+            out.layers.push(c);
         }
     }
     if !graph.captions.is_empty() {
         why.push(format!("{} burned-in caption track(s)", graph.captions.len()));
     }
-    if layers.len() > MAX_LAYERS {
-        why.push(format!("{} layers (max {MAX_LAYERS})", layers.len()));
+    if out.layers.len() > MAX_LAYERS {
+        why.push(format!("{} layers (max {MAX_LAYERS})", out.layers.len()));
     }
-    if why.is_empty() { Ok(Plan { clear: premultiply(graph.background, 1.0), layers }) } else { Err(why) }
+}
+
+/// Pure: the draw list for `graph`, or every reason the fallback can't draw it.
+pub fn plan(graph: &FrameGraph) -> Result<Plan, Vec<String>> {
+    let mut p = Plan { clear: [0.0; 4], layers: Vec::with_capacity(graph.layers.len()) };
+    let mut why = Vec::new();
+    plan_into(graph, &mut p, &mut why);
+    if why.is_empty() { Ok(p) } else { Err(why) }
 }
 
 /// The final color of a plan, computed on the CPU. For tests and for checking GPU output.
@@ -160,6 +169,8 @@ pub struct FallbackRenderer {
     uniforms: wgpu::Buffer,
     stride: u64,
     scratch: Vec<u8>,
+    plan: Plan,
+    why: Vec<String>,
 }
 
 impl FallbackRenderer {
@@ -227,12 +238,24 @@ impl FallbackRenderer {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &uniforms, offset: 0, size: NonZeroU64::new(16) }),
             }],
         });
-        FallbackRenderer { pipeline, bind_group, uniforms, stride, scratch: vec![0; (stride as usize) * MAX_LAYERS] }
+        FallbackRenderer {
+            pipeline,
+            bind_group,
+            uniforms,
+            stride,
+            scratch: vec![0; (stride as usize) * MAX_LAYERS],
+            plan: Plan { clear: [0.0; 4], layers: Vec::with_capacity(MAX_LAYERS) },
+            why: Vec::new(),
+        }
     }
 
     /// Draw `graph` into `target` and submit. Doesn't wait for the GPU.
     pub fn render(&mut self, gpu: &GpuCtx, graph: &FrameGraph, target: &FrameTex) -> CliResult<()> {
-        let plan = plan(graph).map_err(CliError::Unsupported)?;
+        plan_into(graph, &mut self.plan, &mut self.why);
+        if !self.why.is_empty() {
+            return Err(CliError::Unsupported(std::mem::take(&mut self.why)));
+        }
+        let plan = &self.plan;
         let n = plan.layers.len();
         for (i, c) in plan.layers.iter().enumerate() {
             let at = i * self.stride as usize;

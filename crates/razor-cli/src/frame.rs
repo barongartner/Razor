@@ -97,6 +97,8 @@ pub struct Readback {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    /// Set by the map callback: None while pending, then the result.
+    mapped: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
 }
 
 impl Readback {
@@ -108,7 +110,7 @@ impl Readback {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Readback { buffer, row, width, height, rgba: vec![0; width as usize * height as usize * 4] }
+        Readback { buffer, row, width, height, rgba: vec![0; width as usize * height as usize * 4], mapped: Default::default() }
     }
 
     /// Copy `frame` back and return it as straight-alpha RGBA8, rows top to bottom. Blocks
@@ -135,15 +137,16 @@ impl Readback {
             wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
         );
         gpu.queue.submit([enc.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
+        *self.mapped.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let slot = self.mapped.clone();
         self.buffer.map_async(wgpu::MapMode::Read, .., move |r| {
-            let _ = tx.send(r);
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(r.map_err(|e| e.to_string()));
         });
         gpu.wait()?;
-        match rx.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(CliError::Gpu(format!("mapping the readback buffer: {e}"))),
-            Err(_) => return Err(CliError::Gpu("readback map callback never ran".into())),
+        match self.mapped.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return Err(CliError::Gpu(format!("mapping the readback buffer: {e}"))),
+            None => return Err(CliError::Gpu("readback map callback never ran".into())),
         }
         {
             let data = self.buffer.get_mapped_range(..).map_err(|e| CliError::Gpu(format!("readback view: {e}")))?;

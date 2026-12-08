@@ -41,6 +41,11 @@
 //!     color_stats, subject. Result defaults to <media>.<kind>.json next to the media.
 //!     Ends with "not_linked" until razor-analysis is linked.
 //!
+//! razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
+//!                 [--sequence ID] [--remap FROM=TO]...
+//!     Render one frame N times (default 120) without and then with a readback per frame,
+//!     and report fps and readback MB/s. No project: the demo at t=3, 1080x1920.
+//!
 //! razor-cli demo <out.razor>
 //!     Write a small project the fallback can draw fully (see demo.rs), for smoke tests.
 //! ```
@@ -53,8 +58,11 @@
 //! direction and only matches whole path components; the longest rule wins
 //! (razor_core::helper::PathRemap).
 //!
-//! On the helper the HD 7670 (no Vulkan) is only reachable over GL like this:
-//! `EGL_PLATFORM=surfaceless only7670 ~/razor/bin/razor-cli test-frame t.png --adapter gl`
+//! On the helper the HD 7670 (TeraScale, no Vulkan) is only reachable over GL, with the
+//! HD 8570 hidden: `only7670 ~/razor/bin/razor-cli test-frame t.png --adapter gl`. Without
+//! `only7670`, `--adapter gl` lands on the HD 8570 (radeonsi). `only7670` goes through sudo,
+//! which drops environment variables (RAZOR_ADAPTER, RAZOR_QUIET), so pass options as flags.
+//! wgpu's GL backend falls back to Mesa's surfaceless EGL by itself when there's no display.
 //!
 //! # Output
 //!

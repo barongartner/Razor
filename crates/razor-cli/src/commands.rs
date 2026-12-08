@@ -25,6 +25,8 @@ razor-cli: headless Razor for the render helper
                          [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
   razor-cli export <job.json> [--adapter SPEC] [--dry-run]
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
+  razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
+                  [--sequence ID] [--remap FROM=TO]...
   razor-cli demo <out.razor>
 
 SPEC: auto (default), vulkan, gl, cpu, #N from `info`, or part of the adapter name.
@@ -44,6 +46,7 @@ pub fn run<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
         "export" => export(rest, out),
         "analyze" => analyze(rest, out),
         "demo" => demo_cmd(rest, out),
+        "bench" => bench(rest, out),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
             Ok(())
@@ -305,6 +308,75 @@ fn analyze<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
     mkparent(&out_path)?;
     let detail = integrate::analyze(&AnalyzeRequest { kind, media: &media, out: &out_path }, out)?;
     out.done(Some(out_path.display().to_string()), detail);
+    Ok(())
+}
+
+/// Render the same frame over and over: once without reading back (GPU only), once with a
+/// readback per frame (what an export pays before encoding). Default: the demo project at
+/// t=3 (two mattes), 1080x1920, 120 frames.
+fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
+    let usage = "razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC] [--sequence ID] [--remap FROM=TO]...";
+    let a = args::parse(argv, &Spec { values: &["frames", "size", "adapter", "sequence", "remap"], flags: &[] })?;
+    let remap = prepare::remap_from_args(&a.values("remap"))?;
+    let (project, secs) = match a.pos.as_slice() {
+        [] => (demo::demo_project(), 3.0),
+        [p, t] => {
+            let secs: f64 = t.parse().map_err(|_| CliError::Usage(format!("bad seconds {t}\nusage: {usage}")))?;
+            (prepare::load_project(Path::new(&remap.apply(p)), &remap)?.0, secs)
+        }
+        _ => return Err(CliError::Usage(format!("usage: {usage}"))),
+    };
+    let n: u64 = a.parse_value("frames")?.unwrap_or(120).max(1);
+    let sid = prepare::pick_sequence(&project, a.value("sequence"))?;
+    let settings = project.seq(sid).map_err(|e| CliError::Project(e.to_string()))?.settings.clone();
+    let (w, h) = a.value("size").map(parse_size).transpose()?.unwrap_or((settings.width, settings.height));
+    let t = prepare::frame_time(secs, settings.rate)?;
+    let graph = resolve_frame(&project, sid, t).ok_or_else(|| CliError::Project(format!("sequence {sid} didn't resolve at {t}")))?;
+    out.start("bench", json!({"frames": n, "size": [w, h], "time": t.secs()}));
+    let (gpu, adapter, _) = gpu::open(&AdapterSpec::from_option(a.value("adapter")))?;
+    out.emit(&gpu.event());
+    let frame = FrameTex::new(&gpu, w, h, "bench");
+    let mut renderer = integrate::renderer(&gpu);
+    let mut rb = Readback::new(&gpu, w, h);
+    // Warm up: pipelines, first submit, first map.
+    renderer.render(&gpu, &graph, &frame)?;
+    rb.read(&gpu, &frame)?;
+
+    let t0 = Instant::now();
+    for i in 0..n {
+        renderer.render(&gpu, &graph, &frame)?;
+        if i % 8 == 7 {
+            gpu.wait()?;
+        }
+        out.progress("render", i + 1, n);
+    }
+    gpu.wait()?;
+    let render_s = t0.elapsed().as_secs_f64();
+
+    let t1 = Instant::now();
+    for i in 0..n {
+        renderer.render(&gpu, &graph, &frame)?;
+        rb.read(&gpu, &frame)?;
+        out.progress("render+readback", i + 1, n);
+    }
+    let rr_s = t1.elapsed().as_secs_f64();
+    let bytes = w as f64 * h as f64 * 8.0;
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    out.done(
+        None,
+        json!({
+            "adapter": adapter.name,
+            "backend": adapter.backend,
+            "renderer": renderer.name(),
+            "size": [w, h],
+            "frames": n,
+            "layers": graph.layers.len(),
+            "render_fps": r2(n as f64 / render_s),
+            "render_readback_fps": r2(n as f64 / rr_s),
+            "readback_mb_s": r2(bytes * n as f64 / rr_s / 1e6),
+            "ms_per_frame_with_readback": r2(rr_s * 1000.0 / n as f64),
+        }),
+    );
     Ok(())
 }
 
