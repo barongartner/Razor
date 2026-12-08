@@ -90,8 +90,140 @@ pub fn convert_row(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// A mappable buffer sized for one frame plus the RGBA8 result, both reused across reads.
+/// How `Readback` turns a frame into RGBA8.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ReadbackMode {
+    /// A shader unpremultiplies into an Rgba8Unorm texture, so only 8-bit pixels cross the
+    /// bus and the CPU just copies rows. The default. On the helper's HD 8570 at 1080x1920:
+    /// 11.7 ms per frame against 45 ms for `Cpu` (`razor-cli bench`, 2026-12-08).
+    Gpu,
+    /// Copy the Rgba16Float frame as is and convert on the CPU. The reference path.
+    Cpu,
+}
+
+const CONVERT_SHADER: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((vi << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(vi & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(src, vec2<i32>(pos.xy), 0);
+    let a = clamp(c.a, 0.0, 1.0);
+    if (a <= 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    return vec4<f32>(clamp(c.rgb / a, vec3<f32>(0.0), vec3<f32>(1.0)), a);
+}
+"#;
+
+/// Premultiplied Rgba16Float frame to straight-alpha Rgba8Unorm, on the GPU.
+struct Converter {
+    pipeline: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+    target: wgpu::Texture,
+    target_view: wgpu::TextureView,
+    /// Bind group for the last frame converted, keyed by its texture.
+    cached: Option<(wgpu::Texture, wgpu::BindGroup)>,
+}
+
+impl Converter {
+    fn new(gpu: &GpuCtx, width: u32, height: u32) -> Converter {
+        let d = &gpu.device;
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("readback convert"),
+            source: wgpu::ShaderSource::Wgsl(CONVERT_SHADER.into()),
+        });
+        let bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("readback convert"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("readback convert"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("readback convert"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let target = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback rgba8"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        Converter { pipeline, bgl, target, target_view, cached: None }
+    }
+
+    fn encode(&mut self, gpu: &GpuCtx, enc: &mut wgpu::CommandEncoder, frame: &FrameTex) {
+        if self.cached.as_ref().map(|(t, _)| *t != frame.texture).unwrap_or(true) {
+            let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("readback convert"),
+                layout: &self.bgl,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&frame.view) }],
+            });
+            self.cached = Some((frame.texture.clone(), bg));
+        }
+        let Some((_, bg)) = &self.cached else { return };
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("readback convert"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// Reads frames back as RGBA8. Owns a mappable buffer, the RGBA8 result and (in `Gpu` mode)
+/// the conversion pass, all reused across reads.
 pub struct Readback {
+    mode: ReadbackMode,
     buffer: wgpu::Buffer,
     row: u32,
     width: u32,
@@ -99,18 +231,45 @@ pub struct Readback {
     rgba: Vec<u8>,
     /// Set by the map callback: None while pending, then the result.
     mapped: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    conv: Option<Converter>,
 }
 
 impl Readback {
     pub fn new(gpu: &GpuCtx, width: u32, height: u32) -> Readback {
-        let row = padded_row(width, BYTES_PER_PIXEL);
+        Readback::with_mode(gpu, width, height, ReadbackMode::Gpu)
+    }
+
+    pub fn with_mode(gpu: &GpuCtx, width: u32, height: u32, mode: ReadbackMode) -> Readback {
+        let bpp = match mode {
+            ReadbackMode::Gpu => 4,
+            ReadbackMode::Cpu => BYTES_PER_PIXEL,
+        };
+        let row = padded_row(width, bpp);
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
             size: row as u64 * height as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Readback { buffer, row, width, height, rgba: vec![0; width as usize * height as usize * 4], mapped: Default::default() }
+        Readback {
+            mode,
+            buffer,
+            row,
+            width,
+            height,
+            rgba: vec![0; width as usize * height as usize * 4],
+            mapped: Default::default(),
+            conv: (mode == ReadbackMode::Gpu).then(|| Converter::new(gpu, width, height)),
+        }
+    }
+
+    pub fn mode(&self) -> ReadbackMode {
+        self.mode
+    }
+
+    /// Bytes that cross the bus per frame.
+    pub fn bytes_per_frame(&self) -> u64 {
+        self.row as u64 * self.height as u64
     }
 
     /// Copy `frame` back and return it as straight-alpha RGBA8, rows top to bottom. Blocks
@@ -123,9 +282,16 @@ impl Readback {
             )));
         }
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback") });
+        let src: &wgpu::Texture = match &mut self.conv {
+            Some(c) => {
+                c.encode(gpu, &mut enc, frame);
+                &c.target
+            }
+            None => &frame.texture,
+        };
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &frame.texture,
+                texture: src,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -153,8 +319,11 @@ impl Readback {
             let src_row = self.row as usize;
             let dst_row = self.width as usize * 4;
             for y in 0..self.height as usize {
-                let s = &data[y * src_row..y * src_row + self.width as usize * BYTES_PER_PIXEL as usize];
-                convert_row(s, &mut self.rgba[y * dst_row..(y + 1) * dst_row]);
+                let dst = &mut self.rgba[y * dst_row..(y + 1) * dst_row];
+                match self.mode {
+                    ReadbackMode::Gpu => dst.copy_from_slice(&data[y * src_row..y * src_row + dst_row]),
+                    ReadbackMode::Cpu => convert_row(&data[y * src_row..y * src_row + dst_row * 2], dst),
+                }
             }
         }
         self.buffer.unmap();

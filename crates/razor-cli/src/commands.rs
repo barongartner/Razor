@@ -3,7 +3,7 @@
 
 use crate::args::{self, parse_size, Spec};
 use crate::error::{CliError, CliResult};
-use crate::frame::{write_png, FrameTex, Readback};
+use crate::frame::{write_png, FrameTex, Readback, ReadbackMode};
 use crate::gpu::{self, AdapterReport, AdapterSpec};
 use crate::integrate::{self, AnalyzeRequest, ExportRequest};
 use crate::prepare;
@@ -353,15 +353,30 @@ fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
     gpu.wait()?;
     let render_s = t0.elapsed().as_secs_f64();
 
-    let t1 = Instant::now();
-    for i in 0..n {
-        renderer.render(&gpu, &graph, &frame)?;
-        rb.read(&gpu, &frame)?;
-        out.progress("render+readback", i + 1, n);
-    }
-    let rr_s = t1.elapsed().as_secs_f64();
-    let bytes = w as f64 * h as f64 * 8.0;
+    // With a readback per frame, once per readback mode (GPU-side 8-bit conversion, then the
+    // raw half-float copy converted on the CPU).
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    let mut modes = Vec::new();
+    for mode in [ReadbackMode::Gpu, ReadbackMode::Cpu] {
+        if mode == ReadbackMode::Cpu {
+            rb = Readback::with_mode(&gpu, w, h, mode);
+            rb.read(&gpu, &frame)?;
+        }
+        let stage = format!("render+readback {mode:?}").to_lowercase();
+        let t1 = Instant::now();
+        for i in 0..n {
+            renderer.render(&gpu, &graph, &frame)?;
+            rb.read(&gpu, &frame)?;
+            out.progress(&stage, i + 1, n);
+        }
+        let s = t1.elapsed().as_secs_f64();
+        modes.push(json!({
+            "mode": format!("{mode:?}").to_lowercase(),
+            "fps": r2(n as f64 / s),
+            "ms_per_frame": r2(s * 1000.0 / n as f64),
+            "bus_mb_s": r2(rb.bytes_per_frame() as f64 * n as f64 / s / 1e6),
+        }));
+    }
     out.done(
         None,
         json!({
@@ -372,9 +387,7 @@ fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
             "frames": n,
             "layers": graph.layers.len(),
             "render_fps": r2(n as f64 / render_s),
-            "render_readback_fps": r2(n as f64 / rr_s),
-            "readback_mb_s": r2(bytes * n as f64 / rr_s / 1e6),
-            "ms_per_frame_with_readback": r2(rr_s * 1000.0 / n as f64),
+            "with_readback": modes,
         }),
     );
     Ok(())

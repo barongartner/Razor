@@ -4,7 +4,7 @@
 //! RAZOR_TEST_ADAPTER picks the adapter (same SPEC as `--adapter`), default auto.
 
 use razor_cli::fallback::{self, FallbackRenderer};
-use razor_cli::frame::{pixel, FrameTex, Readback};
+use razor_cli::frame::{pixel, FrameTex, Readback, ReadbackMode};
 use razor_cli::gpu::{self, AdapterSpec, GpuCtx};
 use razor_cli::{demo, pattern};
 use razor_core::{resolve_frame, Rgba, Time};
@@ -79,4 +79,30 @@ fn transparent_background_unpremultiplies() {
     let px = pixel(rb.read(&g, &f).unwrap(), w, 8, 8);
     // Straight-alpha red #d62828 at alpha 0.5.
     assert!((px[0] as i32 - 0xd6).abs() <= 1 && (px[1] as i32 - 0x28).abs() <= 1 && (px[3] as i32 - 128).abs() <= 1, "{px:?}");
+}
+
+#[test]
+fn gpu_and_cpu_readback_agree() {
+    let Some(g) = gpu() else { return };
+    let (w, h) = (257, 131);
+    let f = FrameTex::new(&g, w, h, "modes");
+    // The opaque test pattern, then a half-transparent matte over a transparent background.
+    let mut p = demo::demo_project();
+    let s = p.active_sequence.unwrap();
+    p.seq_mut(s).unwrap().settings.background = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    let graph = resolve_frame(&p, s, Time::from_secs(3.0)).unwrap();
+    let mut gpu_rb = Readback::with_mode(&g, w, h, ReadbackMode::Gpu);
+    let mut cpu_rb = Readback::with_mode(&g, w, h, ReadbackMode::Cpu);
+    let mut r = FallbackRenderer::new(&g);
+    for step in 0..2 {
+        if step == 0 {
+            pattern::draw(&g, &f);
+        } else {
+            r.render(&g, &graph, &f).unwrap();
+        }
+        let a = gpu_rb.read(&g, &f).unwrap().to_vec();
+        let b = cpu_rb.read(&g, &f).unwrap();
+        let worst = a.iter().zip(b.iter()).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap();
+        assert!(worst <= 1, "step {step}: GPU and CPU readback differ by {worst}");
+    }
 }
