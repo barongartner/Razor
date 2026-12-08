@@ -1,0 +1,16 @@
+[package]
+name = "razor-ai"
+edition.workspace = true
+version.workspace = true
+description = "Ask AI: the MCP tool server Claude edits the timeline through, and the claude -p runner."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-analysis = { path = "../razor-analysis" }
+rmcp = { version = "3.12", features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "net", "process", "io-util", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+anyhow = "1"
+base64 = "0.23"

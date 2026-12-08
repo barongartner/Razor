@@ -1,0 +1,12 @@
+[package]
+name = "razor-interchange"
+edition.workspace = true
+version.workspace = true
+description = "EDL, FCPXML, OpenTimelineIO, SRT and VTT import and export."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+quick-xml = { version = "0.42", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"

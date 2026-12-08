@@ -1,0 +1,246 @@
+//! The project file: media, bins, sequences, multicam clips and settings. Saved as JSON.
+
+use crate::ids::*;
+use crate::media::*;
+use crate::sequence::*;
+use crate::time::Time;
+use crate::{EditError, EditResult};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const PROJECT_VERSION: u32 = 1;
+/// Project files end in `.razor`.
+pub const PROJECT_EXT: &str = "razor";
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// Play proxies when they exist.
+    #[default]
+    Auto,
+    /// Always play originals.
+    Off,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub proxy_mode: ProxyMode,
+    /// Where proxies, analysis and render cache live for this project.
+    pub cache_dir: String,
+    pub default_sequence: SequenceSettings,
+}
+
+impl Default for ProjectSettings {
+    fn default() -> Self {
+        ProjectSettings {
+            proxy_mode: ProxyMode::Auto,
+            cache_dir: r"F:\Space\Razor\Cache".into(),
+            default_sequence: SequenceSettings::default(),
+        }
+    }
+}
+
+/// Hands out ids through `&self`, so ops can allocate while holding a mutable borrow of a
+/// sequence. Always compares equal (a used-up id is not a project change).
+#[derive(Debug, Default)]
+pub struct IdCounter(std::sync::atomic::AtomicU64);
+
+impl IdCounter {
+    pub fn next<T: From<u64>>(&self) -> T {
+        T::from(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+impl Clone for IdCounter {
+    fn clone(&self) -> Self {
+        IdCounter(std::sync::atomic::AtomicU64::new(self.0.load(std::sync::atomic::Ordering::Relaxed)))
+    }
+}
+impl PartialEq for IdCounter {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Serialize for IdCounter {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u64(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+impl<'de> Deserialize<'de> for IdCounter {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(IdCounter(std::sync::atomic::AtomicU64::new(u64::deserialize(d)?)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub version: u32,
+    pub name: String,
+    pub(crate) next_id: IdCounter,
+    /// Bumped on every committed change. Caches key off it.
+    #[serde(default)]
+    pub revision: u64,
+    pub settings: ProjectSettings,
+    pub media: Vec<MediaItem>,
+    pub bins: Vec<Bin>,
+    #[serde(default)]
+    pub smart_bins: Vec<SmartBin>,
+    pub sequences: Vec<Sequence>,
+    #[serde(default)]
+    pub multicams: Vec<Multicam>,
+    #[serde(default)]
+    pub active_sequence: Option<SequenceId>,
+    /// Saved title styles by name.
+    #[serde(default)]
+    pub title_styles: Vec<(String, TextStyle)>,
+}
+
+impl Project {
+    pub fn new(name: impl Into<String>) -> Project {
+        let mut p = Project {
+            version: PROJECT_VERSION,
+            name: name.into(),
+            next_id: IdCounter(std::sync::atomic::AtomicU64::new(1)),
+            revision: 0,
+            settings: ProjectSettings::default(),
+            media: Vec::new(),
+            bins: Vec::new(),
+            smart_bins: Vec::new(),
+            sequences: Vec::new(),
+            multicams: Vec::new(),
+            active_sequence: None,
+            title_styles: Vec::new(),
+        };
+        let settings = p.settings.default_sequence.clone();
+        let s = p.add_sequence("Sequence 1", settings);
+        p.active_sequence = Some(s);
+        p
+    }
+
+    /// A fresh id of any kind.
+    pub fn alloc<T: From<u64>>(&self) -> T {
+        self.next_id.next()
+    }
+    pub fn ids(&self) -> &IdCounter {
+        &self.next_id
+    }
+
+    pub fn media(&self, id: MediaId) -> Option<&MediaItem> {
+        self.media.iter().find(|m| m.id == id)
+    }
+    pub fn media_mut(&mut self, id: MediaId) -> Option<&mut MediaItem> {
+        self.media.iter_mut().find(|m| m.id == id)
+    }
+    pub fn sequence(&self, id: SequenceId) -> Option<&Sequence> {
+        self.sequences.iter().find(|s| s.id == id)
+    }
+    pub fn sequence_mut(&mut self, id: SequenceId) -> Option<&mut Sequence> {
+        self.sequences.iter_mut().find(|s| s.id == id)
+    }
+    pub fn seq(&self, id: SequenceId) -> EditResult<&Sequence> {
+        self.sequence(id).ok_or_else(|| EditError::NotFound(format!("sequence {id}")))
+    }
+    pub fn seq_mut(&mut self, id: SequenceId) -> EditResult<&mut Sequence> {
+        self.sequence_mut(id).ok_or_else(|| EditError::NotFound(format!("sequence {id}")))
+    }
+    pub fn active(&self) -> Option<&Sequence> {
+        self.active_sequence.and_then(|id| self.sequence(id))
+    }
+    pub fn multicam(&self, id: MulticamId) -> Option<&Multicam> {
+        self.multicams.iter().find(|m| m.id == id)
+    }
+
+    /// New sequence with V1, V2, A1, A2.
+    pub fn add_sequence(&mut self, name: impl Into<String>, settings: SequenceSettings) -> SequenceId {
+        let id = self.alloc();
+        let v1 = Track::new(self.alloc(), TrackKind::Video, "V1");
+        let v2 = Track::new(self.alloc(), TrackKind::Video, "V2");
+        let a1 = Track::new(self.alloc(), TrackKind::Audio, "A1");
+        let a2 = Track::new(self.alloc(), TrackKind::Audio, "A2");
+        self.sequences.push(Sequence {
+            id,
+            name: name.into(),
+            settings,
+            video_tracks: vec![v1, v2],
+            audio_tracks: vec![a1, a2],
+            markers: Vec::new(),
+            captions: Vec::new(),
+            mark_in: None,
+            mark_out: None,
+            master_effects: Vec::new(),
+            master_volume_db: 0.0,
+        });
+        id
+    }
+
+    /// Length of a source (media or nested sequence) for clamping trims. `Time::MAX` for stills.
+    pub fn source_duration(&self, kind: &ItemKind) -> Time {
+        match kind {
+            ItemKind::Media { media, .. } => self.media(*media).map(|m| m.info.duration).unwrap_or(Time::MAX),
+            ItemKind::Nested { sequence, .. } => self.sequence(*sequence).map(|s| s.duration()).unwrap_or(Time::MAX),
+            ItemKind::Multicam { multicam, .. } => self.multicam(*multicam).map(|m| m.duration).unwrap_or(Time::MAX),
+            _ => Time::MAX,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("project serializes")
+    }
+    pub fn from_json(s: &str) -> Result<Project, serde_json::Error> {
+        serde_json::from_str(s)
+    }
+    /// Atomic save: write a temp file next to it, then rename over.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let tmp = path.with_extension("razor.tmp");
+        std::fs::write(&tmp, self.to_json())?;
+        std::fs::rename(&tmp, path)
+    }
+    pub fn load(path: &Path) -> std::io::Result<Project> {
+        let s = std::fs::read_to_string(path)?;
+        Project::from_json(&s).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    /// Ids of every item linked to any of `ids` (including the ids themselves).
+    pub fn expand_linked(&self, seq: SequenceId, ids: &[ItemId]) -> Vec<ItemId> {
+        let Some(s) = self.sequence(seq) else { return ids.to_vec() };
+        let links: Vec<LinkId> = ids.iter().filter_map(|id| s.item(*id).and_then(|i| i.link)).collect();
+        let mut out: Vec<ItemId> = ids.to_vec();
+        for it in s.items() {
+            if it.link.map(|l| links.contains(&l)).unwrap_or(false) && !out.contains(&it.id) {
+                out.push(it.id);
+            }
+        }
+        out
+    }
+
+    /// Default intrinsic effects for a new item of this kind.
+    pub fn intrinsic_effects(&self, video: bool, audio: bool) -> Vec<EffectInstance> {
+        let mut v = Vec::new();
+        if video {
+            for k in ["razor.transform", "razor.opacity"] {
+                if let Some(e) = self.new_effect(k) {
+                    v.push(e);
+                }
+            }
+        }
+        if audio {
+            for k in ["razor.volume", "razor.pan"] {
+                if let Some(e) = self.new_effect(k) {
+                    v.push(e);
+                }
+            }
+        }
+        v
+    }
+
+    /// An effect instance with the registry's default values.
+    pub fn new_effect(&self, kind: &str) -> Option<EffectInstance> {
+        let d = crate::registry::get(kind)?;
+        let id = self.alloc();
+        Some(d.instantiate(id))
+    }
+
+    /// Duration a still image gets when dropped on the timeline.
+    pub fn default_still_duration(&self) -> Time {
+        Time::from_secs(5.0)
+    }
+}

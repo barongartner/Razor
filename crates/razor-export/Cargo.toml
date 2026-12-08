@@ -1,0 +1,17 @@
+[package]
+name = "razor-export"
+edition.workspace = true
+version.workspace = true
+description = "Export: render and encode, presets, queue, helper exports."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-media = { path = "../razor-media" }
+razor-render = { path = "../razor-render" }
+razor-gpu = { path = "../razor-gpu" }
+razor-audio = { path = "../razor-audio" }
+razor-engine = { path = "../razor-engine" }
+ffmpeg-next = "9.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"

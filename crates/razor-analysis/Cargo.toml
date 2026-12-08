@@ -1,0 +1,15 @@
+[package]
+name = "razor-analysis"
+edition.workspace = true
+version.workspace = true
+description = "Background analysis and helper jobs: transcripts, silences, scenes, beats, loudness, proxies, stabilize, optical flow, audio sync, color stats."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-media = { path = "../razor-media" }
+rustfft = "6"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+crossbeam-channel = "0.5"

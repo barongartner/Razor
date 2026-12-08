@@ -1,0 +1,12 @@
+[package]
+name = "razor-color"
+edition.workspace = true
+version.workspace = true
+description = "Color correction, wheels, curves, LUTs, HSL qualifier, match color and scopes on the GPU."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-gpu = { path = "../razor-gpu" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+anyhow = "1"

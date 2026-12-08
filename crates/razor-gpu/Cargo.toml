@@ -1,0 +1,12 @@
+[package]
+name = "razor-gpu"
+edition.workspace = true
+version.workspace = true
+description = "GPU context, frame textures and the VideoPass trait shared by render, fx and color."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+anyhow = "1"
+pollster = "1"

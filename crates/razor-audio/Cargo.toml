@@ -1,0 +1,15 @@
+[package]
+name = "razor-audio"
+edition.workspace = true
+version.workspace = true
+description = "Audio engine: playback, mixer, effects, meters, loudness, ducking, voiceover, time stretch."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+cpal = "0.18"
+nnnoiseless = "0.5"
+ebur128 = "0.1"
+rustfft = "6"
+crossbeam-channel = "0.5"
+parking_lot = "0.13"
+anyhow = "1"

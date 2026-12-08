@@ -1,0 +1,4 @@
+target/
+/Build/
+*.log
+*.razor.tmp
