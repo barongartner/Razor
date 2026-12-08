@@ -43,8 +43,10 @@
 //!
 //! razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
 //!                 [--sequence ID] [--remap FROM=TO]...
-//!     Render one frame N times (default 120) without and then with a readback per frame,
-//!     and report fps and readback MB/s. No project: the demo at t=3, 1080x1920.
+//!     Render one frame N times (default 120) without a readback, then with one per frame in
+//!     each readback mode (GPU-side 8-bit conversion, CPU half-float conversion), and report
+//!     fps and bus MB/s. No project: the demo at t=3, 1080x1920. HD 8570, 2026-12-08: 493 fps
+//!     render only, 85 fps with GPU readback, 22 fps with CPU readback. HD 7670 (GL): 2 fps.
 //!
 //! razor-cli demo <out.razor> [--with-media PATH]
 //!     Write a small project the fallback can draw fully (see demo.rs), for smoke tests.
@@ -55,6 +57,10 @@
 //! SPEC: `auto` (default: best non-CPU adapter that can render Rgba16Float frames, Vulkan
 //! first), `vulkan`, `gl`, `cpu` (llvmpipe, only when asked), `#N` / `N` from `info`, or part
 //! of the adapter name (`OLAND`, `TURKS`). `RAZOR_ADAPTER` sets the default.
+//!
+//! The helper has 4 GB of RAM and runs one heavy job at a time: start export, analyze and
+//! bench as `flock ~/razor-helper.lock ~/razor/bin/razor-cli ...` so they queue behind other
+//! work. razor-cli doesn't take the lock itself (a caller already holding it would deadlock).
 //!
 //! Remap rules are `FROM=TO`, split at the last `=`; matching ignores case and slash
 //! direction and only matches whole path components; the longest rule wins
