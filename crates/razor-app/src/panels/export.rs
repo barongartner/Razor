@@ -25,11 +25,40 @@ pub struct Export {
     location: ExportWhere,
     save: Option<Pending<Option<PathBuf>>>,
     out_dir: Option<PathBuf>,
+    exists: ExistsCheck,
 }
 
 impl Default for Export {
     fn default() -> Self {
-        Export { preset: None, range: RangeMode::Whole, output: String::new(), location: ExportWhere::Helper, save: None, out_dir: None }
+        Export { preset: None, range: RangeMode::Whole, output: String::new(), location: ExportWhere::Helper, save: None, out_dir: None, exists: ExistsCheck::default() }
+    }
+}
+
+/// "Does the output file exist?", asked off the UI thread (the output can be on a network
+/// share that takes seconds to answer) and asked again when the path changes or every 2 s.
+#[derive(Default)]
+struct ExistsCheck {
+    path: String,
+    asked: Option<std::time::Instant>,
+    answer: std::sync::Arc<std::sync::Mutex<Option<(String, bool)>>>,
+}
+
+impl ExistsCheck {
+    fn get(&mut self, path: &str, ctx: &egui::Context) -> bool {
+        let stale = self.asked.map(|t| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true);
+        if path != self.path || stale {
+            self.path = path.to_string();
+            self.asked = Some(std::time::Instant::now());
+            let (p, slot, ctx) = (path.to_string(), self.answer.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let e = !p.trim().is_empty() && Path::new(&p).exists();
+                if let Ok(mut g) = slot.lock() {
+                    *g = Some((p, e));
+                }
+                ctx.request_repaint();
+            });
+        }
+        self.answer.lock().ok().and_then(|g| g.as_ref().filter(|(p, _)| p == path).map(|(_, e)| *e)).unwrap_or(false)
     }
 }
 
@@ -182,7 +211,7 @@ impl Panel for Export {
             ui.selectable_value(&mut self.location, ExportWhere::Helper, egui::RichText::new("Render helper").font(style::small())).on_hover_text("The OptiPlex in the laundry room renders it; this PC stays free");
             ui.selectable_value(&mut self.location, ExportWhere::Local, egui::RichText::new("This PC (full power)").font(style::small())).on_hover_text("Renders here. Uses this PC's CPU and GPU");
         });
-        let exists = Path::new(&self.output).exists();
+        let exists = self.exists.get(&self.output, rui.ctx());
         if exists {
             rui.label(egui::RichText::new("A file with that name exists: it will be replaced.").font(style::small()).color(style::WARN));
         }
