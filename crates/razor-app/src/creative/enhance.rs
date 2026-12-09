@@ -45,11 +45,14 @@ pub struct State {
     failed: HashMap<(MediaId, &'static str), (String, Instant)>,
     /// Tell the audio provider to drop its cached blocks.
     pub reset_audio: bool,
+    /// Roles that came back during an open transaction (a drag, an Ask AI turn): stored once
+    /// it closes, so they never join someone else's undo step.
+    tag_later: Vec<(MediaId, Option<AudioRole>)>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { jobs: None, cache: None, render: Vec::new(), tag: Vec::new(), planned_rev: u64::MAX, planned_at: None, missing: HashMap::new(), failed: HashMap::new(), reset_audio: false }
+        State { jobs: None, cache: None, render: Vec::new(), tag: Vec::new(), planned_rev: u64::MAX, planned_at: None, missing: HashMap::new(), failed: HashMap::new(), reset_audio: false, tag_later: Vec::new() }
     }
 }
 
@@ -130,8 +133,8 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
         st.planned_rev = u64::MAX;
     }
 
-    // Tagging results: one undo step with every role.
-    let mut roles: Vec<(MediaId, Option<AudioRole>)> = Vec::new();
+    // Tagging results, stored without an undo step (see below).
+    let mut roles: Vec<(MediaId, Option<AudioRole>)> = std::mem::take(&mut st.tag_later);
     if let Some(jobs) = &st.jobs {
         st.tag.retain(|id| match jobs.result(*id) {
             Some(Ok(JobOutput::TaggedMany { results, .. })) => {
@@ -180,10 +183,29 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
     }
 
     if !roles.is_empty() {
-        let msg = tag_message(&roles);
-        if cx.edit("Tag Audio Roles", |p| p.set_audio_roles(&roles)).is_some() {
-            cx.status(msg);
-        }
+        // Analysis bookkeeping, not an edit: no undo step. As one, it sat on top of the import,
+        // so the first Ctrl+Z after an import silently undid the tags instead of the import.
+        // History notices the change and bridges it (razor-core history.rs).
+        store_roles(cx, roles);
+    }
+}
+
+/// Store tagging results as analysis bookkeeping (no undo step), or later when a transaction
+/// is open.
+fn store_roles(cx: &mut AppCtx, roles: Vec<(MediaId, Option<AudioRole>)>) {
+    if cx.history.in_transaction() {
+        cx.panels.creative.enhance.tag_later = roles;
+        return;
+    }
+    // Media deleted (or an import undone) while tagging ran: skip it, keep the rest.
+    let roles: Vec<_> = roles.into_iter().filter(|(m, _)| cx.project.media(*m).is_some()).collect();
+    if roles.is_empty() {
+        return;
+    }
+    let msg = tag_message(&roles);
+    if cx.project.set_audio_roles(&roles).is_ok() {
+        cx.project.revision += 1;
+        cx.status(msg);
     }
 }
 
@@ -271,5 +293,31 @@ mod tag_message_tests {
         assert_eq!(tag_message(&roles), "Tagged 3 audio clips: 2 Ambience, 1 Music");
         assert_eq!(tag_message(&[(a, Some(AudioRole::music()))]), "Tagged 1 audio clip: 1 Music");
         assert!(tag_message(&[(a, None)]).starts_with("Imported audio left untagged (1 clip"));
+    }
+
+    #[test]
+    fn tags_are_no_undo_step_so_undo_takes_back_the_import() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let m = cx.edit("Import", |p| {
+            let id: MediaId = p.alloc();
+            let info = MediaInfo { kind: MediaKind::Audio, duration: Time::from_secs(10.0), video: None, audio: vec![], container: "wav".into(), creation_time: None, timecode: None, file_size: 0 };
+            p.media.push(MediaItem { id, path: "crowd.wav".into(), name: "crowd".into(), bin: None, info, proxy: None, label: Label::None, rating: Rating::None, notes: String::new(), analysis: Default::default(), offline: false, markers: vec![], audio_role: None });
+            Ok(id)
+        });
+        let m = m.unwrap();
+        store_roles(&mut cx, vec![(m, Some(AudioRole::ambience()))]);
+        assert_eq!(cx.history.undo_label(), Some("Import"));
+        assert_eq!(cx.project.media(m).unwrap().audio_role, Some(AudioRole::ambience()));
+        // During a drag or an Ask AI turn the roles wait for the transaction to close.
+        cx.history.begin("Drag", &cx.project);
+        store_roles(&mut cx, vec![(m, Some(AudioRole::music()))]);
+        assert_eq!(cx.panels.creative.enhance.tag_later.len(), 1);
+        assert_eq!(cx.project.media(m).unwrap().audio_role, Some(AudioRole::ambience()));
+        cx.history.abort(&mut cx.project);
+        // Undo takes back the import itself; a role for media that's gone is skipped.
+        assert!(cx.history.undo(&mut cx.project));
+        assert!(cx.project.media(m).is_none());
+        store_roles(&mut cx, vec![(m, Some(AudioRole::music()))]);
+        assert!(cx.project.media.is_empty());
     }
 }
