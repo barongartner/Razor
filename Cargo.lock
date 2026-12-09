@@ -3120,6 +3120,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "ffmpeg-next",
+ "image",
+ "parking_lot 0.13.0",
+ "razor-audio",
+ "razor-color",
+ "razor-core",
+ "razor-engine",
+ "razor-fx",
+ "razor-gpu",
+ "razor-import",
+ "razor-interchange",
+ "razor-media",
+ "razor-render",
+ "razor-testkit",
+]
+
+[[package]]
 name = "razor-search"
 version = "0.1.0"
 dependencies = [
