@@ -245,7 +245,8 @@ fn lut_orientation_and_trilinear_match_cpu() {
     }
 }
 
-/// Every color pass with each numeric param at its range ends and far past them stays finite.
+/// Every color pass with each numeric param at its range ends, far past them, or not a number
+/// at all (degenerate keyframe math) stays finite: one NaN pixel poisons every blur after it.
 #[test]
 fn extreme_params_stay_finite() {
     let sw = swatches();
@@ -258,7 +259,7 @@ fn extreme_params_stay_finite() {
     for id in KINDS {
         let d = registry::get(id).unwrap();
         for p in d.params.iter().filter(|p| matches!(p.default, Value::Float(_) | Value::Int(_))) {
-            for v in [p.min, p.max, -1.0e6, 1.0e6, 0.0] {
+            for v in [p.min, p.max, -1.0e6, 1.0e6, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
                 let e = effect(id, &[(p.name, f(v))]);
                 let out = run(&e, w, h, &px);
                 if out.iter().any(|c| c.iter().any(|v| !v.is_finite())) {
@@ -294,4 +295,28 @@ fn portrait_scopes_have_even_columns() {
         let (lo, hi) = (*sums.iter().min().unwrap() as f32, *sums.iter().max().unwrap() as f32);
         assert!(hi / lo < 1.03, "{} of {w}x{h} at {out_w}: columns vary {lo}..{hi}", kind.name());
     }
+}
+
+/// A NaN or infinite param falls back to its default instead of turning the frame into a
+/// clipped white or black flash.
+#[test]
+fn non_finite_params_fall_back_to_defaults() {
+    let sw = swatches();
+    let px = opaque(&sw);
+    let (w, h) = (px.len() as u32, 1);
+    let mut bad = Vec::new();
+    for id in KINDS {
+        let base = run(&effect(id, &[]), w, h, &px);
+        let d = registry::get(id).unwrap();
+        for p in d.params.iter().filter(|p| matches!(p.default, Value::Float(_))) {
+            for v in [f64::NAN, f64::INFINITY] {
+                let out = run(&effect(id, &[(p.name, f(v))]), w, h, &px);
+                let diff = out.iter().zip(&base).map(|(a, b)| (0..4).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
+                if !(diff < 1e-3) {
+                    bad.push(format!("{id}.{} = {v}: differs from the default by {diff}", p.name));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
