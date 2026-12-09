@@ -805,6 +805,10 @@ impl RazorApp {
         if self.bench_queue.is_empty() && self.timeline.script.is_none() {
             return true;
         }
+        if self.shooter.as_ref().map(|s| s.plan.bench.is_none()).unwrap_or(true) {
+            // Screenshot of a held drag: ready once the drag reached its middle.
+            return self.timeline.script.as_ref().map(|s| s.finished() || (s.hold && s.frame + 1 >= s.total / 2)).unwrap_or(true);
+        }
         let n = self.shooter.as_ref().and_then(|s| s.plan.bench).unwrap_or(0);
         match &self.timeline.script {
             Some(s) if !s.finished() => {

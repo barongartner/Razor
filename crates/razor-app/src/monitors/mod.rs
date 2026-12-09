@@ -182,7 +182,9 @@ impl MonitorView {
                 let fps = rate.fps();
                 let fps_txt = if (fps - fps.round()).abs() < 0.001 { format!("{fps:.0}") } else { format!("{fps:.3}") };
                 let info = format!("{} x {}   {} fps", frame_px[0], frame_px[1], fps_txt);
-                pp.text(canvas.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, msg, theme::body(12.0), theme::TEXT_FAINT);
+                for (li, line) in msg.lines().enumerate() {
+                    pp.text(canvas.center() - vec2(0.0, 10.0 + 8.0 * (msg.lines().count() as f32 - 1.0) - 16.0 * li as f32), Align2::CENTER_CENTER, line, theme::body(12.0), theme::TEXT_FAINT);
+                }
                 pp.text(canvas.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, info, theme::mono(10.5), theme::alpha(theme::TEXT_FAINT, 0.7));
             }
         }

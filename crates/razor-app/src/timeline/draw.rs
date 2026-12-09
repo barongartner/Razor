@@ -19,7 +19,7 @@ fn track_label(kind: TrackKind, index: usize) -> String {
 impl TimelineView {
     pub(super) fn paint(&mut self, ui: &egui::Ui, cx: &AppCtx, reg: &Regions, map: TimeMap, rate: Rate, vis: &mut dyn ClipVisuals) {
         let painter = ui.painter().clone();
-        painter.rect_filled(reg.all, CornerRadius::ZERO, theme::BG1);
+        // The panel background is painted in `ui` before the widgets, under the timecode field.
         painter.rect_filled(reg.tracks, CornerRadius::ZERO, theme::BG0);
         let tp = painter.with_clip_rect(reg.tracks);
         self.paint_rows_bg(&tp, cx, reg);
@@ -535,12 +535,15 @@ impl TimelineView {
             Some(Drag::Marker { id, now, .. }) => Some((*id, *now)),
             _ => None,
         };
-        for m in &s.markers {
-            let t = match drag_marker {
+        let marker_x = |m: &Marker| {
+            map.x(match drag_marker {
                 Some((id, now)) if id == m.id => now,
                 _ => m.time,
-            };
-            let x = map.x(t);
+            })
+        };
+        for (mi, m) in s.markers.iter().enumerate() {
+            let x = marker_x(m);
+            let t = map.time(x);
             if x < r.left() - 60.0 || x > r.right() + 8.0 {
                 continue;
             }
@@ -552,8 +555,11 @@ impl TimelineView {
             }
             let shape = vec![pos2(x - 4.5, y), pos2(x + 4.5, y), pos2(x + 4.5, y + 6.0), pos2(x, y + 10.5), pos2(x - 4.5, y + 6.0)];
             p.add(Shape::convex_polygon(shape, c, if cx.selection.marker == Some(m.id) { Stroke::new(1.0, Color32::WHITE) } else { Stroke::NONE }));
-            if !m.name.is_empty() {
-                p.text(pos2(x + 7.0, y + 4.5), Align2::LEFT_CENTER, &m.name, theme::body(10.0), theme::alpha(c, 0.95));
+            // Names only where they fit before the next marker, so a zoomed-out ruler stays clean.
+            let room = s.markers.get(mi + 1).map(marker_x).unwrap_or(f32::INFINITY) - (x + 7.0) - 6.0;
+            if !m.name.is_empty() && room > 28.0 {
+                let clip = Rect::from_min_max(pos2(x + 6.0, r.top()), pos2((x + 7.0 + room).min(r.right()), r.bottom())).intersect(r);
+                p.with_clip_rect(clip).text(pos2(x + 7.0, y + 4.5), Align2::LEFT_CENTER, &m.name, theme::body(10.0), theme::alpha(c, 0.95));
             }
         }
         // Playhead head.
@@ -568,7 +574,7 @@ impl TimelineView {
 
     fn paint_corner(&self, ui: &egui::Ui, p: &Painter, reg: &Regions) {
         let r = reg.corner;
-        p.rect_filled(r, CornerRadius::ZERO, theme::BG2);
+        // The background was painted before the timecode field (see `ui`), so it stays visible.
         let bx = r.right() - 4.0;
         let hover = ui.input(|i| i.pointer.hover_pos());
         for (i, (icon, on)) in [(Icon::Magnet, self.snapping), (Icon::Link, self.linked_selection)].into_iter().enumerate() {
