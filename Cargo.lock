@@ -3065,6 +3065,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "razor-core",
+ "serde",
+ "serde_json",
+ "windows",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "razor-interchange"
 version = "0.1.0"
 dependencies = [
@@ -4784,6 +4796,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yazi"

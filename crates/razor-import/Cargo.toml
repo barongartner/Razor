@@ -1,0 +1,27 @@
+[package]
+name = "razor-import"
+edition.workspace = true
+version.workspace = true
+description = "Getting footage in: iPhone and other phone or camera import over USB (Shell namespace, originals only, never touches the device), checksum-verified copies with an import manifest, card and folder offload (clone) to several drives, and the files handed to razor-core's ingest op."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_SystemServices",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+] }

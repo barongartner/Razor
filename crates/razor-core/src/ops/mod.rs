@@ -31,6 +31,8 @@
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
 //! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
+//! - `ingest.rs`: files copied off a phone, camera or card (razor-import) into date bins with
+//!   an "Original" marker holding the device path; says which need proxies and transcripts
 
 pub(crate) mod common;
 mod captions;
@@ -49,10 +51,12 @@ mod textedit;
 pub mod smart;
 mod segment;
 mod reframe;
+mod ingest;
 mod timeline;
 
 pub use captions::*;
 pub use edit3pt::*;
+pub use ingest::*;
 pub use items::*;
 pub use media::*;
 pub use nest::*;
