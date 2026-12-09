@@ -43,28 +43,6 @@ pub(crate) struct SetParam {
     at: Option<f64>,
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum InterpArg {
-    Linear,
-    Hold,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-}
-
-impl InterpArg {
-    fn core(self) -> Interp {
-        match self {
-            InterpArg::Linear => Interp::Linear,
-            InterpArg::Hold => Interp::Hold,
-            InterpArg::EaseIn => Interp::EaseIn,
-            InterpArg::EaseOut => Interp::EaseOut,
-            InterpArg::EaseInOut => Interp::EaseInOut,
-        }
-    }
-}
-
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetKeyframe {
@@ -75,9 +53,12 @@ pub(crate) struct SetKeyframe {
     /// Timeline time of the keyframe, seconds (inside the item).
     at: f64,
     value: J,
-    /// Easing into the next keyframe: linear (default), hold, ease_in, ease_out, ease_in_out.
+    /// Easing into the next keyframe: linear (default), hold, ease_in, ease_out, ease_in_out, bezier.
     #[serde(default)]
-    interp: Option<InterpArg>,
+    interp: Option<super::keys::EaseArg>,
+    /// With interp bezier: CSS cubic-bezier control points [x1, y1, x2, y2].
+    #[serde(default)]
+    bezier: Option<[f64; 4]>,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
@@ -168,7 +149,7 @@ pub(crate) struct DuckMusic {
 }
 
 /// Find the effect `r` names on `item`, or (for kinds) on a linked partner that has it.
-fn resolve_effect(p: &Project, seq: SequenceId, item: ItemId, r: &str) -> Result<(ItemId, EffectId, String), String> {
+pub(crate) fn resolve_effect(p: &Project, seq: SequenceId, item: ItemId, r: &str) -> Result<(ItemId, EffectId, String), String> {
     let s = p.seq(seq).map_err(e2s)?;
     let it = s.item(item).ok_or_else(|| format!("no item {item}"))?;
     if let Ok(eid) = r.trim().parse::<EffectId>() {
@@ -197,7 +178,7 @@ fn resolve_effect(p: &Project, seq: SequenceId, item: ItemId, r: &str) -> Result
 }
 
 /// Item-local time for a timeline time, clamped to the item.
-fn local(p: &Project, seq: SequenceId, item: ItemId, t: f64) -> Result<Time, String> {
+pub(crate) fn local(p: &Project, seq: SequenceId, item: ItemId, t: f64) -> Result<Time, String> {
     let it = p.seq(seq).map_err(e2s)?.item(item).ok_or_else(|| format!("no item {item}"))?;
     let tl = at(p, seq, t)?;
     if tl < it.start || tl > it.end() {
@@ -274,12 +255,16 @@ impl EffectById for Item {
 pub(crate) fn set_keyframe(_ctx: &Ctx, args: J) -> Result<Op, String> {
     let a: SetKeyframe = parse("set_keyframe", args)?;
     let v = to_value(&a.value)?;
+    if a.bezier.is_some() && a.interp != Some(super::keys::EaseArg::Bezier) {
+        return Err("bezier goes with interp: \"bezier\"".into());
+    }
+    let interp = super::keys::easing(a.interp.unwrap_or(super::keys::EaseArg::Linear), a.bezier)?;
     Ok(Box::new(move |p: &mut Project| {
         let id = parse_item(&a.item)?;
         let seq = seq_with_item(p, None, id)?;
         let (target, eid, kind) = resolve_effect(p, seq, id, &a.effect)?;
         let t = local(p, seq, target, a.at)?;
-        p.set_keyframe(seq, target, eid, &a.param, t, v, a.interp.unwrap_or(InterpArg::Linear).core()).map_err(e2s)?;
+        p.set_keyframe(seq, target, eid, &a.param, t, v, interp).map_err(e2s)?;
         let n = p.seq(seq).map_err(e2s)?.item(target).and_then(|i| i.effect_by_id(eid)).and_then(|e| e.param(&a.param)).map(|x| x.keys.len()).unwrap_or(0);
         Ok(Done::new(seq, format!("keyframe {target} {}.{} at {:.2}s", kind.trim_start_matches("razor."), a.param, a.at)).touch([target]).with("keys_on_param", json!(n)))
     }))

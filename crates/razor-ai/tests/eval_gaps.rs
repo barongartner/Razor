@@ -49,9 +49,6 @@ impl E {
     fn p(&self) -> Project {
         self.f.host.snapshot()
     }
-    fn seq(&self) -> Sequence {
-        self.p().sequence(self.f.seq).unwrap().clone()
-    }
     /// One message with one tool call: the result, after checking the project validates.
     fn run(&self, name: &str, args: J) -> J {
         self.f.host.begin(&format!("Ask AI: {name}"));
@@ -448,4 +445,149 @@ fn captions_by_hand_import_export_burn_in() {
     let junk = e.f.dir.join("junk.srt");
     std::fs::write(&junk, "hello\nthere\n").unwrap();
     assert!(e.fails("import_captions", json!({"path": junk.to_string_lossy()})).contains("no captions"));
+}
+
+// ---------------------------------------------------------------- the tool list ----
+
+const GAP_TOOLS: &[&str] = &[
+    "list_sequences", "sequence", "nest", "unnest", "add_sequence_clip", "add_adjustment_layer", "frame_hold", "group", "edit_marker",
+    "source_edit", "close_up", "swap_clips",
+    "get_captions", "caption_track", "edit_cues", "import_captions",
+    "edit_shape", "edit_keyframes", "audio_fade", "volume_keyframes",
+];
+
+#[test]
+fn gap_tools_listed_and_compact() {
+    let list = tools::mcp_tools();
+    let mut bytes = 0;
+    for n in GAP_TOOLS {
+        let t = list.iter().find(|t| t.name.as_ref() == *n).unwrap_or_else(|| panic!("{n} is missing"));
+        assert!(t.description.as_deref().map(|d| d.len() <= 260).unwrap_or(false), "{n}: keep the description short");
+        bytes += serde_json::to_string(t).unwrap().len();
+    }
+    println!("{} gap tools, {bytes} bytes", GAP_TOOLS.len());
+    assert!(bytes < 16_000, "gap tools take {bytes} bytes");
+}
+
+// ---------------------------------------------------------------- shapes ----
+
+#[test]
+fn shapes_with_fill_stroke_radius() {
+    let e = setup("shapes");
+    e.case("add_shape", json!({"shape": "rect", "rect": [0.1, 0.1, 0.3, 0.2], "fill": "#ff000080", "stroke": "white", "stroke_width": 4, "corner_radius": 24, "start": 1.0, "duration": 2.0}), |p, r| {
+        let id: ItemId = id_of(&r["new"]);
+        let it = p.sequence(e.f.seq).unwrap().item(id).unwrap().clone();
+        let ItemKind::Shape(sh) = it.kind else { panic!("not a shape") };
+        assert_eq!(sh.kind, ShapeKind::Rect { corner_radius: 24.0 });
+        assert_eq!(sh.fill, Rgba::hex("#ff000080"));
+        assert_eq!(sh.stroke, Some((Rgba::WHITE, 4.0)));
+        assert_eq!(it.name, "Rectangle");
+    });
+    e.case("add_shape", json!({"shape": "line", "rect": [0.1, 0.5, 0.8, 0.0], "stroke": "yellow", "stroke_width": 8, "start": 0.0}), |p, r| {
+        let id: ItemId = id_of(&r["new"]);
+        let ItemKind::Shape(sh) = p.sequence(e.f.seq).unwrap().item(id).unwrap().kind.clone() else { panic!() };
+        assert_eq!((sh.kind, sh.fill), (ShapeKind::Line, None));
+        assert_eq!(sh.stroke.unwrap().1, 8.0);
+    });
+    let id = e.keep("add_shape", json!({"shape": "ellipse", "rect": [0.4, 0.4, 0.2, 0.2], "start": 0.0}))["new"].as_str().unwrap().to_string();
+    e.case("edit_shape", json!({"item": id, "shape": "rect", "corner_radius": 10, "fill": "none", "stroke": "#0a84ff", "stroke_width": 3}), |p, _| {
+        let it = p.sequence(e.f.seq).unwrap().item(id.parse().unwrap()).unwrap().clone();
+        let ItemKind::Shape(sh) = it.kind else { panic!() };
+        assert_eq!(sh.kind, ShapeKind::Rect { corner_radius: 10.0 });
+        assert_eq!(sh.fill, None);
+        assert_eq!(sh.stroke, Some((Rgba::hex("#0a84ff").unwrap(), 3.0)));
+        assert_eq!(it.name, "Rectangle");
+    });
+    assert!(e.fails("edit_shape", json!({"item": id, "fill": "none"})).contains("no fill and no stroke"));
+    assert!(e.fails("edit_shape", json!({"item": id, "corner_radius": 5})).contains("for rect"));
+    assert!(e.fails("edit_shape", json!({"item": s(e.broll), "fill": "red"})).contains("not a shape"));
+    assert!(e.fails("add_shape", json!({"shape": "rect", "rect": [0.1, 0.1, 0.0, 0.2], "start": 0})).contains("above 0"));
+    assert!(e.fails("add_shape", json!({"shape": "line", "rect": [0.1, 0.1, 0.5, 0.0], "fill": "red", "start": 0})).contains("no fill"));
+    assert!(e.fails("add_shape", json!({"shape": "rect", "rect": [0.1, 0.1, 0.2, 0.2], "stroke": "red", "stroke_width": 0, "start": 0})).contains("stroke_width"));
+}
+
+// ---------------------------------------------------------------- keyframes ----
+
+#[test]
+fn keyframes_any_param_with_easing() {
+    let e = setup("keys");
+    let b = s(e.broll);
+    // Broll runs 2..10 s on the timeline. Add a blur and animate its radius with a bezier.
+    let eff = e.keep("add_effect", json!({"item": b, "effect": "razor.blur.gaussian"}))["effect"].as_str().unwrap().to_string();
+    let param = {
+        let p = e.p();
+        let it = p.sequence(e.f.seq).unwrap().item(e.broll).unwrap().clone();
+        let fx = it.effects.iter().find(|x| x.id.to_string() == eff).unwrap();
+        let d = registry::get(&fx.kind).unwrap();
+        d.params.iter().find(|q| q.keyframable && matches!(q.default, Value::Float(_))).unwrap().name.to_string()
+    };
+    e.case("set_keyframe", json!({"item": b, "effect": eff, "param": param, "at": 2.0, "value": 0, "interp": "bezier", "bezier": [0.2, 0.0, 0.1, 1.0]}), |p, _| {
+        let it = p.sequence(e.f.seq).unwrap().item(e.broll).unwrap().clone();
+        let k = &it.effects.iter().find(|x| x.id.to_string() == eff).unwrap().params[&param].keys[0];
+        assert_eq!(k.interp, Interp::Bezier { x1: 0.2, y1: 0.0, x2: 0.1, y2: 1.0 });
+        assert_eq!(k.t, Time::ZERO);
+    });
+    e.keep("set_keyframe", json!({"item": b, "effect": eff, "param": param, "at": 2.0, "value": 0}));
+    e.keep("set_keyframe", json!({"item": b, "effect": eff, "param": param, "at": 4.0, "value": 10}));
+    e.keep("set_keyframe", json!({"item": b, "effect": "opacity", "param": "opacity", "at": 3.0, "value": 20}));
+    let keys = |p: &Project| p.sequence(e.f.seq).unwrap().item(e.broll).unwrap().effects.iter().find(|x| x.id.to_string() == eff).unwrap().params[&param].keys.clone();
+    e.case("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "move", "at": 4.0, "to": 5.0}), |p, _| {
+        assert_eq!(keys(p)[1].t, Time::from_secs(3.0));
+    });
+    e.case("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "ease", "ease": "ease_in_out"}), |p, _| {
+        assert!(keys(p).iter().all(|k| k.interp == Interp::EaseInOut));
+    });
+    e.case("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "remove", "at": 2.0}), |p, _| {
+        assert_eq!(keys(p).len(), 1);
+    });
+    e.case("edit_keyframes", json!({"item": b, "effect": "opacity", "param": "opacity", "action": "clear"}), |p, _| {
+        let pr = p.sequence(e.f.seq).unwrap().item(e.broll).unwrap().effect("razor.opacity").unwrap().param("opacity").unwrap().clone();
+        assert!(!pr.animated());
+        assert_eq!(pr.value.f(), 20.0);
+    });
+    // A transition's parameter: keyframes live on the transition itself.
+    let x = e.keep("add_transition", json!({"item": s(e.f.clip1.0), "edge": "tail", "duration": 1.0, "audio": false}))["new"][0].as_str().unwrap().to_string();
+    assert!(e.fails("edit_keyframes", json!({"item": x, "param": "nope", "action": "clear"})).contains("no parameter"));
+    // Validation.
+    assert!(e.fails("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "remove", "at": 9.0})).contains("no keyframe there"));
+    assert!(e.fails("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "ease"})).contains("ease needs"));
+    assert!(e.fails("edit_keyframes", json!({"item": b, "effect": eff, "param": param, "action": "move", "at": 2.0, "to": 30.0})).contains("outside"));
+    assert!(e.fails("set_keyframe", json!({"item": b, "effect": eff, "param": param, "at": 3.0, "value": 1, "interp": "bezier"})).contains("needs bezier"));
+    assert!(e.fails("set_keyframe", json!({"item": b, "effect": eff, "param": param, "at": 3.0, "value": 1, "interp": "bezier", "bezier": [2, 0, 0, 1]})).contains("0..1"));
+}
+
+// ---------------------------------------------------------------- audio fades and volume keys ----
+
+#[test]
+fn audio_fades_and_volume_keyframes() {
+    let e = setup("afade");
+    let (v, a) = e.f.clip2; // 20..32 s
+    let fade_lens = |p: &Project| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let t = s.track_of(a).unwrap();
+        let it = s.item(a).unwrap();
+        let at = |x: Time| t.transitions.iter().find(|y| y.at == x && y.kind == "razor.transition.audio_crossfade").map(|y| y.duration);
+        (at(it.start), at(it.end()))
+    };
+    // Clip 2's head butts clip 1, so only its tail can fade; the video id means its sound.
+    e.case("audio_fade", json!({"items": [s(v)], "fade_out": 2.0}), |p, r| {
+        assert_eq!(fade_lens(p), (None, Some(Time::from_secs(2.0))));
+        assert_eq!(r["fades"][0]["fade_out"], json!(2.0));
+    });
+    assert!(e.fails("audio_fade", json!({"items": [s(a)], "fade_in": 1.0})).contains("butted"));
+    e.keep("audio_fade", json!({"items": [s(a)], "fade_out": 2.0}));
+    e.case("audio_fade", json!({"items": [s(a)], "fade_out": 0.5}), |p, _| assert_eq!(fade_lens(p).1, Some(Time::from_secs(0.5))));
+    e.case("audio_fade", json!({"items": [s(a)], "fade_out": 0}), |p, _| assert_eq!(fade_lens(p).1, None));
+    assert!(e.fails("audio_fade", json!({"items": [s(e.broll)], "fade_in": 1.0})).contains("has sound"));
+    assert!(e.fails("audio_fade", json!({"items": [s(a)]})).contains("fade_in and/or"));
+    // Volume keys on clip 1's sound (0..20 s).
+    e.case("volume_keyframes", json!({"item": s(e.f.clip1.0), "keys": [[1.0, 0.0], [2.0, -12.0], [5.0, -12.0], [6.0, 0.0]]}), |p, r| {
+        let pr = p.sequence(e.f.seq).unwrap().item(e.f.clip1.1).unwrap().effect("razor.volume").unwrap().param("level").unwrap().clone();
+        assert_eq!(pr.keys.len(), 4);
+        assert_eq!((pr.keys[1].t, pr.keys[1].v.f()), (Time::from_secs(2.0), -12.0));
+        assert_eq!(r["keys_on_volume"], json!(4));
+    });
+    assert!(e.fails("volume_keyframes", json!({"item": s(a), "keys": [[21.0, 30.0]]})).contains("-96 to 15"));
+    assert!(e.fails("volume_keyframes", json!({"item": s(a), "keys": [[50.0, -3.0]]})).contains("outside"));
+    assert!(e.fails("volume_keyframes", json!({"item": s(e.broll), "keys": [[3.0, -3.0]]})).contains("no sound"));
 }

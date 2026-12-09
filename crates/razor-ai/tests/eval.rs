@@ -495,7 +495,7 @@ fn tools_list_stays_compact() {
     // Was 34,534 bytes for 39 tools before these (43,129 for 62 after). The gap tools after
     // them have their own budget in eval_gaps.rs.
     assert!(new_bytes < 13_000, "new tools take {new_bytes} bytes");
-    assert!(bytes < 50_000, "tools/list is {bytes} bytes");
+    assert!(bytes < 64_000, "tools/list is {bytes} bytes");
 }
 
 #[test]

@@ -20,6 +20,7 @@ mod cues;
 mod cutpage;
 mod edit;
 mod fx;
+mod keys;
 mod make;
 mod media;
 mod read;
@@ -247,15 +248,19 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "add_effect", fx::AddEffect, fx::add_effect, "Add an effect from list_effects to an item. Returns the new effect id and its parameters with defaults, ready for set_param."),
     tool!(edit "remove_effect", fx::RemoveEffect, fx::remove_effect, "Remove an effect from an item by effect id (or registry id). Built-in transform, opacity, volume and pan can't be removed; set their parameters instead."),
     tool!(edit "set_param", fx::SetParam, fx::set_param, "Set an effect parameter. `effect` is an effect id (e7) or a registry id; transform, opacity, volume and pan work as short names. Volume and pan on a video item apply to its linked audio. Numbers for sliders (percent params use 0..100), true/false, \"#rrggbb\" colors, [x, y] for positions (0..1, 0.5,0.5 = center), strings for choices. On a keyframed parameter `at` (timeline seconds) edits the key there."),
-    tool!(edit "set_keyframe", fx::SetKeyframe, fx::set_keyframe, "Add or replace a keyframe on a parameter at a timeline time. The first keyframe turns animation on for that parameter. interp sets how it eases into the next key."),
+    tool!(edit "set_keyframe", fx::SetKeyframe, fx::set_keyframe, "Add or replace a keyframe on a parameter at a timeline time. The first keyframe turns animation on for that parameter. interp sets how it eases into the next key (bezier takes CSS control points)."),
+    tool!(edit "edit_keyframes", keys::EditKeyframes, keys::edit_keyframes, "Keyframes on any effect or transition parameter: remove one, clear all, move one in time, or set easing (one key or all)."),
     tool!(edit "add_transition", fx::AddTransition, fx::add_transition, "Put a transition on a cut, or on an item's head/tail (a fade from or to black when nothing is adjacent). Give item + edge, or track + at. Linked audio gets a matching crossfade unless audio is false. Default: cross dissolve (video) or constant power crossfade (audio), 0.5 s, centered on the cut."),
     tool!(edit "set_volume", fx::SetVolume, fx::set_volume, "Set clip volume in dB (0 = unchanged, -6 = about half as loud). Works on video items through their linked audio. Existing volume keyframes keep their shape and move by the same amount."),
     tool!(edit "fade", fx::Fade, fx::fade, "Fade items in and/or out over the given seconds: opacity for picture, volume for sound (linked items included)."),
+    tool!(edit "audio_fade", keys::AudioFade, keys::audio_fade, "Audio clip fade in/out (the timeline's fade handles); 0 removes a fade. For crossfades between clips use add_transition."),
+    tool!(edit "volume_keyframes", keys::VolumeKeys, keys::volume_keyframes, "Volume automation on an audio clip: keys [[seconds, dB], ...], replacing keys in that span."),
     tool!(edit "duck_music", fx::DuckMusic, fx::duck_music, "Lower music under speech with volume keyframes. `music`: item ids or a track name (e.g. [\"A2\"]). Speech comes from transcripts of `speech` items/tracks (default: every other audio item with a transcript). Ramps take `attack`/`release` seconds; pauses shorter than `min_gap` stay ducked."),
     // Graphics and captions
     tool!(edit "add_title", text::AddTitle, text::add_title, "Add a text title. Placed on the lowest free video track above V1 (a new track if none is free) unless track is given. Sizes are pixels at 1080 px frame height; position is the text center in 0..1 frame coordinates."),
     tool!(edit "edit_title", text::EditTitle, text::edit_title, "Change a title's text, style, position or animation. Only the fields you pass change."),
-    tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line as a graphic item. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
+    tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line with fill, stroke and corner radius. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
+    tool!(edit "edit_shape", text::EditShape, text::edit_shape, "Change a shape: kind, rect, fill, stroke (\"none\" removes either), stroke width or corner radius."),
     tool!(edit "add_captions", text::AddCaptions, text::add_captions, "Make a caption track from the transcript of what is audible on the timeline (or of `items`), split into short cues. look: subtitle (plain line), highlight (big words, current word colored) or word_pop (one word at a time). Replaces an earlier track with the same name."),
     tool!(read "get_captions", cues::GetCaptions, cues::get_captions, "Cues of a caption track as [id, start, end, text] in timeline seconds."),
     tool!(edit "caption_track", cues::CaptionTrackArgs, cues::caption_track, "Caption tracks: new (empty, for typed captions), delete, rename, enable or disable."),
@@ -768,6 +773,9 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "close_up" => format!("close up at {}", f("at").map(t).unwrap_or_default()),
         "edit_cues" => format!("edit cues{}", s("track").map(|x| format!(" on {x}")).unwrap_or_default()),
         "import_captions" => format!("import captions {}", s("path").map(|x| x.rsplit(['/', '\\']).next().unwrap_or("").to_string()).unwrap_or_default()),
+        "edit_keyframes" => format!("{} keyframes {}.{}", s("action").unwrap_or_default(), s("item").unwrap_or_default(), s("param").unwrap_or_default()),
+        "audio_fade" => format!("audio fade {} items", n("items")),
+        "volume_keyframes" => format!("{} volume keys on {}", n("keys"), s("item").unwrap_or_default()),
         "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
         "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
         "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),
