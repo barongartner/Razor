@@ -137,9 +137,19 @@ pub fn param_row(ui: &mut Ui, rc: &RowCtx, d: &ParamDescriptor, p: &Param, acts:
         // Label (click focuses the keyframe editor).
         let (lr, lresp) = ui.allocate_exact_size(vec2(LABEL_W - style::ICON - 5.0, ROW_H), Sense::click());
         let lc = if lresp.hovered() { style::text(ui) } else { style::dim(ui) };
-        let galley = ui.painter().layout(d.label.to_string(), style::small(), lc, lr.width());
+        // One line: a long label ("Transparent Background") is cut short with an ellipsis
+        // instead of wrapping into a second line the row has no room for.
+        let mut job = egui::text::LayoutJob::simple_singleline(d.label.to_string(), style::small(), lc);
+        job.wrap = egui::text::TextWrapping { max_width: lr.width(), max_rows: 1, break_anywhere: true, overflow_character: Some('\u{2026}') };
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let elided = galley.elided;
         ui.painter().with_clip_rect(lr).galley(pos2(lr.left(), lr.center().y - galley.size().y / 2.0), galley, lc);
-        let lresp = if d.help.is_empty() { lresp } else { lresp.on_hover_text(d.help) };
+        let lresp = match (d.help.is_empty(), elided) {
+            (true, false) => lresp,
+            (true, true) => lresp.on_hover_text(d.label),
+            (false, false) => lresp.on_hover_text(d.help),
+            (false, true) => lresp.on_hover_text(format!("{}: {}", d.label, d.help)),
+        };
         if lresp.clicked() {
             if let Owner::Effect { item, effect } = rc.owner {
                 acts.push(ParamAction::Focus(ParamRef { item, effect, param: d.name.to_string() }));
