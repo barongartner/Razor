@@ -30,6 +30,10 @@ pub struct Stats {
     pub speed: f64,
     /// Render-preview job progress, 0..1, while one runs.
     pub preview_progress: Option<f32>,
+    /// Resolution 1x playback draws at now (auto preview resolution lowers it while frames
+    /// drop), and how many times it stepped down.
+    pub preview_scale: f32,
+    pub scale_steps: u32,
 }
 
 const RING: usize = 256;

@@ -31,3 +31,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 
 [dev-dependencies]
 razor-testkit = { path = "../razor-testkit" }
+
+[[example]]
+name = "monitor_bench"
+required-features = ["gpu"]

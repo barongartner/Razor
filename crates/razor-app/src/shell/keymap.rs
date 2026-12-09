@@ -59,6 +59,8 @@ actions! {
     MarkOut => "mark.set_out", "Mark Out", "Marking", false;
     GoToIn => "transport.go_to_in", "Go to In", "Marking", false;
     GoToOut => "transport.go_to_out", "Go to Out", "Marking", false;
+    ClearIn => "mark.clear_in", "Clear In", "Marking", false;
+    ClearOut => "mark.clear_out", "Clear Out", "Marking", false;
     ClearInOut => "mark.clear_in_out", "Clear In and Out", "Marking", false;
     MarkClip => "mark.clip", "Mark Clip", "Marking", false;
     AddMarker => "marker.add", "Add Marker", "Marking", false;
@@ -290,6 +292,8 @@ impl Keymap {
             (MarkOut, vec![k(Key::O)]),
             (GoToIn, vec![k(Key::I).shift()]),
             (GoToOut, vec![k(Key::O).shift()]),
+            (ClearIn, vec![k(Key::I).ctrl().shift()]),
+            (ClearOut, vec![k(Key::O).ctrl().shift()]),
             (ClearInOut, vec![k(Key::X).ctrl().shift()]),
             (MarkClip, vec![k(Key::X)]),
             (AddMarker, vec![k(Key::M)]),

@@ -14,7 +14,7 @@
 //!
 //! ```ignore
 //! let out = AudioOutput::start(provider, OutputConfig::default()); // 48 kHz stream
-//! // After every committed edit (graph changes apply within the render-ahead, ~80 ms):
+//! // After every committed edit (graph changes apply within the render-ahead, ~150 ms):
 //! out.set_graph(razor_core::resolve_audio(&project, seq, TimeRange::new(Time::ZERO, Time::MAX)).unwrap());
 //! out.play(playhead, 1.0);        // L = 2.0, 4.0, 8.0; J = -1.0, -2.0 ...; K = out.pause()
 //! out.seek(t); out.scrub(t);      // seek keeps playing if it was; scrub plays 70 ms
@@ -35,6 +35,7 @@ pub mod meters;
 pub mod mixer;
 pub mod offline;
 pub mod output;
+pub mod prio;
 pub mod record;
 pub mod ring;
 pub mod stretch;

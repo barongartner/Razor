@@ -7,6 +7,12 @@
 //! render thread's uploads (4 to 10 ms a frame while playing). The pass is recorded into egui's
 //! own command encoder from a paint callback, so it rides along with the frame egui submits
 //! anyway. The display texture is the size the monitor shows, not the source's.
+//!
+//! Both monitors play on their own engine (the source monitor plays the clip with its sound,
+//! like the program). The runtime pauses one engine when the other starts, and the one playing
+//! has the audio output. While an engine plays, the shell follows its clock; when the engine
+//! stops by itself (the end, or the source's out mark) the shell stops with it, so the next
+//! Play starts over instead of pausing a playback that already ended.
 
 use crate::monitors::{FrameRequest, MonitorImage, MonitorSource, Transport};
 use eframe::egui;
@@ -14,6 +20,7 @@ use eframe::egui_wgpu::RenderState;
 use razor_core::{MediaId, SequenceId, Time};
 use razor_engine::{Presented, ShuttleKey};
 use razor_gpu::wgpu;
+use razor_engine::Stats;
 use razor_runtime::{GpuFrame, Runtime};
 use std::sync::Arc;
 
@@ -270,6 +277,11 @@ pub struct EngineMonitor {
     source_asked: Option<Time>,
     playing: bool,
     engine_started: bool,
+    source_playing: bool,
+    source_started: bool,
+    /// Engine counters, audio underruns and skips, decoded source frames and the time at the
+    /// last `report`, per monitor.
+    reported: [Option<(Stats, u64, u64, u64, std::time::Instant)>; 2],
     gpu_name: String,
     /// Gets the program frame on screen, for scopes and stills.
     pub shown_out: Option<Arc<parking_lot::Mutex<Option<Presented<GpuFrame>>>>>,
@@ -291,6 +303,9 @@ impl EngineMonitor {
             source_asked: None,
             playing: false,
             engine_started: false,
+            source_playing: false,
+            source_started: false,
+            reported: [None, None],
             gpu_name,
             shown_out: None,
         }
@@ -344,7 +359,10 @@ impl MonitorSource for EngineMonitor {
                     self.rt.set_source(m);
                     self.source_asked = None;
                 }
-                if self.source_asked != Some(req.time) {
+                // While the source plays the engine moves on its own (the shell follows its
+                // clock); seeking it to the shell's time every frame would restart it.
+                let playing = eng.is_playing();
+                if !playing && !self.source_playing && self.source_asked != Some(req.time) {
                     eng.seek(req.time);
                     self.source_asked = Some(req.time);
                 }
@@ -353,7 +371,7 @@ impl MonitorSource for EngineMonitor {
                     self.ctx.request_repaint_after(std::time::Duration::from_millis(16));
                     return None;
                 };
-                if p.time != req.time {
+                if !playing && p.time != req.time {
                     self.ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
                 Some(self.source.show(&self.rs, &self.ctx, &self.blit, &p.frame, req.max_size))
@@ -361,18 +379,105 @@ impl MonitorSource for EngineMonitor {
         }
     }
 
-    fn clock(&mut self) -> Option<Time> {
+    fn clock(&mut self) -> Option<(Time, bool)> {
         if !self.playing {
             return None;
         }
         if self.rt.is_playing() {
             self.engine_started = true;
-            return Some(self.rt.playhead());
+            return Some((self.rt.playhead(), true));
         }
-        // The engine stopped on its own (end of the sequence): hold its playhead instead of
-        // running on the shell's wall clock past the picture. Before it has started (the play
-        // command is still on its way) the shell keeps time.
-        self.engine_started.then(|| self.rt.playhead())
+        // The engine stopped on its own (end of the sequence): report its playhead and that
+        // it stopped, so the shell stops too. Before it has started (the play command is still
+        // on its way) the shell keeps time.
+        if self.engine_started {
+            self.playing = false;
+            self.engine_started = false;
+            self.program_asked = None;
+            return Some((self.rt.playhead(), false));
+        }
+        None
+    }
+
+    fn source_clock(&mut self) -> Option<(Time, bool)> {
+        if !self.source_playing {
+            return None;
+        }
+        let eng = self.rt.source()?;
+        if eng.is_playing() {
+            self.source_started = true;
+            return Some((eng.playhead(), true));
+        }
+        if self.source_started {
+            self.source_playing = false;
+            self.source_started = false;
+            let t = eng.playhead();
+            self.source_asked = Some(t);
+            return Some((t, false));
+        }
+        None
+    }
+
+    fn source_transport(&mut self, cmd: Transport) {
+        match cmd {
+            Transport::Play { .. } => {
+                // The runtime pauses the program engine; the shell pauses its side.
+                self.playing = false;
+                self.engine_started = false;
+                self.source_playing = true;
+                self.source_started = false;
+                self.rt.play_source();
+            }
+            Transport::Pause => {
+                self.source_playing = false;
+                self.source_started = false;
+                self.rt.pause_source();
+                self.source_asked = None;
+            }
+            Transport::Seek(t) => {
+                self.rt.seek_source(t);
+                self.source_asked = Some(t);
+            }
+        }
+    }
+
+    fn report(&mut self, source: bool) -> Option<String> {
+        let eng = if source { self.rt.source()? } else { self.rt.program() };
+        let st = eng.stats();
+        let status = self.rt.program_audio().map(|a| a.output().status()).unwrap_or_default();
+        let decoded = self.rt.decode().pool().decoded();
+        // Which files playback reads: proxies that are done, or the originals.
+        let files = self.rt.project().map(|p| {
+            let n = p.media.len();
+            let px = p.media.iter().filter(|m| razor_engine::choose_file(&p, m).is_some_and(|c| c.proxy)).count();
+            format!("{px} of {n} media from proxies")
+        });
+        let now = std::time::Instant::now();
+        let slot = &mut self.reported[source as usize];
+        let line = slot.as_ref().map(|(s0, u0, k0, d0, t0)| {
+            let secs = now.duration_since(*t0).as_secs_f64().max(1e-3);
+            let presented = st.presented - s0.presented;
+            format!(
+                "{} frames presented in {secs:.2} s ({:.1} fps), {} dropped, audio underruns {}, audio skips {}, {} source frames decoded, {}, decode {:.1} ms, render {:.1} ms, latency {:.1} ms, lookahead {}, preview scale {:.2} ({} auto steps), clock {:?}, audio on {}",
+                presented,
+                presented as f64 / secs,
+                st.dropped - s0.dropped,
+                status.underruns - u0,
+                status.skips - k0,
+                decoded - d0,
+                files.clone().unwrap_or_default(),
+                st.decode_ms,
+                st.render_ms,
+                st.latency_ms,
+                st.lookahead,
+                st.preview_scale,
+                st.scale_steps - s0.scale_steps,
+                st.clock,
+                if self.rt.source_has_audio() { "source" } else { "program" },
+            )
+        });
+        *slot = Some((st, status.underruns, status.skips, decoded, now));
+        line
     }
 
     fn transport(&mut self, cmd: Transport) {
@@ -380,6 +485,10 @@ impl MonitorSource for EngineMonitor {
             Transport::Play { speed } => {
                 self.playing = true;
                 self.engine_started = false;
+                self.source_playing = false;
+                self.source_started = false;
+                // One monitor plays at a time (rt.play does this too; shuttle doesn't).
+                self.rt.pause_source();
                 if (speed - 1.0).abs() < 1e-6 {
                     self.rt.play();
                     return;

@@ -39,16 +39,28 @@ pub enum Transport {
     Seek(Time),
 }
 
-/// Implemented by the playback engine adapter after the merge.
+/// The playback engine behind both monitors (`wire::monitor::EngineMonitor`).
 pub trait MonitorSource {
     /// For the About box and status bar ("razor-engine, DX12").
     fn name(&self) -> String;
     /// The picture for `req`, or None while it isn't ready (draws the empty frame, never stale
     /// video from another time).
     fn frame(&mut self, req: &FrameRequest) -> Option<MonitorImage>;
-    /// While playing, the engine's clock (audio is master). None lets the shell keep time.
-    fn clock(&mut self) -> Option<Time>;
+    /// While the program plays: the engine's clock (audio is master) and whether the engine is
+    /// still playing (false once it stopped by itself at the end). None lets the shell keep
+    /// time (the play command hasn't reached the engine yet).
+    fn clock(&mut self) -> Option<(Time, bool)>;
     fn transport(&mut self, cmd: Transport);
+    /// The same two for the source monitor. Only one monitor plays at a time: playing one
+    /// pauses the other, and the one playing has the sound.
+    fn source_clock(&mut self) -> Option<(Time, bool)> {
+        None
+    }
+    fn source_transport(&mut self, _cmd: Transport) {}
+    /// Playback numbers since the last call (for logs): presented, dropped, underruns, fps.
+    fn report(&mut self, _source: bool) -> Option<String> {
+        None
+    }
 }
 
 /// For the engine adapter: show a wgpu texture view in a monitor. Register once, then update
@@ -81,6 +93,9 @@ pub enum MonitorAction {
     ToOut,
     MarkIn,
     MarkOut,
+    ClearIn,
+    ClearOut,
+    ClearInOut,
     ToggleLoop,
     Insert,
     Overwrite,
@@ -110,11 +125,40 @@ pub struct MonitorView {
     /// Source monitor transport (the program uses `AppCtx::playing`).
     pub playing: bool,
     drag: Option<(ItemId, EffectId, HandleDrag)>,
+    /// Source monitor: the marks last mirrored from the project into `AppCtx::source`.
+    seen_marks: Option<(MediaId, Option<Time>, Option<Time>)>,
 }
 
 impl MonitorView {
     pub fn new(kind: MonitorKind) -> MonitorView {
-        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None }
+        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None }
+    }
+
+    /// Source monitor: keep `AppCtx::source`'s in and out equal to the project's source marks
+    /// (so undo and redo move them). Marks something wrote into `AppCtx::source` directly (the
+    /// transcript's clip mode) become an undoable edit first. Call once per frame.
+    pub fn sync_source_marks(&mut self, cx: &mut AppCtx) {
+        let Some((m, i, o)) = cx.source else {
+            self.seen_marks = None;
+            return;
+        };
+        let stored = cx.project.source_marks(m);
+        let direct = match self.seen_marks {
+            Some((sm, si, so)) if sm == m => (si, so) != (i, o),
+            // A clip opened with marks already set.
+            _ => (i.is_some() || o.is_some()) && (i, o) != stored,
+        };
+        if direct && (i, o) != stored && cx.project.media(m).is_some() {
+            let label = match (i == stored.0, o == stored.1) {
+                (false, true) => if i.is_some() { "Mark In" } else { "Clear In" },
+                (true, false) => if o.is_some() { "Mark Out" } else { "Clear Out" },
+                _ => if i.is_none() && o.is_none() { "Clear In and Out" } else { "Mark In and Out" },
+            };
+            cx.edit(label, |p| p.set_source_marks(m, i, o));
+        }
+        let (i, o) = cx.project.source_marks(m);
+        cx.source = Some((m, i, o));
+        self.seen_marks = cx.source;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>) -> MonitorOut {
@@ -307,6 +351,36 @@ impl MonitorView {
         let px = (x(time.min(total)) * ui.ctx().pixels_per_point()).round() / ui.ctx().pixels_per_point();
         p.vline(px, (r.top() + 6.0)..=r.bottom(), Stroke::new(2.0, theme::ACCENT));
         p.add(Shape::convex_polygon(vec![pos2(px - 6.0, r.top()), pos2(px + 6.0, r.top()), pos2(px, r.top() + 8.0)], theme::ACCENT, Stroke::NONE));
+        // In and out ticks, so a mark sitting alone is visible too.
+        let tick = |t: Time, inward: f32| {
+            let px = x(t.min(total));
+            let st = Stroke::new(1.5, theme::ACCENT);
+            p.line_segment([pos2(px, r.top() + 2.0), pos2(px, r.bottom() - 2.0)], st);
+            p.line_segment([pos2(px, r.top() + 2.0), pos2(px + 3.0 * inward, r.top() + 2.0)], st);
+            p.line_segment([pos2(px, r.bottom() - 2.0), pos2(px + 3.0 * inward, r.bottom() - 2.0)], st);
+        };
+        if let Some(t) = marks.0 {
+            tick(t, 1.0);
+        }
+        if let Some(t) = marks.1 {
+            tick(t, -1.0);
+        }
+        // Right click: the marking menu (Premiere has these on the monitor's context menu).
+        resp.context_menu(|ui| {
+            let mut item = |ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool, act: MonitorAction| {
+                let b = egui::Button::new(label).shortcut_text(keys);
+                if ui.add_enabled(enabled, b).clicked() {
+                    out.actions.push(act);
+                    ui.close();
+                }
+            };
+            item(ui, "Mark In", "I", true, MonitorAction::MarkIn);
+            item(ui, "Mark Out", "O", true, MonitorAction::MarkOut);
+            ui.separator();
+            item(ui, "Clear In", "Ctrl+Shift+I", marks.0.is_some(), MonitorAction::ClearIn);
+            item(ui, "Clear Out", "Ctrl+Shift+O", marks.1.is_some(), MonitorAction::ClearOut);
+            item(ui, "Clear In and Out", "Ctrl+Shift+X", marks.0.is_some() || marks.1.is_some(), MonitorAction::ClearInOut);
+        });
     }
 
     /// Transform handles for the first selected video clip under the playhead.

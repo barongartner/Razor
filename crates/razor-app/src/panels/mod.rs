@@ -39,7 +39,7 @@ mod widgets;
 
 use crate::panel::Panel;
 use razor_core::registry::EffectKind;
-use razor_core::{BinItemId, EffectId, ItemId, MediaId, SequenceId, Time};
+use razor_core::{BinItemId, EffectId, ItemId, MediaId, SequenceId};
 
 #[allow(unused_imports)]
 pub use effects_browser::{DropTarget, drop_effect, shape_for};

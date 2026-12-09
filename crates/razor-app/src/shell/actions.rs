@@ -156,6 +156,7 @@ impl RazorApp {
                 }
             }
             Action::ToggleLoop => self.cx.loop_playback = !self.cx.loop_playback,
+            // Source marks are project edits too (undoable, labelled like the sequence's).
             Action::MarkIn => {
                 if src {
                     if let Some((m, _, o)) = self.cx.source {
@@ -174,6 +175,30 @@ impl RazorApp {
                     }
                 } else {
                     edit::mark_out(&mut self.cx);
+                }
+            }
+            Action::ClearIn => {
+                if src {
+                    if let Some((m, _, o)) = self.cx.source {
+                        self.set_source_marks("Clear In", m, None, o);
+                    }
+                } else {
+                    let (seq, o) = (self.cx.seq, self.cx.sequence().mark_out);
+                    if self.cx.sequence().mark_in.is_some() {
+                        self.cx.edit("Clear In", |p| p.set_marks(seq, None, o));
+                    }
+                }
+            }
+            Action::ClearOut => {
+                if src {
+                    if let Some((m, i, _)) = self.cx.source {
+                        self.set_source_marks("Clear Out", m, i, None);
+                    }
+                } else {
+                    let (seq, i) = (self.cx.seq, self.cx.sequence().mark_in);
+                    if self.cx.sequence().mark_out.is_some() {
+                        self.cx.edit("Clear Out", |p| p.set_marks(seq, i, None));
+                    }
                 }
             }
             Action::GoToIn => {

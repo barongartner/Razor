@@ -59,7 +59,7 @@ fn pool_decodes_caches_and_cancels() {
     let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, decoder: DecoderOptions { hw: HwDecode::Off, threads: 2, ..Default::default() }, ..Default::default() }, cache.clone());
     let (tx, rx) = crossbeam_channel::unbounded();
     let m = MediaId(7);
-    let req = |t: Time, lane: u64| FrameRequest { media: m, path: path.clone(), proxy: false, time: t, accuracy: Accuracy::Exact, lane, priority: 0 };
+    let req = |t: Time, lane: u64| FrameRequest { media: m, path: path.clone(), proxy: false, time: t, accuracy: Accuracy::Exact, lane, priority: 0, group: 0 };
 
     let id = pool.request(req(Time::from_secs(4.0), 1), &tx);
     let r = rx.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -117,7 +117,7 @@ fn pool_caps_hardware_decoders() {
     let (tx, rx) = crossbeam_channel::unbounded();
     for (i, p) in [&a, &b, &a, &b].into_iter().enumerate() {
         pool.request(
-            FrameRequest { media: MediaId(10 + (i % 2) as u64), path: p.clone(), proxy: false, time: Time::from_millis(500 + i as i64 * 100), accuracy: Accuracy::Exact, lane: 9, priority: 0 },
+            FrameRequest { media: MediaId(10 + (i % 2) as u64), path: p.clone(), proxy: false, time: Time::from_millis(500 + i as i64 * 100), accuracy: Accuracy::Exact, lane: 9, priority: 0, group: 0 },
             &tx,
         );
     }
