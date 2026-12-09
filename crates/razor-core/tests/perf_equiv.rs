@@ -622,3 +622,20 @@ fn patch_history_matches_snapshot_history() {
     eprintln!("edits, ai messages, stops, direct, undos, redos, outside edits, deepest stack: {counts:?}");
     assert!(counts.iter().all(|c| *c > 10), "some kind of step barely ran: {counts:?}");
 }
+
+#[test]
+fn streamed_save_writes_what_to_json_returns() {
+    let (mut p, w) = setup();
+    let mut r = Lcg(31);
+    for _ in 0..120 {
+        let _ = random_op(&mut p, &w, &mut r);
+    }
+    let dir = std::env::temp_dir().join(format!("razor-perf-equiv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("p.razor");
+    p.save(&path).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(saved == p.to_json(), "save and to_json disagree");
+    assert!(Project::from_json(&saved).unwrap() == p);
+}
