@@ -11,7 +11,7 @@ with Razor.exe in it), or pass -Source.
 What it does:
   1. Copies the portable folder (Razor.exe, its DLLs, uninstall.ps1) to -InstallDir.
   2. Start menu shortcut: <Start menu>\Programs\Razor.lnk
-  3. .razor files open in Razor and get the project icon (HKCU\Software\Classes).
+  3. .razorproj files open in Razor and get the project icon (HKCU\Software\Classes).
   4. App Paths entry, so Win+R "razor" starts it.
   5. Apps & features entry that runs uninstall.ps1.
   6. Writes install.json in the install folder listing every file, key and

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- .razor project file icon, 256 master (used for 48 px and up): a page with the split edit across it. -->
+  <!-- .razorproj project file icon, 256 master (used for 48 px and up): a page with the split edit across it. -->
   <defs>
     <clipPath id="page"><path d="M60,12 H168 L220,64 V232 A12,12 0 0 1 208,244 H60 A12,12 0 0 1 48,232 V24 A12,12 0 0 1 60,12 Z"/></clipPath>
   </defs>

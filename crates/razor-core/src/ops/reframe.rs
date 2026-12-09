@@ -185,6 +185,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         let s = p.sequence(seq).unwrap();
         let (v1, a1) = (s.video_tracks[0].id, s.audio_tracks[0].id);

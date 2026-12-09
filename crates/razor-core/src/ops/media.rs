@@ -56,6 +56,7 @@ impl SmartRule {
                 }
                 text_matches(query, &fields)
             }
+            SmartRule::AudioRole { role } => m.audio_role == Some(*role),
             SmartRule::All { rules } => rules.iter().all(|r| r.matches(m, transcript)),
             SmartRule::Any { rules } => rules.iter().any(|r| r.matches(m, transcript)),
         }
@@ -98,6 +99,7 @@ impl Project {
             analysis: Default::default(),
             offline: false,
             markers: Vec::new(),
+            audio_role: None,
         });
         Ok(id)
     }
@@ -445,6 +447,28 @@ mod tests {
             timecode: None,
             file_size: 1,
         }
+    }
+
+    #[test]
+    fn smart_bin_by_audio_role() {
+        let mut p = Project::new("roles");
+        let song = p.import_media("song.wav", info(60.0, false, 1), None).unwrap();
+        let talk = p.import_media("talk.wav", info(30.0, false, 1), None).unwrap();
+        let untagged = p.import_media("room.wav", info(30.0, false, 1), None).unwrap();
+        p.set_audio_roles(&[(song, Some(AudioRole::Music)), (talk, Some(AudioRole::Dialogue))]).unwrap();
+        let music = p.add_smart_bin("Music", SmartRule::AudioRole { role: AudioRole::Music });
+        let either = p.add_smart_bin(
+            "Music or dialogue",
+            SmartRule::Any { rules: vec![SmartRule::AudioRole { role: AudioRole::Music }, SmartRule::AudioRole { role: AudioRole::Dialogue }] },
+        );
+        let none = |_: MediaId| None;
+        assert_eq!(p.smart_bin_items(music, &none).unwrap(), vec![song]);
+        let mut both = p.smart_bin_items(either, &none).unwrap();
+        both.sort();
+        let mut want = vec![song, talk];
+        want.sort();
+        assert_eq!(both, want);
+        assert!(!p.smart_bin_items(either, &none).unwrap().contains(&untagged));
     }
 
     #[test]

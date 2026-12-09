@@ -1,0 +1,12 @@
+[package]
+name = "razor-manage"
+edition.workspace = true
+version.workspace = true
+description = "Media management (Premiere's Project Manager, Resolve's media management): collect and copy, consolidate and trim with handles, unused, duplicate and missing media, batch relink, archive and restore, space report and safe cache cleaning."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crc32fast = "1"
+thiserror = "2"

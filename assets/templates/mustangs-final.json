@@ -1,0 +1,86 @@
+{
+  "id": "mustangs-final",
+  "name": "Mustangs: Final Score",
+  "category": "mustangs",
+  "description": "The result cover as a video graphic: our half on a slanted orange wedge, theirs on black, a giant number over each team name, the winner's number high and the loser's low along the diagonal, the date spelled out underneath. Never fill in a score that isn't from the game sheet.",
+  "tags": ["mustangs", "mcknight", "hockey", "final", "score", "result", "recap"],
+  "best_for": ["4:5", "9:16"],
+  "duration": 5,
+  "min_duration": 2.5,
+  "preview_at": 3,
+  "fields": [
+    {"id": "us", "label": "Us", "type": "text", "default": "McKnight Mustangs"},
+    {"id": "us_score", "label": "Our Score", "type": "text", "default": "8"},
+    {"id": "them", "label": "Them", "type": "text", "default": "Springbank Rockies Blue"},
+    {"id": "them_score", "label": "Their Score", "type": "text", "default": "2"},
+    {"id": "date", "label": "Date", "type": "text", "default": "Friday, November 6"},
+    {"id": "kicker", "label": "Kicker", "type": "text", "default": "Final"}
+  ],
+  "layers": [
+    {
+      "id": "ground", "type": "generator", "color": "#0A0A0C", "opacity": 94,
+      "enter": {"preset": "fade", "dur": 0.35}
+    },
+    {
+      "id": "wedge", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#E25A28"},
+      "layout": {"area": "frame", "anchor": "left", "origin": [0, 0.5], "size": ["50%", "100%"]},
+      "rotate": 11, "pivot": [1, 0.5],
+      "keys": {"scale": [[0, 175]]},
+      "enter": {"preset": "slide_right", "dist": 700, "dur": 0.6}
+    },
+    {
+      "id": "wedge_edge", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#CA4B1F"},
+      "layout": {"area": "frame", "anchor": "center", "origin": [1, 0.5], "at": [-70, 0], "size": [44, "100%"]},
+      "rotate": 11, "pivot": [1, 0.5],
+      "keys": {"scale_y": [[0, 175]]},
+      "enter": {"preset": "slide_right", "dist": 700, "dur": 0.6, "delay": 0.04}
+    },
+    {
+      "id": "kicker", "type": "title", "text": "{kicker}",
+      "style": {"font": "Barlow Condensed ExtraBold", "size": 46, "weight": 800, "color": "#F7F5F0", "uppercase": true, "tracking": 420, "align": "right"},
+      "layout": {"anchor": "top_right", "origin": [1, 0], "at": [0, 24]},
+      "aspect": {"9:16": {"at": [0, 0]}},
+      "enter": {"preset": "fade", "dur": 0.4, "delay": 0.3}
+    },
+    {
+      "id": "us_score", "type": "title", "text": "{us_score}",
+      "style": {"font": "Anton", "size": 360, "weight": 400, "color": "#F7F5F0", "align": "center"},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 1], "at": [-270, -30], "max_width": "46%"},
+      "aspect": {"16:9": {"at": [-480, -10]}, "9:16": {"at": [-270, -60], "font_size": 380}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.36, "delay": 0.35}
+    },
+    {
+      "id": "them_score", "type": "title", "text": "{them_score}",
+      "style": {"font": "Anton", "size": 360, "weight": 400, "color": "#B2B2B8", "align": "center"},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 1], "at": [270, 90], "max_width": "46%"},
+      "aspect": {"16:9": {"at": [480, 110]}, "9:16": {"at": [270, 150], "font_size": 380}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.36, "delay": 0.5}
+    },
+    {
+      "id": "us_name", "type": "title", "text": "{us}",
+      "style": {"font": "Barlow Condensed ExtraBold", "size": 52, "weight": 800, "color": "#F7F5F0", "uppercase": true, "align": "center", "line_height": 0.95},
+      "shrink": {"max_lines": 2, "min_size": 34},
+      "layout": {"rel": "us_score", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 56], "max_width": "42%"},
+      "aspect": {"16:9": {"max_width": "36%"}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.55}
+    },
+    {
+      "id": "them_name", "type": "title", "text": "{them}",
+      "style": {"font": "Barlow Condensed ExtraBold", "size": 52, "weight": 800, "color": "#C4C4CA", "uppercase": true, "align": "center", "line_height": 0.95},
+      "shrink": {"max_lines": 2, "min_size": 34},
+      "layout": {"rel": "them_score", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 56], "max_width": "42%"},
+      "aspect": {"16:9": {"max_width": "36%"}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.68}
+    },
+    {
+      "id": "date", "type": "title", "text": "{date}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 34, "weight": 600, "color": "#ABABAB", "uppercase": true, "tracking": 90, "align": "right"},
+      "layout": {"anchor": "bottom_right", "origin": [1, 1], "at": [0, -16]},
+      "enter": {"preset": "fade", "dur": 0.4, "delay": 0.8}
+    }
+  ]
+}

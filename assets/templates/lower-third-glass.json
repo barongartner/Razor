@@ -1,0 +1,60 @@
+{
+  "id": "lower-third-glass",
+  "name": "Lower Third: Glass",
+  "category": "lower_third",
+  "description": "Name and role on a frosted glass panel that blurs the footage behind it, with a thin accent bar. Calm and Apple-like; good for app videos, explainers and anything shot in nice light.",
+  "tags": ["name", "glass", "frosted", "blur", "apple", "minimal"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 5,
+  "min_duration": 2,
+  "preview_at": 2.5,
+  "fields": [
+    {"id": "name", "label": "Name", "type": "text", "default": "Baron Gartner"},
+    {"id": "role", "label": "Role", "type": "text", "default": "Builds Razor, Shelf and Rink Aux"},
+    {"id": "accent", "label": "Accent", "type": "color", "default": "#F2A93B"},
+    {"id": "tint", "label": "Glass Tint", "type": "color", "default": "#FFFFFF@0.16"},
+    {"id": "font", "label": "Name Font", "type": "font", "default": "SF Pro Display"}
+  ],
+  "layers": [
+    {
+      "id": "frost", "type": "adjustment",
+      "effects": [{"kind": "razor.blur.gaussian", "params": {"radius": 44}}],
+      "layout": {"rel": "name,role", "size": ["100%+104", "100%+68"], "at": [-16, 0]},
+      "enter": {"preset": "fade", "dur": 0.4},
+      "exit": {"preset": "fade", "dur": 0.35}
+    },
+    {
+      "id": "glass", "type": "shape",
+      "shape": {"kind": "rect", "radius": 18, "fill": "{tint}", "stroke": {"color": "#FFFFFF@0.32", "width": 1.5}},
+      "layout": {"rel": "name,role", "size": ["100%+104", "100%+68"], "at": [-16, 0]},
+      "enter": {"preset": "fade", "dur": 0.4},
+      "exit": {"preset": "fade", "dur": 0.35}
+    },
+    {
+      "id": "bar", "type": "shape",
+      "shape": {"kind": "rect", "radius": 3, "fill": "{accent}"},
+      "layout": {"rel": "name,role", "anchor": "left", "origin": [1, 0.5], "at": [-28, 0], "size": [6, "100%"]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow_y", "dur": 0.5, "delay": 0.15},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "name", "type": "title", "text": "{name}",
+      "style": {"font": "{font}", "size": 60, "weight": 600, "color": "#FFFFFF", "tracking": -6},
+      "shrink": {"max_lines": 1, "min_size": 38},
+      "layout": {"anchor": "bottom_left", "origin": [0, 1], "at": [70, -92], "max_width": "75%"},
+      "aspect": {"9:16": {"font_size": 66, "max_width": "82%"}},
+      "enter": {"preset": "rise", "dur": 0.55, "delay": 0.18},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "role", "type": "title", "text": "{role}",
+      "style": {"font": "SF Pro Text", "size": 32, "weight": 400, "color": "#FFFFFF@0.8"},
+      "shrink": {"max_lines": 1, "min_size": 24},
+      "layout": {"rel": "name", "anchor": "bottom_left", "origin": [0, 0], "at": [1, 24], "max_width": "75%"},
+      "aspect": {"9:16": {"font_size": 36, "max_width": "82%"}},
+      "enter": {"preset": "rise", "dur": 0.55, "delay": 0.28},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

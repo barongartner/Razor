@@ -1,0 +1,67 @@
+{
+  "id": "lower-third-jcut",
+  "name": "Lower Third: J-Cut",
+  "category": "lower_third",
+  "description": "Name on a steel bar, role on an amber bar, the two bars cut at staggered points like Razor's own mark (a J-cut). Bars wipe in left to right. Use for anyone talking on camera.",
+  "tags": ["name", "interview", "speaker", "razor", "brand"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 5,
+  "min_duration": 2,
+  "preview_at": 2.5,
+  "fields": [
+    {"id": "name", "label": "Name", "type": "text", "default": "Baron Gartner"},
+    {"id": "role", "label": "Role", "type": "text", "default": "Forward, McKnight Mustangs"},
+    {"id": "steel", "label": "Name Bar", "type": "color", "default": "#E6E8EC"},
+    {"id": "accent", "label": "Role Bar", "type": "color", "default": "#F2A93B"},
+    {"id": "ink", "label": "Text", "type": "color", "default": "#16181D"},
+    {"id": "font", "label": "Name Font", "type": "font", "default": "SF Pro Display"}
+  ],
+  "layers": [
+    {
+      "id": "name_plate", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{steel}"},
+      "layout": {"rel": "name", "size": ["100%+64", "100%+44"]},
+      "enter": {"preset": "wipe_right", "dur": 0.6},
+      "exit": {"preset": "wipe_right", "dur": 0.4, "delay": 0.12}
+    },
+    {
+      "id": "name_chip", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{accent}"},
+      "layout": {"rel": "name_plate", "anchor": "right", "origin": [0, 0.5], "at": [14, 0], "size": [48, "100%"]},
+      "enter": {"preset": "wipe_right", "dur": 0.35, "delay": 0.42},
+      "exit": {"preset": "wipe_right", "dur": 0.3, "delay": 0.2}
+    },
+    {
+      "id": "role_plate", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{accent}"},
+      "layout": {"rel": "role", "size": ["100%+52", "100%+36"]},
+      "enter": {"preset": "wipe_right", "dur": 0.6, "delay": 0.16},
+      "exit": {"preset": "wipe_right", "dur": 0.4}
+    },
+    {
+      "id": "role_stub", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{steel}"},
+      "layout": {"rel": "role_plate", "anchor": "left", "origin": [1, 0.5], "at": [-14, 0], "size": [48, "100%"]},
+      "enter": {"preset": "wipe_right", "dur": 0.3, "delay": 0.06},
+      "exit": {"preset": "wipe_right", "dur": 0.3, "delay": 0.28}
+    },
+    {
+      "id": "name", "type": "title", "text": "{name}",
+      "style": {"font": "{font}", "size": 68, "weight": 700, "color": "{ink}", "tracking": -8},
+      "shrink": {"max_lines": 1, "min_size": 40},
+      "layout": {"anchor": "bottom_left", "origin": [0, 1], "at": [32, -104], "max_width": "80%"},
+      "aspect": {"9:16": {"font_size": 74, "max_width": "86%"}},
+      "enter": {"preset": "wipe_right", "dur": 0.6, "delay": 0.08},
+      "exit": {"preset": "wipe_right", "dur": 0.4, "delay": 0.12}
+    },
+    {
+      "id": "role", "type": "title", "text": "{role}",
+      "style": {"font": "SF Pro Text", "size": 30, "weight": 600, "color": "{ink}", "uppercase": true, "tracking": 130},
+      "shrink": {"max_lines": 1, "min_size": 22},
+      "layout": {"rel": "name_plate", "anchor": "bottom_left", "origin": [0, 0], "at": [88, 32], "max_width": "75%"},
+      "aspect": {"9:16": {"font_size": 32}},
+      "enter": {"preset": "wipe_right", "dur": 0.6, "delay": 0.24},
+      "exit": {"preset": "wipe_right", "dur": 0.4}
+    }
+  ]
+}

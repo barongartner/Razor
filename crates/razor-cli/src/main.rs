@@ -14,16 +14,23 @@
 //!     Clear plus a shader test pattern (color bars, ramp, ellipse), read back, checked pixel
 //!     by pixel against the same pattern computed on the CPU, saved as PNG. Default 1280x720.
 //!
-//! razor-cli render-frame <project.razor> <seconds> <out.png>
-//!                        [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
-//!     One frame of a sequence (the active one unless --sequence s3) at the frame containing
-//!     <seconds>, at the sequence size unless --size. Until razor-render is linked only the
-//!     background and full-frame Color Mattes draw; anything else is refused (kind
-//!     "unsupported") with a list of what couldn't be drawn.
+//! razor-cli render-frame <project.razorproj> <seconds>[,<seconds>...] <out.png>
+//!                        [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W]
+//!                        [--renderer auto|gpu|cpu|fallback] [--adapter SPEC]
+//!     Frames of a sequence (the active one unless --sequence s3) at the frames containing
+//!     each time, as PNGs, at the sequence size unless --size (or --width, height following
+//!     the canvas). Several times (up to 64, comma-separated) need `{n}` in the output path:
+//!     it becomes 1, 2, 3... For the AI `look` tool and thumbnails.
+//!     --renderer auto (default): razor-render on the GPU (gpu_compositor.rs), or the CPU
+//!     compositor with a warning when no GPU opens. gpu / cpu force one. The CPU compositor
+//!     (cpu_compositor.rs) draws media, nested sequences, Color Mattes, transform, opacity
+//!     and dissolves, and refuses anything else (titles, effects, masks...) with kind
+//!     "unsupported" and a list. --renderer fallback: the GPU matte-only renderer
+//!     (background and full-frame Color Mattes), to check the bare GPU path on its own.
 //!
-//! razor-cli export <job.json> [--adapter SPEC] [--dry-run]
+//! razor-cli export <job.json> [--renderer auto|gpu|cpu] [--adapter SPEC] [--dry-run]
 //!     Render and encode a sequence. Job file (razor_core::helper::HelperExportJob):
-//!       {"project": "/home/baron/razor/jobs/x/Reel.razor",
+//!       {"project": "/home/baron/razor/jobs/x/Reel.razorproj",
 //!        "remap": [["C:\\Users\\Baron\\Videos", "/home/baron/razor/media/x"]],
 //!        "preset": {...razor-export's preset, passed through untouched...},
 //!        "range": [0.0, 30.0] or null,
@@ -32,16 +39,26 @@
 //!     project and output may be Windows paths; the remap applies to them too. range null
 //!     means the sequence's in/out marks, else the whole sequence. Every media file the
 //!     sequence uses (nested sequences and multicam angles included) must exist after
-//!     remapping, or it stops with "missing_media" before touching the GPU. --dry-run stops
-//!     after those checks and reports the plan (frames, size, fps, media list). Until
-//!     razor-export is linked a real run ends with "not_linked" (exit 3).
+//!     remapping, or it stops with "missing_media" before rendering. --dry-run stops after
+//!     those checks and reports the plan (frames, size, fps, media list). The job may carry
+//!     razor-export's extras (razor_export::job::ExportJob: "verify", "captions", "version").
+//!     Frames come from --renderer (as render-frame; razor-render reads NV12 back from the
+//!     GPU for 8-bit 4:2:0 presets) and sound from razor-audio's mixer (see integrate.rs),
+//!     encoded and verified by razor-export against the same renderer. With the CPU
+//!     compositor every frame of the range is checked first, so a timeline it can't draw
+//!     stops with "unsupported" before encoding. Progress stages: "preparing", "render"
+//!     (render and encode run together), "mux", "verify". The done detail is razor-export's
+//!     ExportReport (with `times`: render_video, render_audio, encode, pipeline, verify
+//!     seconds) plus "renderer" ("gpu" or "cpu") and a key of that name with its own split
+//!     (gpu: decode, upload, composite, readback; cpu: decode, convert, composite). A file
+//!     that fails verification ends with a "verify" error.
 //!
 //! razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
 //!     kind: transcript, silences, scenes, beats, loudness, waveform, thumbnails, stabilize,
 //!     color_stats, subject. Result defaults to <media>.<kind>.json next to the media.
 //!     Ends with "not_linked" until razor-analysis is linked.
 //!
-//! razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
+//! razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
 //!                 [--sequence ID] [--remap FROM=TO]...
 //!     Render one frame N times (default 120) without a readback, then with one per frame in
 //!     each readback mode (GPU-side 8-bit conversion, CPU half-float conversion), and report
@@ -91,7 +108,8 @@
 //! Progress events come at most about 4 times a second per stage, plus one when done equals
 //! total. The last line is always `done` or `error` (a panic also prints an `error` line with
 //! kind "internal"). Error kinds: usage, io, project, gpu, unsupported, missing_media,
-//! not_linked, internal.
+//! not_linked, export (render, mix or encode failed), verify (written but failed
+//! verification), internal.
 //!
 //! Exit codes: 0 done, 1 error, 2 usage, 3 not linked yet, 101 panic.
 

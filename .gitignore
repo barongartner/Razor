@@ -1,5 +1,5 @@
 target/
 /Build/
 *.log
-*.razor.tmp
+*.razorproj.tmp
 .claude/

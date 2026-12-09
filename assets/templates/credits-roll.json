@@ -1,0 +1,32 @@
+{
+  "id": "credits-roll",
+  "name": "Credits Roll",
+  "category": "credits",
+  "description": "Film-style end credits in two columns rolling up over black: small tracked roles on the left, names on the right, lined up row by row. One role per line, one name per line, same number of lines in each.",
+  "tags": ["credits", "roll", "end", "thanks", "names", "film"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 12,
+  "min_duration": 4,
+  "preview_at": 5.5,
+  "fields": [
+    {"id": "roles", "label": "Roles", "type": "text", "multiline": true, "default": "Directed by\nEdited by\nShot on\nMusic\nTitles\nMade with"},
+    {"id": "names", "label": "Names", "type": "text", "multiline": true, "default": "Baron Gartner\nBaron Gartner\niPhone\nYour track here\nAnton and SF Pro\nRazor"},
+    {"id": "ground", "label": "Background", "type": "color", "default": "#08090B"}
+  ],
+  "layers": [
+    {
+      "id": "ground", "type": "generator", "color": "{ground}",
+      "enter": {"preset": "fade", "dur": 0.6}
+    },
+    {
+      "id": "roles", "type": "title", "text": "{roles}", "roll": true,
+      "style": {"font": "SF Pro Text", "size": 30, "weight": 600, "color": "#8B909B", "uppercase": true, "tracking": 180, "align": "right", "line_height": 2.5},
+      "layout": {"area": "frame", "anchor": "center", "origin": [1, 0.5], "at": [-26, 0], "max_width": "46%"}
+    },
+    {
+      "id": "names", "type": "title", "text": "{names}", "roll": true,
+      "style": {"font": "SF Pro Display", "size": 48, "weight": 600, "color": "#FFFFFF", "align": "left", "line_height": 1.5625, "tracking": -4},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0, 0.5], "at": [26, 0], "max_width": "46%"}
+    }
+  ]
+}
