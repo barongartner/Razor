@@ -9,9 +9,11 @@
 //! - `transitions.rs`: video transitions and the audio crossfade
 //! - `generators.rs`: solid, gradient, bars, noise
 //! - `audio.rs`: EQ, compressor, limiter, gate, noise removal, reverb, ducking
+//! - `ai_audio.rs`: Enhance Speech and Isolate Voice, pre-rendered on the helper (razor-enhance)
 //!
 //! Ids are `razor.<domain>.<name>`. Never rename an id once it ships: project files store it.
 
+mod ai_audio;
 mod audio;
 mod color;
 mod generators;
@@ -227,6 +229,7 @@ fn registry() -> &'static Registry {
         list.extend(transitions::descriptors());
         list.extend(generators::descriptors());
         list.extend(audio::descriptors());
+        list.extend(ai_audio::descriptors());
         let mut by_id = HashMap::new();
         for (i, d) in list.iter().enumerate() {
             let dup = by_id.insert(d.id, i);

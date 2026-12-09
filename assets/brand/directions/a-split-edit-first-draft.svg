@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#16181D"/>
+  <rect x="9" y="9" width="238" height="238" rx="53" fill="none" stroke="#2B2E36" stroke-width="2"/>
+  <!-- outgoing shot: picture and sound, cut at different points (split edit) -->
+  <path d="M52,72 H134 V118 H52 A8,8 0 0 1 44,110 V80 A8,8 0 0 1 52,72 Z" fill="#E6E8EC"/>
+  <path d="M52,138 H90 V184 H52 A8,8 0 0 1 44,176 V146 A8,8 0 0 1 52,138 Z" fill="#E6E8EC"/>
+  <!-- incoming shot -->
+  <path d="M146,72 H204 A8,8 0 0 1 212,80 V110 A8,8 0 0 1 204,118 H146 Z" fill="#F2A93B"/>
+  <path d="M102,138 H204 A8,8 0 0 1 212,146 V176 A8,8 0 0 1 204,184 H102 Z" fill="#F2A93B"/>
+</svg>

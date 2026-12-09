@@ -130,6 +130,42 @@ pub enum AnalysisKind {
     Subject,
 }
 
+/// What an audio clip mostly is, like Premiere's Essential Sound types. Set by audio tagging
+/// (razor-enhance: PANNs CNN14 on the helper, or a Rust heuristic) or by hand.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRole {
+    Dialogue,
+    Music,
+    Sfx,
+    Ambience,
+}
+
+impl AudioRole {
+    pub const ALL: [AudioRole; 4] = [AudioRole::Dialogue, AudioRole::Music, AudioRole::Sfx, AudioRole::Ambience];
+    /// Id used in files and tools: `dialogue`, `music`, `sfx`, `ambience`.
+    pub fn id(self) -> &'static str {
+        match self {
+            AudioRole::Dialogue => "dialogue",
+            AudioRole::Music => "music",
+            AudioRole::Sfx => "sfx",
+            AudioRole::Ambience => "ambience",
+        }
+    }
+    /// Name shown in the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioRole::Dialogue => "Dialogue",
+            AudioRole::Music => "Music",
+            AudioRole::Sfx => "SFX",
+            AudioRole::Ambience => "Ambience",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<AudioRole> {
+        AudioRole::ALL.into_iter().find(|r| r.id() == s)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisEntry {
     pub path: String,
@@ -161,12 +197,35 @@ pub struct MediaItem {
     /// Markers in source time.
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Essential Sound role of the audio (dialogue, music, SFX, ambience), from audio tagging or
+    /// set by hand with `Project::set_audio_role`. None until tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_role: Option<AudioRole>,
 }
 
 impl MediaItem {
     pub fn analysis_done(&self, kind: AnalysisKind) -> Option<&str> {
         self.analysis.get(&kind).filter(|a| a.status == JobStatus::Done).map(|a| a.path.as_str())
     }
+}
+
+/// A named piece of a media file that lives in the bin like a clip of its own. Edits from a
+/// subclip can't reach outside its range.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Subclip {
+    pub id: SubclipId,
+    pub name: String,
+    pub media: MediaId,
+    /// Range of the parent media, in source time.
+    pub range: crate::time::TimeRange,
+    #[serde(default)]
+    pub bin: Option<BinId>,
+    #[serde(default)]
+    pub label: Label,
+    #[serde(default)]
+    pub rating: Rating,
+    #[serde(default)]
+    pub notes: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,6 +251,8 @@ pub enum SmartRule {
     Label { label: Label },
     /// Matches file name, notes, and the transcript when there is one.
     Text { query: String },
+    /// Media whose `audio_role` is `role` (dialogue, music, SFX, ambience).
+    AudioRole { role: AudioRole },
     All { rules: Vec<SmartRule> },
     Any { rules: Vec<SmartRule> },
 }

@@ -1,0 +1,12 @@
+[package]
+name = "razor-smart"
+edition.workspace = true
+version.workspace = true
+description = "Smart editing: music remix, cut to the beat, silence and filler cutting, multicam SmartSwitch, cleanup and highlight picking. Pure, deterministic functions over razor-core types that return SmartPlans."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

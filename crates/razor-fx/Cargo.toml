@@ -10,3 +10,9 @@ razor-gpu = { path = "../razor-gpu" }
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+pollster = "1"
+png = "0.18"

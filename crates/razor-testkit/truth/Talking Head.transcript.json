@@ -1,0 +1,832 @@
+{
+ "version": 1,
+ "model": "sapi-truth",
+ "language": "en",
+ "language_prob": 1.0,
+ "duration": 70.675,
+ "segments": [
+  {
+   "start": 0.7,
+   "end": 5.92,
+   "text": " Hey, welcome back. Today I'm going to show you how I edit a reel in Razor.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 0.7,
+     "end": 0.98,
+     "text": "Hey,",
+     "prob": 1.0
+    },
+    {
+     "start": 1.394,
+     "end": 1.8,
+     "text": "welcome",
+     "prob": 1.0
+    },
+    {
+     "start": 1.8,
+     "end": 2.07,
+     "text": "back.",
+     "prob": 1.0
+    },
+    {
+     "start": 3.06,
+     "end": 3.38,
+     "text": "Today",
+     "prob": 1.0
+    },
+    {
+     "start": 3.384,
+     "end": 3.6,
+     "text": "I'm",
+     "prob": 1.0
+    },
+    {
+     "start": 3.604,
+     "end": 3.9,
+     "text": "going",
+     "prob": 1.0
+    },
+    {
+     "start": 3.904,
+     "end": 4.02,
+     "text": "to",
+     "prob": 1.0
+    },
+    {
+     "start": 4.02,
+     "end": 4.29,
+     "text": "show",
+     "prob": 1.0
+    },
+    {
+     "start": 4.294,
+     "end": 4.45,
+     "text": "you",
+     "prob": 1.0
+    },
+    {
+     "start": 4.454,
+     "end": 4.67,
+     "text": "how",
+     "prob": 1.0
+    },
+    {
+     "start": 4.674,
+     "end": 4.81,
+     "text": "I",
+     "prob": 1.0
+    },
+    {
+     "start": 4.81,
+     "end": 5.07,
+     "text": "edit",
+     "prob": 1.0
+    },
+    {
+     "start": 5.074,
+     "end": 5.154,
+     "text": "a",
+     "prob": 1.0
+    },
+    {
+     "start": 5.154,
+     "end": 5.37,
+     "text": "reel",
+     "prob": 1.0
+    },
+    {
+     "start": 5.374,
+     "end": 5.52,
+     "text": "in",
+     "prob": 1.0
+    },
+    {
+     "start": 5.524,
+     "end": 5.92,
+     "text": "Razor.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 8.02,
+   "end": 12.309,
+   "text": " So, um, the first thing you do is drop your clips on the timeline.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 8.02,
+     "end": 8.34,
+     "text": "So,",
+     "prob": 1.0
+    },
+    {
+     "start": 8.749,
+     "end": 9.05,
+     "text": "um,",
+     "prob": 1.0
+    },
+    {
+     "start": 9.489,
+     "end": 9.59,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 9.594,
+     "end": 9.909,
+     "text": "first",
+     "prob": 1.0
+    },
+    {
+     "start": 9.954,
+     "end": 10.169,
+     "text": "thing",
+     "prob": 1.0
+    },
+    {
+     "start": 10.169,
+     "end": 10.3,
+     "text": "you",
+     "prob": 1.0
+    },
+    {
+     "start": 10.303,
+     "end": 10.489,
+     "text": "do",
+     "prob": 1.0
+    },
+    {
+     "start": 10.489,
+     "end": 10.649,
+     "text": "is",
+     "prob": 1.0
+    },
+    {
+     "start": 10.669,
+     "end": 11.0,
+     "text": "drop",
+     "prob": 1.0
+    },
+    {
+     "start": 11.0,
+     "end": 11.16,
+     "text": "your",
+     "prob": 1.0
+    },
+    {
+     "start": 11.164,
+     "end": 11.489,
+     "text": "clips",
+     "prob": 1.0
+    },
+    {
+     "start": 11.489,
+     "end": 11.63,
+     "text": "on",
+     "prob": 1.0
+    },
+    {
+     "start": 11.633,
+     "end": 11.713,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 11.713,
+     "end": 12.3,
+     "text": "timeline.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 13.839,
+   "end": 17.559,
+   "text": " Uh, then you trim the dead air out, like this part right here.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 13.839,
+     "end": 14.009,
+     "text": "Uh,",
+     "prob": 1.0
+    },
+    {
+     "start": 14.439,
+     "end": 14.629,
+     "text": "then",
+     "prob": 1.0
+    },
+    {
+     "start": 14.633,
+     "end": 14.769,
+     "text": "you",
+     "prob": 1.0
+    },
+    {
+     "start": 14.773,
+     "end": 15.049,
+     "text": "trim",
+     "prob": 1.0
+    },
+    {
+     "start": 15.049,
+     "end": 15.139,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 15.143,
+     "end": 15.439,
+     "text": "dead",
+     "prob": 1.0
+    },
+    {
+     "start": 15.443,
+     "end": 15.639,
+     "text": "air",
+     "prob": 1.0
+    },
+    {
+     "start": 15.643,
+     "end": 15.849,
+     "text": "out,",
+     "prob": 1.0
+    },
+    {
+     "start": 16.333,
+     "end": 16.509,
+     "text": "like",
+     "prob": 1.0
+    },
+    {
+     "start": 16.559,
+     "end": 16.749,
+     "text": "this",
+     "prob": 1.0
+    },
+    {
+     "start": 16.753,
+     "end": 17.039,
+     "text": "part",
+     "prob": 1.0
+    },
+    {
+     "start": 17.039,
+     "end": 17.269,
+     "text": "right",
+     "prob": 1.0
+    },
+    {
+     "start": 17.273,
+     "end": 17.559,
+     "text": "here.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 21.454,
+   "end": 26.474,
+   "text": " Okay. Um, where was I. Right, the captions.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 21.454,
+     "end": 21.823,
+     "text": "Okay.",
+     "prob": 1.0
+    },
+    {
+     "start": 22.727,
+     "end": 23.034,
+     "text": "Um,",
+     "prob": 1.0
+    },
+    {
+     "start": 23.463,
+     "end": 23.684,
+     "text": "where",
+     "prob": 1.0
+    },
+    {
+     "start": 23.684,
+     "end": 23.893,
+     "text": "was",
+     "prob": 1.0
+    },
+    {
+     "start": 23.898,
+     "end": 24.053,
+     "text": "I.",
+     "prob": 1.0
+    },
+    {
+     "start": 24.948,
+     "end": 25.233,
+     "text": "Right,",
+     "prob": 1.0
+    },
+    {
+     "start": 25.724,
+     "end": 25.834,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 25.834,
+     "end": 26.474,
+     "text": "captions.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 28.173,
+   "end": 32.873,
+   "text": " Razor makes captions from the transcript, so every word lines up with the audio.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 28.173,
+     "end": 28.533,
+     "text": "Razor",
+     "prob": 1.0
+    },
+    {
+     "start": 28.533,
+     "end": 28.813,
+     "text": "makes",
+     "prob": 1.0
+    },
+    {
+     "start": 28.817,
+     "end": 29.333,
+     "text": "captions",
+     "prob": 1.0
+    },
+    {
+     "start": 29.333,
+     "end": 29.563,
+     "text": "from",
+     "prob": 1.0
+    },
+    {
+     "start": 29.563,
+     "end": 29.643,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 29.643,
+     "end": 30.403,
+     "text": "transcript,",
+     "prob": 1.0
+    },
+    {
+     "start": 30.847,
+     "end": 31.073,
+     "text": "so",
+     "prob": 1.0
+    },
+    {
+     "start": 31.077,
+     "end": 31.383,
+     "text": "every",
+     "prob": 1.0
+    },
+    {
+     "start": 31.383,
+     "end": 31.643,
+     "text": "word",
+     "prob": 1.0
+    },
+    {
+     "start": 31.647,
+     "end": 31.963,
+     "text": "lines",
+     "prob": 1.0
+    },
+    {
+     "start": 31.967,
+     "end": 32.133,
+     "text": "up",
+     "prob": 1.0
+    },
+    {
+     "start": 32.147,
+     "end": 32.273,
+     "text": "with",
+     "prob": 1.0
+    },
+    {
+     "start": 32.357,
+     "end": 32.493,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 32.493,
+     "end": 32.873,
+     "text": "audio.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 35.767,
+   "end": 41.907,
+   "text": " Uh, you can change the font, the color, and the size, and, um, it updates live.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 35.767,
+     "end": 35.957,
+     "text": "Uh,",
+     "prob": 1.0
+    },
+    {
+     "start": 36.367,
+     "end": 36.508,
+     "text": "you",
+     "prob": 1.0
+    },
+    {
+     "start": 36.511,
+     "end": 36.688,
+     "text": "can",
+     "prob": 1.0
+    },
+    {
+     "start": 36.691,
+     "end": 37.077,
+     "text": "change",
+     "prob": 1.0
+    },
+    {
+     "start": 37.077,
+     "end": 37.177,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 37.177,
+     "end": 37.587,
+     "text": "font,",
+     "prob": 1.0
+    },
+    {
+     "start": 37.747,
+     "end": 37.857,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 37.857,
+     "end": 38.257,
+     "text": "color,",
+     "prob": 1.0
+    },
+    {
+     "start": 38.397,
+     "end": 38.547,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 38.551,
+     "end": 38.631,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 38.631,
+     "end": 39.057,
+     "text": "size,",
+     "prob": 1.0
+    },
+    {
+     "start": 39.502,
+     "end": 39.817,
+     "text": "and,",
+     "prob": 1.0
+    },
+    {
+     "start": 40.271,
+     "end": 40.587,
+     "text": "um,",
+     "prob": 1.0
+    },
+    {
+     "start": 41.007,
+     "end": 41.117,
+     "text": "it",
+     "prob": 1.0
+    },
+    {
+     "start": 41.121,
+     "end": 41.587,
+     "text": "updates",
+     "prob": 1.0
+    },
+    {
+     "start": 41.601,
+     "end": 41.907,
+     "text": "live.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 44.362,
+   "end": 46.622,
+   "text": " The music ducks under my voice automatically.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 44.362,
+     "end": 44.462,
+     "text": "The",
+     "prob": 1.0
+    },
+    {
+     "start": 44.462,
+     "end": 44.802,
+     "text": "music",
+     "prob": 1.0
+    },
+    {
+     "start": 44.856,
+     "end": 45.142,
+     "text": "ducks",
+     "prob": 1.0
+    },
+    {
+     "start": 45.142,
+     "end": 45.402,
+     "text": "under",
+     "prob": 1.0
+    },
+    {
+     "start": 45.406,
+     "end": 45.572,
+     "text": "my",
+     "prob": 1.0
+    },
+    {
+     "start": 45.576,
+     "end": 45.892,
+     "text": "voice",
+     "prob": 1.0
+    },
+    {
+     "start": 45.892,
+     "end": 46.622,
+     "text": "automatically.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 51.541,
+   "end": 54.521,
+   "text": " Sorry, uh, lost my train of thought there.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 51.541,
+     "end": 52.002,
+     "text": "Sorry,",
+     "prob": 1.0
+    },
+    {
+     "start": 52.425,
+     "end": 52.601,
+     "text": "uh,",
+     "prob": 1.0
+    },
+    {
+     "start": 53.026,
+     "end": 53.311,
+     "text": "lost",
+     "prob": 1.0
+    },
+    {
+     "start": 53.375,
+     "end": 53.531,
+     "text": "my",
+     "prob": 1.0
+    },
+    {
+     "start": 53.531,
+     "end": 53.881,
+     "text": "train",
+     "prob": 1.0
+    },
+    {
+     "start": 53.886,
+     "end": 53.991,
+     "text": "of",
+     "prob": 1.0
+    },
+    {
+     "start": 54.011,
+     "end": 54.221,
+     "text": "thought",
+     "prob": 1.0
+    },
+    {
+     "start": 54.245,
+     "end": 54.521,
+     "text": "there.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 56.126,
+   "end": 61.356,
+   "text": " Last thing. Export goes to the helper, so your computer stays fast.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 56.126,
+     "end": 56.416,
+     "text": "Last",
+     "prob": 1.0
+    },
+    {
+     "start": 56.466,
+     "end": 56.796,
+     "text": "thing.",
+     "prob": 1.0
+    },
+    {
+     "start": 57.726,
+     "end": 58.156,
+     "text": "Export",
+     "prob": 1.0
+    },
+    {
+     "start": 58.186,
+     "end": 58.486,
+     "text": "goes",
+     "prob": 1.0
+    },
+    {
+     "start": 58.5,
+     "end": 58.616,
+     "text": "to",
+     "prob": 1.0
+    },
+    {
+     "start": 58.62,
+     "end": 58.726,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 58.726,
+     "end": 59.196,
+     "text": "helper,",
+     "prob": 1.0
+    },
+    {
+     "start": 59.616,
+     "end": 59.846,
+     "text": "so",
+     "prob": 1.0
+    },
+    {
+     "start": 59.846,
+     "end": 60.056,
+     "text": "your",
+     "prob": 1.0
+    },
+    {
+     "start": 60.056,
+     "end": 60.536,
+     "text": "computer",
+     "prob": 1.0
+    },
+    {
+     "start": 60.546,
+     "end": 60.946,
+     "text": "stays",
+     "prob": 1.0
+    },
+    {
+     "start": 60.946,
+     "end": 61.356,
+     "text": "fast.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 63.331,
+   "end": 68.341,
+   "text": " That's it. Um, thanks for watching, and I'll see you in the next one.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 63.331,
+     "end": 63.6,
+     "text": "That's",
+     "prob": 1.0
+    },
+    {
+     "start": 63.605,
+     "end": 63.71,
+     "text": "it.",
+     "prob": 1.0
+    },
+    {
+     "start": 64.684,
+     "end": 64.981,
+     "text": "Um,",
+     "prob": 1.0
+    },
+    {
+     "start": 65.421,
+     "end": 65.721,
+     "text": "thanks",
+     "prob": 1.0
+    },
+    {
+     "start": 65.721,
+     "end": 65.921,
+     "text": "for",
+     "prob": 1.0
+    },
+    {
+     "start": 65.921,
+     "end": 66.421,
+     "text": "watching,",
+     "prob": 1.0
+    },
+    {
+     "start": 66.841,
+     "end": 67.001,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 67.001,
+     "end": 67.191,
+     "text": "I'll",
+     "prob": 1.0
+    },
+    {
+     "start": 67.191,
+     "end": 67.391,
+     "text": "see",
+     "prob": 1.0
+    },
+    {
+     "start": 67.394,
+     "end": 67.561,
+     "text": "you",
+     "prob": 1.0
+    },
+    {
+     "start": 67.561,
+     "end": 67.68,
+     "text": "in",
+     "prob": 1.0
+    },
+    {
+     "start": 67.684,
+     "end": 67.77,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 67.77,
+     "end": 68.07,
+     "text": "next",
+     "prob": 1.0
+    },
+    {
+     "start": 68.075,
+     "end": 68.341,
+     "text": "one.",
+     "prob": 1.0
+    }
+   ]
+  }
+ ],
+ "elapsed": 0.0
+}

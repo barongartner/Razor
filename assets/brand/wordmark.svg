@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 36 286 64" width="286" height="64">
+  <!-- "razor", drawn from strokes so it needs no font. x-height 64, stems 15.
+       The z's diagonal is the cut: amber, with a gap where the blade went through. -->
+  <g fill="none" stroke="#E6E8EC" stroke-width="15">
+    <path d="M7.5,36 V100 M7.5,67.5 A24,24 0 0 1 31.5,43.5 H36"/>
+    <circle cx="76" cy="68" r="24.5"/>
+    <path d="M100.5,36 V100"/>
+    <circle cx="208" cy="68" r="24.5"/>
+    <path d="M257.5,36 V100 M257.5,67.5 A24,24 0 0 1 281.5,43.5 H286"/>
+  </g>
+  <path fill="#E6E8EC" d="M118,36 H168 V50 H118 Z M118,86 H168 V100 H118 Z"/>
+  <path fill="#F2A93B" d="M145.5,53 H165.5 L140.5,83 H120.5 Z"/>
+</svg>

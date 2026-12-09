@@ -1,0 +1,15 @@
+[package]
+name = "razor-testkit"
+edition.workspace = true
+version.workspace = true
+description = "Test material for every Razor crate: the media library manifest with ground truth, demo projects built from it, and bench timing helpers."
+publish = false
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "testkit-manifest"
+path = "src/bin/testkit-manifest.rs"
