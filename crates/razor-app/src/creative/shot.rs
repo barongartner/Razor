@@ -1,4 +1,5 @@
-//! Screenshot-mode steps for the creative tools (`RAZOR_SHOT`, see `wire/script.rs`). They run
+//! Screenshot-mode steps for the creative tools (declared from main.rs, since it needs the
+//! whole app and `examples/panels.rs` builds `creative` without it) (`RAZOR_SHOT`, see `wire/script.rs`). They run
 //! after the shell's own steps (import, seek, cut), in this order:
 //!
 //! - `RAZOR_SHOT_PANEL=<title>|<title>`: bring panels forward (Templates, Voiceover, Smart
@@ -18,7 +19,7 @@
 //! - `RAZOR_SHOT_ENHANCE=1`: add Enhance Speech to the audio clip under the playhead and select it.
 //! - `RAZOR_SHOT_UNDO=<n>`: undo n steps (checks each action is one undo step).
 
-use super::smart_plan::Op;
+use crate::creative::smart_plan::Op;
 use crate::app::RazorApp;
 use eframe::egui;
 use razor_core::*;
@@ -115,7 +116,7 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
         }
         Step::Template(id) => {
             let at = env("RAZOR_SHOT_TEMPLATE_AT").and_then(|v| v.parse::<f64>().ok()).map(Time::from_secs).unwrap_or(app.cx.playhead);
-            let ok = super::templates::add(&mut app.cx, &id, None, at);
+            let ok = crate::creative::templates::add(&mut app.cx, &id, None, at);
             eprintln!("script: template {id} added: {ok}; undo top {:?}", app.cx.history.undo_label());
             app.show_panel(crate::shell::pages::INSPECTOR);
             None
@@ -144,14 +145,14 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
         }
         Step::Smart(op) => {
             app.cx.panels.creative.smart.open(op);
-            app.show_panel(super::SMART);
+            app.show_panel(crate::creative::SMART);
             eprintln!("script: Smart Edits on {}", op.label());
             None
         }
         Step::SmartApply(started) => {
             let st = &mut app.cx.panels.creative.smart;
             let seq = app.cx.seq;
-            let pv = super::smart_plan::preview(&app.cx.project, seq, &app.cx.selection.items, app.cx.playhead, st.op, &st.params, &mut Default::default());
+            let pv = crate::creative::smart_plan::preview(&app.cx.project, seq, &app.cx.selection.items, app.cx.playhead, st.op, &st.params, &mut Default::default());
             if !pv.ready() {
                 if started.elapsed() < Duration::from_secs(20) && !pv.missing.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(200));
@@ -163,7 +164,7 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
             let before = app.cx.sequence().duration();
             eprintln!("script: smart preview: {}", pv.lines.join(" | "));
             let label = pv.plan.label.clone();
-            let rep = app.cx.edit(&label, |p| super::smart_plan::apply(p, seq, &pv));
+            let rep = app.cx.edit(&label, |p| crate::creative::smart_plan::apply(p, seq, &pv));
             eprintln!(
                 "script: applied {label}: {:?}; sequence {:.2} s -> {:.2} s; undo top {:?}",
                 rep.map(|r| (r.created.len(), r.touched.len())),
@@ -175,10 +176,10 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
         }
         Step::Voice(text) => {
             app.cx.panels.creative.voice.draft = Some(text.clone());
-            let job = super::voiceover::generator(&app.cx.project).generate(&razor_voice::VoiceRequest::new(text, "af_heart", 1.0));
+            let job = crate::creative::voiceover::generator(&app.cx.project).generate(&razor_voice::VoiceRequest::new(text, "af_heart", 1.0));
             let (seq, at) = (app.cx.seq, app.cx.playhead);
-            app.cx.panels.creative.voice.running = Some(super::voiceover::Running { job, seq, at, captions: true, started: Instant::now() });
-            app.show_panel(super::VOICEOVER);
+            app.cx.panels.creative.voice.running = Some(crate::creative::voiceover::Running { job, seq, at, captions: true, started: Instant::now() });
+            app.show_panel(crate::creative::VOICEOVER);
             Some(Step::VoiceWait(Instant::now() + Duration::from_secs(60)))
         }
         Step::VoiceWait(until) => {
@@ -200,13 +201,13 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
             };
             app.cx.selection.items = vec![item];
             let it = app.cx.sequence().item(item).cloned().unwrap();
-            let effect = super::masks::mask_targets(&it).last().map(|t| t.0).unwrap();
+            let effect = crate::creative::masks::mask_targets(&it).last().map(|t| t.0).unwrap();
             if kind == "object" {
                 let at = app.cx.playhead - it.start;
                 let points = vec![MattePoint { x: 0.4, y: 0.45, include: true }, MattePoint { x: 0.8, y: 0.2, include: false }];
-                app.cx.panels.creative.masks.picking = Some(super::masks::Picking { item, effect, at, points });
+                app.cx.panels.creative.masks.picking = Some(crate::creative::masks::Picking { item, effect, at, points });
             } else {
-                super::masks::submit(&mut app.cx, item, effect, MatteKind::Person, None, MatteRefine::suggested(MatteKind::Person), None);
+                crate::creative::masks::submit(&mut app.cx, item, effect, MatteKind::Person, None, MatteRefine::suggested(MatteKind::Person), None);
             }
             app.show_panel(crate::shell::pages::INSPECTOR);
             eprintln!("script: AI mask {kind} on {item}");
@@ -217,12 +218,12 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
             if clip {
                 app.cx.selection.items = item_under_playhead(app, TrackKind::Video).into_iter().collect();
             }
-            let t = if clip { super::reframe::Target::Clip } else { super::reframe::Target::Sequence };
+            let t = if clip { crate::creative::reframe::Target::Clip } else { crate::creative::reframe::Target::Sequence };
             let item = app.cx.selection.items.first().copied();
             let project = app.cx.project.clone();
             let seq = app.cx.seq;
             app.cx.panels.creative.reframe.start_for_script(&project, seq, t, item);
-            app.show_panel(super::REFRAME);
+            app.show_panel(crate::creative::REFRAME);
             Some(Step::ReframeWait(Instant::now() + Duration::from_secs(90)))
         }
         Step::ReframeWait(until) => {

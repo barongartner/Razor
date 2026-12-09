@@ -20,7 +20,6 @@ pub mod enhance;
 pub mod helper;
 pub mod masks;
 pub mod reframe;
-pub mod shot;
 pub mod smart;
 pub mod smart_plan;
 pub mod templates;

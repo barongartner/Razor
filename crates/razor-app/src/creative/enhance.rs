@@ -160,6 +160,8 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
             }
             // A minute after a failure, try again on its own.
             st.failed.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
+            // Renders only go out while the helper answers; meanwhile the original plays.
+            let helper_down = super::helper::status().1 == super::helper::HelperState::Down;
             let specs: Vec<JobSpec> = needs.iter().filter_map(|n| JobSpec::render(&cx.project, n, &cache)).collect();
             for spec in specs {
                 let k = match &spec.kind {
@@ -167,7 +169,7 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
                     _ => continue,
                 };
                 let busy = st.render.iter().any(|r| r.media == spec.media && r.effect_kind == k);
-                if busy || st.failed.contains_key(&(spec.media, k)) {
+                if busy || helper_down || st.failed.contains_key(&(spec.media, k)) {
                     continue;
                 }
                 let media = spec.media;
@@ -221,7 +223,10 @@ pub fn effect_status(ui: &mut Ui, cx: &AppCtx, item: &Item, e: &EffectInstance) 
         let (txt, color) = match cx.panels.creative.enhance.state(media, &e.kind) {
             AiState::Ready => ("Rendered on the helper: playing the processed audio".to_string(), theme::OK),
             AiState::Rendering { fraction, stage } => (format!("Rendering on the helper {:.0}%: {stage}. The original plays until it's done.", fraction * 100.0), egui::Color32::from_rgb(0x6F, 0xA8, 0xFF)),
-            AiState::Missing { blocks } => (format!("Waiting to render ({blocks} blocks). The original plays meanwhile."), egui::Color32::from_rgb(0xE8, 0xD1, 0x3A)),
+            AiState::Missing { blocks } => {
+                let why = if super::helper::status().1 == super::helper::HelperState::Down { "the render helper is offline" } else { "queued" };
+                (format!("Waiting to render {blocks} block{} ({why}). The original plays meanwhile.", if blocks == 1 { "" } else { "s" }), egui::Color32::from_rgb(0xE8, 0xD1, 0x3A))
+            }
             AiState::Failed(err) => {
                 retry = ui.small_button("Retry").clicked();
                 (format!("Render failed: {err}"), theme::DANGER)

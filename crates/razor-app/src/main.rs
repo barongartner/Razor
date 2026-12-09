@@ -15,6 +15,8 @@
 
 mod app;
 mod creative;
+#[path = "creative/shot.rs"]
+mod creative_shot;
 mod ctx;
 mod monitors;
 mod panel;
