@@ -130,11 +130,13 @@ pub struct MonitorView {
     seen_marks: Option<(MediaId, Option<Time>, Option<Time>)>,
     /// Waveform peaks for a sound-only source, reused every frame.
     peaks: Vec<(f32, f32)>,
+    /// The last title measured for its handles: (what was measured, its box in the layer).
+    title_box: Option<(String, [f64; 4])>,
 }
 
 impl MonitorView {
     pub fn new(kind: MonitorKind) -> MonitorView {
-        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None, peaks: Vec::new() }
+        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None, peaks: Vec::new(), title_box: None }
     }
 
     /// Source monitor: keep `AppCtx::source`'s in and out equal to the project's source marks
@@ -477,8 +479,16 @@ impl MonitorView {
             }
             return;
         };
-        let q = overlay::corners(&x, media_px, frame);
-        let rh = overlay::rotate_handle(&x, media_px, frame, 26.0 / k);
+        // Titles and shapes fill the frame as a layer; the box goes around what's drawn on it.
+        let part = match cx.sequence().item(item).map(|it| &it.kind) {
+            Some(ItemKind::Title(t)) => self.title_part(t, frame),
+            Some(ItemKind::Shape(sh)) => [sh.rect[0].min(sh.rect[0] + sh.rect[2]), sh.rect[1].min(sh.rect[1] + sh.rect[3]), sh.rect[0].max(sh.rect[0] + sh.rect[2]), sh.rect[1].max(sh.rect[1] + sh.rect[3])],
+            _ => overlay::WHOLE,
+        };
+        // Scale and rotate about the middle of the box for a part, the pivot for a whole layer.
+        let about = |x: &Xform| if part == overlay::WHOLE { overlay::pivot(x, frame) } else { overlay::center(&overlay::part_corners(x, media_px, frame, part)) };
+        let q = overlay::part_corners(&x, media_px, frame, part);
+        let rh = overlay::part_rotate_handle(&x, media_px, frame, part, 26.0 / k);
         let pts: Vec<Pos2> = q.iter().map(|c| to_screen(*c)).collect();
         let p = ui.painter().with_clip_rect(canvas.expand(40.0));
         p.add(Shape::closed_line(pts.clone(), Stroke::new(1.0, theme::ACCENT)));
@@ -490,7 +500,7 @@ impl MonitorView {
             let r = Rect::from_center_size(*c, vec2(8.0, 8.0));
             p.rect(r, CornerRadius::ZERO, theme::BG0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Middle);
         }
-        p.circle_stroke(to_screen(overlay::pivot(&x, frame)), 3.0, Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.8)));
+        p.circle_stroke(to_screen(about(&x)), 3.0, Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.8)));
 
         let resp = ui.interact(canvas.expand(30.0), id.with("handles"), Sense::click_and_drag());
         let ptr = ui.input(|i| i.pointer.latest_pos());
@@ -544,20 +554,59 @@ impl MonitorView {
             if resp.dragged() {
                 let seq = cx.seq;
                 let shift = ui.input(|i| i.modifiers.shift);
-                let (name, value) = match d {
+                let (name, value, pos) = match d {
                     HandleDrag::Move { from, x0 } => {
                         let df = [((pt.x - from.x) as f64) / k, ((pt.y - from.y) as f64) / k];
-                        ("position", Value::Vec2(overlay::moved(x0, frame, df)))
+                        ("position", Value::Vec2(overlay::moved(x0, frame, df)), None)
                     }
-                    HandleDrag::Scale { from, x0 } => ("scale", Value::Float(overlay::scaled(x0, frame, to_frame(*from), to_frame(pt)))),
-                    HandleDrag::Rotate { from, x0 } => ("rotation", Value::Float(overlay::rotated(x0, frame, to_frame(*from), to_frame(pt), shift))),
+                    HandleDrag::Scale { from, x0 } => {
+                        let (sc, pos) = overlay::scaled_about(x0, frame, about(x0), to_frame(*from), to_frame(pt));
+                        ("scale", Value::Float(sc), Some(pos))
+                    }
+                    HandleDrag::Rotate { from, x0 } => {
+                        let (r, pos) = overlay::rotated_about(x0, frame, about(x0), to_frame(*from), to_frame(pt), shift);
+                        ("rotation", Value::Float(r), Some(pos))
+                    }
                 };
                 let _ = cx.project.set_param(seq, *it, *eff, name, value, Some(local));
+                // Turning or scaling about anything but the pivot moves the layer too.
+                if let Some(pos) = pos.filter(|_| part != overlay::WHOLE) {
+                    let _ = cx.project.set_param(seq, *it, *eff, "position", Value::Vec2(pos), Some(local));
+                }
             }
         }
         if resp.drag_stopped() && self.drag.take().is_some() {
             cx.history.commit(&mut cx.project);
         }
+    }
+}
+
+impl MonitorView {
+    /// Where a title's text block sits on its full-frame layer, `[x0, y0, x1, y1]` normalized:
+    /// measured with the same fonts and units as the renderer (a 1080 design unit on the
+    /// frame's short side, wrapped at `max_width`), centered on the title's position, plus its
+    /// background box padding. Cached while the title doesn't change.
+    fn title_part(&mut self, t: &Title, frame: [f64; 2]) -> [f64; 4] {
+        use razor_core::template::TextMeasure;
+        let key = format!("{:?}|{:?}|{:?}|{}|{:?}", t.text, t.style, t.position, t.max_width, frame);
+        if let Some((k, b)) = &self.title_box
+            && *k == key
+        {
+            return *b;
+        }
+        let unit = frame[0].min(frame[1]) / 1080.0;
+        let wrap = (t.max_width > 0.0).then(|| t.max_width * frame[0] / unit);
+        let m = razor_templates::fonts::FontMeasure::shared().measure(&t.text, &t.style, wrap);
+        let b = if m.block[0] <= 0.0 || m.block[1] <= 0.0 {
+            overlay::WHOLE
+        } else {
+            let pad = t.style.background.map(|(_, p)| p.max(0.0)).unwrap_or(0.0) + t.style.stroke.map(|(_, w)| w.max(0.0) / 2.0).unwrap_or(0.0);
+            let (w, h) = ((m.block[0] + 2.0 * pad) * unit, (m.block[1] + 2.0 * pad) * unit);
+            let (cx, cy) = (t.position[0] * frame[0], t.position[1] * frame[1]);
+            [(cx - w / 2.0) / frame[0], (cy - h / 2.0) / frame[1], (cx + w / 2.0) / frame[0], (cy + h / 2.0) / frame[1]]
+        };
+        self.title_box = Some((key, b));
+        b
     }
 }
 

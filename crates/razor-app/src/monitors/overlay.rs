@@ -57,21 +57,40 @@ fn rotate(v: [f64; 2], deg: f64) -> [f64; 2] {
     [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
 }
 
+/// The whole layer, as a `part` of itself.
+pub const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+
 /// Item corners in frame pixels: top-left, top-right, bottom-right, bottom-left.
 pub fn corners(x: &Xform, media: [f64; 2], frame: [f64; 2]) -> [[f64; 2]; 4] {
+    part_corners(x, media, frame, WHOLE)
+}
+
+/// Corners of `part` (`[x0, y0, x1, y1]`, normalized inside the layer before the transform) in
+/// frame pixels: where a title's text or a shape sits on its full-frame layer.
+pub fn part_corners(x: &Xform, media: [f64; 2], frame: [f64; 2], part: [f64; 4]) -> [[f64; 2]; 4] {
     let sz = size(x, media, frame);
     let pv = pivot(x, frame);
-    let local = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let local = [[part[0], part[1]], [part[2], part[1]], [part[2], part[3]], [part[0], part[3]]];
     local.map(|c| {
         let off = rotate([(c[0] - x.anchor[0]) * sz[0], (c[1] - x.anchor[1]) * sz[1]], x.rotation);
         [pv[0] + off[0], pv[1] + off[1]]
     })
 }
 
+/// Center of a quad from `part_corners`.
+pub fn center(q: &[[f64; 2]; 4]) -> [f64; 2] {
+    [(q[0][0] + q[2][0]) / 2.0, (q[0][1] + q[2][1]) / 2.0]
+}
+
 /// The rotation handle: `dist` frame pixels above the middle of the top edge, along the item's
 /// own up direction.
 pub fn rotate_handle(x: &Xform, media: [f64; 2], frame: [f64; 2], dist: f64) -> [f64; 2] {
-    let c = corners(x, media, frame);
+    part_rotate_handle(x, media, frame, WHOLE, dist)
+}
+
+/// `rotate_handle` for the box around `part`.
+pub fn part_rotate_handle(x: &Xform, media: [f64; 2], frame: [f64; 2], part: [f64; 4], dist: f64) -> [f64; 2] {
+    let c = part_corners(x, media, frame, part);
     let mid = [(c[0][0] + c[1][0]) / 2.0, (c[0][1] + c[1][1]) / 2.0];
     let up = rotate([0.0, -dist], x.rotation);
     [mid[0] + up[0], mid[1] + up[1]]
@@ -107,6 +126,42 @@ pub fn rotated(x: &Xform, frame: [f64; 2], from: [f64; 2], to: [f64; 2], snap: b
     }
     let r = x.rotation + d;
     if snap { (r / 15.0).round() * 15.0 } else { r }
+}
+
+/// Scale and position after a corner drag from `from` to `to` (frame pixels) about `about`
+/// (frame pixels): the point at `about` stays put. About the pivot, the position doesn't change.
+pub fn scaled_about(x: &Xform, frame: [f64; 2], about: [f64; 2], from: [f64; 2], to: [f64; 2]) -> (f64, [f64; 2]) {
+    let d0 = ((from[0] - about[0]).powi(2) + (from[1] - about[1]).powi(2)).sqrt();
+    let d1 = ((to[0] - about[0]).powi(2) + (to[1] - about[1]).powi(2)).sqrt();
+    if d0 < 1e-6 || x.scale <= 0.0 {
+        return (x.scale, x.position);
+    }
+    let scale = (x.scale * d1 / d0).clamp(0.0, 10_000.0);
+    let k = scale / x.scale;
+    let pv = pivot(x, frame);
+    let npv = [about[0] + (pv[0] - about[0]) * k, about[1] + (pv[1] - about[1]) * k];
+    (scale, [npv[0] / frame[0].max(1.0), npv[1] / frame[1].max(1.0)])
+}
+
+/// Rotation and position after dragging the rotate handle from `from` to `to` around `about`
+/// (frame pixels). `snap` rounds the rotation to 15 degrees.
+pub fn rotated_about(x: &Xform, frame: [f64; 2], about: [f64; 2], from: [f64; 2], to: [f64; 2], snap: bool) -> (f64, [f64; 2]) {
+    let a0 = (from[1] - about[1]).atan2(from[0] - about[0]);
+    let a1 = (to[1] - about[1]).atan2(to[0] - about[0]);
+    let mut d = (a1 - a0).to_degrees();
+    while d > 180.0 {
+        d -= 360.0;
+    }
+    while d < -180.0 {
+        d += 360.0;
+    }
+    let mut r = x.rotation + d;
+    if snap {
+        r = (r / 15.0).round() * 15.0;
+    }
+    let pv = pivot(x, frame);
+    let v = rotate([pv[0] - about[0], pv[1] - about[1]], r - x.rotation);
+    (r, [(about[0] + v[0]) / frame[0].max(1.0), (about[1] + v[1]) / frame[1].max(1.0)])
 }
 
 /// Point-in-quad test (convex, any winding).
@@ -176,6 +231,31 @@ mod tests {
         let r = rotated(&x, HD, [960.0, 0.0], [1920.0, 540.0], false);
         assert!((r - 90.0).abs() < 1e-9);
         assert_eq!(rotated(&x, HD, [960.0, 0.0], [1000.0, 10.0], true) % 15.0, 0.0);
+    }
+
+    #[test]
+    fn a_part_scales_and_turns_about_its_own_center() {
+        // A title's text in the lower third of a vertical frame (the layer is the frame).
+        let x = Xform::default();
+        let part = [0.25, 0.7, 0.75, 0.8];
+        let q = part_corners(&x, VERT, VERT, part);
+        assert!(close(q[0], [270.0, 1344.0]) && close(q[2], [810.0, 1536.0]));
+        let c = center(&q);
+        // Dragging the bottom-right corner twice as far from the text's center doubles the
+        // scale and keeps the text where it was.
+        let to = [c[0] + 2.0 * (q[2][0] - c[0]), c[1] + 2.0 * (q[2][1] - c[1])];
+        let (s, pos) = scaled_about(&x, VERT, c, q[2], to);
+        assert!((s - 200.0).abs() < 1e-9);
+        let x2 = Xform { scale: s, position: pos, ..x.clone() };
+        assert!(close(center(&part_corners(&x2, VERT, VERT, part)), c));
+        // About the pivot, the position stays.
+        let (_, pos) = scaled_about(&x, VERT, pivot(&x, VERT), [1080.0, 1920.0], [1620.0, 2880.0]);
+        assert!(close(pos, x.position));
+        // A quarter turn about the text's center leaves the center where it was.
+        let (r, pos) = rotated_about(&x, VERT, c, [c[0], c[1] - 100.0], [c[0] + 100.0, c[1]], false);
+        assert!((r - 90.0).abs() < 1e-9);
+        let x3 = Xform { rotation: r, position: pos, ..x };
+        assert!(close(center(&part_corners(&x3, VERT, VERT, part)), c));
     }
 
     #[test]
