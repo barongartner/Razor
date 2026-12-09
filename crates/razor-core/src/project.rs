@@ -49,6 +49,15 @@ impl IdCounter {
     pub fn next<T: From<u64>>(&self) -> T {
         T::from(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
+    /// The id the next `next()` hands out. Every id in a valid project is below it.
+    pub fn peek(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Never hand out anything below `v` again (undo keeps the high-water mark so ids that
+    /// existed in an undone state are never reused for something else).
+    pub(crate) fn bump_to(&self, v: u64) {
+        self.0.fetch_max(v, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 impl Clone for IdCounter {
     fn clone(&self) -> Self {
@@ -92,6 +101,8 @@ pub struct Project {
     /// Saved title styles by name.
     #[serde(default)]
     pub title_styles: Vec<(String, TextStyle)>,
+    #[serde(default)]
+    pub subclips: Vec<Subclip>,
 }
 
 impl Project {
@@ -109,6 +120,7 @@ impl Project {
             multicams: Vec::new(),
             active_sequence: None,
             title_styles: Vec::new(),
+            subclips: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
@@ -147,6 +159,9 @@ impl Project {
     }
     pub fn multicam(&self, id: MulticamId) -> Option<&Multicam> {
         self.multicams.iter().find(|m| m.id == id)
+    }
+    pub fn subclip(&self, id: SubclipId) -> Option<&Subclip> {
+        self.subclips.iter().find(|s| s.id == id)
     }
 
     /// New sequence with V1, V2, A1, A2.

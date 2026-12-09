@@ -200,7 +200,14 @@ fn layer_for(p: &Project, item: &Item, track: TrackId, t: Time, depth: u32) -> O
         ItemKind::Multicam { multicam, source_in, angle, .. } => {
             let mc = p.multicam(*multicam)?;
             let a = mc.angles.get(*angle as usize)?;
-            LayerSource::Media { media: a.media, time: (*source_in + local + a.offset).max(Time::ZERO), blend: FrameBlend::Nearest, rate: 1.0 }
+            let time = *source_in + local + a.offset;
+            // An angle whose camera wasn't rolling at this moment shows nothing (not a frozen
+            // first or last frame).
+            let len = p.media(a.media).map(|m| m.info.duration).unwrap_or(Time::MAX);
+            if time < Time::ZERO || time >= len {
+                return None;
+            }
+            LayerSource::Media { media: a.media, time, blend: FrameBlend::Nearest, rate: 1.0 }
         }
         ItemKind::Title(title) => LayerSource::Title { title: title.clone(), local, duration: item.duration },
         ItemKind::Shape(shape) => LayerSource::Shape { shape: shape.clone() },

@@ -169,6 +169,25 @@ impl MediaItem {
     }
 }
 
+/// A named piece of a media file that lives in the bin like a clip of its own. Edits from a
+/// subclip can't reach outside its range.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Subclip {
+    pub id: SubclipId,
+    pub name: String,
+    pub media: MediaId,
+    /// Range of the parent media, in source time.
+    pub range: crate::time::TimeRange,
+    #[serde(default)]
+    pub bin: Option<BinId>,
+    #[serde(default)]
+    pub label: Label,
+    #[serde(default)]
+    pub rating: Rating,
+    #[serde(default)]
+    pub notes: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bin {
     pub id: BinId,

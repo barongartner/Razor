@@ -63,8 +63,10 @@ impl History {
     pub fn abort(&mut self, project: &mut Project) {
         if let Some(entry) = self.pending.take() {
             let rev = project.revision + 1;
+            let high = project.ids().peek();
             *project = entry.before;
             project.revision = rev;
+            project.ids().bump_to(high);
         }
         self.depth = 0;
     }
@@ -105,11 +107,15 @@ impl History {
         self.redo.last().map(|e| e.label.as_str())
     }
 
+    // Undo, redo and abort keep the id counter's high-water mark: an id that existed in any
+    // state the user or Claude has seen is never handed out again for something else.
     pub fn undo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.undo.pop() else { return false };
         let rev = project.revision + 1;
+        let high = project.ids().peek();
         let now = std::mem::replace(project, e.before);
         project.revision = rev;
+        project.ids().bump_to(high);
         self.redo.push(Entry { label: e.label, before: now });
         true
     }
@@ -117,8 +123,10 @@ impl History {
     pub fn redo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.redo.pop() else { return false };
         let rev = project.revision + 1;
+        let high = project.ids().peek();
         let now = std::mem::replace(project, e.before);
         project.revision = rev;
+        project.ids().bump_to(high);
         self.undo.push(Entry { label: e.label, before: now });
         true
     }

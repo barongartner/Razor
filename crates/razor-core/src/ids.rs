@@ -40,4 +40,5 @@ ids! {
     MulticamId => "mc",
     CaptionTrackId => "ct",
     CueId => "q",
+    SubclipId => "sc",
 }
