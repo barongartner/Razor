@@ -255,7 +255,7 @@ fn messy_analysis_never_panics_or_breaks_the_project() {
 
         // Snap cuts to a messy grid.
         let grid = messy_grid(&mut r, 80.0);
-        let sopts = SnapOptions { tolerance: small(&mut r), min_shot: small(&mut r), prefer_downbeats: r.pick(&[0.0, 0.25, 1.0, -3.0, f32::NAN]) };
+        let sopts = SnapOptions { tolerance: small(&mut r), min_shot: small(&mut r), prefer_downbeats: r.pick(&[0.0, 0.25, 1.0, -3.0, f32::NAN]), picture_only: false };
         let s = w.p.sequence(w.seq).unwrap().clone();
         let (plan, _) = snap_track(&s, w.v[0], &grid, &sopts);
         let plan = plan;

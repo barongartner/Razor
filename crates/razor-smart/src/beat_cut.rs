@@ -33,11 +33,15 @@ pub struct SnapOptions {
     /// away beats a plain beat 0.15 s away).
     #[serde(default = "d_down")]
     pub prefer_downbeats: f32,
+    /// Move only the picture cut and leave the linked sound where it is, turning each moved
+    /// cut into an L or J cut. Off: picture and sound move together.
+    #[serde(default)]
+    pub picture_only: bool,
 }
 
 impl Default for SnapOptions {
     fn default() -> Self {
-        SnapOptions { tolerance: d_tol(), min_shot: d_min_shot(), prefer_downbeats: d_down() }
+        SnapOptions { tolerance: d_tol(), min_shot: d_min_shot(), prefer_downbeats: d_down(), picture_only: false }
     }
 }
 
@@ -160,13 +164,14 @@ pub fn track_cuts(seq: &Sequence, track: TrackId, min_shot: Time) -> Vec<Cut> {
         .collect()
 }
 
-/// Plan that rolls every cut on `track` onto the beat (linked audio cuts roll with them).
+/// Plan that rolls every cut on `track` onto the beat. The sound linked to each shot moves with
+/// its picture unless `opts.picture_only`.
 pub fn snap_track(seq: &Sequence, track: TrackId, grid: &BeatGrid, opts: &SnapOptions) -> (SmartPlan, Vec<CutSnap>) {
     let snaps = snap_cuts(&track_cuts(seq, track, opts.min_shot), grid, opts);
     let moves: Vec<CutMove> = snaps.iter().filter(|s| s.from != s.to).map(|s| CutMove { track, at: s.from, to: s.to }).collect();
     let mut plan = SmartPlan::new("Snap cuts to the beat");
     if !moves.is_empty() {
-        plan.edits.push(SmartEdit::MoveCuts { moves, linked: true });
+        plan.edits.push(SmartEdit::MoveCuts { moves, linked: !opts.picture_only });
     }
     (plan, snaps)
 }
