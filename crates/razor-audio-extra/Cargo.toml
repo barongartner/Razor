@@ -1,0 +1,15 @@
+[package]
+name = "razor-audio-extra"
+edition.workspace = true
+version.workspace = true
+description = "Extra audio effects on razor-audio's Processor trait: pitch shift, multiband, vocal enhancer, loudness match, width, modulation, saturation, lo-fi, simple EQ tools, transient shaper, room tone, sidechain ducking."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-audio = { path = "../razor-audio" }
+rustfft = "6"
+ebur128 = "0.1"
+
+[[bench]]
+name = "cost"
+harness = false

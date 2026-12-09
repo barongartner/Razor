@@ -2976,6 +2976,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-audio-extra"
+version = "0.1.0"
+dependencies = [
+ "ebur128",
+ "razor-audio",
+ "razor-core",
+ "rustfft",
+]
+
+[[package]]
 name = "razor-cli"
 version = "0.1.0"
 dependencies = [
