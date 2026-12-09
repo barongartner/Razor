@@ -144,6 +144,7 @@ impl Project {
             self.validate_auditions(s, &mut c);
         }
         self.validate_keywords(&mut c);
+        self.validate_presets(&mut c);
 
         // Nesting never loops.
         for s in &self.sequences {

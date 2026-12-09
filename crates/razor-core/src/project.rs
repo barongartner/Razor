@@ -109,6 +109,9 @@ pub struct Project {
     /// Favorite and reject ranges of media.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rated_ranges: Vec<crate::ops::RatedRange>,
+    /// Saved effect stacks and single effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_presets: Vec<crate::ops::EffectPreset>,
 }
 
 impl Project {
@@ -129,6 +132,7 @@ impl Project {
             subclips: Vec::new(),
             keyword_ranges: Vec::new(),
             rated_ranges: Vec::new(),
+            effect_presets: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);

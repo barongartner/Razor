@@ -29,6 +29,7 @@
 //! - `auditions.rs`: Final Cut auditions, alternate takes switched in place, finalize
 //! - `keywords.rs`: keywords on media and source ranges, keyword collections (and the
 //!   `SmartRule::Keyword` smart bins), favorite and reject ranges
+//! - `presets.rs`: effect presets saved from an item and applied to others
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -42,6 +43,7 @@ pub(crate) mod common;
 mod auditions;
 mod extras;
 mod keywords;
+mod presets;
 mod captions;
 mod edit3pt;
 mod audio;
@@ -67,6 +69,7 @@ pub use edit3pt::*;
 pub use ingest::*;
 pub use items::*;
 pub use keywords::*;
+pub use presets::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;
