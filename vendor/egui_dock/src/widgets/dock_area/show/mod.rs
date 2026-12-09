@@ -18,6 +18,7 @@ mod separator;
 mod window_surface;
 
 pub(super) use separator::SeparatorAxis;
+pub(super) use separator::effective_midpoint;
 
 impl<Tab> DockArea<'_, Tab> {
     /// Shows the docking hierarchy inside a [`Ui`].
@@ -262,6 +263,18 @@ impl<Tab> DockArea<'_, Tab> {
             let src_count = self.dock_state[src.node_path()].tabs_count();
             let src_leaf = self.dock_state[src.node_path()].rect();
             let float_requested = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            let src_min = match &self.dock_state[src.node_path()] {
+                Node::Leaf(leaf) => tab_viewer.minimum_size(&leaf.tabs[src.tab.0]),
+                _ => Vec2::ZERO,
+            };
+            let dst_min = match drag_state.hover.dst.node_address() {
+                (surface, Some(node)) => state
+                    .leaf_mins
+                    .iter()
+                    .find(|(p, _)| p.surface == surface && p.node == node)
+                    .map_or(Vec2::ZERO, |(_, v)| *v),
+                _ => Vec2::ZERO,
+            };
             let src_tab_width = state
                 .tab_rects
                 .iter()
@@ -279,6 +292,8 @@ impl<Tab> DockArea<'_, Tab> {
                 src_count,
                 src_leaf,
                 src_tab_width,
+                src_min,
+                dst_min,
             };
             let drag_state = state.dnd.as_mut().unwrap();
             return drag_state.resolve_razor(ui, style, cx);
@@ -339,6 +354,7 @@ impl<Tab> DockArea<'_, Tab> {
                 self.leaf_mins.push((NodePath { surface: surf_index, node: node_index }, min));
             }
         }
+        state.leaf_mins.clone_from(&self.leaf_mins);
         if surf_index.is_main() {
             state.area_rect = Some(max_rect);
             state.tab_rects.clear();

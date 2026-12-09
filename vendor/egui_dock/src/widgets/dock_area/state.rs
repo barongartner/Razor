@@ -15,6 +15,8 @@ pub(super) struct State {
     pub tab_rects: Vec<(NodePath, Vec<Rect>)>,
     /// Razor: the rect the dock area covered last frame. Dragging a tab outside it floats it.
     pub area_rect: Option<Rect>,
+    /// Razor: each leaf's minimum size as of last frame, for the drop preview.
+    pub leaf_mins: Vec<(NodePath, egui::Vec2)>,
 }
 
 impl State {

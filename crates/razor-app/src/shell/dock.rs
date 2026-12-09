@@ -90,7 +90,7 @@ impl egui_dock::TabViewer for DockViewer<'_> {
             TIMELINE => self.cx.sequence().name.clone(),
             _ => tab.clone(),
         };
-        WidgetText::from(egui::RichText::new(t).font(theme::medium(11.5)))
+        WidgetText::from(egui::RichText::new(t).font(theme::medium(12.0)))
     }
 
     fn id(&mut self, tab: &mut String) -> Id {

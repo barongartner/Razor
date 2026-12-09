@@ -521,10 +521,23 @@ pub(super) fn zone_at(rect: Rect, pointer: Pos2, allowed: AllowedSplits, style: 
 }
 
 /// The area a panel split into `rect` on `split` will take, using the same pixel math as the
-/// layout (a 0.5 fraction, the separator centered on the midpoint).
-pub(super) fn split_preview(rect: Rect, split: Split, separator: f32) -> Rect {
+/// layout: a 0.5 fraction, moved so neither side is under its minimum (`new_min` for the
+/// dropped panel, `old_min` for the one already there), the separator centered on it.
+pub(super) fn split_preview(rect: Rect, split: Split, separator: f32, new_min: Vec2, old_min: Vec2) -> Rect {
     let half = separator * 0.5;
-    let (cx, cy) = (rect.center().x, rect.center().y);
+    let mid = |start: f32, size: f32, lo: f32, hi: f32| {
+        super::show::effective_midpoint(start, size, 0.5, (lo, hi), separator)
+    };
+    let cx = match split {
+        Split::Left => mid(rect.left(), rect.width(), new_min.x, old_min.x),
+        Split::Right => mid(rect.left(), rect.width(), old_min.x, new_min.x),
+        _ => rect.center().x,
+    };
+    let cy = match split {
+        Split::Above => mid(rect.top(), rect.height(), new_min.y, old_min.y),
+        Split::Below => mid(rect.top(), rect.height(), old_min.y, new_min.y),
+        _ => rect.center().y,
+    };
     match split {
         Split::Left => Rect::from_min_max(rect.min, pos2(cx - half, rect.max.y)),
         Split::Right => Rect::from_min_max(pos2(cx + half, rect.min.y), rect.max),
@@ -618,6 +631,9 @@ pub(super) struct DropContext<'a> {
     pub src_leaf: Option<Rect>,
     /// Width of the dragged tab's title, for the ghost slot in a tab strip.
     pub src_tab_width: Option<f32>,
+    /// Minimum size of the dragged panel, and of the hovered leaf.
+    pub src_min: Vec2,
+    pub dst_min: Vec2,
 }
 
 impl DragDropState {
@@ -721,7 +737,8 @@ impl DragDropState {
                 Some(TabDestination::Node(path, TabInsert::Append))
             }
             DropZone::Split(split) => {
-                let area = split_preview(leaf, split, style.separator.width);
+                let min = style.separator.min_leaf_size;
+                let area = split_preview(leaf, split, style.separator.width, cx.src_min.max(min), cx.dst_min.max(min));
                 draw_area(&painter, area, style);
                 let label = match split {
                     Split::Left => &style.drop.label_left,
@@ -760,8 +777,12 @@ mod razor_tests {
     #[test]
     fn previews_take_half_minus_the_separator() {
         let r = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0));
-        assert_eq!(split_preview(r, Split::Left, 2.0), Rect::from_min_max(Pos2::ZERO, pos2(399.0, 400.0)));
-        assert_eq!(split_preview(r, Split::Below, 2.0), Rect::from_min_max(pos2(0.0, 201.0), pos2(800.0, 400.0)));
+        let z = Vec2::ZERO;
+        assert_eq!(split_preview(r, Split::Left, 2.0, z, z), Rect::from_min_max(Pos2::ZERO, pos2(399.0, 400.0)));
+        assert_eq!(split_preview(r, Split::Below, 2.0, z, z), Rect::from_min_max(pos2(0.0, 201.0), pos2(800.0, 400.0)));
+        // The panel already there needs 500: the new one gets what's left.
+        let big = vec2(500.0, 0.0);
+        assert_eq!(split_preview(r, Split::Right, 2.0, z, big), Rect::from_min_max(pos2(502.0, 0.0), pos2(800.0, 400.0)));
     }
 
     #[test]
