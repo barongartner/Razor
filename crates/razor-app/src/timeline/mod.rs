@@ -217,6 +217,11 @@ pub struct TimelineView {
     seq_seen: Option<SequenceId>,
     /// Sequence tabs and the playhead and zoom of sequences in the background.
     pub tabs: seq_tabs::SeqTabs,
+    /// (pps, scroll, width) right after fitting the sequence. While pps and scroll are still
+    /// those, the view counts as "fitted" and fits again when the panel width changes (another
+    /// page's timeline), so a fitted sequence stays whole on every page. Any zoom or scroll
+    /// by hand ends it, and that zoom is then kept as is on every page.
+    fitted: Option<(f64, f64, f32)>,
 }
 
 impl Default for TimelineView {
@@ -253,6 +258,7 @@ impl Default for TimelineView {
             last_pointer: None,
             seq_seen: None,
             tabs: Default::default(),
+            fitted: None,
         }
     }
 }
@@ -387,11 +393,19 @@ impl TimelineView {
         self.hl.extend(cx.highlight.iter().copied());
 
         let width = reg.tracks.width().max(1.0);
+        if let Some((pps, scroll, w)) = self.fitted {
+            if pps != self.pps || scroll != self.scroll {
+                self.fitted = None;
+            } else if (w - width).abs() > 0.5 {
+                self.fit_pending = true;
+            }
+        }
         if self.fit_pending || self.chrome.fit_always {
             self.fit_pending = false;
             let (pps, scroll) = geom::fit(cx.sequence().duration(), width);
             self.pps = pps;
             self.scroll = scroll;
+            self.fitted = Some((pps, scroll, width));
         }
         if let Some(f) = self.zoom_request.take() {
             let m = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
