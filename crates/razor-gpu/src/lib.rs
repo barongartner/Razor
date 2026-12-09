@@ -111,7 +111,9 @@ pub fn open(prefer: Option<&str>) -> anyhow::Result<Gpu> {
         Some("gl") => wgpu::Backends::GL,
         _ => wgpu::Backends::PRIMARY,
     };
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, ..Default::default() });
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    let instance = wgpu::Instance::new(desc);
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
