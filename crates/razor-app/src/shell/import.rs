@@ -302,6 +302,7 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
     let n = ok.len();
     let label = if done.place.is_some() { "Import and Place" } else { "Import" };
     let place = done.place;
+    let rate = cx.rate();
     let ids = cx.edit(label, |p| {
         let mut ids = Vec::new();
         for (path, info) in ok {
@@ -310,7 +311,11 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
         if let Some(pl) = place {
             let mut at = pl.at;
             for id in &ids {
-                let placed = p.add_clip(seq, *id, None, at, pl.video, pl.audio, PlaceMode::Overwrite)?;
+                // Whole frames only, so the next clip starts on a frame (a 20.04 s song would
+                // put every clip after it between frames).
+                let len = p.media(*id).map(|m| m.info.duration).unwrap_or(Time::MAX);
+                let range = (len < Time::MAX && len.floor_frame(rate) > Time::ZERO).then(|| TimeRange::new(Time::ZERO, len.floor_frame(rate)));
+                let placed = p.add_clip(seq, *id, range, at, pl.video, pl.audio, PlaceMode::Overwrite)?;
                 if let Some(end) = placed.iter().filter_map(|i| p.seq(seq).ok().and_then(|s| s.item(*i)).map(|it| it.end())).max() {
                     at = end;
                 }
@@ -398,5 +403,29 @@ mod tests {
             assert!((m.duration.secs() - 10.0).abs() < 0.1);
         }
         assert!(p.probe(Path::new(r"F:\Space\Razor\TestMedia\shell\missing.mp4")).is_err());
+    }
+
+    #[test]
+    fn placed_clips_start_on_frames() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let song = MediaInfo {
+            kind: MediaKind::Audio,
+            duration: Time::from_secs(20.04),
+            video: None,
+            audio: vec![AudioInfo { stream_index: 0, sample_rate: 48000, channels: 2, codec: "mp3".into() }],
+            container: "mp3".into(),
+            creation_time: None,
+            timecode: None,
+            file_size: 0,
+        };
+        let clip = MediaInfo { kind: MediaKind::Video, video: Some(VideoInfo { width: 1920, height: 1080, ..Default::default() }), audio: Vec::new(), container: "mp4".into(), ..song.clone() };
+        let (v, a) = (cx.sequence().video_tracks[0].id, cx.sequence().audio_tracks[0].id);
+        let done = ImportDone { results: vec![("song.mp3".into(), Ok(song)), ("a.mp4".into(), Ok(clip.clone())), ("b.mp4".into(), Ok(clip))], place: Some(Placement { video: Some(v), audio: Some(a), at: Time::ZERO }) };
+        apply(&mut cx, done);
+        let rate = cx.rate();
+        for it in cx.sequence().items() {
+            assert_eq!(it.start, it.start.round_frame(rate), "{} starts between frames", it.name);
+            assert_eq!(it.end(), it.end().round_frame(rate), "{} ends between frames", it.name);
+        }
     }
 }

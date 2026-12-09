@@ -128,6 +128,10 @@ pub struct Project {
     /// Custom audio roles, and the subroles and colors of every role.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_roles: Vec<crate::ops::RoleDef>,
+    /// Source monitor in and out marks per media file, so they come back when the clip is
+    /// opened again and undo like any other mark (`ops/source_marks.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_marks: std::collections::BTreeMap<MediaId, (Option<Time>, Option<Time>)>,
 }
 
 impl Project {
@@ -152,6 +156,7 @@ impl Project {
             rated_ranges: Vec::new(),
             effect_presets: Vec::new(),
             audio_roles: Vec::new(),
+            source_marks: Default::default(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);

@@ -21,7 +21,17 @@
 //!   `dialogs/shot.rs`).
 //! - The creative tools' steps (`RAZOR_SHOT_TEMPLATE`, `_SMART`, `_VOICE`, `_MASK`, `_REFRAME`,
 //!   `_ENHANCE`, `_PANEL`, ...): see `creative/shot.rs`.
+//! - `RAZOR_SHOT_DO=<step>;<step>;...`: a QA walk, run after the steps above. A step is an
+//!   action name from the keymap (`MarkIn`, `Insert`, `Undo`, `PageColor`...) or one of
+//!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
+//!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
+//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
+//!   `save:<file>` (File > Save to that path)
+//!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
+//!   `<shot>.<name>.png` without closing).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
+//! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
+//!   mouse edits made with xdotool during a hold show up in the log.
 
 use crate::app::RazorApp;
 use crate::panels::hooks::{ExportRequest, ExportWhere, JobState};
@@ -30,6 +40,7 @@ use eframe::egui;
 use razor_core::{Time, TimeRange};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
@@ -52,11 +63,16 @@ enum Step {
     Media(crate::dialogs::shot::Step),
     /// Creative tools (templates, smart edits, voiceover, masks, reframe): `creative/shot.rs`.
     Creative(crate::creative_shot::Step),
+    Do(String),
+    Wait(u32),
+    Snap(PathBuf),
+    SnapWait(Arc<Mutex<bool>>),
 }
 
 pub struct Script {
     steps: VecDeque<Step>,
     frame_wait: u32,
+    trace: Option<u64>,
 }
 
 fn env(k: &str) -> Option<String> {
@@ -95,10 +111,15 @@ impl Script {
         }
         steps.extend(crate::dialogs::shot::from_env().into_iter().map(Step::Media));
         steps.extend(crate::creative_shot::steps_from_env().into_iter().map(Step::Creative));
+        if let Some(v) = env("RAZOR_SHOT_DO") {
+            for d in v.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+                steps.push_back(Step::Do(d.to_string()));
+            }
+        }
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
         }
-        (!steps.is_empty()).then_some(Script { steps, frame_wait: 0 })
+        (!steps.is_empty()).then_some(Script { steps, frame_wait: 0, trace: env("RAZOR_SHOT_TRACE").map(|_| 0) })
     }
 }
 
@@ -118,6 +139,12 @@ pub fn tick(app: &mut RazorApp, ctx: &egui::Context) -> bool {
 
 fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
     ctx.request_repaint_after(Duration::from_millis(16));
+    if let Some(rev) = &mut s.trace {
+        if *rev != app.cx.project.revision && !app.cx.history.in_transaction() {
+            *rev = app.cx.project.revision;
+            dump_state(app, &format!("trace rev {rev}"));
+        }
+    }
     loop {
         let Some(step) = s.steps.pop_front() else {
             // Last: the exact frame at the playhead (give up after ~10 s and shoot anyway).
@@ -153,10 +180,13 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 }
             }
             Step::WaitFrame => {
-                if !frame_ready(app) {
+                // Give up after ~5 s (the end of the sequence has no frame to show).
+                s.frame_wait += 1;
+                if !frame_ready(app) && s.frame_wait < 300 {
                     s.steps.push_front(Step::WaitFrame);
                     return false;
                 }
+                s.frame_wait = 0;
                 eprintln!("script: monitor shows {:.3} s", app.cx.playhead.secs());
             }
             Step::Cut(t) => {
@@ -306,6 +336,39 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                     return false;
                 }
             }
+            Step::Do(d) => {
+                eprintln!("script: do {d}");
+                if let Some(next) = run_do(app, &d, ctx) {
+                    s.steps.push_front(next);
+                    return false;
+                }
+            }
+            Step::Wait(n) => {
+                if n > 0 {
+                    s.steps.push_front(Step::Wait(n - 1));
+                    return false;
+                }
+            }
+            Step::Snap(path) => {
+                let done = Arc::new(Mutex::new(false));
+                let (d2, c2) = (done.clone(), ctx.clone());
+                ctx.request_screenshot(move |img| {
+                    match crate::shell::shot::save_png(&img, &path) {
+                        Ok(()) => eprintln!("script: snap {}", path.display()),
+                        Err(e) => eprintln!("script: snap failed: {e}"),
+                    }
+                    *d2.lock().unwrap() = true;
+                    c2.request_repaint();
+                });
+                s.steps.push_front(Step::SnapWait(done));
+                return false;
+            }
+            Step::SnapWait(done) => {
+                if !*done.lock().unwrap() {
+                    s.steps.push_front(Step::SnapWait(done));
+                    return false;
+                }
+            }
             Step::Hold(t) => {
                 s.steps.push_front(Step::Holding(Instant::now() + Duration::from_secs_f64(t)));
                 return false;
@@ -318,4 +381,140 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             }
         }
     }
+}
+
+/// `V1@2.5` -> the item on that track under that time.
+fn item_at(app: &RazorApp, spec: &str) -> Option<razor_core::ItemId> {
+    let (track, t) = spec.split_once('@')?;
+    let t = Time::from_secs(t.parse().ok()?);
+    let n: usize = track.get(1..)?.parse().ok()?;
+    let seq = app.cx.sequence();
+    let tracks = if track.starts_with('V') { &seq.video_tracks } else { &seq.audio_tracks };
+    let tr = tracks.get(n.checked_sub(1)?)?;
+    tr.item_at(t).map(|i| tr.items[i].id)
+}
+
+/// Prints the sequence as the QA log reads it.
+pub fn dump_state(app: &RazorApp, label: &str) {
+    let seq = app.cx.sequence();
+    let f = |t: Time| format!("{:.3}", t.secs());
+    let mut out = format!(
+        "state {label}: playhead {} playing {} loop {} in {:?} out {:?} undo {:?} redo {:?} tool {:?} page {:?} sel {}",
+        f(app.cx.playhead),
+        app.cx.playing,
+        app.cx.loop_playback,
+        seq.mark_in.map(f),
+        seq.mark_out.map(f),
+        app.cx.history.undo_label(),
+        app.cx.history.redo_label(),
+        app.timeline.tool,
+        app.page,
+        app.cx.selection.items.len()
+    );
+    if let Some(m) = app.cx.panels.hooks.meters.as_ref() {
+        let l = m.loudness();
+        out += &format!("\n  meters master {:?} momentary {:?} true peak {:?}", m.master().map(|m| m.peak_db), l.as_ref().map(|l| l.momentary), l.as_ref().map(|l| l.true_peak));
+    }
+    if let Some((m, i, o)) = app.cx.source {
+        out += &format!("\n  source {m} at {} in {:?} out {:?} playing {}", f(app.cx.source_time), i.map(f), o.map(f), app.source.playing);
+    }
+    for (k, tracks) in [("V", &seq.video_tracks), ("A", &seq.audio_tracks)] {
+        for (n, tr) in tracks.iter().enumerate() {
+            let items: Vec<String> = tr
+                .items
+                .iter()
+                .map(|it| {
+                    let sel = if app.cx.selection.items.contains(&it.id) { "*" } else { "" };
+                    format!("{sel}[{} {}..{} src {:?}{}]", it.name, f(it.start), f(it.end()), it.source_in().map(f), if it.enabled { "" } else { " off" })
+                })
+                .collect();
+            let tx = if tr.transitions.is_empty() { String::new() } else { format!(" +{} transitions", tr.transitions.len()) };
+            out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
+        }
+    }
+    if !seq.markers.is_empty() {
+        out += &format!("\n  markers: {}", seq.markers.iter().map(|m| f(m.time)).collect::<Vec<_>>().join(" "));
+    }
+    eprintln!("script: {out}");
+}
+
+/// One `RAZOR_SHOT_DO` step. Returns a step to run next when this one has to wait.
+fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
+    let (verb, arg) = d.split_once(':').unwrap_or((d, ""));
+    let rate = app.cx.rate();
+    match verb {
+        "seek" => app.seek(Time::from_secs(arg.parse().unwrap_or(0.0)).round_frame(rate)),
+        "source" => {
+            let (i, t) = arg.split_once('@').unwrap_or((arg, "0"));
+            let m = app.cx.project.media.get(i.parse::<usize>().unwrap_or(0)).map(|m| m.id);
+            if let Some(m) = m {
+                app.cx.commands.push(crate::ctx::Command::OpenSource(m));
+                app.focus = crate::shell::dock::Focus::Source;
+                let t = t.to_string();
+                return Some(Step::Do(format!("srcseek:{t}")));
+            }
+            eprintln!("script: no media {i}");
+        }
+        "srcseek" => app.source_seek(Time::from_secs(arg.parse().unwrap_or(0.0)).round_frame(rate)),
+        "focus" => {
+            app.focus = if arg == "source" { crate::shell::dock::Focus::Source } else { crate::shell::dock::Focus::Timeline };
+        }
+        "select" => {
+            app.cx.selection.items.clear();
+            if arg != "none" {
+                match item_at(app, arg) {
+                    Some(i) => app.cx.selection.items = if app.timeline.linked_selection { app.cx.project.expand_linked(app.cx.seq, &[i]) } else { vec![i] },
+                    None => eprintln!("script: nothing at {arg}"),
+                }
+            }
+        }
+        "tool" => match crate::timeline::Tool::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(arg)) {
+            Some(t) => app.timeline.tool = t,
+            None => eprintln!("script: no tool {arg}"),
+        },
+        "panel" => app.show_panel(arg),
+        "wait" => return Some(Step::Wait(arg.parse().unwrap_or(1))),
+        "play" => {
+            return Some(Step::Play(arg.parse().unwrap_or(1.0)));
+        }
+        "trim" => {
+            let parts: Vec<&str> = arg.split(':').collect();
+            let (Some(spec), Some(edge), Some(n), Some(mode)) = (parts.first(), parts.get(1), parts.get(2).and_then(|n| n.parse::<i64>().ok()), parts.get(3)) else {
+                eprintln!("script: bad trim {arg}");
+                return None;
+            };
+            let edge = if *edge == "in" { razor_core::ops::Edge::Head } else { razor_core::ops::Edge::Tail };
+            let mode = match *mode {
+                "ripple" => razor_core::ops::TrimMode::Ripple,
+                "roll" => razor_core::ops::TrimMode::Roll,
+                _ => razor_core::ops::TrimMode::Normal,
+            };
+            match item_at(app, spec) {
+                Some(i) => {
+                    let r = crate::timeline::edit::trim(&mut app.cx, i, edge, Time::from_frames(n, rate), mode);
+                    eprintln!("script: trim -> {r:?}");
+                }
+                None => eprintln!("script: nothing at {spec}"),
+            }
+        }
+        "state" => dump_state(app, arg),
+        "save" => {
+            app.cx.project_path = Some(PathBuf::from(arg));
+            app.save(false, ctx);
+            return Some(Step::Wait(30));
+        }
+        "snap" => {
+            let base = std::env::var("RAZOR_SHOT").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("shot.png"));
+            let stem = base.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            return Some(Step::Snap(base.with_file_name(format!("{stem}.{arg}.png"))));
+        }
+        name => match crate::shell::keymap::Action::from_name(name) {
+            Some(a) => {
+                app.run_action(ctx, a);
+                return Some(Step::Wait(2));
+            }
+            None => eprintln!("script: unknown step {d}"),
+        },
+    }
+    Some(Step::Wait(2))
 }
