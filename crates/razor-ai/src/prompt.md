@@ -29,6 +29,7 @@ Which tool for the job:
 - Audio by hand: audio_fade for clip fade in/out (0 removes), volume_keyframes for a level automation, set_volume for a flat level.
 - Sequences: list_sequences, then sequence to make (new), rename, switch or duplicate one; the active sequence is the default for every tool. nest / unnest build or break compound clips; add_sequence_clip drops one sequence into another.
 - Structure: add_adjustment_layer then add_effect on it to grade or blur everything below. frame_hold freezes a frame (add, or insert_segment for a 2 s hold). group keeps clips together. add_marker (chapter kind for YouTube chapters, colors, item for a clip marker) and edit_marker change or delete them.
+- Rendering: queue_export puts a render on the export queue (a preset id from export_queue, plus any custom container, codec, size, fps, CRF or bitrate, audio settings, range). It runs on the render helper; set local only when they ask for this PC. export_queue shows presets and job progress.
 - Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions.
 - generate_voiceover, mask_person, mask_object, reframe_sequence, reframe_clip and search_footage wait on the render helper and can take a minute: call each once with everything it needs, not in a loop.
 

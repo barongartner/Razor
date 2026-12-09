@@ -235,6 +235,25 @@ pub fn tick(app: &mut RazorApp) {
                         app.cx.history.abort(&mut app.cx.project);
                     }
                 }
+                ai::UiOp::Export { spec, reply } => {
+                    let project = app.cx.project.clone();
+                    let path = app.cx.project_path.clone();
+                    let r = match app.cx.panels.hooks.export.as_mut() {
+                        None => Err("export isn't connected in this build".to_string()),
+                        Some(q) => ai::export_request(&project, path.as_deref(), q.presets(), &spec).and_then(|(req, warnings)| {
+                            let (output, summary) = (req.output.clone(), req.summary.clone());
+                            q.add(&project, req).map(|job| razor_ai::QueuedExport { job, output, summary, warnings })
+                        }),
+                    };
+                    if let Ok(q) = &r {
+                        app.cx.commands.push(crate::ctx::Command::Status(format!("Ask AI queued {}", q.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())));
+                    }
+                    let _ = reply.send(r);
+                }
+                ai::UiOp::ExportQueue { reply } => {
+                    let r = app.cx.panels.hooks.export.as_deref().map(ai::export_queue_json).ok_or_else(|| "export isn't connected in this build".to_string());
+                    let _ = reply.send(r);
+                }
             }
             app.cx.prune_selection();
         }

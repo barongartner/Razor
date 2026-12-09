@@ -454,6 +454,7 @@ const GAP_TOOLS: &[&str] = &[
     "source_edit", "close_up", "swap_clips",
     "get_captions", "caption_track", "edit_cues", "import_captions",
     "edit_shape", "edit_keyframes", "audio_fade", "volume_keyframes", "duck_music",
+    "queue_export", "export_queue",
 ];
 
 #[test]
@@ -466,7 +467,7 @@ fn gap_tools_listed_and_compact() {
         bytes += serde_json::to_string(t).unwrap().len();
     }
     println!("{} gap tools, {bytes} bytes", GAP_TOOLS.len());
-    assert!(bytes < 16_000, "gap tools take {bytes} bytes");
+    assert!(bytes < 19_000, "gap tools take {bytes} bytes");
 }
 
 // ---------------------------------------------------------------- shapes ----
@@ -611,4 +612,88 @@ fn auto_duck_on_razor_audio() {
     assert!(e.fails("duck_music", json!({"music": ["A2"], "amount_db": 6})).contains("-60 to 0"));
     assert!(e.fails("duck_music", json!({"music": ["A2"], "attack": 20})).contains("0 to 10"));
     assert!(e.fails("duck_music", json!({"music": ["V2"]})).contains("no music"));
+}
+
+// ---------------------------------------------------------------- export ----
+
+/// The fixture host plus an export queue that records what it was asked to queue.
+struct QueueHost {
+    inner: std::sync::Arc<FakeHost>,
+    specs: std::sync::Mutex<Vec<razor_ai::ExportSpec>>,
+}
+
+impl razor_ai::EditorHost for QueueHost {
+    fn project(&self) -> std::sync::Arc<Project> {
+        self.inner.project()
+    }
+    fn apply(&self, label: &str, edit: razor_ai::EditFn) -> Result<razor_ai::Applied, String> {
+        self.inner.apply(label, edit)
+    }
+    fn render_frames(&self, seq: SequenceId, times: &[Time], width: u32) -> Result<Vec<razor_ai::RenderedFrame>, String> {
+        self.inner.render_frames(seq, times, width)
+    }
+    fn queue_export(&self, spec: razor_ai::ExportSpec) -> Result<razor_ai::QueuedExport, String> {
+        if spec.preset.as_deref() == Some("nope") {
+            return Err("no export preset nope".into());
+        }
+        let mut v = self.specs.lock().unwrap();
+        v.push(spec.clone());
+        Ok(razor_ai::QueuedExport { job: v.len() as u64, output: spec.output.unwrap_or_else(|| "/exports/Sequence 1.mp4".into()), summary: "H.264 1080x1920 30 fps CRF 20, AAC 192k, MP4".into(), warnings: vec![] })
+    }
+    fn export_queue(&self) -> Result<J, String> {
+        Ok(json!({"presets": [{"id": "youtube_1080p", "name": "YouTube 1080p"}], "jobs": self.specs.lock().unwrap().len()}))
+    }
+}
+
+#[test]
+fn export_custom_settings_to_the_queue() {
+    let e = setup("export");
+    let host = std::sync::Arc::new(QueueHost { inner: e.f.host.clone(), specs: Default::default() });
+    let c = Ctx::new(host.clone(), EditGate::default());
+    let before = e.p();
+    let call = |args: J| -> Result<J, String> { tools::call(&c, "queue_export", args).map(|r| serde_json::from_str(&r.text_content()).unwrap()) };
+    let r = call(json!({"preset": "youtube_1080p", "container": "mp4", "video_codec": "h265", "width": 1080, "height": 1920, "fit": "fill", "fps": 30, "crf": 20, "audio_codec": "aac", "audio_kbps": 192, "sample_rate": 48000, "channels": 2, "loudness_lufs": -14, "range": [2.0, 12.0], "path": "/exports/teaser.mp4", "caption_sidecar": true})).unwrap();
+    assert_eq!(r["job"], json!(1));
+    assert_eq!(r["where"], json!("render helper"));
+    let sp = host.specs.lock().unwrap()[0].clone();
+    assert_eq!(sp.sequence, e.f.seq);
+    assert_eq!((sp.container.as_deref(), sp.video_codec.as_deref(), sp.size, sp.fit.as_deref()), (Some("mp4"), Some("h265"), Some((1080, 1920)), Some("fill")));
+    assert_eq!((sp.crf, sp.audio_codec.as_deref(), sp.audio_kbps, sp.loudness_lufs), (Some(20.0), Some("aac"), Some(192), Some(-14.0)));
+    assert_eq!(sp.range, Some(TimeRange::new(Time::from_secs(2.0), Time::from_secs(12.0))));
+    assert!(!sp.local && sp.caption_sidecar);
+    // Audio only, ProRes master, no-sound GIF.
+    call(json!({"container": "wav", "audio_codec": "pcm24"})).unwrap();
+    call(json!({"container": "mov", "video_codec": "prores", "local": true})).unwrap();
+    call(json!({"container": "gif", "video_codec": "gif", "audio_codec": "none", "width": 480, "height": 270, "fps": 15})).unwrap();
+    assert_eq!(host.specs.lock().unwrap().len(), 4);
+    assert!(host.specs.lock().unwrap()[2].local);
+    // Exporting doesn't touch the project.
+    assert_eq!(e.p(), before);
+    let q = tools::call(&c, "export_queue", json!({})).unwrap();
+    assert!(q.text_content().contains("youtube_1080p"));
+    // Validation: every bad request is refused before it reaches the queue.
+    let bad = |args: J, want: &str| {
+        let err = call(args.clone()).err().unwrap_or_else(|| panic!("{args} should fail"));
+        assert!(err.contains(want), "{args}: {err}");
+    };
+    bad(json!({"container": "webm", "video_codec": "h264"}), "can't carry h264");
+    bad(json!({"container": "mov", "audio_codec": "opus"}), "can't carry opus");
+    bad(json!({"container": "mp3", "width": 1920, "height": 1080}), "audio only");
+    bad(json!({"container": "wav", "audio_codec": "none"}), "needs sound");
+    bad(json!({"width": 1921, "height": 1080}), "even numbers");
+    bad(json!({"width": 1920}), "together");
+    bad(json!({"crf": 70}), "crf must be");
+    bad(json!({"video_codec": "prores", "crf": 10}), "no crf");
+    bad(json!({"crf": 20, "video_kbps": 8000}), "not both");
+    bad(json!({"sample_rate": 22050}), "sample_rate");
+    bad(json!({"channels": 6}), "channels");
+    bad(json!({"loudness_lufs": 3}), "loudness_lufs");
+    bad(json!({"range": [5.0, 2.0]}), "end after start");
+    bad(json!({"range": [100.0, 120.0]}), "outside the sequence");
+    bad(json!({"burn_in_captions": true}), "no captions");
+    bad(json!({"video_codec": "h264_amf"}), "bad arguments");
+    bad(json!({"preset": "nope"}), "no export preset");
+    assert_eq!(host.specs.lock().unwrap().len(), 4);
+    // The fixture host has no queue: it says so.
+    assert!(e.fails("queue_export", json!({})).contains("isn't connected"));
 }

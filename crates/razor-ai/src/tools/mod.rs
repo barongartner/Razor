@@ -19,6 +19,7 @@ mod ai;
 mod cues;
 mod cutpage;
 mod edit;
+mod export;
 mod fx;
 mod keys;
 mod make;
@@ -291,7 +292,9 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
     tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
     tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
-    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence (fcpxml, edl, otio, xmeml) or its captions (srt, vtt) to a file."),
+    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Interchange: write the sequence as FCPXML, EDL, OTIO or Premiere XML (xmeml) or its captions (srt, vtt) to a file."),
+    tool!(read "export_queue", export::ExportQueueArgs, export::export_queue, "Export presets (ids) and the render queue's jobs with their state."),
+    tool!(read "queue_export", export::QueueExport, export::queue_export, "Render the sequence (or a range) to a video or audio file on the export queue: a preset plus any custom codec, size, fps, CRF or bitrate, and audio settings. Runs on the render helper."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];
@@ -322,6 +325,9 @@ pub fn call(ctx: &Ctx, name: &str, args: J) -> Result<Reply, String> {
     }
 }
 
+/// Read-kind tools (no undo step) that still act outside the project: not marked read-only.
+const SIDE_EFFECTS: &[&str] = &["queue_export"];
+
 /// The MCP tool list (built once).
 pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
     static LIST: OnceLock<Vec<rmcp::model::Tool>> = OnceLock::new();
@@ -332,7 +338,7 @@ pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
                 // Only the hint that differs from the MCP defaults Claude Code acts on: read
                 // tools are read-only (they may run in parallel). Every razor tool is allowed.
                 let tool = rmcp::model::Tool::new(t.name, t.description, t.input_schema());
-                if t.is_edit() { tool } else { tool.with_annotations(rmcp::model::ToolAnnotations::new().read_only(true)) }
+                if t.is_edit() || SIDE_EFFECTS.contains(&t.name) { tool } else { tool.with_annotations(rmcp::model::ToolAnnotations::new().read_only(true)) }
             })
             .collect()
     })
@@ -776,6 +782,7 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "edit_keyframes" => format!("{} keyframes {}.{}", s("action").unwrap_or_default(), s("item").unwrap_or_default(), s("param").unwrap_or_default()),
         "audio_fade" => format!("audio fade {} items", n("items")),
         "volume_keyframes" => format!("{} volume keys on {}", n("keys"), s("item").unwrap_or_default()),
+        "queue_export" => format!("export {}{}", s("preset").or_else(|| s("container")).unwrap_or_else(|| "video".into()), s("video_codec").map(|x| format!(" {x}")).unwrap_or_default()),
         "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
         "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
         "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),

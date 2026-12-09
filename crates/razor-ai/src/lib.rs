@@ -20,7 +20,7 @@ pub mod runner;
 pub mod services;
 pub mod tools;
 
-pub use host::{Applied, EditFn, EditGate, EditorHost, RenderedFrame, ToolServer};
+pub use host::{Applied, EditFn, EditGate, EditorHost, ExportSpec, QueuedExport, RenderedFrame, ToolServer};
 pub use runner::{AiEvent, Isolation, Runner, RunnerConfig, TurnStats};
 pub use services::{HelperServices, Services};
 
