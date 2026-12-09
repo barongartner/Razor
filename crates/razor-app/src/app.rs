@@ -1271,6 +1271,8 @@ impl eframe::App for RazorApp {
                 return;
             }
             let dock = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
+            // The Color page's timeline is short: show the tracks with footage, sized to fit.
+            self.timeline.chrome.fit_tracks = page == Page::Color;
             let mut viewer = DockViewer {
                 cx: &mut self.cx,
                 timeline: &mut self.timeline,

@@ -26,6 +26,9 @@ pub struct Chrome {
     pub swap_moves: bool,
     /// Sequence tabs over the ruler (`seq_tabs.rs`).
     pub seq_tabs: bool,
+    /// Show only the tracks that hold something, sized to fit the panel's height (the Color
+    /// page's short timeline, where V1 would otherwise sit below the fold).
+    pub fit_tracks: bool,
 }
 
 impl Default for Chrome {
@@ -41,6 +44,7 @@ impl Default for Chrome {
             ripple_trims: false,
             swap_moves: false,
             seq_tabs: true,
+            fit_tracks: false,
         }
     }
 }
