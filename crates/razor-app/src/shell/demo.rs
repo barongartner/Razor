@@ -7,8 +7,12 @@ use razor_core::ops::PlaceMode;
 use razor_core::*;
 use std::path::{Path, PathBuf};
 
+/// `RAZOR_TEST_MEDIA` points somewhere else (test runs off Baron's PC).
 pub fn test_media_dir() -> PathBuf {
-    PathBuf::from(r"F:\Space\Razor\TestMedia\shell")
+    match std::env::var_os("RAZOR_TEST_MEDIA") {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => PathBuf::from(r"F:\Space\Razor\TestMedia\shell"),
+    }
 }
 
 struct Rng(u64);

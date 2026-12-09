@@ -230,7 +230,8 @@ impl TimelineView {
                 ItemKind::Media { media, stream: Stream::Audio { index }, .. } if !offline => {
                     self.paint_wave(&cp, map, it, *media, *index, content, reg, base, vis);
                 }
-                ItemKind::Title(t) if content.height() >= 14.0 => {
+                // Short lanes show the name instead (the two would overlap).
+                ItemKind::Title(t) if tall && content.height() >= 14.0 => {
                     let x = r.left().max(reg.tracks.left()) + 6.0;
                     cp.text(pos2(x, content.center().y), Align2::LEFT_CENTER, t.text.lines().next().unwrap_or(""), theme::semibold(11.5), theme::alpha(theme::TEXT, 0.75));
                 }
@@ -274,7 +275,7 @@ impl TimelineView {
                 let color = if it.enabled { theme::TEXT_ON_CLIP } else { theme::TEXT_FAINT };
                 np.text(pos2(x, strip.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), color);
             }
-        } else if r.width() > 24.0 {
+        } else if r.width() > 24.0 && r.height() >= 13.0 {
             let x = r.left().max(reg.tracks.left()) + 4.0;
             p.with_clip_rect(vis_rect.shrink2(vec2(2.0, 0.0))).text(pos2(x, r.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP);
         }

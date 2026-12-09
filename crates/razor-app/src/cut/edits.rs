@@ -162,22 +162,36 @@ pub fn run(cx: &mut AppCtx, act: CutAct, close_up: f64) -> bool {
     }
 }
 
-/// Ripple delete the selection; with nothing selected, the shot under the playhead on the
-/// video target track (with its sound), or the gap there.
+/// The main track: the video target (V1 when nothing is targeted).
+fn spine(cx: &AppCtx) -> Option<TrackId> {
+    edit::targeted(cx, TrackKind::Video).first().copied().or_else(|| cx.sequence().video_tracks.first().map(|t| t.id))
+}
+
+/// Ripple delete the selection; with nothing selected, the shot under the playhead on the main
+/// track (with its sound), or the gap there. Shots on the main track come out of every
+/// sync-locked track, so B-roll, titles and music stay over the right pictures; B-roll alone
+/// closes up on its own track.
 pub fn ripple_delete(cx: &mut AppCtx) {
+    let seq = cx.seq;
+    let spine = spine(cx);
     if cx.selection.items.is_empty() && cx.selection.transition.is_none() && cx.selection.marker.is_none() {
         let s = cx.sequence();
-        let track = edit::targeted(cx, TrackKind::Video).first().copied().or_else(|| s.video_tracks.first().map(|t| t.id));
-        let under = track.and_then(|t| s.track(t)).and_then(|t| t.item_at(cx.playhead).map(|i| t.items[i].id));
+        let under = spine.and_then(|t| s.track(t)).and_then(|t| t.item_at(cx.playhead).map(|i| t.items[i].id));
         if let Some(id) = under {
-            let start = s.item(id).map(|i| i.start).unwrap_or(cx.playhead);
-            cx.selection.items = cx.project.expand_linked(cx.seq, &[id]);
-            edit::delete_selection(cx, true);
-            cx.playhead = start;
-            return;
+            cx.selection.items = vec![id];
         }
     }
-    edit::delete_selection(cx, true);
+    let sel = cx.project.expand_linked(seq, &cx.selection.items);
+    let on_spine = spine.map(|sp| sel.iter().any(|i| cx.sequence().track_of(*i).map(|t| t.id) == Some(sp))).unwrap_or(false);
+    if !on_spine {
+        edit::delete_selection(cx, true);
+        return;
+    }
+    let start = sel.iter().filter_map(|i| cx.sequence().item(*i)).map(|i| i.start).min().unwrap_or(cx.playhead);
+    if cx.edit("Ripple Delete", |p| p.extract_items(seq, &sel)).is_some() {
+        cx.selection.items.clear();
+        cx.playhead = start;
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +289,27 @@ mod tests {
         assert_eq!(v1(&cx), vec![(0.0, 4.0), (4.0, 4.0)]);
         assert_eq!(cx.sequence().audio_tracks[0].items.len(), 2);
         assert_eq!(cx.playhead, s(4.0));
+    }
+
+    #[test]
+    fn ripple_delete_keeps_broll_in_sync() {
+        let mut cx = setup();
+        let seq = cx.seq;
+        let (b, v2) = (cx.source.unwrap().0, cx.sequence().video_tracks[1].id);
+        // B-roll on V2 at 8..9, over the second shot (4..10).
+        cx.edit("x", |p| p.add_clip(seq, b, Some(TimeRange::at(s(0.0), s(1.0))), s(8.0), Some(v2), None, PlaceMode::Overwrite));
+        cx.playhead = s(1.0);
+        assert!(run(&mut cx, CutAct::RippleDelete, 150.0));
+        valid(&cx);
+        assert_eq!(v1(&cx), vec![(0.0, 6.0)]);
+        let v2_items: Vec<(f64, f64)> = cx.sequence().video_tracks[1].items.iter().map(|i| (i.start.secs(), i.duration.secs())).collect();
+        assert_eq!(v2_items, vec![(4.0, 1.0)]);
+        // B-roll alone: only its own track changes.
+        cx.selection.items = vec![cx.sequence().video_tracks[1].items[0].id];
+        assert!(run(&mut cx, CutAct::RippleDelete, 150.0));
+        valid(&cx);
+        assert_eq!(v1(&cx), vec![(0.0, 6.0)]);
+        assert!(cx.sequence().video_tracks[1].items.is_empty());
     }
 
     #[test]

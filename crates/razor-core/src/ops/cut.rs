@@ -209,6 +209,37 @@ impl Project {
         Ok((new_a, new_b))
     }
 
+    /// Ripple delete that keeps sync: the clips go and their time is taken out of their own
+    /// tracks and every unlocked sync-locked track (what extract does with in and out marks), so
+    /// everything after them moves left together. Anything else inside that time goes too (the
+    /// B-roll over a deleted shot). Returns the total time removed.
+    pub fn extract_items(&mut self, seq: SequenceId, items: &[ItemId]) -> EditResult<Time> {
+        let (mut ranges, tracks) = {
+            let s = self.seq(seq)?;
+            let mut r: Vec<TimeRange> = items.iter().filter_map(|i| s.item(*i)).map(|i| i.range()).collect();
+            if r.len() != items.len() {
+                return Err(invalid("a clip to delete isn't in the sequence"));
+            }
+            r.sort_by_key(|x| x.start);
+            (r, self.group_tracks(seq, items)?)
+        };
+        // Merge touching or overlapping ranges, then work from the end so earlier ones stay put.
+        let mut merged: Vec<TimeRange> = Vec::new();
+        for r in ranges.drain(..) {
+            match merged.last_mut() {
+                Some(m) if r.start <= m.end => m.end = m.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        self.remove_items(seq, items, false)?;
+        let mut total = Time::ZERO;
+        for r in merged.iter().rev() {
+            self.ripple_delete_range(seq, *r, &tracks)?;
+            total += r.duration();
+        }
+        Ok(total)
+    }
+
     /// Where a cut page source edit lands: the source's marks (or all of it) starting at `at`.
     fn cut_plan(&self, src: &SourceMarks, at: Time) -> EditResult<EditPlan> {
         let (bounds, _) = self.source_bounds(src.source)?;
@@ -374,6 +405,23 @@ mod tests {
         assert_eq!(layout(&p, seq, v[1]), vec![(1.0, 1.0), (6.0, 4.0)]);
         assert_eq!(layout(&p, seq, v[2]), vec![(7.0, 1.0)]);
         assert!(p.close_up(seq, secs(50.0), None, 150.0).is_err());
+    }
+
+    #[test]
+    fn extract_keeps_other_tracks_in_sync() {
+        let (mut p, seq, _, b, ids) = setup();
+        let (v, a) = tracks(&p, seq);
+        // B-roll on V2 over the middle shot and over the last one.
+        p.add_clip(seq, b, Some(TimeRange::at(secs(0.0), secs(2.0))), secs(5.0), Some(v[1]), None, PlaceMode::Overwrite).unwrap();
+        p.add_clip(seq, b, Some(TimeRange::at(secs(5.0), secs(1.0))), secs(11.0), Some(v[1]), None, PlaceMode::Overwrite).unwrap();
+        let group = p.expand_linked(seq, &[ids[1]]);
+        let d = p.extract_items(seq, &group).unwrap();
+        assert_valid(&p);
+        assert_eq!(d, secs(6.0));
+        assert_eq!(layout(&p, seq, v[0]), vec![(0.0, 4.0), (4.0, 3.0)]);
+        assert_eq!(layout(&p, seq, a[0]), layout(&p, seq, v[0]));
+        // The B-roll over the deleted shot went with it; the later one stayed over its shot.
+        assert_eq!(layout(&p, seq, v[1]), vec![(5.0, 1.0)]);
     }
 
     #[test]

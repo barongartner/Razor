@@ -127,12 +127,17 @@ impl CutPage {
         ui.painter().rect_filled(full, CornerRadius::ZERO, theme::BG0);
         self.tape.sync(&app.cx.project);
         self.roll_tape(app);
+        // The viewer always has a clip to cut in, like a bin with a selection: the first one.
+        if app.cx.source.and_then(|s| app.cx.project.media(s.0)).is_none() {
+            app.cx.source = self.tape.reels.iter().find(|r| r.video).or(self.tape.reels.first()).map(|r| (r.media, None, None));
+            app.cx.source_time = Time::ZERO;
+        }
 
         // Layout: media strip and viewer on top, the timeline bar, then the two timelines.
         let h = full.height();
-        let over_h = (h * 0.13).clamp(64.0, 110.0);
+        let over_h = (h * 0.12).clamp(72.0, 124.0);
         let bar_h = 36.0;
-        let top_h = (h * 0.6).clamp(200.0, (h - over_h - bar_h - 140.0).max(200.0));
+        let top_h = (h * 0.55).clamp(200.0, (h - over_h - bar_h - 160.0).max(200.0));
         let top = Rect::from_min_size(full.min, vec2(full.width(), top_h));
         let strip_w = (full.width() * 0.22).clamp(230.0, 380.0);
         let strip = Rect::from_min_max(top.min, pos2(top.left() + strip_w, top.bottom()));
@@ -183,7 +188,7 @@ impl CutPage {
         let n = self.tape.reels.len();
         p.text(head.left_center() + vec2(58.0, 0.5), Align2::LEFT_CENTER, format!("{n} clip{}", if n == 1 { "" } else { "s" }), theme::body(11.0), theme::TEXT_FAINT);
         let imp = Rect::from_center_size(pos2(head.right() - 16.0, head.center().y), vec2(22.0, 22.0));
-        if icon_button(ui, imp, cid("cut-import"), Icon::Insert, false, "Import Media (Ctrl+I)").clicked() {
+        if text_button(ui, imp, cid("cut-import"), "+", "Import Media (Ctrl+I)").clicked() {
             app.cx.commands.push(Command::Import(Vec::new()));
         }
 
@@ -374,7 +379,7 @@ impl CutPage {
             actions.push((kind, MonitorAction::Seek(t.max(Time::ZERO))));
         }
         let dur_text = match marks {
-            (Some(i), Some(o)) if o > i => format!("{}  marked", (o - i).timecode(rate)),
+            (Some(i), Some(o)) if o > i => format!("In to out {}", (o - i).timecode(rate)),
             _ => dur.timecode(rate),
         };
         p.text(pos2(transport.right() - 12.0, transport.center().y), Align2::RIGHT_CENTER, dur_text, theme::mono(12.0), theme::TEXT_DIM);
@@ -594,13 +599,16 @@ impl CutPage {
         let na = s.audio_tracks.len().max(1) as f32;
         let body = (over.height() - self.overview.chrome.ruler_h - 10.0).max(20.0);
         let lane = (body / (nv + na * 0.7)).clamp(8.0, 26.0);
+        // The detail lanes share its height too, so every track is in view without scrolling.
+        let dbody = (detail.height() - self.detail.chrome.ruler_h - 12.0).max(40.0);
+        let dlane = (dbody / (nv + na * 0.7)).clamp(22.0, 64.0);
         for t in &s.video_tracks {
             self.overview.heights.insert(t.id, lane);
-            self.detail.heights.entry(t.id).or_insert(54.0);
+            self.detail.heights.insert(t.id, dlane);
         }
         for t in &s.audio_tracks {
             self.overview.heights.insert(t.id, (lane * 0.7).max(8.0));
-            self.detail.heights.entry(t.id).or_insert(34.0);
+            self.detail.heights.insert(t.id, (dlane * 0.7).max(22.0));
         }
 
         let pressed = ui.input(|i| i.pointer.any_pressed());
