@@ -1033,6 +1033,7 @@ impl Timeline {
             fix(&mut self.compounds[i].video, true, warnings);
             fix(&mut self.compounds[i].audio, false, warnings);
         }
+        self.multicams.clear();
     }
 }
 

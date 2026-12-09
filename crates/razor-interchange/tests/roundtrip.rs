@@ -1193,3 +1193,82 @@ fn fcpxml_final_cut_extras() {
     assert_eq!(c.language, "en");
     assert_eq!(c.cues.iter().map(|q| (q.start, q.end, q.text.as_str())).collect::<Vec<_>>(), vec![(f(30), f(90), "Hi there")]);
 }
+
+fn linear_keys(l: &mut XLook) {
+    fn lin<T>(v: &mut [XKey<T>]) {
+        for k in v {
+            k.interp = Interp::Linear;
+        }
+    }
+    lin(&mut l.keys.opacity);
+    lin(&mut l.keys.position);
+    lin(&mut l.keys.scale);
+    lin(&mut l.keys.rotation);
+    lin(&mut l.keys.volume_db);
+}
+
+/// What Premiere XML is documented to keep of the rich project: multicam as its active angle,
+/// no generators other than color mattes and text, no shapes or adjustment layers, linear
+/// keys, plain markers, no captions.
+fn xmeml_expectation(mut tl: Timeline) -> Timeline {
+    let mut w = vec![];
+    tl.flatten_multicam(&mut w);
+    tl.captions.clear();
+    let n = tl.compounds.len();
+    for i in 0..=n {
+        let p = if i == n { &mut tl } else { &mut tl.compounds[i] };
+        for m in &mut p.markers {
+            m.color = Label::None;
+            m.kind = MarkerKind::Standard;
+        }
+        for t in p.video.iter_mut().chain(p.audio.iter_mut()) {
+            t.clips.retain(|c| c.content.is_plain() || matches!(c.content, XContent::Nested { .. }));
+            for c in &mut t.clips {
+                linear_keys(&mut c.look);
+                for m in &mut c.markers {
+                    m.color = Label::None;
+                }
+            }
+        }
+    }
+    tl
+}
+
+#[test]
+fn xmeml_rich_round_trip() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = xmeml::export(&fx.p, fx.seq, &xmeml::XmemlOptions::default()).unwrap();
+        for want in ["multicam clips exported as their active angle", "keyframe easing", "captions", "shapes, adjustment layers"] {
+            assert!(out.warnings.iter().any(|w| w.contains(want)), "no warning about {want}: {:?}", out.warnings);
+        }
+        assert!(out.text.contains("<keyframe>"), "{}", out.text);
+        assert_eq!(out.text.matches("<sequence id=\"sequence-2\">").count(), 1);
+        assert_eq!(out.text.matches("<sequence id=\"sequence-2\"/>").count(), 1);
+        let (q, rep) = import(&out.text, Format::Xmeml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&xmeml_expectation(fx.timeline()), &got, Format::Xmeml, &out.text);
+        // The nested sequence keeps both of its video tracks.
+        assert_eq!(rep.nested.len(), 1);
+        let n = q.sequence(rep.nested[0]).unwrap();
+        assert_eq!(n.video_tracks.iter().filter(|t| !t.items.is_empty()).count(), 2);
+    }
+}
+
+/// Center offsets are fractions of the clip's own media: a 3840x2160 clip in a 1920x1080
+/// sequence moved 480 px right is 0.125, not 0.25.
+#[test]
+fn xmeml_center_uses_media_size() {
+    let rate = Rate::FPS_30;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    fx.p.media[0].info.video.as_mut().unwrap().width = 3840;
+    fx.p.media[0].info.video.as_mut().unwrap().height = 2160;
+    let ids = fx.clip(0, 0, 30, 0, Some(0), None);
+    fx.set(ids[0], "razor.transform", "position", Value::Vec2([0.75, 0.5]));
+    let out = xmeml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.text.contains("<horiz>0.125</horiz>"), "{}", out.text);
+    let (q, rep) = import(&out.text, Format::Xmeml, rate);
+    let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+    assert_same(&fx.timeline(), &got, Format::Xmeml, &out.text);
+}
