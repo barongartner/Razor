@@ -242,8 +242,8 @@ impl Panel for EffectsBrowser {
                             }
                             let icon = match d.kind {
                                 EffectKind::Video | EffectKind::Audio => Icon::Fx,
-                                EffectKind::Transition | EffectKind::AudioTransition => Icon::Grid,
-                                EffectKind::Generator => Icon::Play,
+                                EffectKind::Transition | EffectKind::AudioTransition => Icon::Transition,
+                                EffectKind::Generator => Icon::Generator,
                             };
                             style::paint_icon(p, egui::Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(14.0, 14.0)), icon, style::dim(ui));
                             p.text(pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, d.name, style::body(), style::text(ui));

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <mask id="cut"><rect width="16" height="16" fill="#fff"/><circle cx="10.5" cy="10.5" r="4.5" fill="#000"/><path stroke="#000" stroke-width="4" d="M12,12 L16,16"/></mask>
+  <path mask="url(#cut)" fill="none" stroke="currentColor" stroke-width="1" d="M1.5,13.5 V2.5 H5.3 L7.3,4.5 H14.5 V13.5 Z"/>
+  <circle fill="none" stroke="currentColor" stroke-width="1" cx="10.5" cy="10.5" r="3"/>
+  <path fill="currentColor" d="M12.6,13.6 L13.6,12.6 L15.5,14.5 L14.5,15.5 Z"/>
+</svg>

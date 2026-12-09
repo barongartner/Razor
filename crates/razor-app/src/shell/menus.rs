@@ -423,7 +423,11 @@ fn hilite() -> Color32 {
     theme::BG_ACTIVE
 }
 
+/// The checkmark comes from the icon atlas (a drawn stroke if the atlas is missing).
 fn paint_check(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    if crate::icons::draw(p, Rect::from_center_size(c, vec2(16.0, 16.0)), "check", color) {
+        return;
+    }
     let pts = vec![c + vec2(-3.5, 0.2), c + vec2(-1.0, 2.8), c + vec2(3.8, -2.8)];
     p.add(Shape::line(pts, Stroke::new(1.6, color)));
 }

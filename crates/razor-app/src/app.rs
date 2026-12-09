@@ -101,8 +101,8 @@ impl RazorApp {
     pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>, gpu_ctx: Option<razor_gpu::GpuContext>) -> RazorApp {
         let fonts = theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
-        if !crate::timeline::icons::load_atlas(&cc.egui_ctx) {
-            eprintln!("Razor: icon atlas didn't load; drawing vector icons");
+        if !crate::icons::load_atlas(&cc.egui_ctx) {
+            eprintln!("Razor: icon atlas didn't load; icons won't draw");
         }
         let settings = Settings::load();
         let keymap = Keymap::from_saved(&settings.keymap);

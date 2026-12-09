@@ -16,6 +16,8 @@
 mod ctx;
 #[path = "../src/dialogs/stub.rs"]
 mod dialogs;
+#[path = "../src/icons.rs"]
+mod icons;
 #[path = "../src/panel.rs"]
 mod panel;
 #[path = "../src/panels/mod.rs"]

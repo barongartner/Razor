@@ -1,9 +1,9 @@
-//! Shared look for the panels: sizes, label colors, painted icons, section headers and the
-//! label/control row every property editor uses. Colors come from the active egui visuals so
+//! Shared look for the panels: sizes, label colors, icons (from the shared atlas), section
+//! headers and the label/control row every property editor uses. Colors come from the active egui visuals so
 //! the shell's theme decides the palette; only semantic colors (labels, meters, keyframes)
 //! are fixed here.
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use razor_core::{JobStatus, Label, Rgba};
 
 pub const ROW_H: f32 = 20.0;
@@ -169,156 +169,63 @@ pub enum Icon {
     Send,
     Gear,
     Import,
-    Play,
     Close,
+    /// Media kinds (list rows, thumbnail placeholders).
+    Video,
+    Audio,
+    Image,
+    /// Effect kinds in the effects browser.
+    Transition,
+    Generator,
+    /// Sort direction on a list column header.
+    SortUp,
+    SortDown,
 }
 
-/// Draw an icon centered in `rect` with stroke color `c`. Painted, so it never depends on a
-/// font having the glyph.
-pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
-    let s = rect.width().min(rect.height());
-    let ctr = rect.center();
-    let st = Stroke::new(1.3, c);
-    let r = s * 0.32;
-    match icon {
-        Icon::Stopwatch => {
-            p.circle_stroke(ctr + vec2(0.0, 1.0), r, st);
-            p.line_segment([ctr + vec2(0.0, 1.0), ctr + vec2(0.0, 1.0 - r * 0.7)], st);
-            p.line_segment([ctr + vec2(-2.0, -r - 1.5), ctr + vec2(2.0, -r - 1.5)], st);
-        }
-        Icon::Key | Icon::KeyHollow => {
-            let k = r * 0.95;
-            let pts = vec![ctr + vec2(0.0, -k), ctr + vec2(k, 0.0), ctr + vec2(0.0, k), ctr + vec2(-k, 0.0)];
-            if icon == Icon::Key {
-                p.add(egui::Shape::convex_polygon(pts, c, Stroke::NONE));
-            } else {
-                p.add(egui::Shape::closed_line(pts, st));
-            }
-        }
-        Icon::Prev | Icon::Next => {
-            let d = if icon == Icon::Prev { -1.0 } else { 1.0 };
-            let k = r * 0.8;
-            let pts = vec![ctr + vec2(d * k, 0.0), ctr + vec2(-d * k * 0.6, -k), ctr + vec2(-d * k * 0.6, k)];
-            p.add(egui::Shape::convex_polygon(pts, c, Stroke::NONE));
-        }
-        Icon::Reset => {
-            let pts: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let a = std::f32::consts::PI * (0.15 + 1.6 * i as f32 / 12.0);
-                    ctr + vec2(a.cos(), -a.sin()) * r
-                })
-                .collect();
-            let tip = pts[0];
-            p.add(egui::Shape::line(pts, st));
-            p.line_segment([tip, tip + vec2(-3.0, -1.0)], st);
-            p.line_segment([tip, tip + vec2(0.5, -3.2)], st);
-        }
-        Icon::Trash => {
-            let body = Rect::from_center_size(ctr + vec2(0.0, 1.5), vec2(r * 1.4, r * 1.6));
-            p.rect_stroke(body, 1.0, st, StrokeKind::Inside);
-            p.line_segment([pos2(body.left() - 2.0, body.top() - 1.5), pos2(body.right() + 2.0, body.top() - 1.5)], st);
-            p.line_segment([ctr + vec2(-1.5, -r - 0.5), ctr + vec2(1.5, -r - 0.5)], st);
-        }
-        Icon::Plus => {
-            p.line_segment([ctr - vec2(r, 0.0), ctr + vec2(r, 0.0)], st);
-            p.line_segment([ctr - vec2(0.0, r), ctr + vec2(0.0, r)], st);
-        }
-        Icon::Fx => {
-            p.text(ctr, egui::Align2::CENTER_CENTER, "fx", FontId::proportional(s * 0.62), c);
-        }
-        Icon::Folder | Icon::SmartFolder => {
-            let b = Rect::from_center_size(ctr + vec2(0.0, 1.0), vec2(r * 2.4, r * 1.6));
-            let tab = Rect::from_min_size(b.min - vec2(0.0, 2.5), vec2(b.width() * 0.45, 3.0));
-            if icon == Icon::Folder {
-                p.rect_filled(tab, 1.0, c);
-                p.rect_filled(b, 1.5, c);
-            } else {
-                p.rect_stroke(tab, 1.0, st, StrokeKind::Inside);
-                p.rect_stroke(b, 1.5, st, StrokeKind::Inside);
-                p.circle_filled(b.center(), 1.6, c);
-            }
-        }
-        Icon::Grid => {
-            let g = r * 0.9;
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let c0 = ctr + vec2(dx * g * 0.55, dy * g * 0.55);
-                p.rect_filled(Rect::from_center_size(c0, Vec2::splat(g * 0.85)), 1.0, c);
-            }
-        }
-        Icon::List => {
-            for i in -1..=1 {
-                let y = ctr.y + i as f32 * r * 0.75;
-                p.line_segment([pos2(ctr.x - r, y), pos2(ctr.x + r, y)], st);
-            }
-        }
-        Icon::Search => {
-            p.circle_stroke(ctr + vec2(-1.0, -1.0), r * 0.75, st);
-            p.line_segment([ctr + vec2(r * 0.45, r * 0.45), ctr + vec2(r * 1.1, r * 1.1)], st);
-        }
-        Icon::Star => {
-            let pts: Vec<Pos2> = (0..10)
-                .map(|i| {
-                    let a = std::f32::consts::PI * (0.5 + i as f32 / 5.0);
-                    let rr = if i % 2 == 0 { r * 1.1 } else { r * 0.45 };
-                    ctr + vec2(a.cos(), -a.sin()) * rr
-                })
-                .collect();
-            // Star isn't convex: fill as triangles from the center.
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(ctr, c);
-            for q in &pts {
-                mesh.colored_vertex(*q, c);
-            }
-            for i in 0..10u32 {
-                mesh.add_triangle(0, 1 + i, 1 + (i + 1) % 10);
-            }
-            p.add(egui::Shape::mesh(mesh));
-        }
-        Icon::Reject | Icon::Close => {
-            let k = r * 0.8;
-            p.line_segment([ctr + vec2(-k, -k), ctr + vec2(k, k)], st);
-            p.line_segment([ctr + vec2(-k, k), ctr + vec2(k, -k)], st);
-        }
-        Icon::ChevronRight => {
-            let k = r * 0.6;
-            p.add(egui::Shape::line(vec![ctr + vec2(-k * 0.5, -k), ctr + vec2(k * 0.5, 0.0), ctr + vec2(-k * 0.5, k)], st));
-        }
-        Icon::ChevronDown => {
-            let k = r * 0.6;
-            p.add(egui::Shape::line(vec![ctr + vec2(-k, -k * 0.5), ctr + vec2(0.0, k * 0.5), ctr + vec2(k, -k * 0.5)], st));
-        }
-        Icon::Grip => {
-            for dx in [-2.0, 2.0] {
-                for dy in [-3.5, 0.0, 3.5] {
-                    p.circle_filled(ctr + vec2(dx, dy), 1.0, c);
-                }
-            }
-        }
-        Icon::Stop => {
-            p.rect_filled(Rect::from_center_size(ctr, Vec2::splat(r * 1.4)), 1.5, c);
-        }
-        Icon::Send => {
-            let k = r;
-            p.add(egui::Shape::convex_polygon(vec![ctr + vec2(-k, -k), ctr + vec2(k, 0.0), ctr + vec2(-k, k), ctr + vec2(-k * 0.4, 0.0)], c, Stroke::NONE));
-        }
-        Icon::Gear => {
-            p.circle_stroke(ctr, r * 0.55, st);
-            for i in 0..8 {
-                let a = std::f32::consts::TAU * i as f32 / 8.0;
-                let d = vec2(a.cos(), a.sin());
-                p.line_segment([ctr + d * r * 0.7, ctr + d * r * 1.05], Stroke::new(2.0, c));
-            }
-        }
-        Icon::Import => {
-            p.line_segment([ctr + vec2(0.0, -r), ctr + vec2(0.0, r * 0.5)], st);
-            p.add(egui::Shape::line(vec![ctr + vec2(-r * 0.6, 0.0), ctr + vec2(0.0, r * 0.6), ctr + vec2(r * 0.6, 0.0)], st));
-            p.line_segment([ctr + vec2(-r, r * 1.05), ctr + vec2(r, r * 1.05)], st);
-        }
-        Icon::Play => {
-            let k = r;
-            p.add(egui::Shape::convex_polygon(vec![ctr + vec2(-k * 0.6, -k), ctr + vec2(k, 0.0), ctr + vec2(-k * 0.6, k)], c, Stroke::NONE));
+impl Icon {
+    /// The glyph's name in assets/icons/atlas.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Stopwatch => "stopwatch",
+            Icon::Key => "keyframe",
+            Icon::KeyHollow => "keyframe-empty",
+            Icon::Prev => "caret-left",
+            Icon::Next => "caret-right",
+            Icon::Reset => "reset",
+            Icon::Trash => "trash",
+            Icon::Plus => "add",
+            Icon::Fx => "fx",
+            Icon::Folder => "folder",
+            Icon::SmartFolder => "folder-smart",
+            Icon::Grid => "view-grid",
+            Icon::List => "view-list",
+            Icon::Search => "search",
+            Icon::Star => "star",
+            Icon::Reject => "reject",
+            Icon::ChevronRight => "disclosure-right",
+            Icon::ChevronDown => "disclosure-down",
+            Icon::Grip => "grip",
+            Icon::Stop => "stop",
+            // Design.md: the Ask AI composer's send button is the spark.
+            Icon::Send => "ai-spark",
+            Icon::Gear => "settings",
+            Icon::Import => "import",
+            Icon::Close => "close",
+            Icon::Video => "media-video",
+            Icon::Audio => "media-audio",
+            Icon::Image => "media-image",
+            Icon::Transition => "transition",
+            Icon::Generator => "generator",
+            Icon::SortUp => "sort-up",
+            Icon::SortDown => "sort-down",
         }
     }
+}
+
+/// Draw an icon from the shared atlas centered in `rect`, tinted `c` (see `crate::icons::draw`
+/// for sizing).
+pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
+    crate::icons::draw(p, rect, icon.name(), c);
 }
 
 /// A small square icon button. `on` draws it highlighted (toggle state).
@@ -442,4 +349,21 @@ pub fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner;
     rule(ui);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icon::*;
+
+    #[test]
+    fn every_icon_is_in_the_atlas() {
+        let all = [
+            Stopwatch, Key, KeyHollow, Prev, Next, Reset, Trash, Plus, Fx, Folder, SmartFolder, Grid, List, Search, Star, Reject, ChevronRight, ChevronDown, Grip, Stop, Send,
+            Gear, Import, Close, Video, Audio, Image, Transition, Generator, SortUp, SortDown,
+        ];
+        for icon in all {
+            assert!(crate::icons::has(icon.name()), "{icon:?} -> {} is missing from assets/icons/atlas.json", icon.name());
+        }
+        assert!(crate::icons::has("check"), "the menus draw their checkmarks with it");
+    }
 }
