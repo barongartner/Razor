@@ -266,7 +266,12 @@ impl RazorApp {
                 let items = self.cx.selection.items.clone();
                 let first = items.iter().filter_map(|i| self.cx.sequence().item(*i)).find_map(|it| it.speed().cloned());
                 match first {
-                    Some(sp) => self.speed_dialog = Some(SpeedDialog { items, percent: sp.rate * 100.0, reverse: sp.reverse, ripple: true }),
+                    Some(sp) => {
+                        // Slow motion that plays every frame of high frame rate footage.
+                        let media_fps = items.iter().filter_map(|i| self.cx.sequence().item(*i)).filter_map(|it| it.media()).filter_map(|m| self.cx.project.media(m)).find_map(|m| m.info.video.as_ref().map(|v| v.edit_rate().fps()));
+                        let slow = edit::natural_slow(media_fps, self.cx.rate().fps());
+                        self.speed_dialog = Some(SpeedDialog { items, percent: sp.rate * 100.0, reverse: sp.reverse, ripple: true, ramp: Default::default(), slow })
+                    }
                     None => self.status.set("Select a clip that has speed (video, audio or nested)".into()),
                 }
             }

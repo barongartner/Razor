@@ -574,6 +574,67 @@ pub fn set_speed(cx: &mut AppCtx, items: &[ItemId], percent: f64, reverse: bool,
     });
 }
 
+/// Speed ramp shapes the Speed / Duration dialog offers (razor-core `set_speed_ramp`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum Ramp {
+    #[default]
+    None,
+    /// Full speed, ease into slow motion, hold it, ease back out: the hockey goal shot.
+    SlowMiddle,
+    /// Full speed, then ease into slow motion to the end.
+    IntoSlow,
+    /// Slow motion first, then ease up to full speed.
+    OutOfSlow,
+}
+
+impl Ramp {
+    pub const ALL: [Ramp; 4] = [Ramp::None, Ramp::SlowMiddle, Ramp::IntoSlow, Ramp::OutOfSlow];
+    pub fn label(self) -> &'static str {
+        match self {
+            Ramp::None => "None (constant speed)",
+            Ramp::SlowMiddle => "Slow motion in the middle",
+            Ramp::IntoSlow => "Ease into slow motion",
+            Ramp::OutOfSlow => "Ease out of slow motion",
+        }
+    }
+    /// Ramp points over a clip `dur` long, slow motion at `slow` percent.
+    pub fn points(self, slow: f64, dur: Time) -> Vec<ops::RampPoint> {
+        let at = |f: f64| Time::from_secs(dur.secs() * f);
+        let e = Interp::EaseInOut;
+        match self {
+            Ramp::None => vec![(Time::ZERO, 100.0, Interp::Hold)],
+            Ramp::SlowMiddle => vec![(Time::ZERO, 100.0, Interp::Hold), (at(0.15), 100.0, e), (at(0.35), slow, Interp::Hold), (at(0.65), slow, e), (at(0.85), 100.0, Interp::Hold)],
+            Ramp::IntoSlow => vec![(Time::ZERO, 100.0, Interp::Hold), (at(0.3), 100.0, e), (at(0.6), slow, Interp::Hold)],
+            Ramp::OutOfSlow => vec![(Time::ZERO, slow, Interp::Hold), (at(0.4), slow, e), (at(0.7), 100.0, Interp::Hold)],
+        }
+    }
+}
+
+/// The slow motion speed that plays every frame of high frame rate footage: 240 fps in a 30 fps
+/// sequence is 12.5%. Footage near the sequence rate gets 25%.
+pub fn natural_slow(media_fps: Option<f64>, seq_fps: f64) -> f64 {
+    match media_fps {
+        Some(m) if m > seq_fps * 1.5 && seq_fps > 0.0 => (seq_fps / m * 100.0 * 10.0).round() / 10.0,
+        _ => 25.0,
+    }
+}
+
+/// Speed / Duration dialog with a ramp: one undo step for every selected clip.
+pub fn set_ramp(cx: &mut AppCtx, items: &[ItemId], ramp: Ramp, slow: f64) {
+    let seq = cx.seq;
+    cx.edit("Speed Ramp", |p| {
+        for id in items {
+            let Some(it) = p.seq(seq)?.item(*id) else { continue };
+            if it.speed().is_none() {
+                continue;
+            }
+            let pts = ramp.points(slow.clamp(1.0, 100.0), it.duration);
+            p.set_speed_ramp(seq, *id, &pts)?;
+        }
+        Ok(())
+    });
+}
+
 /// Trim one edge of an item in place, for the Ripple and Roll keyboard trims and tests.
 pub fn trim(cx: &mut AppCtx, item: ItemId, edge: ops::Edge, delta: Time, mode: TrimMode) -> Option<Time> {
     let seq = cx.seq;
@@ -852,5 +913,31 @@ mod tests {
         set_speed(&mut c, &[ids[0]], 50.0, false, true);
         assert_eq!(c.sequence().item(ids[0]).unwrap().duration, s(8.0));
         assert_eq!(c.sequence().item(ids[2]).unwrap().start, s(8.0));
+    }
+
+    #[test]
+    fn ramp_presets_keep_the_clip_and_slow_the_middle() {
+        assert_eq!(natural_slow(Some(240.0), 30.0), 12.5);
+        assert_eq!(natural_slow(Some(120.0), 30.0), 25.0);
+        assert_eq!(natural_slow(Some(30.0), 30.0), 25.0);
+        assert_eq!(natural_slow(None, 30.0), 25.0);
+        let (mut c, ids, _) = cx();
+        let (start, dur) = { let it = c.sequence().item(ids[2]).unwrap(); (it.start, it.duration) };
+        set_ramp(&mut c, &[ids[2]], Ramp::SlowMiddle, 25.0);
+        assert_eq!(c.history.undo_label(), Some("Speed Ramp"));
+        let it = c.sequence().item(ids[2]).unwrap();
+        assert_eq!((it.start, it.duration), (start, dur), "the clip keeps its place and length");
+        let sp = it.speed().unwrap();
+        assert!(!sp.remap.is_empty());
+        // Full speed at the head, a quarter speed in the middle: the middle second covers a
+        // quarter second of source, the first second a whole one.
+        let src = |t: f64| sp.map(Time::ZERO, s(t), dur).secs();
+        assert!((src(0.5) - 0.5).abs() < 0.02, "{}", src(0.5));
+        let mid = dur.secs() / 2.0;
+        assert!(((src(mid + 0.5) - src(mid - 0.5)) - 0.25).abs() < 0.02);
+        for r in Ramp::ALL {
+            let pts = r.points(12.5, s(4.0));
+            assert!(pts.windows(2).all(|w| w[0].0 < w[1].0), "{r:?}");
+        }
     }
 }
