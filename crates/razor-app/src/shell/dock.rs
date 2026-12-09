@@ -146,7 +146,7 @@ impl egui_dock::TabViewer for DockViewer<'_> {
         };
         let cmds = &mut self.cmds;
         if self.maximized {
-            pick(ui, "Restore Panel Size", "`", DockCmd::Restore, cmds);
+            pick(ui, "Restore Panel Size", "`  (grave)", DockCmd::Restore, cmds);
             return;
         }
         pick(ui, "Close Panel", "Middle-click", DockCmd::Close(name.clone()), cmds);
@@ -158,9 +158,18 @@ impl egui_dock::TabViewer for DockViewer<'_> {
         } else {
             pick(ui, "Dock Panel", "", DockCmd::Dock(name.clone()), cmds);
         }
-        pick(ui, "Maximize Panel", "`", DockCmd::Maximize(name), cmds);
+        pick(ui, "Maximize Panel", "`  (grave)", DockCmd::Maximize(name), cmds);
         ui.separator();
         pick(ui, "Reset Page Layout", "", DockCmd::ResetLayout, cmds);
+    }
+
+    fn minimum_size(&self, tab: &String) -> egui::Vec2 {
+        // Room for each panel's own toolbar before it starts to overlap itself.
+        match tab.as_str() {
+            PROGRAM | SOURCE => egui::vec2(440.0, 220.0),
+            TIMELINE => egui::vec2(420.0, 150.0),
+            _ => egui::vec2(180.0, 96.0),
+        }
     }
 
     fn scroll_bars(&self, tab: &String) -> [bool; 2] {
@@ -388,8 +397,11 @@ pub fn panel_to_maximize(dock: &DockState<String>, pointer: Option<egui::Pos2>) 
             }
         }
     }
-    let f = dock.focused_leaf()?;
-    let leaf = dock[f.surface][f.node].get_leaf()?;
+    // Else the focused panel, else the biggest one.
+    let leaf = match dock.focused_leaf() {
+        Some(f) => dock[f.surface][f.node].get_leaf(),
+        None => largest_leaf(dock).and_then(|i| dock.main_surface()[i].get_leaf()),
+    }?;
     leaf.tabs.get(leaf.active.0).cloned()
 }
 
@@ -428,6 +440,85 @@ mod tests {
             self.0
         }
         fn ui(&mut self, _: &mut egui::Ui, _: &mut AppCtx) {}
+    }
+
+    fn names(d: &DockState<String>) -> Vec<String> {
+        d.iter_all_tabs().map(|(_, t)| t.clone()).collect()
+    }
+
+    #[test]
+    fn menu_commands_edit_the_layout() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        let mut d = pages::default_layout(Page::Edit);
+        let before = names(&d).len();
+
+        // Close and Close Others.
+        apply(&mut d, DockCmd::Close(MARKERS.into()), screen);
+        assert!(!names(&d).contains(&MARKERS.to_string()));
+        apply(&mut d, DockCmd::CloseOthers(SOURCE.into()), screen);
+        let n = names(&d);
+        assert!(n.contains(&SOURCE.to_string()) && !n.contains(&INSPECTOR.to_string()) && !n.contains(&EFFECTS.to_string()));
+        assert_eq!(n.len(), before - 3);
+
+        // Float one panel, then dock it back into the main surface.
+        apply(&mut d, DockCmd::Float(ASK_AI.into()), screen);
+        let p = d.find_tab(&ASK_AI.to_string()).unwrap();
+        assert!(!p.surface.is_main());
+        apply(&mut d, DockCmd::Dock(ASK_AI.into()), screen);
+        let p = d.find_tab(&ASK_AI.to_string()).unwrap();
+        assert!(p.surface.is_main());
+        assert_eq!(d.iter_surfaces().filter(|s| !s.is_empty()).count(), 1, "the empty window is gone");
+
+        // Undock a whole group: both tabs end up in one window.
+        let mut d = pages::default_layout(Page::Edit);
+        apply(&mut d, DockCmd::FloatGroup(SOURCE.into()), screen);
+        let a = d.find_tab(&SOURCE.to_string()).unwrap();
+        let b = d.find_tab(&INSPECTOR.to_string()).unwrap();
+        assert!(!a.surface.is_main());
+        assert_eq!(a.node_path(), b.node_path());
+        assert_eq!(names(&d).len(), before);
+
+        // The app handles these.
+        assert_eq!(apply(&mut d, DockCmd::ResetLayout, screen), Some(DockCmd::ResetLayout));
+    }
+
+    #[test]
+    fn separators_reset_to_the_page_default() {
+        let def = pages::default_layout(Page::Edit);
+        let mut cur = def.clone();
+        let root = NodePath { surface: SurfaceIndex::main(), node: NodeIndex::root() };
+        if let Node::Horizontal(s) | Node::Vertical(s) = &mut cur[root] {
+            s.fraction = 0.3;
+        }
+        assert_eq!(default_fraction(&def, &cur, root), Some(0.8));
+        // A different shape at that node: no default (the separator goes to the middle).
+        let audio = pages::default_layout(Page::Audio);
+        assert_eq!(default_fraction(&def, &audio, root), None);
+    }
+
+    #[test]
+    fn layout_changes_are_noticed_and_maximize_toggles() {
+        let mut ui = DockUi::default();
+        let mut d = pages::default_layout(Page::Audio);
+        assert!(!ui.layout_changed(Page::Audio, &d), "the first look only records");
+        assert!(!ui.layout_changed(Page::Audio, &d));
+        // Resizing (rects) isn't a change; moving a separator is.
+        for (_, n) in d.iter_all_nodes_mut() {
+            if let Node::Leaf(l) = n {
+                l.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0));
+            }
+        }
+        assert!(!ui.layout_changed(Page::Audio, &d));
+        if let Node::Vertical(s) | Node::Horizontal(s) = &mut d[NodePath { surface: SurfaceIndex::main(), node: NodeIndex::root() }] {
+            s.fraction = 0.25;
+        }
+        assert!(ui.layout_changed(Page::Audio, &d));
+
+        ui.toggle(Page::Audio, &d, None);
+        assert!(ui.maximized(Page::Audio).is_some());
+        assert!(ui.maximized(Page::Edit).is_none());
+        ui.toggle(Page::Audio, &d, None);
+        assert!(ui.maximized(Page::Audio).is_none());
     }
 
     #[test]

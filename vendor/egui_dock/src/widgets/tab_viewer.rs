@@ -82,6 +82,12 @@ pub trait TabViewer {
     /// [`DockArea::show_add_popup`](crate::DockArea::show_add_popup) are set to `true`.
     fn add_popup(&mut self, _ui: &mut Ui, _path: NodePath) {}
 
+    /// Razor: the smallest size this tab's panel can be squeezed to. The leaf holding it keeps
+    /// the largest minimum of its tabs (and at least `SeparatorStyle::min_leaf_size`).
+    fn minimum_size(&self, _tab: &Self::Tab) -> egui::Vec2 {
+        egui::Vec2::ZERO
+    }
+
     /// Sets custom style for given tab.
     fn tab_style_override(&self, _tab: &Self::Tab, _global_style: &TabStyle) -> Option<TabStyle> {
         None

@@ -328,6 +328,17 @@ impl<Tab> DockArea<'_, Tab> {
     ) {
         // First compute all rect sizes in the node graph.
         let max_rect = self.allocate_area_for_root_node(ui, surf_index);
+        // Razor: each leaf's minimum size, from its tabs.
+        self.leaf_mins.retain(|(p, _)| p.surface != surf_index);
+        for node_index in self.dock_state[surf_index].breadth_first_index_iter() {
+            if let Node::Leaf(leaf) = &self.dock_state[surf_index][node_index] {
+                let min = leaf
+                    .tabs
+                    .iter()
+                    .fold(Vec2::ZERO, |m, t| m.max(tab_viewer.minimum_size(t)));
+                self.leaf_mins.push((NodePath { surface: surf_index, node: node_index }, min));
+            }
+        }
         if surf_index.is_main() {
             state.area_rect = Some(max_rect);
             state.tab_rects.clear();
@@ -525,11 +536,13 @@ impl<Tab> DockArea<'_, Tab> {
         match &tree[node] {
             Node::Empty => 0.0,
             Node::Leaf(_) => {
-                if along_x {
-                    style.separator.min_leaf_size.x
-                } else {
-                    style.separator.min_leaf_size.y
-                }
+                let own = self
+                    .leaf_mins
+                    .iter()
+                    .find(|(p, _)| p.surface == surface && p.node == node)
+                    .map_or(Vec2::ZERO, |(_, v)| *v)
+                    .max(style.separator.min_leaf_size);
+                if along_x { own.x } else { own.y }
             }
             Node::Horizontal(_) | Node::Vertical(_) => {
                 let l = self.min_extent(surface, node.left(), along_x);

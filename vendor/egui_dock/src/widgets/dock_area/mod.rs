@@ -47,6 +47,8 @@ pub struct DockArea<'tree, Tab> {
     // Razor additions.
     builtin_tab_menu: bool,
     razor_overlay: bool,
+    /// Minimum size of each leaf this frame (largest of its tabs' minimums).
+    leaf_mins: Vec<(NodePath, Vec2)>,
     reset_fraction: Option<Box<dyn Fn(NodePath) -> Option<f32> + 'tree>>,
 }
 
@@ -83,6 +85,7 @@ impl<'tree, Tab> DockArea<'tree, Tab> {
             secondary_button_context_menu: true,
             builtin_tab_menu: true,
             razor_overlay: true,
+            leaf_mins: Vec::new(),
             reset_fraction: None,
         }
     }

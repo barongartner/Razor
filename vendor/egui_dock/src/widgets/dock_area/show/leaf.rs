@@ -1337,7 +1337,7 @@ impl<Tab> DockArea<'_, Tab> {
             .add(TextShape::new(text_pos, galley, tab_style.text_color));
 
         // Razor: the close button shows on the active tab and on hover only.
-        let pointer_on_tab = ui.rect_contains_pointer(tab_rect) && ui.ctx().dragged_id().is_none();
+        let pointer_on_tab = response.contains_pointer() && ui.ctx().dragged_id().is_none();
         let show_close_button =
             show_close_button && !is_being_dragged && (!close_on_hover || active || pointer_on_tab);
         let close_response = show_close_button.then(|| {
