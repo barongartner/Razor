@@ -18,17 +18,25 @@
 //! - `validate`: project invariants
 //! - `versions`: the last N autosaves of a project in a folder
 //! - `template`: motion graphics templates (format, layout, field values); ops in `ops/templates.rs`
+//! - `atomic`: crash-safe file replace (temp, flush, rename with retries, one `.bak`)
+//! - `migrate`: project format versions and the migrations between them
+//! - `load`: robust open (salvage broken JSON, keep unknown fields, repair, report)
+//! - `journal`: crash recovery, an append-only log of committed edits since the last save
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
 //! - `color_mgmt`: working space, and how HDR clips are tone mapped per sequence and per clip
 
 pub mod color_mgmt;
+pub mod atomic;
 pub mod graph;
 pub mod helper;
 pub mod history;
 pub mod ids;
+pub mod journal;
+pub mod load;
 pub mod matte;
 pub mod media;
+pub mod migrate;
 pub mod ops;
 pub mod project;
 pub mod registry;
@@ -53,6 +61,10 @@ pub use sequence::*;
 pub use time::*;
 pub use value::*;
 pub use versions::{VersionInfo, VersionStore};
+pub use atomic::{SaveOptions, SaveOutcome};
+pub use journal::{Journal, Recovered};
+pub use load::{LoadError, LoadOptions, LoadReport, UnknownPolicy};
+pub use ops::RepairReport;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {
