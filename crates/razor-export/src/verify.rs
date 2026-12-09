@@ -13,6 +13,7 @@ use ffmpeg_next::ffi::*;
 use razor_core::Rate;
 use serde::{Deserialize, Serialize};
 use std::ffi::CStr;
+use std::os::raw::c_int;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -229,6 +230,51 @@ fn slot_rgba(slot: &FrameSlot, out: &mut [u8]) {
     }
 }
 
+/// Put `rgba` (tight rows) through the output's pixel format and back, the way the encoder and
+/// the decoder convert, so a reference compared with a decoded 4:2:0 frame has lost the same
+/// chroma detail. Without this, saturated edges (graphics, HDR clips mapped to the edge of
+/// BT.709) cap the PSNR near 30 dB even for a perfect encode, and PSNR would measure 4:2:0
+/// instead of the codec and the pipeline. Formats without subsampled chroma are left alone.
+pub fn through_pix_fmt(rgba: &mut [u8], w: u32, h: u32, pix_fmt: &str, color_space: &str, color_range: &str) -> Result<()> {
+    let Ok(name) = std::ffi::CString::new(pix_fmt) else { return Ok(()) };
+    let fmt = unsafe { av_get_pix_fmt(name.as_ptr()) };
+    if fmt == AVPixelFormat::AV_PIX_FMT_NONE {
+        return Ok(());
+    }
+    let desc = unsafe { av_pix_fmt_desc_get(fmt) };
+    if desc.is_null() {
+        return Ok(());
+    }
+    let d = unsafe { &*desc };
+    // AV_PIX_FMT_FLAG_RGB (pixdesc.h).
+    let rgb = d.flags & (1 << 5) != 0;
+    if rgb || d.nb_components < 3 || (d.log2_chroma_w == 0 && d.log2_chroma_h == 0) {
+        return Ok(());
+    }
+    let cs = match color_space {
+        "bt709" => SWS_CS_ITU709 as c_int,
+        "bt2020nc" | "bt2020c" => SWS_CS_BT2020 as c_int,
+        "smpte170m" | "bt470bg" => SWS_CS_ITU601 as c_int,
+        _ if h >= 720 || w >= 1280 => SWS_CS_ITU709 as c_int,
+        _ => SWS_CS_ITU601 as c_int,
+    };
+    let full = matches!(color_range, "pc" | "jpeg");
+    let yuv = ff::Frame::video(fmt, w, h)?;
+    let stride = [w as c_int * 4, 0, 0, 0];
+    let mut to = ff::Sws::new(w, h, AVPixelFormat::AV_PIX_FMT_RGBA, w, h, fmt, crate::encode::sws_flags())?;
+    to.colorspace(SWS_CS_DEFAULT as c_int, true, cs, full);
+    let mut back = ff::Sws::new(w, h, fmt, w, h, AVPixelFormat::AV_PIX_FMT_RGBA, crate::encode::sws_flags())?;
+    back.colorspace(cs, full, SWS_CS_DEFAULT as c_int, true);
+    unsafe {
+        let f = &*yuv.0;
+        let src = [rgba.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null()];
+        sws_scale(to.0, src.as_ptr(), stride.as_ptr(), 0, h as c_int, f.data.as_ptr(), f.linesize.as_ptr());
+        let dst = [rgba.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+        sws_scale(back.0, f.data.as_ptr() as *const *const u8, f.linesize.as_ptr(), 0, h as c_int, dst.as_ptr(), stride.as_ptr());
+    }
+    Ok(())
+}
+
 /// Check a written video/audio file against what it should contain and, given the renderer,
 /// against the frames it draws.
 pub fn verify(path: &Path, exp: &Expected, renderer: Option<&mut (dyn FrameRenderer + '_)>, opts: &VerifyOptions) -> Result<VerifyReport> {
@@ -300,6 +346,9 @@ pub fn verify_frames(path: &Path, exp: &Expected, renderer: Option<&mut (dyn Fra
                 let t = k as f64 * fd;
                 r.render(exp.timing.frame_time(k), &mut slot.target())?;
                 slot_rgba(&slot, &mut want);
+                if let Some(v) = probe.video() {
+                    through_pix_fmt(&mut want, w, h, &v.pix_fmt, &v.color_space, &v.color_range)?;
+                }
                 let dt = reader.seek(t + v0)? - v0;
                 reader.to_rgba(w, h, &mut got, w as usize * 4)?;
                 let psnr = psnr_rgba(&want, w as usize * 4, &got, w as usize * 4, w, h);
@@ -381,5 +430,25 @@ mod tests {
         // MSE = 100 / 3 on average over RGB.
         let p = psnr_rgba(&a, 64, &b, 64, 16, 16);
         assert!((p - 10.0 * (65025.0f64 / (100.0 / 3.0)).log10()).abs() < 1e-9, "{p}");
+    }
+
+    #[test]
+    fn reference_goes_through_420_like_the_encoder() {
+        // Red and blue one-pixel stripes: 4:2:0 can't hold them, so the round trip changes the
+        // picture a lot; flat color comes back within a step; 4:4:4 and RGB are left alone.
+        let (w, h) = (16u32, 16u32);
+        let stripes: Vec<u8> = (0..w * h).flat_map(|i| if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+        let mut a = stripes.clone();
+        through_pix_fmt(&mut a, w, h, "yuv420p", "bt709", "tv").unwrap();
+        assert!(psnr_rgba(&a, 64, &stripes, 64, w, h) < 20.0);
+        let flat: Vec<u8> = (0..w * h).flat_map(|_| [40u8, 120, 200, 255]).collect();
+        let mut b = flat.clone();
+        through_pix_fmt(&mut b, w, h, "yuv420p", "bt709", "tv").unwrap();
+        assert!(b.iter().zip(&flat).all(|(x, y)| x.abs_diff(*y) <= 2), "{:?}", &b[..4]);
+        for f in ["yuv444p", "rgb24", "gray", "not_a_format"] {
+            let mut c = stripes.clone();
+            through_pix_fmt(&mut c, w, h, f, "bt709", "tv").unwrap();
+            assert_eq!(c, stripes, "{f}");
+        }
     }
 }
