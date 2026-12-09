@@ -205,7 +205,12 @@ pub fn visual_runs(times: &[f64], shot: &[u32], shots: &[ShotSpan], duration: f6
 
 /// Grow a range to at least `min_len` around `center`, inside `[0, duration]`.
 pub fn widen(start: f64, end: f64, center: f64, min_len: f64, duration: f64) -> (f64, f64) {
-    if end - start >= min_len || !(duration.is_finite() && duration > 0.0) {
+    if !(duration.is_finite() && duration > 0.0) {
+        return (start, end);
+    }
+    // Padded spoken matches can poke past either end of the media.
+    let (start, end) = (start.clamp(0.0, duration), end.clamp(0.0, duration));
+    if end - start >= min_len {
         return (start, end);
     }
     let half = min_len / 2.0;
@@ -299,6 +304,12 @@ mod tests {
         assert_eq!(widen(0.0, 0.2, 0.1, 1.0, 10.0), (0.0, 1.0));
         assert_eq!(widen(9.9, 10.0, 9.95, 1.0, 10.0), (9.0, 10.0));
         assert_eq!(widen(1.0, 5.0, 3.0, 1.0, 10.0), (1.0, 5.0));
+        // A spoken match pads its last word by 0.15 s, which can run past the media's end; the
+        // hit's range must still be media that exists.
+        assert_eq!(widen(5.5, 6.15, 5.8, 1.0, 6.0), (5.0, 6.0));
+        assert_eq!(widen(3.0, 6.15, 4.5, 1.0, 6.0), (3.0, 6.0));
+        // Media shorter than min_len: the whole media.
+        assert_eq!(widen(0.1, 0.2, 0.15, 1.0, 0.5), (0.0, 0.5));
     }
 
     #[test]
