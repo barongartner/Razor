@@ -87,6 +87,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | HSL qualifier (grade just one color) | Next | |
 | Match color to a reference frame | Next | |
 | One-click auto color and light | Next | |
+| iPhone HDR clips (HLG, PQ, Dolby Vision 8.4) and Display P3 clips look right in the Rec.709 timeline: automatic tone mapping and gamut compression, choice of curve per sequence, override per clip | Core | |
 
 ## Audio
 
@@ -144,5 +145,5 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 - **Camera RAW:** ARRI, RED, BRAW, Canon and Sony RAW need each company's SDK. ProRes RAW isn't open.
 - **Generative AI:** Generative Extend, generated media, face aging and reshaping, Relight, depth maps, CineFocus. They need big GPU models your hardware can't run. (The Speech Generator moved up to Audio: Kokoro is small enough for the helper's CPU.)
 - **Fusion-style node compositing,** 3D and particles. That's a whole separate app.
-- **HDR, Dolby Vision, 360 and spatial video:** your monitors and GPU can't show them anyway.
+- **HDR, Dolby Vision, 360 and spatial video:** your monitors and GPU can't show them anyway. That means editing and exporting in HDR; HDR footage coming in gets tone mapped to SDR (see Color).
 - **Content Credentials, and Resolve's Photo page.**

@@ -2955,6 +2955,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-colorspace"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "png",
+ "pollster",
+ "razor-core",
+ "wgpu",
+]
+
+[[package]]
 name = "razor-core"
 version = "0.1.0"
 dependencies = [

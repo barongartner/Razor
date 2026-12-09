@@ -40,6 +40,7 @@
 //! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
+//! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 
 pub(crate) mod common;
 mod captions;
@@ -62,6 +63,7 @@ mod segment;
 mod reframe;
 mod ingest;
 mod templates;
+mod hdr;
 mod timeline;
 mod voiceover;
 
