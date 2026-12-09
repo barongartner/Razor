@@ -5,7 +5,7 @@
 //! cargo run -p razor-cli --example helper_reel -- --job DIR
 //! ```
 //!
-//! `--job DIR` only writes the project (`Helper Reel.razor`, media paths of this machine's
+//! `--job DIR` only writes the project (`Helper Reel.razorproj`, media paths of this machine's
 //! library) and a `razor-cli export` job (`job.json`, output `DIR/Helper Reel.mp4`) into DIR,
 //! for running razor-cli by hand on the helper against its own library copy.
 //!
@@ -17,7 +17,7 @@
 //! copy back, probe), and prints the report and where the wall time went.
 //!
 //! Output (default `F:\Space\Razor\TestMedia\helper-export`): `Helper Reel.mp4`,
-//! `Helper Reel.razor` (the project), `Helper Reel.json` (the report and timings).
+//! `Helper Reel.razorproj` (the project), `Helper Reel.json` (the report and timings).
 //!
 //! Timeline (30 fps), what to look for in frames:
 //! - 0 to 3 s: iPhone HEVC from 1.0 s, fit. Upright: the red TOP label at the top.
@@ -43,7 +43,7 @@ fn main() -> anyhow::Result<()> {
     let out_dir = PathBuf::from(dir.unwrap_or_else(|| r"F:\Space\Razor\TestMedia\helper-export".into()));
     std::fs::create_dir_all(&out_dir)?;
     let project = reel()?;
-    let project_path = out_dir.join("Helper Reel.razor");
+    let project_path = out_dir.join("Helper Reel.razorproj");
     project.save(&project_path)?;
 
     let preset = preset::find(&preset::builtin(), "instagram_reel").expect("instagram_reel preset").clone();

@@ -32,7 +32,8 @@ fn clamp_db(v: f64) -> f32 {
 }
 
 /// EBU R128 loudness of a stream of interleaved samples. Used live on the master bus and
-/// offline for `loudness` and normalize.
+/// offline for `loudness` and normalize. Mono counts as dual mono (it is heard on two
+/// speakers); 5.1 uses the BS.1770 weights in L, R, C, LFE, Ls, Rs order.
 pub struct LoudnessMeter {
     ebu: EbuR128,
     channels: usize,
@@ -41,7 +42,13 @@ pub struct LoudnessMeter {
 impl LoudnessMeter {
     pub fn new(rate: u32, channels: usize) -> LoudnessMeter {
         let mode = Mode::M | Mode::S | Mode::I | Mode::LRA | Mode::TRUE_PEAK | Mode::SAMPLE_PEAK | Mode::HISTOGRAM;
-        LoudnessMeter { ebu: EbuR128::new(channels.max(1) as u32, rate, mode).expect("valid loudness meter config"), channels: channels.max(1) }
+        let mut ebu = EbuR128::new(channels.max(1) as u32, rate, mode).expect("valid loudness meter config");
+        if channels <= 1 {
+            // Mono plays on both speakers (the output duplicates it, and so do players of mono
+            // exports): measure it as dual mono, as loud as the same audio in both channels.
+            let _ = ebu.set_channel(0, ebur128::Channel::DualMono);
+        }
+        LoudnessMeter { ebu, channels: channels.max(1) }
     }
     pub fn add(&mut self, interleaved: &[f32]) {
         let _ = self.ebu.add_frames_f32(interleaved);
@@ -419,5 +426,38 @@ mod tests {
         // A stale sequence number reads as not playing.
         bank.audible.store(1000 + SLOTS as u64, Ordering::Release);
         assert!(!bank.snapshot().playing);
+    }
+
+    #[test]
+    fn mono_reads_as_it_sounds_on_two_speakers() {
+        // A mono mix plays on both speakers (and mono exports do too), so it has to read as
+        // loud as the same audio in both channels of a stereo mix (dual mono, +3 dB over a
+        // single channel). Otherwise normalizing a mono sequence to -14 LUFS lands it 3 dB
+        // louder than a stereo one.
+        let rate = 48000;
+        let mono: Vec<f32> = (0..rate * 10).map(|i| 0.1 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / rate as f32).sin()).collect();
+        let stereo: Vec<f32> = mono.iter().flat_map(|v| [*v, *v]).collect();
+        let (mut m1, mut m2) = (LoudnessMeter::new(rate as u32, 1), LoudnessMeter::new(rate as u32, 2));
+        m1.add(&mono);
+        m2.add(&stereo);
+        assert!((m1.integrated() - m2.integrated()).abs() < 0.05, "mono {} vs stereo {}", m1.integrated(), m2.integrated());
+        assert!((m1.momentary() - m2.momentary()).abs() < 0.05);
+        assert!((m1.true_peak_db() - m2.true_peak_db()).abs() < 0.01);
+        // 5.1 keeps the BS.1770 weights: LFE ignored, surrounds +1.5 dB.
+        let lfe: Vec<f32> = mono.iter().flat_map(|v| [0.0, 0.0, 0.0, *v, 0.0, 0.0]).collect();
+        let ls: Vec<f32> = mono.iter().flat_map(|v| [0.0, 0.0, 0.0, 0.0, *v, 0.0]).collect();
+        let c: Vec<f32> = mono.iter().flat_map(|v| [0.0, 0.0, *v, 0.0, 0.0, 0.0]).collect();
+        let lufs6 = |x: &[f32]| {
+            let mut m = LoudnessMeter::new(rate as u32, 6);
+            m.add(x);
+            m.integrated()
+        };
+        assert_eq!(lufs6(&lfe), f64::NEG_INFINITY);
+        assert!((lufs6(&ls) - lufs6(&c) - 1.5).abs() < 0.05);
+        // Silence: no loudness at all, never NaN.
+        let mut s = LoudnessMeter::new(rate as u32, 1);
+        s.add(&vec![0.0; 48000]);
+        assert_eq!(s.integrated(), f64::NEG_INFINITY);
+        assert_eq!(s.true_peak_db(), f64::NEG_INFINITY);
     }
 }

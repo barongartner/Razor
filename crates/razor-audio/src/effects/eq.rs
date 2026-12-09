@@ -64,13 +64,28 @@ impl Chain {
                 }
             }
         }
-        for c in 0..buf.channels.min(MAX_CHANNELS) {
-            let st = &mut self.state[c];
-            let x = buf.ch_mut(c);
-            for i in 0..MAX_SECTIONS {
-                if self.have[i].is_some() {
-                    st[i].process(&self.coefs[i], x);
+        let chans = buf.channels.min(MAX_CHANNELS);
+        let mut c = 0;
+        while c < chans {
+            if c + 1 < chans {
+                let (x, y) = buf.pair_mut(c, c + 1);
+                let (lo, hi) = self.state.split_at_mut(c + 1);
+                let (sa, sb) = (&mut lo[c], &mut hi[0]);
+                for i in 0..MAX_SECTIONS {
+                    if self.have[i].is_some() {
+                        crate::dsp::process_pair(&self.coefs[i], &mut sa[i], &mut sb[i], x, y);
+                    }
                 }
+                c += 2;
+            } else {
+                let st = &mut self.state[c];
+                let x = buf.ch_mut(c);
+                for i in 0..MAX_SECTIONS {
+                    if self.have[i].is_some() {
+                        st[i].process(&self.coefs[i], x);
+                    }
+                }
+                c += 1;
             }
         }
     }

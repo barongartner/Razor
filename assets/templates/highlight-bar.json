@@ -1,0 +1,44 @@
+{
+  "id": "highlight-bar",
+  "name": "Highlight Bar",
+  "category": "callout",
+  "description": "A phrase swiped with a highlighter: two passes of marker, a little crooked, wiping on left to right with the words. For the one line in a video that matters.",
+  "tags": ["highlight", "marker", "emphasis", "quote", "keyword", "text"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 3.5,
+  "min_duration": 1.2,
+  "preview_at": 1.8,
+  "fields": [
+    {"id": "text", "label": "Phrase", "type": "text", "multiline": true, "default": "No proxies. No lag."},
+    {"id": "color", "label": "Marker", "type": "color", "default": "#FFE14D"},
+    {"id": "ink", "label": "Text", "type": "color", "default": "#121212"},
+    {"id": "font", "label": "Font", "type": "font", "default": "SF Pro Display"}
+  ],
+  "layers": [
+    {
+      "id": "pass2", "type": "shape",
+      "shape": {"kind": "rect", "radius": 10, "fill": "{color}@0.55"},
+      "layout": {"rel": "text", "size": ["100%+44", "100%+34"], "at": [8, 5]},
+      "rotate": -1.4, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.5, "delay": 0.1, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "pass1", "type": "shape",
+      "shape": {"kind": "rect", "radius": 8, "fill": "{color}"},
+      "layout": {"rel": "text", "size": ["100%+32", "100%+26"]},
+      "rotate": -1.4, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.45, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "text", "type": "title", "text": "{text}",
+      "style": {"font": "{font}", "size": 76, "weight": 800, "color": "{ink}", "tracking": -12, "line_height": 1.1},
+      "shrink": {"max_lines": 2, "min_size": 44},
+      "layout": {"anchor": "center", "max_width": "86%"},
+      "rotate": -1.4, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.04, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.25}
+    }
+  ]
+}

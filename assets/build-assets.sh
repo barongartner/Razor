@@ -78,7 +78,7 @@ def write_ico(images, path):
 
 write_ico(icons, P("app", "razor.ico"))
 
-# .razor project file icon: the split edit on a page
+# .razorproj project file icon: the split edit on a page
 doc = {s: render(master_for("doc-icon", s), os.path.join(WORK, f"doc-{s}.png"), s) for s in ICO_SIZES}
 write_ico(doc, P("app", "razor-project.ico"))
 doc[256].save(P("app", "razor-project-256.png"))

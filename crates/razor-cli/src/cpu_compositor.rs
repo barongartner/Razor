@@ -31,26 +31,29 @@
 //!
 //! Media frames are converted to RGBA by swscale at the size they are drawn (so downscales use
 //! a proper bicubic filter, not bilinear point sampling), turned upright, then drawn with an
-//! exact pixel copy when the layer isn't rotated, or bilinear sampling when it is. HLG and PQ
-//! footage (iPhone HDR video is HLG BT.2020) is converted to SDR BT.709: HDR reference white
-//! (75% HLG, 203 nits PQ) lands at 80% linear (about 90% signal), highlights roll off with a
-//! soft knee, and BT.2020 or Display P3 primaries are converted to BT.709.
+//! exact pixel copy when the layer isn't rotated, or bilinear sampling when it is. HDR and wide
+//! gamut clips (iPhone HDR video is HLG BT.2020) are brought to SDR Rec.709 with
+//! razor-colorspace's conversion for the clip (`conversion_for_clip`: the sequence's tone
+//! mapper and reference white, the clip's override), applied through its 33-point 3D LUT
+//! (`lut::lattice` and `lut::sample`, what ffmpeg jobs use), so this path matches the GPU
+//! upload shader that runs `razor_colorspace::wgsl::SNIPPET`.
 //!
-//! # Where it goes when razor-render lands
+//! # Next to razor-render
 //!
-//! `integrate::export` and `integrate::render_frames` take a `razor_export::FrameRenderer`.
-//! [`CpuFrameRenderer`] is the only thing that builds one today; razor-render's compositor
-//! plugs into the same trait, and this module can stay as the reference and as the GPU-less
-//! fallback for `render-frame --renderer cpu`.
+//! razor-render's GPU compositor (`gpu_compositor::GpuFrameRenderer`) is the fast path for
+//! exports and stills. This one stays as the reference to compare it with, the fallback when
+//! the GPU can't be opened, and `render-frame --renderer cpu`.
 
+use crate::media_frames::{MediaDecoders, scope_key};
 use anyhow::{Result, anyhow};
+use razor_colorspace::{ColorSpace, ConversionParams, Hint, MediaColor, SequenceColor, conversion_for_clip, lut};
 use razor_core::registry::{self, EffectKind};
-use razor_core::{FrameBlend, FrameGraph, ItemId, Layer, LayerSource, MediaId, Project, ResolvedEffect, Rgba, SequenceId, Time, resolve_frame};
+use razor_core::{FrameBlend, FrameGraph, Layer, LayerSource, MediaId, Project, ResolvedEffect, Rgba, SequenceId, Time, resolve_frame};
 use razor_export::{FrameRenderer, FrameTarget, PixelLayout};
-use razor_media::{ColorInfo, DecoderOptions, HwDecode, Primaries, RgbaConverter, Transfer, VideoDecoder, VideoFrame};
-use std::collections::HashMap;
+use razor_media::{ColorInfo, RgbaConverter, VideoFrame};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Transitions this compositor draws.
@@ -568,128 +571,76 @@ fn draw<T: Texels>(dst: &mut Canvas, g: &Geometry, tex: &T, opacity: f32) {
 
 // ------------------------------------------------------------------------- HDR and wide gamut
 
-/// The conversion that brings a frame with these color tags to SDR BT.709, or None when it is
-/// already there (as good as: BT.601 primaries count as BT.709).
-#[derive(Clone)]
-pub struct ToSdr {
-    lin: [f32; 256],
-    matrix: Option<[[f32; 3]; 3]>,
-    /// Linear 0..`top` to 8-bit, in `OUT_STEPS` steps.
-    out: Vec<u8>,
-    top: f32,
+/// razor-media's color tags as ffmpeg names, read by razor-colorspace the way it reads a probe.
+pub fn color_space(c: &ColorInfo) -> ColorSpace {
+    use razor_media::{Matrix, Primaries, Transfer};
+    let primaries = match c.primaries {
+        Primaries::Bt709 => "bt709",
+        Primaries::Bt601 => "smpte170m",
+        Primaries::Bt2020 => "bt2020",
+        Primaries::DisplayP3 => "smpte432",
+    };
+    let transfer = match c.transfer {
+        Transfer::Bt709 => "bt709",
+        Transfer::Srgb => "iec61966-2-1",
+        Transfer::Pq => "smpte2084",
+        Transfer::Hlg => "arib-std-b67",
+        Transfer::Linear => "linear",
+    };
+    let (matrix, rgb) = match c.matrix {
+        Matrix::Bt601 => ("smpte170m", false),
+        Matrix::Bt709 => ("bt709", false),
+        Matrix::Bt2020Ncl => ("bt2020nc", false),
+        Matrix::Rgb => ("gbr", true),
+    };
+    ColorSpace::from_ffmpeg(primaries, transfer, matrix, c.full_range, Hint { width: 0, height: 0, rgb, still: rgb })
 }
 
-const OUT_STEPS: usize = 8192;
+/// Points per side of the 3D LUT a clip's conversion is sampled into.
+pub const LUT_POINTS: usize = 33;
 
-fn oetf709(l: f64) -> f64 {
-    if l < 0.018 { 4.5 * l } else { 1.099 * l.powf(0.45) - 0.099 }
+/// A clip's conversion to the working space as a 3D LUT over R'G'B'.
+pub struct ToDisplay {
+    lattice: Vec<[f32; 3]>,
 }
 
-fn inv_oetf709(v: f64) -> f64 {
-    if v < 0.081 { v / 4.5 } else { ((v + 0.099) / 1.099).powf(1.0 / 0.45) }
-}
-
-fn srgb_eotf(v: f64) -> f64 {
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-}
-
-fn srgb_oetf(l: f64) -> f64 {
-    if l <= 0.0031308 { 12.92 * l } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
-}
-
-/// BT.2100 HLG inverse OETF: signal to normalized scene light (0..1).
-pub fn hlg_scene(e: f64) -> f64 {
-    const A: f64 = 0.17883277;
-    const B: f64 = 0.28466892;
-    const C: f64 = 0.55991073;
-    if e <= 0.5 { e * e / 3.0 } else { (((e - C) / A).exp() + B) / 12.0 }
-}
-
-/// SMPTE ST 2084 EOTF: signal to nits.
-pub fn pq_nits(e: f64) -> f64 {
-    const M1: f64 = 2610.0 / 16384.0;
-    const M2: f64 = 2523.0 / 4096.0 * 128.0;
-    const C1: f64 = 3424.0 / 4096.0;
-    const C2: f64 = 2413.0 / 4096.0 * 32.0;
-    const C3: f64 = 2392.0 / 4096.0 * 32.0;
-    let p = e.max(0.0).powf(1.0 / M2);
-    10000.0 * ((p - C1).max(0.0) / (C2 - C3 * p)).powf(1.0 / M1)
-}
-
-/// Where HDR reference white lands in SDR linear light.
-pub const SDR_WHITE: f64 = 0.8;
-
-/// Soft shoulder above `SDR_WHITE`: continuous, slope 1 at the knee, approaches 1.0.
-fn knee(l: f64) -> f64 {
-    if l <= SDR_WHITE {
-        return l.max(0.0);
-    }
-    let r = 1.0 - SDR_WHITE;
-    SDR_WHITE + r * (1.0 - (-(l - SDR_WHITE) / r).exp())
-}
-
-impl ToSdr {
-    pub fn for_color(c: &ColorInfo) -> Option<ToSdr> {
-        let hdr = matches!(c.transfer, Transfer::Hlg | Transfer::Pq);
-        let matrix: Option<[[f32; 3]; 3]> = match c.primaries {
-            Primaries::Bt2020 => Some([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]),
-            Primaries::DisplayP3 => Some([[1.2249, -0.2247, 0.0], [-0.0420, 1.0419, 0.0], [-0.0197, -0.0786, 1.0979]]),
-            _ => None,
-        };
-        if !hdr && matrix.is_none() {
+impl ToDisplay {
+    /// None when the clip needs no conversion (plain Rec.709 and sRGB).
+    pub fn new(p: &ConversionParams) -> Option<ToDisplay> {
+        if p.is_identity() {
             return None;
         }
-        let hlg_white = hlg_scene(0.75);
-        let mut lin = [0f32; 256];
-        for (i, l) in lin.iter_mut().enumerate() {
-            let v = i as f64 / 255.0;
-            *l = match c.transfer {
-                Transfer::Hlg => hlg_scene(v) / hlg_white * SDR_WHITE,
-                Transfer::Pq => pq_nits(v) / 203.0 * SDR_WHITE,
-                Transfer::Srgb => srgb_eotf(v),
-                Transfer::Linear => v,
-                Transfer::Bt709 => inv_oetf709(v),
-            } as f32;
-        }
-        let top = if hdr { lin[255].max(1.0) } else { 1.0 };
-        let srgb_out = matches!(c.transfer, Transfer::Srgb | Transfer::Linear);
-        let out = (0..=OUT_STEPS)
-            .map(|i| {
-                let l = i as f64 / OUT_STEPS as f64 * top as f64;
-                let l = if hdr { knee(l) } else { l.clamp(0.0, 1.0) };
-                let v = if srgb_out { srgb_oetf(l) } else { oetf709(l) };
-                (v.clamp(0.0, 1.0) * 255.0).round() as u8
-            })
-            .collect();
-        Some(ToSdr { lin, matrix, out, top })
+        Some(ToDisplay { lattice: lut::lattice(p, LUT_POINTS) })
     }
 
     pub fn apply(&self, rgba: &mut [u8]) {
-        let scale = OUT_STEPS as f32 / self.top;
-        let enc = |l: f32| self.out[((l.max(0.0) * scale + 0.5) as usize).min(OUT_STEPS)];
-        for p in rgba.chunks_exact_mut(4) {
-            let (r, g, b) = (self.lin[p[0] as usize], self.lin[p[1] as usize], self.lin[p[2] as usize]);
-            let (r, g, b) = match &self.matrix {
-                Some(m) => (m[0][0] * r + m[0][1] * g + m[0][2] * b, m[1][0] * r + m[1][1] * g + m[1][2] * b, m[2][0] * r + m[2][1] * g + m[2][2] * b),
-                None => (r, g, b),
-            };
-            p[0] = enc(r);
-            p[1] = enc(g);
-            p[2] = enc(b);
-        }
+        let lattice = &self.lattice;
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let rows = |chunk: &mut [u8]| {
+            for px in chunk.chunks_exact_mut(4) {
+                let c = lut::sample(lattice, LUT_POINTS, [px[0] as f32 * INV255, px[1] as f32 * INV255, px[2] as f32 * INV255]);
+                px[0] = q(c[0]);
+                px[1] = q(c[1]);
+                px[2] = q(c[2]);
+            }
+        };
+        let threads = if rgba.len() < 800_000 { 1 } else { worker_threads() };
+        let per = ((rgba.len() / 4).div_ceil(threads) * 4).max(4);
+        std::thread::scope(|s| {
+            for chunk in rgba.chunks_mut(per) {
+                s.spawn(move || rows(chunk));
+            }
+        });
     }
 }
 
 // ------------------------------------------------------------------------------- media frames
 
-/// One decoder per (media, item) on screen, so the two sides of a dissolve between parts of
-/// the same file don't fight over one decoder.
-struct Slot {
-    dec: VideoDecoder,
+/// The last picture converted for a clip: (frame pts, width, height) and its pixels.
+struct Converted {
+    key: (Time, u32, u32),
     conv: RgbaConverter,
-    /// The last converted picture: (frame pts, width, height) and its pixels.
-    image: Option<((Time, u32, u32), image::RgbaImage)>,
-    used: u64,
+    image: Option<image::RgbaImage>,
 }
 
 /// Time spent so far, in seconds.
@@ -697,33 +648,33 @@ struct Slot {
 pub struct CpuStats {
     pub frames: u64,
     pub decode_s: f64,
-    /// swscale conversion, rotation and HDR to SDR.
+    /// swscale conversion, rotation and the color conversion.
     pub convert_s: f64,
     pub composite_s: f64,
     pub decoders_opened: u64,
 }
 
 pub struct CpuCompositor {
-    paths: HashMap<MediaId, PathBuf>,
-    slots: HashMap<(MediaId, u64), Slot>,
-    sdr: HashMap<ColorInfo, Option<ToSdr>>,
-    tick: u64,
+    decoders: MediaDecoders,
+    converted: HashMap<(MediaId, u64), Converted>,
+    /// Conversion per (media, color tags) for the sequence being drawn.
+    color: HashMap<(MediaId, ColorInfo), Option<Arc<ToDisplay>>>,
+    seq_color: SequenceColor,
+    media_color: BTreeMap<MediaId, MediaColor>,
     pool: Vec<Canvas>,
     pub stats: CpuStats,
 }
 
-fn scope_key(scope: u64, item: ItemId) -> u64 {
-    // FNV-style mix of the chain of item ids (nested sequences shown twice stay apart).
-    (scope ^ item.0).wrapping_mul(0x100000001b3)
-}
-
 impl CpuCompositor {
-    pub fn new(project: &Project) -> CpuCompositor {
+    /// `sequence` is the one being exported or shown: its color settings apply to every clip,
+    /// nested ones too.
+    pub fn new(project: &Project, sequence: SequenceId) -> CpuCompositor {
         CpuCompositor {
-            paths: project.media.iter().map(|m| (m.id, PathBuf::from(&m.path))).collect(),
-            slots: HashMap::new(),
-            sdr: HashMap::new(),
-            tick: 0,
+            decoders: MediaDecoders::new(project),
+            converted: HashMap::new(),
+            color: HashMap::new(),
+            seq_color: project.sequence(sequence).map(|s| s.settings.color.clone()).unwrap_or_default(),
+            media_color: project.settings.media_color.clone(),
             pool: Vec::new(),
             stats: CpuStats::default(),
         }
@@ -735,16 +686,20 @@ impl CpuCompositor {
         if !why.is_empty() {
             return Err(Unsupported(why).into());
         }
-        self.tick += 1;
+        self.decoders.begin_frame();
         let t0 = Instant::now();
-        let before = self.stats.decode_s + self.stats.convert_s;
+        let before = self.decoders.decode_s + self.stats.convert_s;
         out.reset(width, height);
-        self.draw_graph(graph, out, 0)?;
-        // Decoders for clips that weren't on screen this frame go (they hold a lot of memory).
-        let tick = self.tick;
-        self.slots.retain(|_, s| s.used == tick);
+        let res = self.draw_graph(graph, out, 0);
+        // Decoders (and their converted pictures) of clips that weren't on screen go.
+        for k in self.decoders.end_frame() {
+            self.converted.remove(&k);
+        }
+        res?;
         self.stats.frames += 1;
-        let media = self.stats.decode_s + self.stats.convert_s - before;
+        self.stats.decode_s = self.decoders.decode_s;
+        self.stats.decoders_opened = self.decoders.opened;
+        let media = self.decoders.decode_s + self.stats.convert_s - before;
         self.stats.composite_s += (t0.elapsed().as_secs_f64() - media).max(0.0);
         Ok(())
     }
@@ -774,13 +729,13 @@ impl CpuCompositor {
                 if p.opacity <= 0.0 {
                     return Ok(());
                 }
-                let frame = self.decode(*media, scope, *time)?;
+                let frame = self.decoders.decode(*media, scope, *time)?;
                 let (dw, dh) = frame.display_size();
                 let Some(g) = geometry(&p, [dw as f64, dh as f64], seq, out) else { return Ok(()) };
                 let (iw, ih) = image_size(&g, out);
                 let key = (*media, scope);
                 self.convert(key, &frame, iw, ih)?;
-                let img = &self.slots[&key].image.as_ref().unwrap().1;
+                let img = self.converted[&key].image.as_ref().expect("converted above");
                 draw(dst, &g, &Rgba8Image { w: img.width(), h: img.height(), data: img.as_raw() }, p.opacity);
             }
             LayerSource::Generator { effect } => {
@@ -817,42 +772,32 @@ impl CpuCompositor {
         Ok(())
     }
 
-    fn slot(&mut self, media: MediaId, scope: u64) -> Result<&mut Slot> {
-        let key = (media, scope);
-        if !self.slots.contains_key(&key) {
-            let path = self.paths.get(&media).ok_or_else(|| anyhow!("media {media} isn't in the project"))?;
-            let opts = DecoderOptions { hw: HwDecode::Off, ..DecoderOptions::default() };
-            let dec = VideoDecoder::open(path, &opts).map_err(|e| anyhow!("opening {}: {e:#}", path.display()))?;
-            self.stats.decoders_opened += 1;
-            self.slots.insert(key, Slot { dec, conv: RgbaConverter::new(), image: None, used: 0 });
-        }
-        let tick = self.tick;
-        let s = self.slots.get_mut(&key).unwrap();
-        s.used = tick;
-        Ok(s)
-    }
-
-    fn decode(&mut self, media: MediaId, scope: u64, time: Time) -> Result<VideoFrame> {
-        let t0 = Instant::now();
-        let s = self.slot(media, scope)?;
-        let f = s.dec.seek_to(time).map_err(|e| anyhow!("decoding {} at {time}: {e:#}", s.dec.path().display()));
-        self.stats.decode_s += t0.elapsed().as_secs_f64();
-        f
+    /// The color conversion for `media` with these tags (None: none needed).
+    fn to_display(&mut self, media: MediaId, c: &ColorInfo) -> Option<Arc<ToDisplay>> {
+        let (seq, mc) = (&self.seq_color, &self.media_color);
+        self.color
+            .entry((media, *c))
+            .or_insert_with(|| {
+                let p = conversion_for_clip(&color_space(c), seq, &mc.get(&media).cloned().unwrap_or_default());
+                ToDisplay::new(&p).map(Arc::new)
+            })
+            .clone()
     }
 
     fn convert(&mut self, key: (MediaId, u64), frame: &VideoFrame, w: u32, h: u32) -> Result<()> {
         let want = (frame.pts, w, h);
-        if self.slots[&key].image.as_ref().map(|(k, _)| *k == want).unwrap_or(false) {
+        if self.converted.get(&key).map(|c| c.key == want && c.image.is_some()).unwrap_or(false) {
             return Ok(());
         }
         let t0 = Instant::now();
-        let sdr = self.sdr.entry(frame.color).or_insert_with(|| ToSdr::for_color(&frame.color)).clone();
-        let s = self.slots.get_mut(&key).unwrap();
-        let mut img = s.conv.convert(frame, w, h).map_err(|e| anyhow!("converting a frame of {}: {e:#}", s.dec.path().display()))?;
-        if let Some(c) = sdr {
-            c.apply(img.as_mut());
+        let lut = self.to_display(key.0, &frame.color);
+        let c = self.converted.entry(key).or_insert_with(|| Converted { key: want, conv: RgbaConverter::new(), image: None });
+        let mut img = c.conv.convert(frame, w, h).map_err(|e| anyhow!("converting a frame of media {}: {e:#}", key.0))?;
+        if let Some(l) = lut {
+            l.apply(img.as_mut());
         }
-        s.image = Some((want, img));
+        c.key = want;
+        c.image = Some(img);
         self.stats.convert_s += t0.elapsed().as_secs_f64();
         Ok(())
     }
@@ -911,7 +856,7 @@ pub struct CpuFrameRenderer {
 
 impl CpuFrameRenderer {
     pub fn new(project: Project, sequence: SequenceId) -> CpuFrameRenderer {
-        let comp = CpuCompositor::new(&project);
+        let comp = CpuCompositor::new(&project, sequence);
         CpuFrameRenderer { project, sequence, comp, canvas: Canvas::default(), render_s: 0.0 }
     }
 
@@ -949,7 +894,7 @@ impl FrameRenderer for CpuFrameRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use razor_core::{Rate, TrackId, Value};
+    use razor_core::{ItemId, Rate, TrackId, Value};
     use std::collections::BTreeMap;
 
     fn effect(kind: &str, params: &[(&str, Value)]) -> ResolvedEffect {
@@ -977,7 +922,9 @@ mod tests {
     }
 
     fn render(g: &FrameGraph, w: u32, h: u32) -> Canvas {
-        let mut c = CpuCompositor { paths: HashMap::new(), slots: HashMap::new(), sdr: HashMap::new(), tick: 0, pool: Vec::new(), stats: CpuStats::default() };
+        let p = Project::new("t");
+        let s = p.active_sequence.unwrap();
+        let mut c = CpuCompositor::new(&p, s);
         let mut out = Canvas::default();
         c.render(g, w, h, &mut out).unwrap();
         out
@@ -1115,17 +1062,22 @@ mod tests {
     }
 
     #[test]
-    fn hlg_reference_white_lands_near_90_percent() {
-        let c = ColorInfo { matrix: razor_media::Matrix::Bt2020Ncl, primaries: Primaries::Bt2020, transfer: Transfer::Hlg, full_range: false };
-        let t = ToSdr::for_color(&c).unwrap();
-        let mut px = [191u8, 191, 191, 255, 0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255];
+    fn hlg_goes_through_razor_colorspace() {
+        use razor_media::{Matrix, Primaries, Transfer};
+        let hlg = ColorInfo { matrix: Matrix::Bt2020Ncl, primaries: Primaries::Bt2020, transfer: Transfer::Hlg, full_range: false };
+        let cs = color_space(&hlg);
+        assert_eq!(cs, ColorSpace::BT2100_HLG);
+        let p = conversion_for_clip(&cs, &SequenceColor::default(), &MediaColor::default());
+        let t = ToDisplay::new(&p).expect("HLG needs converting");
+        // 75% HLG gray (HDR reference white) lands near 90% like razor-colorspace says, black
+        // stays black, and the LUT agrees with razor-colorspace's own CPU path.
+        let mut px = [191u8, 191, 191, 255, 0, 0, 0, 255];
         t.apply(&mut px);
-        assert!((225..=232).contains(&px[0]) && px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1, "75% HLG gray -> {:?}", &px[..4]);
+        let want = razor_colorspace::to_display([191.0 / 255.0; 3], &p).map(|v| (v * 255.0).round() as i32);
+        assert!((px[0] as i32 - want[0]).abs() <= 2, "{px:?} vs {want:?}");
+        assert!((215..=240).contains(&px[0]), "{px:?}");
         assert_eq!(&px[4..8], &[0, 0, 0, 255]);
-        assert!(px[8] >= 250, "HLG peak -> {:?}", &px[8..12]);
-        assert!((120..=150).contains(&px[12]), "50% HLG -> {:?}", &px[12..16]);
-        let sdr = ColorInfo { matrix: razor_media::Matrix::Bt709, primaries: Primaries::Bt709, transfer: Transfer::Bt709, full_range: false };
-        assert!(ToSdr::for_color(&sdr).is_none());
-        assert!((knee(SDR_WHITE + 1e-9) - SDR_WHITE).abs() < 1e-6 && knee(100.0) <= 1.0);
+        let sdr = ColorInfo { matrix: Matrix::Bt709, primaries: Primaries::Bt709, transfer: Transfer::Bt709, full_range: false };
+        assert!(ToDisplay::new(&conversion_for_clip(&color_space(&sdr), &SequenceColor::default(), &MediaColor::default())).is_none());
     }
 }

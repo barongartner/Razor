@@ -1,0 +1,103 @@
+{
+  "id": "follow-prompt",
+  "name": "Follow Prompt",
+  "category": "social",
+  "description": "A follow card rises in with the logo, handle and a Follow button; a finger tap lands on the button and it flips to Following. Put it in the last seconds of a reel or right after the hook.",
+  "tags": ["follow", "subscribe", "cta", "handle", "instagram", "tiktok", "youtube"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 3.5,
+  "min_duration": 2.4,
+  "preview_at": 1.0,
+  "fields": [
+    {"id": "logo", "label": "Logo", "type": "image", "default": ""},
+    {"id": "handle", "label": "Handle", "type": "text", "default": "@barongartner"},
+    {"id": "label", "label": "Line", "type": "text", "default": "New apps every week"},
+    {"id": "action", "label": "Button", "type": "text", "default": "Follow"},
+    {"id": "done", "label": "After Tap", "type": "text", "default": "Following"},
+    {"id": "accent", "label": "Button Color", "type": "color", "default": "#F2A93B"},
+    {"id": "button_ink", "label": "Button Text", "type": "color", "default": "#1A1206"}
+  ],
+  "layers": [
+    {
+      "id": "card", "type": "shape",
+      "shape": {"kind": "rect", "radius": 62, "fill": "#0E0F12@0.86", "stroke": {"color": "#FFFFFF@0.1", "width": 1.5}},
+      "layout": {"rel": "badge,handle,label,button", "size": ["100%+72", "100%+64"]},
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "badge", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "#16171B", "stroke": {"color": "{accent}", "width": 4}},
+      "layout": {"anchor": "bottom_left", "origin": [0, 1], "at": [36, -40], "size": [128, 128]},
+      "aspect": {"16:9": {"anchor": "bottom", "origin": [0.5, 1], "at": [-250, -40]}},
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.04},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "avatar", "type": "image", "image": "{logo}", "when": "logo",
+      "layout": {"rel": "badge", "size": ["100%-30", "100%-30"]},
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.04},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "handle", "type": "title", "text": "{handle}",
+      "style": {"font": "SF Pro Display", "size": 52, "weight": 700, "color": "#FFFFFF", "tracking": -6},
+      "shrink": {"max_lines": 1, "min_size": 34},
+      "layout": {"rel": "badge", "anchor": "right", "origin": [0, 1], "at": [30, -8], "max_width": 360},
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.1},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "label", "type": "title", "text": "{label}",
+      "style": {"font": "SF Pro Text", "size": 29, "weight": 400, "color": "#A9ADB7"},
+      "shrink": {"max_lines": 1, "min_size": 18},
+      "layout": {"rel": "badge", "anchor": "right", "origin": [0, 0], "at": [31, 16], "max_width": 360},
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.14},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "button", "type": "shape", "out": 1.55,
+      "shape": {"kind": "rect", "radius": 38, "fill": "{accent}"},
+      "layout": {"rel": "handle,label", "anchor": "right", "origin": [0, 0.5], "at": [40, 0], "size": [236, 76]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.18},
+      "keys": {"scale": [[1.2, 100, "out_cubic"], [1.32, 92, "out_cubic"], [1.55, 100]]}
+    },
+    {
+      "id": "button_text", "type": "title", "text": "{action}", "out": 1.55,
+      "style": {"font": "SF Pro Text", "size": 34, "weight": 600, "color": "{button_ink}", "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 18},
+      "layout": {"rel": "button", "anchor": "center", "max_width": 206},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "rise", "dist": 60, "dur": 0.6, "delay": 0.18},
+      "keys": {"scale": [[1.2, 100, "out_cubic"], [1.32, 92, "out_cubic"], [1.55, 100]]}
+    },
+    {
+      "id": "button_done", "type": "shape", "in": 1.55,
+      "shape": {"kind": "rect", "radius": 38, "fill": "#2D3037", "stroke": {"color": "#FFFFFF@0.18", "width": 1.5}},
+      "layout": {"rel": "button", "size": ["100%", "100%"]},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "done_text", "type": "title", "text": "{done}", "in": 1.55,
+      "style": {"font": "SF Pro Text", "size": 34, "weight": 600, "color": "#FFFFFF", "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 18},
+      "layout": {"rel": "button", "anchor": "center", "max_width": 206},
+      "exit": {"preset": "slide_down", "dist": 60, "dur": 0.35}
+    },
+    {
+      "id": "tap", "type": "shape", "in": 1.2, "out": 1.9,
+      "shape": {"kind": "ellipse", "fill": "#FFFFFF@0.55"},
+      "layout": {"rel": "button", "anchor": "center", "at": [22, 8], "size": [62, 62]},
+      "pivot": [0.5, 0.5],
+      "keys": {"scale": [[0, 140, "out_cubic"], [0.12, 80, "out_cubic"], [0.35, 100]], "opacity": [[0, 0], [0.08, 100], [0.35, 100], ["end", 0]]}
+    },
+    {
+      "id": "ripple", "type": "shape", "in": 1.3, "out": 2.0,
+      "shape": {"kind": "ellipse", "stroke": {"color": "#FFFFFF", "width": 4}},
+      "layout": {"rel": "button", "anchor": "center", "at": [22, 8], "size": [72, 72]},
+      "pivot": [0.5, 0.5],
+      "keys": {"scale": [[0, 60, "out_cubic"], ["end", 260]], "opacity": [[0, 90], ["end", 0]]}
+    }
+  ]
+}

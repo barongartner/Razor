@@ -17,9 +17,12 @@
 //! - `history`: undo and redo by snapshot
 //! - `validate`: project invariants
 //! - `versions`: the last N autosaves of a project in a folder
+//! - `template`: motion graphics templates (format, layout, field values); ops in `ops/templates.rs`
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
+//! - `color_mgmt`: working space, and how HDR clips are tone mapped per sequence and per clip
 
+pub mod color_mgmt;
 pub mod graph;
 pub mod helper;
 pub mod history;
@@ -30,6 +33,7 @@ pub mod ops;
 pub mod project;
 pub mod registry;
 pub mod sequence;
+pub mod template;
 pub mod time;
 pub mod validate;
 pub mod value;
@@ -38,6 +42,7 @@ pub mod versions;
 #[cfg(test)]
 pub(crate) mod testutil;
 
+pub use color_mgmt::*;
 pub use graph::*;
 pub use history::History;
 pub use ids::*;

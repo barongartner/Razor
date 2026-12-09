@@ -23,12 +23,12 @@ razor-cli: headless Razor for the render helper
 
   razor-cli info [--backend vulkan|gl|all] [--adapter SPEC]
   razor-cli test-frame <out.png> [--adapter SPEC] [--size WxH]
-  razor-cli render-frame <project.razor> <seconds>[,<seconds>...] <out.png>
+  razor-cli render-frame <project.razorproj> <seconds>[,<seconds>...] <out.png>
                          [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W]
-                         [--renderer cpu|fallback] [--adapter SPEC]
-  razor-cli export <job.json> [--adapter SPEC] [--dry-run]
+                         [--renderer auto|gpu|cpu|fallback] [--adapter SPEC]
+  razor-cli export <job.json> [--renderer auto|gpu|cpu] [--adapter SPEC] [--dry-run]
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
-  razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
+  razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
                   [--sequence ID] [--remap FROM=TO]...
   razor-cli demo <out.razor> [--with-media PATH]
 
@@ -204,17 +204,18 @@ fn numbered(path: &str, n: usize, count: usize) -> CliResult<PathBuf> {
 }
 
 fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let usage = "razor-cli render-frame <project.razor> <seconds>[,<seconds>...] <out.png> [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W] [--renderer cpu|fallback] [--adapter SPEC]";
+    let usage = "razor-cli render-frame <project.razorproj> <seconds>[,<seconds>...] <out.png> [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W] [--renderer auto|gpu|cpu|fallback] [--adapter SPEC]";
     let a = args::parse(argv, &Spec { values: &["adapter", "sequence", "remap", "size", "width", "renderer"], flags: &[] })?;
     let pos = a.positionals(3, usage)?;
     let secs = parse_times(&pos[1], usage)?;
     let remap = prepare::remap_from_args(&a.values("remap"))?;
     let project_path = PathBuf::from(remap.apply(&pos[0]));
     let out_pattern = remap.apply(&pos[2]);
-    let renderer = a.value("renderer").unwrap_or("cpu");
-    if !["cpu", "fallback"].contains(&renderer) {
-        return Err(CliError::Usage(format!("unknown renderer {renderer} (cpu or fallback)")));
+    let renderer = a.value("renderer").unwrap_or("auto");
+    if !["auto", "gpu", "cpu", "fallback"].contains(&renderer) {
+        return Err(CliError::Usage(format!("unknown renderer {renderer} (auto, gpu, cpu or fallback)")));
     }
+    let adapter_spec = AdapterSpec::from_option(a.value("adapter"));
     out.start("render-frame", json!({"project": project_path, "seconds": secs, "output": out_pattern, "renderer": renderer}));
 
     let (project, rep) = prepare::load_project(&project_path, &remap)?;
@@ -252,25 +253,30 @@ fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<(
 
     let t0 = Instant::now();
     let mut done = Vec::with_capacity(frames.len());
-    let mut adapter_name = None;
+    let adapter_name;
     let used_renderer;
-    if renderer == "cpu" {
-        let mut r = integrate::still_frames(&project, sid);
+    let mut stats = serde_json::Value::Null;
+    if renderer != "fallback" {
+        let mut r = integrate::Frames::open(renderer, &adapter_spec, &project, sid, out)?;
+        for (_, graph, _) in &frames {
+            let why = r.unsupported(graph);
+            if !why.is_empty() {
+                return Err(CliError::Unsupported(why));
+            }
+        }
         for (t, graph, path) in &frames {
             let f0 = Instant::now();
-            let canvas = r.draw(*t, w, h).map_err(|e| match e.downcast_ref::<cpu_compositor::Unsupported>() {
-                Some(u) => CliError::Unsupported(u.0.clone()),
-                None => CliError::Internal(format!("{e:#}")),
-            })?;
-            let rgba = canvas.to_rgba8();
+            let rgba = r.draw_rgba8(*t, w, h)?;
             mkparent(path)?;
             write_png(path, w, h, &rgba)?;
             let center = crate::frame::pixel(&rgba, w, w / 2, h / 2);
             done.push((*t, graph.layers.len(), path.clone(), center, f0.elapsed().as_secs_f64()));
         }
-        used_renderer = "cpu";
+        used_renderer = r.name();
+        stats = r.stats();
+        adapter_name = stats.get("adapter").and_then(|a| a.as_str()).map(String::from);
     } else {
-        let (gpu, adapter, _) = gpu::open(&AdapterSpec::from_option(a.value("adapter")))?;
+        let (gpu, adapter, _) = gpu::open(&adapter_spec)?;
         out.emit(&gpu.event());
         let max = gpu.limits.max_texture_dimension_2d;
         if w > max || h > max {
@@ -321,14 +327,15 @@ fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<(
             "ms": ms(t0.elapsed().as_secs_f64()),
             "center_rgba": center,
             "frames": list,
+            "stats": stats,
         }),
     );
     Ok(())
 }
 
 fn export<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let a = args::parse(argv, &Spec { values: &["adapter"], flags: &["dry-run"] })?;
-    let pos = a.positionals(1, "razor-cli export <job.json> [--adapter SPEC] [--dry-run]")?;
+    let a = args::parse(argv, &Spec { values: &["adapter", "renderer"], flags: &["dry-run"] })?;
+    let pos = a.positionals(1, "razor-cli export <job.json> [--renderer auto|gpu|cpu] [--adapter SPEC] [--dry-run]")?;
     let job_path = Path::new(&pos[0]);
     let text = std::fs::read_to_string(job_path).map_err(|e| CliError::io(job_path.display(), e))?;
     let full: ExportJob = serde_json::from_str(&text).map_err(|e| CliError::Project(format!("{}: {e}", job_path.display())))?;
@@ -369,7 +376,7 @@ fn export<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
         return Ok(());
     }
 
-    let req = ExportRequest { job: &full, project: &project, sequence: sid, range, frames, output: &output };
+    let req = ExportRequest { job: &full, project: &project, sequence: sid, range, frames, output: &output, renderer: a.value("renderer").unwrap_or("auto") };
     let detail = integrate::export(&AdapterSpec::from_option(a.value("adapter")), &req, out)?;
     // Encoders exit fine on broken output; at least make sure something real landed.
     let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
@@ -408,7 +415,7 @@ fn analyze<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
 /// readback per frame (what an export pays before encoding). Default: the demo project at
 /// t=3 (two mattes), 1080x1920, 120 frames.
 fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let usage = "razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC] [--sequence ID] [--remap FROM=TO]...";
+    let usage = "razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC] [--sequence ID] [--remap FROM=TO]...";
     let a = args::parse(argv, &Spec { values: &["frames", "size", "adapter", "sequence", "remap"], flags: &[] })?;
     let remap = prepare::remap_from_args(&a.values("remap"))?;
     let (project, secs) = match a.pos.as_slice() {
@@ -626,7 +633,7 @@ mod tests {
         let proj = tmp("demo-cpu.razor");
         run_cmd(&["demo", proj.to_str().unwrap()]).0.unwrap();
         let out = tmp("demo-cpu {n}.png");
-        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1,3,7", out.to_str().unwrap(), "--width", "108"]);
+        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1,3,7", out.to_str().unwrap(), "--width", "108", "--renderer", "cpu"]);
         r.unwrap();
         let done = l.last().unwrap();
         assert_eq!(done["detail"]["renderer"], "cpu");
@@ -651,26 +658,25 @@ mod tests {
         let _ = blur;
         let proj = tmp("blur.razor");
         p.save(&proj).unwrap();
-        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1", tmp("blur.png").to_str().unwrap(), "--size", "54x96"]);
+        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1", tmp("blur.png").to_str().unwrap(), "--size", "54x96", "--renderer", "cpu"]);
         assert!(matches!(&r, Err(CliError::Unsupported(w)) if w[0].contains("razor.blur.gaussian")), "{r:?}");
         assert_eq!(l.last().unwrap()["kind"], "unsupported");
     }
 
-    /// A real export of the matte demo at a small size: encode, mux, verify, report. Encodes,
-    /// so it only runs on the helper (`helper/deploy.sh --test`), never on Baron's PC.
-    #[test]
-    #[cfg_attr(windows, ignore)]
-    fn export_encodes_and_verifies_the_demo() {
-        let proj = tmp("export-demo.razor");
+    /// A real export of the matte demo at a small size with `renderer`: encode, mux, verify,
+    /// report. Encodes, so it only runs on the helper (`helper/deploy.sh --test`), never on
+    /// Baron's PC.
+    fn export_demo(renderer: &str) {
+        let proj = tmp(&format!("export-demo-{renderer}.razorproj"));
         run_cmd(&["demo", proj.to_str().unwrap()]).0.unwrap();
         let mut preset = razor_export::preset::find(&razor_export::preset::builtin(), "instagram_reel").unwrap().clone();
         preset.video.as_mut().unwrap().size = razor_export::preset::OutputSize::Exact { width: 270, height: 480 };
         preset.video.as_mut().unwrap().speed = Some("ultrafast".into());
-        let out = tmp("export-demo.mp4");
+        let out = tmp(&format!("export-demo-{renderer}.mp4"));
         let _ = std::fs::remove_file(&out);
-        let job = tmp("export-demo.json");
+        let job = tmp(&format!("export-demo-{renderer}.json"));
         std::fs::write(&job, serde_json::to_string(&json!({"project": proj, "preset": preset, "range": [1.0, 3.5], "output": out})).unwrap()).unwrap();
-        let (r, l) = run_cmd(&["export", job.to_str().unwrap()]);
+        let (r, l) = run_cmd(&["export", job.to_str().unwrap(), "--renderer", renderer]);
         r.unwrap();
         let done = l.last().unwrap();
         assert_eq!(done["event"], "done");
@@ -678,10 +684,28 @@ mod tests {
         assert_eq!(d["frames"], 75);
         assert_eq!(d["width"], 270);
         assert_eq!(d["verify"]["ok"], true, "{d}");
-        assert_eq!(d["renderer"], "cpu");
+        assert_eq!(d["renderer"], renderer);
+        assert!(d[renderer]["frames"].as_u64().unwrap() >= 75, "{d}");
         assert!(d["times"]["pipeline"].as_f64().unwrap() > 0.0);
         assert!(d["samples"].as_u64().unwrap() > 0);
         assert!(l.iter().any(|e| e["event"] == "progress" && e["stage"] == "render"));
         assert!(std::fs::metadata(&out).unwrap().len() > 0);
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore)]
+    fn export_encodes_and_verifies_the_demo_on_the_cpu() {
+        export_demo("cpu");
+    }
+
+    /// Needs a GPU (the helper's HD 8570): `RAZOR_GPU_TESTS=1`, as in tests/gpu.rs.
+    #[test]
+    #[cfg_attr(windows, ignore)]
+    fn export_encodes_and_verifies_the_demo_on_the_gpu() {
+        if std::env::var("RAZOR_GPU_TESTS").map(|v| v != "1").unwrap_or(true) {
+            eprintln!("skipped: set RAZOR_GPU_TESTS=1 on a machine with a GPU");
+            return;
+        }
+        export_demo("gpu");
     }
 }

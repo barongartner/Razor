@@ -1,0 +1,21 @@
+[package]
+name = "razor-colorspace"
+edition.workspace = true
+version.workspace = true
+description = "Color spaces and HDR to SDR: transfer functions (sRGB, BT.709/1886, HLG, PQ), BT.2020 and P3 to Rec.709 with gamut compression, tone mapping (BT.2390, Hable, ACES), as a CPU reference and a WGSL snippet for the upload shader."
+
+[features]
+# Runs the WGSL snippet on the real GPU in tests/wgsl.rs and compares it with the CPU
+# reference: `lowcargo.sh test -p razor-colorspace --features gpu-tests`. Off by default so
+# the plain test run doesn't compile wgpu.
+gpu-tests = ["dep:wgpu", "dep:pollster"]
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+bytemuck = { version = "1", features = ["derive"] }
+wgpu = { version = "30", optional = true }
+pollster = { version = "1", optional = true }
+
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in"] }
+png = "0.18"
