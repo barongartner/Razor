@@ -8,7 +8,7 @@
 //!
 //! ```json
 //! {"project": "/home/baron/razor/jobs/Reel-1733/project.razor",
-//!  "remap": [["C:\\Users\\Baron\\Videos\\a.mov", "/home/baron/razor/media/9f3c.../a.mov"]],
+//!  "remap": [["C:\\Users\\Baron\\Videos\\a.mov", "/home/baron/razor/media/export/9f3c.../a.mov"]],
 //!  "preset": { ...razor_export::Preset... },
 //!  "range": [0.0, 30.0],
 //!  "output": "/home/baron/razor/jobs/Reel-1733/Reel.mp4",

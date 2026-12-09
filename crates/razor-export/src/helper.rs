@@ -5,7 +5,7 @@
 //! 2. Trims big files down to the used span (stream copy, no re-encode, cached in
 //!    `F:\Space\Razor\Exports\Staging`) when that saves a lot, and shifts the project copy's
 //!    source times to match. Small or mostly-used files go as they are.
-//! 3. Sends each file once into the helper's media cache (`~/razor/media/<key>/`), keyed by path,
+//! 3. Sends each file once into the helper's media cache (`~/razor/media/export/<key>/`), keyed by path,
 //!    size, modification time and trimmed span, so re-exports send nothing.
 //! 4. Writes `project.razor` (paths pointing at the cache) and `job.json` (`job::ExportJob`)
 //!    into `~/razor/jobs/<name>/`.
@@ -474,7 +474,7 @@ pub fn trim_media(src: &Path, span: TimeRange, dst: &Path) -> Result<Trimmed> {
 
 struct Upload {
     local: PathBuf,
-    /// Relative to the helper root: `media/<key>/<name>`.
+    /// Relative to the helper root: `media/export/<key>/<name>`.
     remote: String,
 }
 
@@ -555,7 +555,7 @@ fn prepare(cfg: &HelperConfig, project: &Project, seq: SequenceId, range: TimeRa
             }
         }
         let key = media_key(&local, key_span)?;
-        let rel = format!("media/{key}/{}", file_name(&sent));
+        let rel = format!("media/export/{key}/{}", file_name(&sent));
         let abs = format!("{remote_root}/{rel}");
         remap.push((m.path.clone(), abs.clone()));
         copy.media_mut(*id).unwrap().path = abs;
@@ -567,7 +567,7 @@ fn prepare(cfg: &HelperConfig, project: &Project, seq: SequenceId, range: TimeRa
         let local = PathBuf::from(&*s);
         if local.exists() {
             if let Ok(key) = media_key(&local, None) {
-                let rel = format!("media/{key}/{}", file_name(&local));
+                let rel = format!("media/export/{key}/{}", file_name(&local));
                 extra.push((s.clone(), rel.clone()));
                 *s = format!("{remote_root}/{rel}");
             }
@@ -746,9 +746,10 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     let name = job_name(project);
     let jobdir = format!("{root}/jobs/{name}");
     let jobdir_abs = format!("{home}/{jobdir}");
-    // Prune the media cache, then find out what the helper already has.
+    // Prune export's own media cache (other tools keep folders in ~/razor/media too), then
+    // find out what the helper already has.
     let mut check_script = format!(
-        "mkdir -p \"$HOME\"/{r}/media \"$HOME\"/{j}\nfind \"$HOME\"/{r}/media -mindepth 1 -maxdepth 1 -type d -mtime +{d} -exec rm -rf {{}} + 2>/dev/null || true\n",
+        "mkdir -p \"$HOME\"/{r}/media/export \"$HOME\"/{j}\nfind \"$HOME\"/{r}/media/export -mindepth 1 -maxdepth 1 -type d -mtime +{d} -exec rm -rf {{}} + 2>/dev/null || true\n",
         r = sh(root),
         j = sh(&jobdir),
         d = cfg.cache_days

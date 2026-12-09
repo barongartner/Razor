@@ -424,6 +424,45 @@ fn real_footage_reel_export() {
     assert_eq!((r.width, r.height, r.frames), (1080, 1920, 60));
 }
 
+/// The real razor-cli on the helper reads the job this runner writes: it must get past parsing,
+/// path remapping and its missing-media check. Until razor-export is linked into it, it stops
+/// there with `not_linked`; after that, the export must come back verified.
+#[test]
+#[ignore]
+fn helper_job_is_accepted_by_razor_cli() {
+    let cfg = helper::HelperConfig::default();
+    assert!(cfg.ping(), "helper not reachable");
+    let src = out_dir("helper").join("Helper Source.mp4");
+    if !src.exists() {
+        make_source(&src, 3.0, &smart_preset());
+    }
+    let mut p = Project::new("Razor Cli Check");
+    let seq = p.active_sequence.unwrap();
+    let m = import(&mut p, &src);
+    let a = clip(&mut p, m, Time::ZERO, Time::from_secs(1.0), Time::from_secs(0.5));
+    let s = p.sequence_mut(seq).unwrap();
+    s.settings.width = 320;
+    s.settings.height = 240;
+    s.video_tracks[0].items = vec![a];
+    let mut pr = preset::find(&preset::builtin(), "youtube_1080p").unwrap().clone();
+    pr.video.as_mut().unwrap().size = OutputSize::Sequence;
+    let out = out_dir("helper").join("Razor Cli Check.mp4");
+    let spec = ExportSpec::new(pr, &out);
+    match helper::export_on_helper(&cfg, &p, &spec, &CancelToken::new(), &mut |_| {}) {
+        Ok(r) => {
+            eprintln!("razor-cli exported: {r:?}");
+            assert_eq!(r.frames, 30);
+            assert!(r.verify.map(|v| v.ok).unwrap_or(false));
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            eprintln!("{msg}");
+            assert!(msg.contains("not_linked"), "razor-cli rejected the job: {msg}");
+        }
+    }
+    assert_eq!(cfg.run("ls \"$HOME\"/razor/jobs | grep -c Razor_Cli_Check || true").unwrap().trim(), "0");
+}
+
 /// Ships a project to the real render helper and back, with a stand-in razor-cli (a bash script
 /// that encodes with the helper's ffmpeg and prints RAZOR-EVENT lines), until razor-cli lands.
 #[test]
