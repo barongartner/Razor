@@ -498,7 +498,9 @@ pub fn export(project: &Project, seq: SequenceId, opts: &XmemlOptions) -> Result
 // Reading.
 
 fn num(e: &Element, k: &str) -> Option<i64> {
-    e.child_text(k)?.parse::<f64>().ok().map(|v| v.round() as i64)
+    // Frame counts; anything past MAX_DOC_TIME at 1000 fps is corruption.
+    let v = e.child_text(k)?.parse::<f64>().ok()?;
+    (v.is_finite() && v.abs() <= crate::timecode::MAX_DOC_TIME.secs() * 1000.0).then(|| v.round() as i64)
 }
 
 fn param_value<'a>(effect: &'a Element, id: &str) -> Option<&'a Element> {
@@ -715,7 +717,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
                             m.kind = if m.has_video { MediaKind::Video } else { MediaKind::Audio };
                             let tc = def
                                 .child("timecode")
-                                .and_then(|t| t.child_text("frame").and_then(|v| v.parse::<i64>().ok()).or_else(|| t.child_text("string").and_then(|s| tc_to_frames(&s, frate, None))))
+                                .and_then(|t| t.child_text("frame").and_then(|v| v.parse::<i64>().ok()).and_then(|v| crate::timecode::sane_frames(v, frate)).or_else(|| t.child_text("string").and_then(|s| tc_to_frames(&s, frate, None))))
                                 .unwrap_or(0);
                             m.start_tc = Time::from_frames(tc, frate);
                             if let Some(d) = num(def, "duration") {

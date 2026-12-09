@@ -2,6 +2,21 @@
 
 use razor_core::{Rate, Time, FLICKS_PER_SECOND};
 
+/// Longest time a document may name (1000 hours). Anything bigger is corruption; refusing it
+/// keeps later sums of offsets and durations far from overflowing.
+pub const MAX_DOC_TIME: Time = Time(1000 * 3600 * FLICKS_PER_SECOND);
+
+/// `t` if a document may sensibly say it.
+pub fn sane(t: Time) -> Option<Time> {
+    (t.0.checked_abs()? <= MAX_DOC_TIME.0).then_some(t)
+}
+
+/// A frame count a document may sensibly say at `rate`.
+pub fn sane_frames(n: i64, rate: Rate) -> Option<i64> {
+    let max = (MAX_DOC_TIME.0 as i128 * rate.num as i128 / (FLICKS_PER_SECOND as i128 * rate.den.max(1) as i128)) as i64;
+    (n.checked_abs()? <= max).then_some(n)
+}
+
 /// Drop frame only exists for 29.97 and 59.94.
 pub fn can_drop(rate: Rate) -> bool {
     drop_per_minute(rate).is_some()
@@ -57,7 +72,7 @@ pub fn tc_to_frames(tc: &str, rate: Rate, force_drop: Option<bool>) -> Option<i6
         None => (false, s),
     };
     if s.chars().all(|c| c.is_ascii_digit()) && !s.is_empty() {
-        let n: i64 = s.parse().ok()?;
+        let n: i64 = sane_frames(s.parse().ok()?, rate)?;
         return Some(if neg { -n } else { n });
     }
     let parts: Vec<&str> = s.split([':', ';', '.', ',']).collect();
@@ -72,7 +87,7 @@ pub fn tc_to_frames(tc: &str, rate: Rate, force_drop: Option<bool>) -> Option<i6
         n[i] = p.parse().ok()?;
     }
     let fps = rate.nominal_fps() as i64;
-    if n[1] >= 60 || n[2] >= 60 || n[3] >= fps.max(1) {
+    if n[0] >= 1000 || n[1] >= 60 || n[2] >= 60 || n[3] >= fps.max(1) {
         return None;
     }
     let marked_drop = s.contains(';') || s.contains('.') || s.contains(',');
@@ -130,17 +145,20 @@ pub fn parse_rational(s: &str) -> Option<Time> {
         if d == 0 {
             return None;
         }
-        let num = n * FLICKS_PER_SECOND as i128;
+        let num = n.checked_mul(FLICKS_PER_SECOND as i128)?;
         let q = num.div_euclid(d);
         let r = num.rem_euclid(d);
-        let t = if r * 2 >= d { q + 1 } else { q };
-        return Some(Time(t as i64));
+        let t = if r.checked_mul(2)? >= d.abs() { q + 1 } else { q };
+        return sane(Time(i64::try_from(t).ok()?));
     }
     if let Ok(n) = s.parse::<i64>() {
-        return Some(Time(n.checked_mul(FLICKS_PER_SECOND)?));
+        return sane(Time(n.checked_mul(FLICKS_PER_SECOND)?));
     }
     let f: f64 = s.parse().ok()?;
-    f.is_finite().then(|| Time::from_secs(f))
+    if !f.is_finite() || f.abs() > MAX_DOC_TIME.secs() {
+        return None;
+    }
+    Some(Time::from_secs(f))
 }
 
 /// Frame duration as FCPXML writes it: `1001/30000s`, `1/30s`.

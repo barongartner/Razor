@@ -317,9 +317,11 @@ pub fn remix(music: &Music, opts: &RemixOptions) -> RemixPlan {
         }
     }
 
-    // Song time of a segment's ends: the first starts at 0 (pickup), the last runs to the end.
-    let seg_time = |s: usize, e: usize| -> TimeRange {
-        let a = if s == 0 { Time::ZERO } else { bars[s] };
+    // Song time of a segment's ends: the first segment starts at 0 (with the pickup), the last
+    // runs to the end. A later segment landing on bar 0 starts on its downbeat: replaying the
+    // pickup there would push every bar after the join off the beat.
+    let seg_time = |first: bool, s: usize, e: usize| -> TimeRange {
+        let a = if first { Time::ZERO } else { bars[s] };
         let b = if e == nb { dur } else { bars[e] };
         TimeRange::new(a, b)
     };
@@ -349,7 +351,7 @@ pub fn remix(music: &Music, opts: &RemixOptions) -> RemixPlan {
             }
             segs.reverse();
             jumps.reverse();
-            let real = segs.iter().fold(Time::ZERO, |acc, &(s, e)| acc + seg_time(cands[s], cands[e]).duration());
+            let real = segs.iter().enumerate().fold(Time::ZERO, |acc, (i, &(s, e))| acc + seg_time(i == 0, cands[s], cands[e]).duration());
             let err = (real - target).secs() / bar_len.secs();
             let score = v + W_DUR * (err * err) as f32;
             if best.as_ref().map(|b| score < b.0).unwrap_or(true) {
@@ -368,7 +370,7 @@ pub fn remix(music: &Music, opts: &RemixOptions) -> RemixPlan {
     let segments: Vec<Segment> = segs
         .iter()
         .enumerate()
-        .map(|(i, &(s, e))| Segment { source: seg_time(cands[s], cands[e]), crossfade_in: if i == 0 { Time::ZERO } else { xf } })
+        .map(|(i, &(s, e))| Segment { source: seg_time(i == 0, cands[s], cands[e]), crossfade_in: if i == 0 { Time::ZERO } else { xf } })
         .collect();
     let jumps: Vec<RemixJump> = jumps
         .iter()
@@ -626,6 +628,29 @@ mod tests {
         check_shape(&p, m.duration);
         assert_eq!(p.duration, s(120.0));
         assert!(p.segments.windows(2).any(|w| w[1].source.start < w[0].source.end), "repeats something");
+    }
+
+    #[test]
+    fn a_jump_back_to_the_first_bar_lands_on_its_downbeat_not_the_pickup() {
+        // A one-beat pickup before the first downbeat. Repeating from bar 0 must land on bar
+        // 0's downbeat; replaying the pickup mid-song knocks every bar after the join off the
+        // beat.
+        let mut checked = 0;
+        for bars in [6usize, 8, 10, 12] {
+            for target in [40.0, 50.0, 60.0, 75.0, 90.0] {
+                let dur = s(0.5 + bars as f64 * 2.0);
+                let m = Music { duration: dur, grid: BeatGrid::steady(120.0, s(0.5), dur, 4), ..Default::default() };
+                let p = remix(&m, &RemixOptions::new(s(target)));
+                if p.method != RemixMethod::Bars {
+                    continue;
+                }
+                for (k, j) in p.jumps.iter().enumerate() {
+                    checked += 1;
+                    assert_eq!(p.segments[k + 1].source.start, j.to, "bars {bars} target {target}: {:?}", p.segments);
+                }
+            }
+        }
+        assert!(checked > 0);
     }
 
     #[test]

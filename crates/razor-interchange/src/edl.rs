@@ -542,7 +542,7 @@ fn parse_text(text: &str, rate: Rate) -> Result<Parsed> {
             };
             let tr = head[3].to_ascii_uppercase();
             let trans = tr.chars().next().unwrap_or('C');
-            let dur = head.get(4).and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
+            let dur = head.get(4).and_then(|d| d.parse::<i64>().ok()).and_then(|d| crate::timecode::sane_frames(d, rate)).unwrap_or(0);
             if trans == 'W' {
                 p.warnings.push(format!("wipe in event {} imported as a dissolve", head[0]));
             } else if trans == 'K' {
@@ -692,7 +692,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
                 (g.from_name.as_deref(), None)
             };
             let speed_fps = g.m2.iter().find(|(r, _)| r.eq_ignore_ascii_case(&l.reel)).map(|m| m.1);
-            let rate_x = speed_fps.map(|f| m2_speed(f, rate)).unwrap_or(1.0);
+            let rate_x = speed_fps.map(|f| m2_speed(f, rate)).filter(|x| x.is_finite()).unwrap_or(1.0).clamp(-1000.0, 1000.0);
             let start = tf(l.rec.0 - rec0);
             let duration = tf(l.rec.1 - rec0) - start;
             for &c in &chans {

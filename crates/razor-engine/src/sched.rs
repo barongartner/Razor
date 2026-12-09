@@ -560,10 +560,12 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
                     if !job.exact {
                         key.scale |= INEXACT;
                     }
-                    if job.exact || job.kind == Kind::Fast {
+                    // A render from before an edit doesn't replace one made after it.
+                    let superseded = job.revision != self.rev && self.cache.peek(&key, self.rev).is_some();
+                    if (job.exact || job.kind == Kind::Fast) && !superseded {
                         self.cache.insert(key, out.clone(), job.fingerprint, job.revision);
                     }
-                    if job.wanted {
+                    if job.wanted && job.revision == self.rev {
                         self.offer(key, out, job.exact);
                     }
                 }
@@ -749,15 +751,26 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
     fn revalidate_jobs(&mut self) {
         let mut list = std::mem::take(&mut self.drop_list);
         list.clear();
-        list.extend(self.jobs.iter().filter(|(_, j)| j.kind != Kind::Preview && j.state != JobState::Rendering).map(|(id, _)| *id));
+        list.extend(self.jobs.iter().filter(|(_, j)| j.kind != Kind::Preview).map(|(id, _)| *id));
         for &id in &list {
-            let (key, kind, fp) = {
+            let (key, kind, fp, rendering) = {
                 let j = &self.jobs[&id];
-                (j.key, j.kind, j.fingerprint)
+                (j.key, j.kind, j.fingerprint, j.state == JobState::Rendering)
             };
             let ok = self.prepare(key.target, key.frame, kind, key.scale).is_some_and(|p| p.fp == fp);
             if ok {
                 self.jobs.get_mut(&id).unwrap().revision = self.rev;
+            } else if rendering {
+                // Already on the render thread with the old content: let it finish into the
+                // cache (undo can revive it) but never onto the screen, and free its slot so
+                // the edited frame starts now.
+                self.jobs.get_mut(&id).unwrap().wanted = false;
+                if self.job_index.get(&(key, kind)) == Some(&id) {
+                    self.job_index.remove(&(key, kind));
+                }
+                if self.scrub_job == Some(id) {
+                    self.scrub_job = None;
+                }
             } else {
                 self.drop_job(id);
             }

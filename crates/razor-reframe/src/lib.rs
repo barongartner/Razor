@@ -61,12 +61,21 @@ impl Aspect {
         (w > 0 && h > 0).then_some(Aspect { w, h })
     }
     /// Canvas for this aspect that keeps the short side of `from` (1920x1080 to 9:16 gives
-    /// 1080x1920, to 4:5 gives 1080x1350). Sizes are even.
+    /// 1080x1920, to 4:5 gives 1080x1350). Sizes are even, and the long side stays within the
+    /// largest frame a sequence may have (the short side shrinks to keep the shape).
     pub fn canvas(self, from: &SequenceSettings) -> (u32, u32) {
-        let short = from.width.min(from.height).max(2) as f64;
+        const MAX_SIDE: f64 = 16384.0;
+        let short = from.width.min(from.height).clamp(2, MAX_SIDE as u32) as f64;
         let r = self.ratio();
-        let (w, h) = if r <= 1.0 { (short, short / r) } else { (short * r, short) };
-        let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
+        // A zero side (only possible through serde) has no shape: keep the short side square.
+        let r = if r.is_finite() && r > 0.0 { r } else { 1.0 };
+        let (mut w, mut h) = if r <= 1.0 { (short, short / r) } else { (short * r, short) };
+        let long = w.max(h);
+        if long > MAX_SIDE {
+            w *= MAX_SIDE / long;
+            h *= MAX_SIDE / long;
+        }
+        let even = |v: f64| (v / 2.0).round().clamp(1.0, MAX_SIDE / 2.0) as u32 * 2;
         (even(w), even(h))
     }
     pub fn label(self) -> String {
@@ -187,5 +196,21 @@ mod tests {
         assert_eq!(Aspect::parse("4x5"), Some(Aspect::PORTRAIT));
         assert_eq!(Aspect::parse("square"), Some(Aspect::SQUARE));
         assert_eq!(Aspect::parse("0:5"), None);
+    }
+
+    #[test]
+    fn extreme_aspects_give_a_usable_canvas() {
+        // "1:100000000" parses (Claude or a user can type it), and serde takes a zero side.
+        let hd = SequenceSettings { width: 1920, height: 1080, ..Default::default() };
+        let tall = Aspect::parse("1:100000000").unwrap();
+        for a in [tall, Aspect { w: 100_000_000, h: 1 }, Aspect { w: 0, h: 5 }, Aspect { w: 5, h: 0 }, Aspect { w: u32::MAX, h: 1 }] {
+            let (w, h) = a.canvas(&hd);
+            assert!((2..=16384).contains(&w) && (2..=16384).contains(&h), "{a:?} gave {w}x{h}");
+            assert!(w % 2 == 0 && h % 2 == 0);
+        }
+        // A long side past the limit is capped, keeping the shape as far as it can.
+        let (w, h) = Aspect { w: 1, h: 30 }.canvas(&hd);
+        assert_eq!(h, 16384);
+        assert!(w < 1080 && w >= 2);
     }
 }

@@ -141,7 +141,10 @@ impl MediaEmbeddings {
         }
         let bp = dir.join(format!("{key}.f16"));
         let bytes = std::fs::read(&bp).with_context(|| format!("reading {}", bp.display()))?;
-        let want = meta.samples.len() * meta.views.max(1) * meta.dim * 2;
+        let want = meta.samples.len().checked_mul(meta.views.max(1)).and_then(|n| n.checked_mul(meta.dim)).and_then(|n| n.checked_mul(2));
+        let Some(want) = want else {
+            bail!("{} has an impossible size (dim {}, views {})", jp.display(), meta.dim, meta.views);
+        };
         if bytes.len() != want {
             bail!("{} has {} bytes, expected {want}", bp.display(), bytes.len());
         }
@@ -294,6 +297,24 @@ mod tests {
         assert_eq!(back.meta, m.meta);
         for (a, b) in back.vecs.iter().zip(&m.vecs) {
             assert!((a - b).abs() < 1e-3);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_sizes_fail_to_load() {
+        // A damaged index whose dim makes samples * views * dim * 2 overflow is an error, not a
+        // panic (debug) or a wrapped size that matches an empty .f16 (release).
+        let dir = std::env::temp_dir().join(format!("razor-search-store-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (dim, views) in [("9223372036854775808", "1"), ("2", "9223372036854775808")] {
+            let j = format!(
+                r#"{{"version":1,"model":"m","model_key":"m","dim":{dim},"fit":"pad","views":{views},"path":"a","file_size":1,
+                "duration":4.0,"samples":[{{"t":0.5}}],"shots":[]}}"#
+            );
+            std::fs::write(dir.join("k.json"), j).unwrap();
+            std::fs::write(dir.join("k.f16"), b"").unwrap();
+            assert!(MediaEmbeddings::load(&dir, "k").is_err());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
