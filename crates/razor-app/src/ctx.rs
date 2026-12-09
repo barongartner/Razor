@@ -43,6 +43,9 @@ pub struct AppCtx {
     pub source: Option<(MediaId, Option<Time>, Option<Time>)>,
     pub source_time: Time,
     pub commands: Vec<Command>,
+    /// panels: hooks the shell connects (frames, scopes, meters, export queue, Claude runner,
+    /// transcripts, analysis, fonts) and state the panels share. See `panels/hooks.rs`.
+    pub panels: crate::panels::Shared,
 }
 
 impl AppCtx {
@@ -59,6 +62,7 @@ impl AppCtx {
             source: None,
             source_time: Time::ZERO,
             commands: Vec::new(),
+            panels: Default::default(),
         }
     }
     /// Run an edit as one undo step. Errors go to the status bar.

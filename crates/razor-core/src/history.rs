@@ -104,6 +104,14 @@ impl History {
     pub fn redo_label(&self) -> Option<&str> {
         self.redo.last().map(|e| e.label.as_str())
     }
+    /// Labels of every step that can be undone, oldest first (the History panel lists these).
+    pub fn undo_labels(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        self.undo.iter().map(|e| e.label.as_str())
+    }
+    /// Labels of every step that can be redone, the next redo first.
+    pub fn redo_labels(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        self.redo.iter().rev().map(|e| e.label.as_str())
+    }
 
     pub fn undo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.undo.pop() else { return false };

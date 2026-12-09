@@ -3,6 +3,7 @@
 
 mod ctx;
 mod panel;
+mod panels;
 
 use eframe::egui;
 
