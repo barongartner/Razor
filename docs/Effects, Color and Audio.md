@@ -49,7 +49,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 
 ### Everything at a glance
 
-69 entries in the registry.
+120 entries in the registry.
 
 | Name | Id | Section | Helper pass |
 |---|---|---|---|
@@ -75,6 +75,21 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Chroma Key | `razor.key.chroma` | Video effects |  |
 | Luma Key | `razor.key.luma` | Video effects |  |
 | Stabilize | `razor.distort.stabilize` | Video effects | yes |
+| RGB Split | `razor.extra.rgb_split` | Video effects |  |
+| Glitch | `razor.extra.glitch` | Video effects |  |
+| VHS | `razor.extra.vhs` | Video effects |  |
+| Camera Shake | `razor.extra.camera_shake` | Video effects |  |
+| Zoom Punch | `razor.extra.zoom_punch` | Video effects |  |
+| Light Leak | `razor.extra.light_leak` | Video effects |  |
+| Lens Flare | `razor.extra.lens_flare` | Video effects |  |
+| Letterbox | `razor.extra.letterbox` | Video effects |  |
+| Halftone | `razor.extra.halftone` | Video effects |  |
+| Pixel Sort | `razor.extra.pixel_sort` | Video effects |  |
+| Speed Lines | `razor.extra.speed_lines` | Video effects |  |
+| Tilt-Shift | `razor.extra.tilt_shift` | Video effects |  |
+| Outline Glow | `razor.extra.edge_glow` | Video effects |  |
+| Flash | `razor.extra.flash` | Video effects |  |
+| Strobe | `razor.extra.strobe` | Video effects |  |
 | Basic Correction | `razor.color.basic` | Color tools |  |
 | Color Wheels | `razor.color.wheels` | Color tools |  |
 | RGB Curves | `razor.color.curves` | Color tools |  |
@@ -87,6 +102,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Tint | `razor.color.tint` | Color tools |  |
 | Match Color | `razor.color.match` | Color tools |  |
 | Auto Color | `razor.color.auto` | Color tools |  |
+| Duotone | `razor.extra.duotone` | Color tools |  |
 | Cross Dissolve | `razor.transition.cross_dissolve` | Video transitions |  |
 | Dip to Black | `razor.transition.dip_to_black` | Video transitions |  |
 | Dip to White | `razor.transition.dip_to_white` | Video transitions |  |
@@ -101,6 +117,17 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Zoom | `razor.transition.zoom` | Video transitions |  |
 | Whip | `razor.transition.whip` | Video transitions |  |
 | Luma Fade | `razor.transition.luma_fade` | Video transitions |  |
+| Whip Pan | `razor.extra_transition.whip_pan` | Video transitions |  |
+| Glitch | `razor.extra_transition.glitch` | Video transitions |  |
+| Zoom Punch | `razor.extra_transition.zoom_punch` | Video transitions |  |
+| Spin | `razor.extra_transition.spin` | Video transitions |  |
+| Light Leak | `razor.extra_transition.light_leak` | Video transitions |  |
+| Flash | `razor.extra_transition.flash` | Video transitions |  |
+| Shape Wipe | `razor.extra_transition.shape_wipe` | Video transitions |  |
+| Doors | `razor.extra_transition.doors` | Video transitions |  |
+| Ink | `razor.extra_transition.ink` | Video transitions |  |
+| Slide Bounce | `razor.extra_transition.slide_bounce` | Video transitions |  |
+| 3D Flip | `razor.extra_transition.flip` | Video transitions |  |
 | Constant Power | `razor.transition.audio_crossfade` | Audio transitions |  |
 | Constant Gain | `razor.transition.audio_constant_gain` | Audio transitions |  |
 | Exponential Fade | `razor.transition.audio_exponential` | Audio transitions |  |
@@ -111,6 +138,10 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Noise | `razor.gen.noise` | Generators |  |
 | Checkerboard | `razor.gen.checkerboard` | Generators |  |
 | Countdown Leader | `razor.gen.countdown` | Generators |  |
+| Animated Gradient | `razor.extra_gen.gradient` | Generators |  |
+| Film Grain Overlay | `razor.extra_gen.grain` | Generators |  |
+| Bokeh | `razor.extra_gen.bokeh` | Generators |  |
+| Grid | `razor.extra_gen.grid` | Generators |  |
 | Gain | `razor.audio.gain` | Audio effects |  |
 | Parametric EQ | `razor.audio.eq` | Audio effects |  |
 | Compressor | `razor.audio.compressor` | Audio effects |  |
@@ -122,6 +153,26 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Reverb | `razor.audio.reverb` | Audio effects |  |
 | Delay | `razor.audio.delay` | Audio effects |  |
 | Bass and Treble | `razor.audio.tone` | Audio effects |  |
+| Enhance Speech | `razor.audio.enhance_speech` | Audio effects | yes |
+| Isolate Voice | `razor.audio.isolate_voice` | Audio effects | yes |
+| Pitch Shift | `razor.audio.pitch_shift` | Audio effects |  |
+| Multiband Compressor | `razor.audio.multiband` | Audio effects |  |
+| Vocal Enhancer | `razor.audio.vocal_enhancer` | Audio effects |  |
+| Loudness Match | `razor.audio.loudness_match` | Audio effects |  |
+| Stereo Width | `razor.audio.stereo_width` | Audio effects |  |
+| Mono Maker | `razor.audio.mono` | Audio effects |  |
+| Chorus | `razor.audio.chorus` | Audio effects |  |
+| Flanger | `razor.audio.flanger` | Audio effects |  |
+| Phaser | `razor.audio.phaser` | Audio effects |  |
+| Saturation | `razor.audio.saturation` | Audio effects |  |
+| Bitcrusher | `razor.audio.bitcrusher` | Audio effects |  |
+| Telephone / Radio | `razor.audio.telephone` | Audio effects |  |
+| Low Shelf | `razor.audio.low_shelf` | Audio effects |  |
+| High Shelf | `razor.audio.high_shelf` | Audio effects |  |
+| Notch | `razor.audio.notch` | Audio effects |  |
+| Transient Shaper | `razor.audio.transient_shaper` | Audio effects |  |
+| Room Tone Fill | `razor.audio.room_tone` | Audio effects |  |
+| Sidechain Ducker | `razor.audio.sidechain_duck` | Audio effects |  |
 
 ### Built into every clip
 
@@ -412,6 +463,228 @@ Smooths shaky handheld footage. The helper analyzes the clip's camera motion fir
 | Auto Zoom | on | on, off | no | Zoom in just enough to hide the moving edges, constant over the clip. |
 | Extra Zoom | 0 | 0 to 20 % (slider), 0 to 100 typed | yes |  |
 
+#### RGB Split
+
+`razor.extra.rgb_split`, Stylize
+
+Chromatic aberration: pulls the red and blue channels apart so edges get colored fringes. Radial mode grows toward the frame edges like a cheap lens; Linear shifts the whole picture one way. Small amounts (4 to 10 px) add a modern lens feel; big amounts with Jitter sell an impact or a bass hit.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Amount | 10 | 0 to 60 px (slider), 0 to 400 typed | yes | Channel offset in pixels (at the frame corners in Radial mode). |
+| Mode | radial | radial, linear | no |  |
+| Direction | 0 | -180 to 180 deg (slider), -36000 to 36000 typed | yes | Linear mode: direction red moves; 0 is to the right. |
+| Center | 0.5, 0.5 | x, y in frame units | yes | Radial mode: the point with no split. |
+| Jitter | 0 | 0 to 100 % | yes | Random flicker of the amount every frame; 30 to 60 feels nervous and digital. |
+
+#### Glitch
+
+`razor.extra.glitch`, Stylize
+
+Digital glitch: random bands and blocks of the picture jump sideways, channels tear into red and cyan, some blocks posterize. Re-randomizes several times a second. Put it on 2 to 8 frames at a cut or a beat drop; on a long stretch keep Amount low.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Amount | 60 | 0 to 100 % | yes | How much of the frame glitches and how far it moves. |
+| Block Size | 64 | 0 to 300 px (slider), 0 to 1000 typed | yes | Height of the displaced bands and blocks. |
+| Channel Tear | 24 | 0 to 100 px (slider), 0 to 400 typed | yes | How far red and blue tear apart in glitched bands. |
+| Changes per Second | 12 | 0 to 60 Hz | yes | How often the glitch pattern changes; 0 freezes it. |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### VHS
+
+`razor.extra.vhs`, Stylize
+
+Worn VHS tape: wobbly lines, a rolling tracking band, color bleeding to the right, tape noise and lifted blacks. Use for throwback edits, intros, or a flashback section.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Amount | 100 | 0 to 100 % | yes | Overall strength; 0 is the clean picture. |
+| Tracking Errors | 40 | 0 to 100 % | yes | Strength of the rolling distorted band and line tearing. |
+| Color Bleed | 8 | 0 to 30 px (slider), 0 to 100 typed | yes | How far color smears to the right of edges. |
+| Noise | 35 | 0 to 100 % | yes |  |
+| Line Jitter | 2 | 0 to 10 px (slider), 0 to 40 typed | yes | Sideways wobble of each line. |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Camera Shake
+
+`razor.extra.camera_shake`, Distort
+
+Procedural handheld shake with no keyframes: smooth random drift and rotation, with motion blur, zoomed in just enough to hide the edges. Low intensity (5 to 15 px, 1 to 2 Hz) feels handheld; high (40+ px, 6+ Hz) sells a hit, an explosion or a bass drop. Keyframe Intensity for a shake that hits and settles.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Intensity | 14 | 0 to 100 px (slider), 0 to 500 typed | yes | How far the picture moves, in pixels. |
+| Rotation | 0.8 | 0 to 10 deg (slider), 0 to 45 typed | yes | Most the picture tilts, in degrees. |
+| Frequency | 2 | 0 to 30 Hz | yes | How fast it shakes: 1 to 3 handheld, 6 to 12 violent. |
+| Motion Blur | 50 | 0 to 100 % | yes | Blur along the shake movement. |
+| Edges | zoom | zoom, mirror | no | zoom: scale up just enough to hide the frame edges. mirror: keep the scale and mirror the picture into the gaps. |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Zoom Punch
+
+`razor.extra.zoom_punch`, Distort
+
+Quick scale pulse on each beat: the picture jumps bigger with a zoom blur and eases back. List the beat times (seconds from the start of the clip), or set BPM for a steady pulse. The go-to effect for cutting a reel to music.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Beat Times | "0" | text | no | Seconds from the clip start, separated by commas, e.g. "0, 0.48, 0.96". With BPM set, the first time is where the pulse starts. |
+| BPM | 0 | 0 to 200 (slider), 0 to 400 typed | no | 0 uses only the Beat Times list; above 0 pulses on every beat at this tempo. |
+| Amount | 12 | 0 to 40 % (slider), 0 to 100 typed | yes | How much bigger the picture gets on the hit. |
+| Decay | 0.25 | 0 to 5 s | yes | Seconds to ease back to normal size. |
+| Zoom Blur | 50 | 0 to 200 % | yes |  |
+| Center | 0.5, 0.5 | x, y in frame units | yes |  |
+
+#### Light Leak
+
+`razor.extra.light_leak`, Stylize
+
+Film light leaks: warm, slowly drifting glows of light bleeding in from the frame edges, screened over the picture. Gives footage a nostalgic, sunny, analog feel; great over slow-motion, intros and title cards.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Intensity | 100 | 0 to 200 % | yes |  |
+| Color A | #ff6b1f | color | yes | Main leak color (deep orange by default). |
+| Color B | #ffd173 | color | yes | Second color, used toward the hot centers. |
+| Speed | 100 | 0 to 500 % | yes | How fast the leaks drift. |
+| Size | 100 | 20 to 400 % | yes | Scale of the light shapes. |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Lens Flare
+
+`razor.extra.lens_flare`, Stylize
+
+Anamorphic lens flare: a bright core with a long horizontal streak and a line of soft ghosts through the frame center. Put it on a stadium light, the sun or a logo reveal; keyframe Position to follow a light.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Position | 0.72, 0.22 | x, y in frame units | yes | Where the light source is, normalized frame coordinates. |
+| Intensity | 100 | 0 to 300 % | yes |  |
+| Streak Color | #73b3ff | color | yes | Tint of the streak; anamorphic flares are usually blue. |
+| Streak Length | 100 | 0 to 300 % | yes | Length of the horizontal streak; 100 spans about the frame width. |
+| Glow Size | 120 | 0 to 500 px (slider), 0 to 2000 typed | yes | Radius of the glow around the source. |
+| Ghosts | on | on, off | no | Soft colored discs along the line through the center. |
+
+#### Letterbox
+
+`razor.extra.letterbox`, Stylize
+
+Cinematic bars: covers the picture outside a target aspect ratio. Bars go top and bottom when the aspect is wider than the frame, left and right when narrower. 2.39 is the classic widescreen look for a dramatic moment.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Aspect Ratio | 2.39 | 0.5 to 3 (slider), 0.2 to 5 typed | yes | Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625. |
+| Bar Color | #000000 | color | yes |  |
+| Opacity | 100 | 0 to 100 % | yes |  |
+| Edge Softness | 0 | 0 to 40 px (slider), 0 to 200 typed | yes |  |
+| Offset | 0 | -100 to 100 % | yes | Slides the visible window: -100 to the top (left), 100 to the bottom (right). |
+
+#### Halftone
+
+`razor.extra.halftone`, Stylize
+
+Comic and print look: the picture becomes a grid of dots that grow with darkness. Mono uses one ink color on paper; Color uses angled cyan, magenta, yellow and black screens like a printed magazine.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Dot Spacing | 12 | 0 to 60 px (slider), 0 to 400 typed | yes |  |
+| Angle | 45 | -180 to 180 deg (slider), -36000 to 36000 typed | yes |  |
+| Mode | mono | mono, color | no |  |
+| Ink | #12121a | color | yes | Mono mode dot color. |
+| Paper | #f5f0e0 | color | yes |  |
+| Mix | 100 | 0 to 100 % | yes |  |
+
+#### Pixel Sort
+
+`razor.extra.pixel_sort`, Stylize
+
+Glitch-art pixel sorting: runs of pixels whose brightness is between the thresholds smear into smooth sorted streaks, dark to bright. Default sorts bright areas downward like melting light. Use on skies, lights and close-ups for an art-glitch look.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Low Threshold | 45 | 0 to 100 % | yes | Pixels darker than this are left alone and break the streaks. |
+| High Threshold | 100 | 0 to 100 % | yes | Pixels brighter than this are left alone too. |
+| Max Length | 300 | 0 to 800 px (slider), 0 to 2000 typed | yes | Longest streak in pixels. |
+| Direction | 90 | -180 to 180 deg (slider), -36000 to 36000 typed | yes | Sort direction: 90 is downward, 0 is to the right. |
+| Reverse | off | on, off | no | Sort bright to dark instead. |
+
+#### Speed Lines
+
+`razor.extra.speed_lines`, Stylize
+
+Anime speed lines drawn over the picture: Radial streaks rush in toward a clear center (focus on a player at the moment of a shot); Linear streaks race across the frame for motion. Redraws a few times a second so the lines boil.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Mode | radial | radial, linear | no |  |
+| Center | 0.5, 0.5 | x, y in frame units | yes | Radial: the clear focus point. |
+| Clear Center | 35 | 0 to 100 % | yes | Radial: size of the line-free middle, percent of the half diagonal. |
+| Density | 70 | 10 to 200 (slider), 1 to 400 typed | yes | Number of lines (radial) or lanes (linear). |
+| Thickness | 8 | 0 to 30 px (slider), 0 to 100 typed | yes |  |
+| Color | #ffffff | color | yes |  |
+| Opacity | 85 | 0 to 100 % | yes |  |
+| Direction | 0 | -180 to 180 deg (slider), -36000 to 36000 typed | yes | Linear: direction the streaks travel. |
+| Redraws per Second | 12 | 0 to 60 Hz | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Tilt-Shift
+
+`razor.extra.tilt_shift`, Blur
+
+Blurs the picture away from a sharp band (or a sharp circle), with a little extra saturation: the miniature-model look on wide shots, or a vignette blur that pulls focus to the middle.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Shape | band | band, radial | no | band: a sharp stripe (tilt-shift). radial: a sharp circle (vignette blur). |
+| Focus Center | 0.5, 0.55 | x, y in frame units | yes |  |
+| Band Angle | 0 | -180 to 180 deg (slider), -36000 to 36000 typed | yes | Band: 0 is a horizontal stripe. |
+| Focus Size | 18 | 0 to 100 % | yes | Half-height of the sharp band, or radius of the sharp circle, percent of the frame height. |
+| Falloff | 30 | 1 to 100 % | yes | Distance over which the blur ramps up, percent of the frame height. |
+| Blur | 28 | 0 to 80 px (slider), 0 to 200 typed | yes | Strongest blur, in pixels. |
+| Saturation | 125 | 0 to 200 % | yes | 100 leaves colors alone; tilt-shift miniatures look best around 120 to 140. |
+
+#### Outline Glow
+
+`razor.extra.edge_glow`, Stylize
+
+Sticker outline and neon glow around a cutout: needs a clip with transparency (a keyed or AI-cut-out player). Draws a solid outline around the subject and a soft glow behind it. The classic hype-edit player cutout.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Outline Width | 8 | 0 to 40 px (slider), 0 to 100 typed | yes | 0 for glow only. |
+| Outline Color | #ffffff | color | yes |  |
+| Glow Size | 40 | 0 to 150 px (slider), 0 to 500 typed | yes | 0 for outline only. |
+| Glow Color | #33bfff | color | yes |  |
+| Glow Intensity | 120 | 0 to 400 % | yes |  |
+
+#### Flash
+
+`razor.extra.flash`, Stylize
+
+Freeze-frame style flash: the picture blows out to white (or a color) at each listed time and decays back. Put it on a freeze frame, a cut or a beat for impact.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Flash Times | "0" | text | no | Seconds from the clip start, separated by commas, e.g. "0, 1.5". |
+| Color | #ffffff | color | yes |  |
+| Intensity | 100 | 0 to 100 % | yes |  |
+| Decay | 0.35 | 0 to 5 s | yes | Seconds for the flash to fade out. |
+
+#### Strobe
+
+`razor.extra.strobe`, Stylize
+
+Strobe light: the picture flashes to white, black, a color or its negative at a steady rate. Use for a few beats of a drop or a club section; keep it short (photosensitivity).
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Rate | 8 | 0 to 30 Hz | yes | Flashes per second; it snaps to whole frames. |
+| On Time | 50 | 1 to 99 % | yes | Percent of each cycle the flash is on. |
+| Mode | white | white, black, color, invert, exposure | no |  |
+| Color | #ff1a4d | color | yes |  |
+| Intensity | 80 | 0 to 100 % | yes |  |
+
 ### Color tools
 
 #### Basic Correction
@@ -615,6 +888,19 @@ One-click auto white balance and levels. razor_color::auto_params fills the gain
 | Gamma | 1 | 0.3 to 3 | yes | Midtone gamma after levels; above 1 brightens the mids. |
 | Amount | 100 | 0 to 100 % | yes | How much of the auto correction to apply. |
 
+#### Duotone
+
+`razor.extra.duotone`, Color
+
+Maps the picture's brightness onto two colors, shadows to one and highlights to the other, like a poster or a Spotify cover. Great with team colors on a title or a hype section.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Shadow Color | #170d52 | color | yes |  |
+| Highlight Color | #ff7366 | color | yes |  |
+| Contrast | 115 | 0 to 300 % | yes |  |
+| Mix | 100 | 0 to 100 % | yes | Blend with the original colors. |
+
 ### Video transitions
 
 #### Cross Dissolve
@@ -759,6 +1045,142 @@ The next clip appears through its brightest areas first (darkest with Invert), l
 | Softness | 20 | 0 to 50 % (slider), 0 to 100 typed | yes | Width of the soft edge, as a percent of the frame. |
 | Invert | off | on, off | no | Reveal the darkest areas first. |
 
+#### Whip Pan
+
+`razor.extra_transition.whip_pan`, Transition
+
+Fast camera-whip: both shots slide together with heavy directional motion blur and a sharp ease, like the camera flicked to the next shot. Best at 6 to 12 frames between two moving shots.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Direction | left | left, right, up, down | no | Where the picture moves; left means the new shot comes in from the right. |
+| Blur | 100 | 0 to 200 % | yes |  |
+
+#### Glitch
+
+`razor.extra_transition.glitch`, Transition
+
+Digital glitch cut: blocks of the next shot flicker in with channel tearing and displaced bands until it takes over. 6 to 10 frames on a beat.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Amount | 80 | 0 to 100 % | yes |  |
+| Block Size | 80 | 0 to 300 px (slider), 0 to 1000 typed | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Zoom Punch
+
+`razor.extra_transition.zoom_punch`, Transition
+
+Punch zoom: the outgoing shot rushes in with zoom blur, a flash hits on the cut, and the incoming shot lands from big with a small overshoot. Out reverses it. Very common in sports reels.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Direction | in | in, out | no |  |
+| Center | 0.5, 0.5 | x, y in frame units | yes |  |
+| Blur | 100 | 0 to 200 % | yes |  |
+| Flash | 40 | 0 to 100 % | yes |  |
+
+#### Spin
+
+`razor.extra_transition.spin`, Transition
+
+The outgoing shot spins away with rotational blur and the next spins in to land straight. 8 to 15 frames; mirrored edges fill the corners.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Rotation | clockwise | clockwise, counterclockwise | no |  |
+| Turns | 0.5 | 0.1 to 3 | yes | Total turns across the transition. |
+| Center | 0.5, 0.5 | x, y in frame units | yes |  |
+| Blur | 100 | 0 to 200 % | yes |  |
+
+#### Light Leak
+
+`razor.extra_transition.light_leak`, Transition
+
+A burst of warm film light washes over the cut and fades off the next shot. Soft and nostalgic; 15 to 30 frames.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Intensity | 100 | 0 to 200 % | yes |  |
+| Color A | #ff6b1f | color | yes |  |
+| Color B | #ffd173 | color | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Flash
+
+`razor.extra_transition.flash`, Transition
+
+Very short dip through white (or a color) that blows out the end of one shot and the start of the next. Use 2 to 6 frames on a hard beat.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Color | #ffffff | color | yes |  |
+| Peak | 100 | 0 to 100 % | yes | How fully the middle frame goes to the color. |
+
+#### Shape Wipe
+
+`razor.extra_transition.shape_wipe`, Transition
+
+The next shot opens inside a growing shape: circle, diamond, star or heart, with an optional colored border. Playful reveals and intros.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Shape | circle | circle, diamond, star, heart | no |  |
+| Center | 0.5, 0.5 | x, y in frame units | yes |  |
+| Rotation | 0 | -180 to 180 deg (slider), -36000 to 36000 typed | yes |  |
+| Softness | 2 | 0 to 60 px (slider), 0 to 400 typed | yes |  |
+| Border Width | 0 | 0 to 40 px (slider), 0 to 200 typed | yes |  |
+| Border Color | #ffffff | color | yes |  |
+
+#### Doors
+
+`razor.extra_transition.doors`, Transition
+
+The outgoing shot splits down the middle and both halves slide away like doors, revealing the next shot settling in behind.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Split | vertical | vertical, horizontal | no | vertical: halves slide left and right. horizontal: up and down. |
+| Ease In and Out | on | on, off | no |  |
+
+#### Ink
+
+`razor.extra_transition.ink`, Transition
+
+The next shot spreads in through an organic ink-like noise matte, blooming out from the center. Artsy and soft; 15 to 30 frames.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Scale | 300 | 0 to 1000 px (slider), 0 to 4000 typed | yes | Size of the ink blobs. |
+| Softness | 15 | 0 to 100 % | yes |  |
+| Ink Edge | 0 | 0 to 30 px (slider), 0 to 100 typed | yes | Dark rim along the spreading edge; 0 is none. |
+| Edge Color | #050508 | color | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Slide Bounce
+
+`razor.extra_transition.slide_bounce`, Transition
+
+The next shot slides in fast over the current one with motion blur, overshoots and settles with a springy bounce. Fun, energetic; 10 to 20 frames.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Direction | left | left, right, up, down | no | Where the new shot moves; left means it comes in from the right. |
+| Bounce | 50 | 0 to 100 % | yes |  |
+| Blur | 100 | 0 to 200 % | yes |  |
+
+#### 3D Flip
+
+`razor.extra_transition.flip`, Transition
+
+2.5D perspective move: Cube turns the frame like the side of a rotating cube; Flip turns it over like a card to show the next shot on the back. Background shows through (black on an empty timeline).
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Style | cube | cube, flip | no |  |
+| Direction | left | left, right, up, down | no |  |
+
 ### Audio transitions
 
 #### Constant Power
@@ -879,6 +1301,71 @@ Film-style countdown: a sweeping hand, rings, crosshair and a big number countin
 | Sweep Color | #9e9e9e | color | yes |  |
 | Line Color | #f2f2f2 | color | yes |  |
 | Number Color | #0d0d0d | color | yes |  |
+
+#### Animated Gradient
+
+`razor.extra_gen.gradient`, Generate
+
+Soft, slowly flowing mesh gradient of four colors, blended perceptually. A modern background for titles, quotes, stats and end cards.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Color A | #1f146b | color | yes |  |
+| Color B | #db388c | color | yes |  |
+| Color C | #ff9440 | color | yes |  |
+| Color D | #1a8cbf | color | yes |  |
+| Speed | 100 | 0 to 500 % | yes |  |
+| Softness | 100 | 20 to 300 % | yes | Higher blends the colors more evenly. |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Film Grain Overlay
+
+`razor.extra_gen.grain`, Generate
+
+Animated film grain with dust specks, scratches and flicker. Gray mode: put the layer above footage with Overlay or Soft Light blend. Transparent mode: just stack it on top.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Background | gray | gray, transparent | no |  |
+| Grain | 50 | 0 to 100 % | yes |  |
+| Grain Size | 1.5 | 0 to 6 px (slider), 0 to 50 typed | yes |  |
+| Dust and Scratches | 30 | 0 to 100 % | yes |  |
+| Flicker | 20 | 0 to 100 % | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Bokeh
+
+`razor.extra_gen.bokeh`, Generate
+
+Out-of-focus light circles drifting upward in three depth layers, softly twinkling. Background for titles and intros, or set Background to transparent and screen it over footage.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Color A | #ffb859 | color | yes |  |
+| Color B | #ff598c | color | yes |  |
+| Background | #080814 | color | yes |  |
+| Transparent Background | off | on, off | no |  |
+| Size | 90 | 0 to 300 px (slider), 0 to 1000 typed | yes | Diameter of the nearest circles. |
+| Density | 50 | 0 to 100 % | yes |  |
+| Speed | 100 | 0 to 500 % | yes |  |
+| Seed | 0 | 0 to 100000 | no | Change it for a different random pattern; the same seed always renders the same frames. |
+
+#### Grid
+
+`razor.extra_gen.grid`, Generate
+
+Clean line backgrounds: a square grid, parallel lines, a dot grid, or a retro perspective floor (synthwave), all slowly scrolling with optional glow. Behind titles, stats and app screenshots.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Style | grid | grid, lines, dots, perspective | no |  |
+| Spacing | 80 | 0 to 400 px (slider), 0 to 2000 typed | yes |  |
+| Line Width | 2 | 0 to 20 px (slider), 0 to 100 typed | yes |  |
+| Line Color | #4dd9ff | color | yes |  |
+| Background | #0a0817 | color | yes |  |
+| Glow | 50 | 0 to 200 % | yes |  |
+| Angle | 0 | -180 to 180 deg (slider), -36000 to 36000 typed | yes | Rotation of the grid and lines. |
+| Scroll Speed | 100 | -500 to 500 % | yes |  |
 
 ### Audio effects
 
@@ -1057,5 +1544,270 @@ Simple bass and treble shelves, like a stereo's tone knobs.
 | Bass Frequency | 120 | 40 to 500 Hz | yes |  |
 | Treble | 0 | -15 to 15 dB | yes |  |
 | Treble Frequency | 8000 | 2000 to 16000 Hz | yes |  |
+
+#### Enhance Speech
+
+`razor.audio.enhance_speech`, Audio, needs a pass on the render helper first
+
+Makes dialogue sound clean and close-miked: strips background noise, hum, fans and room tone with DeepFilterNet 3, rendered on the render helper. Strength blends the cleaned voice with the original. Use on talking clips; it is not for music.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Strength | 80 | 0 to 100 % | yes | Mix of cleaned and original audio; 100% is fully cleaned. Keyframable, never re-renders. |
+
+#### Isolate Voice
+
+`razor.audio.isolate_voice`, Audio, needs a pass on the render helper first
+
+Splits the clip into dialogue, music and everything else with AI stem separation on the render helper, then rebalances them. Pull a voice out of music and noise, or turn the voice down to keep only the background.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Voice Level | 0 | -40 to 12 dB (slider), -96 to 12 typed | yes | Gain on the dialogue stem. Keyframable, never re-renders. |
+| Background Level | -30 | -60 to 12 dB (slider), -96 to 12 typed | yes | Gain on music and everything else; -96 dB removes it. Keyframable, never re-renders. |
+| Quality | fast | fast, best | no | fast: MRX dialogue/music/effects model, about 2.5x faster than real time on the helper. best: HTDemucs vocals for the voice, cleaner, about 3x slower than real time. Re-renders. |
+
+#### Pitch Shift
+
+`razor.audio.pitch_shift`, Audio
+
+Raises or lowers pitch without changing speed (phase vocoder). +12 semitones is an octave up. Keep Preserve Formants on for voice so it still sounds like a person rather than a chipmunk or a giant. Adds about 43 ms of latency, compensated on the timeline.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Semitones | 0 | -24 to 24 st | yes | Pitch change in semitones. 12 is one octave. |
+| Fine Tune | 0 | -100 to 100 cents | yes | Fine pitch change; 100 cents is one semitone. |
+| Preserve Formants | on | on, off | no | Keep the character of a voice while the pitch moves. Turn off for instruments and sound effects. |
+| Mix | 100 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Multiband Compressor
+
+`razor.audio.multiband`, Audio
+
+Three-band compressor with phase-coherent Linkwitz-Riley crossovers: lows, mids and highs are compressed separately, so a booming bass note no longer pumps the voice. With every ratio at 1 and band gains at 0 it is perfectly transparent. Defaults are gentle broadcast glue; for a dense voiceover lower the mid threshold to -30 dB.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Low Crossover | 200 | 60 to 600 Hz (slider), 40 to 1000 typed | yes | Split between the low and mid bands. |
+| High Crossover | 3000 | 1500 to 10000 Hz (slider), 1000 to 16000 typed | yes | Split between the mid and high bands. |
+| Low Threshold | -24 | -60 to 0 dB | yes | Level where this band starts compressing. |
+| Low Ratio | 2 | 1 to 20 :1 | yes | Compression ratio for this band. 1 leaves it alone. |
+| Low Gain | 0 | -24 to 24 dB | yes | Level of this band after compression. |
+| Mid Threshold | -24 | -60 to 0 dB | yes | Level where this band starts compressing. |
+| Mid Ratio | 2 | 1 to 20 :1 | yes | Compression ratio for this band. 1 leaves it alone. |
+| Mid Gain | 0 | -24 to 24 dB | yes | Level of this band after compression. |
+| High Threshold | -24 | -60 to 0 dB | yes | Level where this band starts compressing. |
+| High Ratio | 2 | 1 to 20 :1 | yes | Compression ratio for this band. 1 leaves it alone. |
+| High Gain | 0 | -24 to 24 dB | yes | Level of this band after compression. |
+| Attack | 15 | 0.1 to 200 ms | yes | How fast each band clamps down. |
+| Release | 150 | 5 to 2000 ms | yes | How fast each band lets go. |
+| Output | 0 | -24 to 24 dB | yes | Gain after the bands are summed. |
+| Mix | 100 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Vocal Enhancer
+
+`razor.audio.vocal_enhancer`, Audio
+
+One-knob voiceover polish: cleans low rumble, trims mud, adds presence, evens the level with gentle compression and tames harsh s sounds. 50% suits most voiceovers; push toward 100% for a thin or distant mic, pull back if it gets edgy.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Amount | 50 | 0 to 100 % | yes | How much enhancement. 0% leaves the voice alone. |
+| Voice | low | low, high | no | low for deeper voices (presence around 3 kHz), high for higher voices (presence around 4.5 kHz, de-essing higher). |
+| Output | 0 | -12 to 12 dB | yes |  |
+
+#### Loudness Match
+
+`razor.audio.loudness_match`, Audio
+
+Static gain that brings a clip to a loudness target. Razor measures the clip (integrated LUFS) and writes the gain; set Target and run the match again to change it. -16 LUFS for web and podcasts, -14 for music streaming, -23 for broadcast. Ducks the gain if the peak would pass -1 dBTP.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Target | -16 | -36 to -6 LUFS | no | Loudness the clip should reach. |
+| Gain | 0 | -48 to 36 dB | yes | Gain applied, written by the loudness analysis. Edit to trim by hand. |
+| Measured | -70 | -70 to 0 LUFS | no | Integrated loudness the analysis measured before gain (read only). |
+| Peak Ceiling | -1 | -12 to 0 dBTP | no | The analysis will not raise the clip so far that its true peak passes this. |
+
+#### Stereo Width
+
+`razor.audio.stereo_width`, Audio
+
+Widens or narrows the stereo image (mid/side). 100% is unchanged, 0% is mono, up to 200% is extra wide. Bass Mono keeps the low end centered so widening never makes the bass thin on speakers.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Width | 130 | 0 to 200 % | yes | Stereo width. Above 150% can sound phasey; check in mono. |
+| Bass Mono Below | 120 | 0 to 500 Hz | yes | Everything below this is made mono. 0 turns it off. |
+| Output | 0 | -12 to 12 dB | yes |  |
+
+#### Mono Maker
+
+`razor.audio.mono`, Audio
+
+Turns stereo into mono, or picks one side. Use left or right when a lav mic was recorded on only one channel and the other side is empty or noisy; mix sums both; swap exchanges left and right.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Mode | mix | mix, left, right, swap | no | mix averages both sides; left or right copies that side to both; swap exchanges them. |
+
+#### Chorus
+
+`razor.audio.chorus`, Audio
+
+Thickens a sound by layering slightly detuned, delayed copies, like several players at once. Subtle on voice (mix 20%), lush on guitars and pads.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Rate | 0.8 | 0.05 to 8 Hz | yes | Speed of the detune wobble. |
+| Depth | 3 | 0 to 10 ms | yes | How far the delay swings; more is more detuned. |
+| Delay | 15 | 5 to 40 ms | yes | Base delay of the copies. |
+| Voices | 2 | 1 to 4 | no | Number of delayed copies. |
+| Stereo Spread | 100 | 0 to 100 % | yes | Spreads the copies across left and right. |
+| Mix | 50 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Flanger
+
+`razor.audio.flanger`, Audio
+
+Jet-plane sweep from a very short delay that moves up and down. Feedback makes it ring more.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Rate | 0.25 | 0.01 to 5 Hz | yes | Sweep speed. |
+| Delay | 1 | 0.1 to 10 ms | yes | Shortest delay of the sweep. |
+| Depth | 2 | 0 to 10 ms | yes | How far the sweep goes above the delay. |
+| Feedback | 50 | -95 to 95 % | yes | Resonance. Negative feedback gives a hollower sound. |
+| Mix | 50 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Phaser
+
+`razor.audio.phaser`, Audio
+
+Swirling notches that sweep through the spectrum (allpass stages). Classic on guitars, keys and drums; a slow, light phaser adds motion to pads.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Rate | 0.5 | 0.01 to 8 Hz | yes | Sweep speed. |
+| Center | 1000 | 100 to 8000 Hz | yes | Middle of the sweep. |
+| Depth | 70 | 0 to 100 % | yes | How wide the sweep is (up to 2 octaves each way). |
+| Stages | 4 | 4, 6, 8, 12 | no | More stages give more notches. |
+| Feedback | 30 | -95 to 95 % | yes | Makes the notches sharper and more resonant. |
+| Mix | 50 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Saturation
+
+`razor.audio.saturation`, Audio
+
+Warmth and grit. tape softly rounds peaks and adds mostly odd harmonics with a gentle top-end roll-off; tube adds even harmonics for a richer tone; hard is aggressive clipping distortion. Output level is compensated so louder does not fool your ears. 2x oversampled to keep aliasing down.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Mode | tape | tape, tube, hard | no |  |
+| Drive | 6 | 0 to 36 dB | yes | How hard the signal hits the saturator. |
+| Tone | 0 | -100 to 100 | yes | Negative is darker, positive brighter. |
+| Output | 0 | -24 to 12 dB | yes |  |
+| Mix | 100 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Bitcrusher
+
+`razor.audio.bitcrusher`, Audio
+
+Lo-fi digital grit: fewer bits make it noisy and crunchy, a lower sample rate adds metallic aliasing. 8 bits and 11 kHz is classic retro game sound.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Bits | 8 | 1 to 24 | yes | Bit depth. 16 is CD, 8 is retro, 4 is harsh. |
+| Sample Rate | 11025 | 200 to 48000 Hz | yes | Rate the sound is held at. Lower is grittier. |
+| Mix | 100 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Telephone / Radio
+
+`razor.audio.telephone`, Audio
+
+Makes a voice sound like it comes through a phone, an old AM radio, a walkie-talkie or a megaphone: band-limited, a little distorted. Great for a voice on the other end of a call.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Style | telephone | telephone, cellphone, am_radio, walkie_talkie, megaphone | no | telephone is 300 to 3400 Hz; cellphone is narrower and grainier; am_radio is warmer; walkie_talkie is narrow and gritty; megaphone is honky and loud. |
+| Grit | 30 | 0 to 100 % | yes | Distortion of the speaker and line. |
+| Output | 0 | -12 to 12 dB | yes |  |
+| Mix | 100 | 0 to 100 % | yes | Blend of processed and original signal. 100% is fully processed. |
+
+#### Low Shelf
+
+`razor.audio.low_shelf`, Audio
+
+Turns everything below the frequency up or down. Cut 2 to 4 dB at 150 Hz to clean boomy voice; boost for warmth.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Frequency | 150 | 20 to 2000 Hz | yes | Corner frequency. |
+| Gain | -3 | -24 to 24 dB | yes |  |
+| Slope | 0.707 | 0.3 to 2 | yes | 0.707 is smooth; higher adds a bump at the corner. |
+
+#### High Shelf
+
+`razor.audio.high_shelf`, Audio
+
+Turns everything above the frequency up or down. Boost 2 to 3 dB at 8 kHz for air; cut to tame hiss or harshness.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Frequency | 8000 | 1000 to 20000 Hz | yes | Corner frequency. |
+| Gain | 3 | -24 to 24 dB | yes |  |
+| Slope | 0.707 | 0.3 to 2 | yes | 0.707 is smooth; higher adds a bump at the corner. |
+
+#### Notch
+
+`razor.audio.notch`, Audio
+
+Removes one narrow frequency: a whine, a ringing tone or a single hum line. Find the frequency, keep Q high so nothing else changes.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Frequency | 1000 | 20 to 20000 Hz | yes |  |
+| Q | 10 | 0.5 to 100 | yes | Narrowness. 10 is narrow, 30 is surgical. |
+| Depth | -60 | -60 to 0 dB | yes | How deep the cut is. -60 dB removes it completely. |
+
+#### Transient Shaper
+
+`razor.audio.transient_shaper`, Audio
+
+Shapes the punch and tail of sounds without a threshold. Raise attack to make drums and plucks snap; lower it to soften clicks. Lower sustain to dry up room reverb on a voice or tighten drums; raise it for more body.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Attack | 0 | -100 to 100 % | yes | Boost (positive) or soften (negative) the start of each sound. |
+| Sustain | 0 | -100 to 100 % | yes | Boost (positive) or cut (negative) the tail of each sound. |
+| Output | 0 | -12 to 12 dB | yes |  |
+
+#### Room Tone Fill
+
+`razor.audio.room_tone`, Audio
+
+Generates background noise matched to a recording's room tone, to fill gaps after cutting out ums or silence so the background does not drop out. Razor analyzes a stretch of the clip with only room noise and writes the profile. fill adds tone only where the clip is quiet; add mixes it in throughout; replace outputs only the tone.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Profile | (empty) | text | no | Spectrum of the room tone, written by the room tone analysis (32 band levels in dB). Empty makes no sound. |
+| Mode | fill | fill, add, replace | no |  |
+| Level | 0 | -24 to 12 dB | yes | Level relative to the analyzed room tone. |
+| Fill Below | -50 | -80 to -20 dB | yes | In fill mode, tone fades in when the clip is quieter than this. |
+
+#### Sidechain Ducker
+
+`razor.audio.sidechain_duck`, Audio
+
+Live ducking: turns this track down while another track (the source, usually the voice) is playing, and brings it back up in the pauses. Put it on the music track and set Source to the voice track's id. Unlike auto-duck it writes no keyframes and follows edits instantly.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Source Track | (empty) | text | no | Id of the track whose level drives the ducking (a number, e.g. 3). Empty does nothing. |
+| Threshold | -35 | -70 to 0 dB | yes | Source level where ducking starts. |
+| Depth | -12 | -40 to 0 dB | yes | How far this track goes down while the source plays. -12 dB is typical for music under voice. |
+| Attack | 30 | 1 to 500 ms | yes | How fast it ducks. |
+| Hold | 200 | 0 to 2000 ms | yes | How long it stays down after the source drops, so it does not pump between words. |
+| Release | 400 | 10 to 5000 ms | yes | How fast it comes back up. |
 
 <!-- END GENERATED -->

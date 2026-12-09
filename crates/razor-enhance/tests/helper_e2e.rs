@@ -358,7 +358,7 @@ fn tagging_accuracy() {
     let clean = clean_speech();
     let mut rng = Rng::new(5);
     for (i, f) in speech_files().iter().enumerate() {
-        clips.push((format!("dialogue sapi {}", i + 1), Some(AudioRole::Dialogue), f.clone(), 0));
+        clips.push((format!("dialogue sapi {}", i + 1), Some(AudioRole::dialogue()), f.clone(), 0));
     }
     let seg = &clean[..20 * SR as usize];
     let noisy = testsig::add(seg, &testsig::at_snr(seg, &testsig::room_noise(seg.len(), SR, &mut rng), 15.0));
@@ -366,7 +366,7 @@ fn tagging_accuracy() {
     for (name, x) in [("dialogue + noise 15 dB", noisy), ("dialogue + music bed 12 dB", bed)] {
         let p = work.join(format!("{name}.wav"));
         Audio::from_mono(SR, x).write(&p).unwrap();
-        clips.push((name.into(), Some(AudioRole::Dialogue), p, 0));
+        clips.push((name.into(), Some(AudioRole::dialogue()), p, 0));
     }
     let n = 10 * SR as usize;
     let mut make = |name: String, role: AudioRole, mut x: Vec<f32>| {
@@ -377,21 +377,21 @@ fn tagging_accuracy() {
     };
     let mut rng = Rng::new(42);
     for s in [MusicStyle::Band, MusicStyle::Pad, MusicStyle::Arp, MusicStyle::Drums] {
-        make(format!("music {s:?}"), AudioRole::Music, testsig::music(n, SR, s, &mut rng));
+        make(format!("music {s:?}"), AudioRole::music(), testsig::music(n, SR, s, &mut rng));
     }
     for s in [SfxStyle::Impacts, SfxStyle::Beeps, SfxStyle::Whooshes, SfxStyle::Clanks, SfxStyle::Shots] {
-        make(format!("sfx {s:?}"), AudioRole::Sfx, testsig::sfx(n, SR, s, &mut rng));
+        make(format!("sfx {s:?}"), AudioRole::effects(), testsig::sfx(n, SR, s, &mut rng));
     }
     for s in [AmbienceStyle::Pink, AmbienceStyle::Rumble, AmbienceStyle::Rain, AmbienceStyle::Wind, AmbienceStyle::Room] {
-        make(format!("ambience {s:?}"), AudioRole::Ambience, testsig::ambience(n, SR, s, &mut rng));
+        make(format!("ambience {s:?}"), AudioRole::ambience(), testsig::ambience(n, SR, s, &mut rng));
     }
     // Real files, if they're on this PC (no ground truth for the ads; printed, not scored).
     let real: [(&str, Option<AudioRole>); 5] = [
         (r"C:\Users\Baron\Videos\NEW\Heritage Deli Ad Landscape No Music.mp4", None),
         (r"C:\Users\Baron\Videos\NEW\Heritage Deli Ad Landscape Chill 1.mp4", None),
         (r"C:\Users\Baron\Videos\NEW\DFM-001 Seed Oils FINAL.mp4", None),
-        (r"F:\Music\01 Kids.mp3", Some(AudioRole::Music)),
-        (r"F:\Music\02 Harmony Hall.mp3", Some(AudioRole::Music)),
+        (r"F:\Music\01 Kids.mp3", Some(AudioRole::music())),
+        (r"F:\Music\02 Harmony Hall.mp3", Some(AudioRole::music())),
     ];
     for (f, role) in real {
         let p = PathBuf::from(f);
@@ -427,30 +427,30 @@ fn tagging_accuracy() {
             eprintln!(
                 "{:<40} -> {:<8} (model alone {:<8}) (d {:.2} m {:.2} s {:.2} a {:.2}) {}{}",
                 name,
-                role.map(|r| r.label()).unwrap_or("none"),
-                model_role.map(|r| r.label()).unwrap_or("none"),
+                role.as_ref().map(|r| r.label()).unwrap_or_else(|| "none".into()),
+                model_role.as_ref().map(|r| r.label()).unwrap_or_else(|| "none".into()),
                 sh.dialogue,
                 sh.music,
                 sh.sfx,
                 sh.ambience,
                 top,
                 match truth {
-                    Some(t) if Some(*t) == *role => "  ok",
+                    Some(t) if role.as_ref() == Some(t) => "  ok",
                     Some(_) => "  WRONG",
                     None => "",
                 }
             );
             if let Some(t) = truth {
                 scored += 1;
-                right += (Some(*t) == *role) as i32;
-                right_model += (Some(*t) == model_role) as i32;
+                right += (role.as_ref() == Some(t)) as i32;
+                right_model += (model_role.as_ref() == Some(t)) as i32;
                 if !name.starts_with("dialogue +") {
                     // Every window that isn't silence counts; "no role" counts as wrong.
                     for (w, m) in tags.windows.iter().zip(&model.windows).filter(|(w, _)| w.level_db >= razor_enhance::tags::SILENT_DB) {
                         win_total += 1;
-                        win_right += (w.role() == Some(*t)) as i32;
+                        win_right += (w.role().as_ref() == Some(t)) as i32;
                         win_total_model += 1;
-                        win_right_model += (m.role() == Some(*t)) as i32;
+                        win_right_model += (m.role().as_ref() == Some(t)) as i32;
                     }
                 }
             }

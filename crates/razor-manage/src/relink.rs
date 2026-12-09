@@ -318,6 +318,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "relies on Windows case-insensitive paths (an upper-cased path is the same file)")]
     fn missing_duplicates_and_relink() {
         let d = scratch("relink");
         let s = |p: PathBuf| p.to_string_lossy().into_owned();

@@ -10,7 +10,7 @@
 //! # Hooking into the mixer
 //!
 //! razor-audio can't depend on this crate (this crate depends on it), so the mixer needs two
-//! small hooks that the engine fills in at startup:
+//! small hooks, which [`install`] fills in (razor-runtime and razor-cli call it at startup):
 //!
 //! 1. **Effect factory fallback.** Where `FxChain::build` calls `effects::make(...)` and gets
 //!    `None`, try `razor_audio_extra::make(kind, rate, channels, MAX_BLOCK)` next. In razor-audio
@@ -54,6 +54,18 @@ pub use razor_audio::effects::{Ctx, Processor};
 pub use razor_core::registry::AUDIO_EXTRA_IDS as IMPLEMENTED;
 
 use std::sync::Arc;
+
+/// Hook this crate into razor-audio's mixer: unknown effect ids go to [`make`], and every
+/// track's post-fader level goes to the global sidechain bus. Safe to call more than once.
+/// Call it before building the first mixer (razor-runtime and razor-cli do).
+pub fn install() {
+    razor_audio::effects::set_extra_factory(make);
+    razor_audio::mixer::set_level_publisher(publish_level);
+}
+
+fn publish_level(track: u64, rms: f32, at: i64) {
+    sidechain::global().publish(track, rms, at);
+}
 
 /// Build the processor for an effect id with the global sidechain bus. None for ids this
 /// crate doesn't implement. Same signature as `razor_audio::effects::make`.
@@ -141,6 +153,17 @@ pub fn demo_instance(id: &str) -> Option<razor_core::EffectInstance> {
 mod tests {
     use super::*;
     use razor_core::registry;
+
+    #[test]
+    fn install_lets_the_mixer_build_every_extra_effect() {
+        install();
+        assert!(razor_audio::effects::has_extra_factory());
+        for id in IMPLEMENTED {
+            assert!(razor_audio::effects::make(id, 48000.0, 2, 512).is_some(), "{id}: the mixer can't build it");
+        }
+        // razor-audio's own effects still come from razor-audio.
+        assert!(razor_audio::effects::make("razor.audio.eq", 48000.0, 2, 512).is_some());
+    }
 
     #[test]
     fn every_extra_id_is_registered_and_builds() {

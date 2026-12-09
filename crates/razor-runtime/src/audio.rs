@@ -119,6 +119,8 @@ impl Default for MediaAudio {
 
 impl MediaAudio {
     pub fn new() -> Arc<MediaAudio> {
+        // Extra audio effects (pitch, multiband, sidechain ducking, ...) for every mixer.
+        razor_audio_extra::install();
         Arc::new(MediaAudio::default())
     }
 

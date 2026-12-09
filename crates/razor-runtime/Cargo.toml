@@ -13,6 +13,7 @@ razor-core = { path = "../razor-core" }
 razor-engine = { path = "../razor-engine" }
 razor-media = { path = "../razor-media" }
 razor-audio = { path = "../razor-audio" }
+razor-audio-extra = { path = "../razor-audio-extra" }
 razor-interchange = { path = "../razor-interchange" }
 razor-import = { path = "../razor-import" }
 razor-gpu = { path = "../razor-gpu", optional = true }

@@ -27,7 +27,10 @@ fn qual_key(u: PQualMatte, c: vec4<f32>) -> f32 {
     if (u.lum.w > 0.5) {
         m = m * qual_band(abs(clamp(dot(d, LUMA), 0.0, 1.0) - u.lum.x), u.lum.y, u.lum.z);
     }
-    return m * clamp(c.a, 0.0, 1.0);
+    // Alpha is not part of the selection: the output is premultiplied anyway, so scaling the
+    // matte by alpha too would grade soft edges only partly. A fully transparent pixel has no
+    // color to judge, so it selects nothing.
+    return select(m, 0.0, c.a <= 0.0);
 }
 
 // @entry

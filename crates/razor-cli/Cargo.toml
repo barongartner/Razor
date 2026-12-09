@@ -16,6 +16,7 @@ razor-core = { path = "../razor-core" }
 razor-export = { path = "../razor-export" }
 razor-media = { path = "../razor-media" }
 razor-audio = { path = "../razor-audio" }
+razor-audio-extra = { path = "../razor-audio-extra" }
 razor-gpu = { path = "../razor-gpu" }
 razor-render = { path = "../razor-render" }
 razor-fx = { path = "../razor-fx" }

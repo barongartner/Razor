@@ -240,7 +240,7 @@ fn spans_split_runs() {
 fn window(start: f64, role: Option<AudioRole>) -> WindowTag {
     let mut scores = RoleScores::default();
     let level_db = if let Some(r) = role {
-        scores.set(r, 0.9);
+        scores.set(&r, 0.9);
         -20.0
     } else {
         -80.0
@@ -250,25 +250,28 @@ fn window(start: f64, role: Option<AudioRole>) -> WindowTag {
 
 #[test]
 fn clip_roles() {
-    use AudioRole::*;
+    let (music, dialogue, sfx) = (AudioRole::music(), AudioRole::dialogue(), AudioRole::effects());
     let t = |roles: &[Option<AudioRole>]| ClipTags {
         model: "t".into(),
         duration: roles.len() as f64 + 1.0,
         window: 2.0,
         hop: 1.0,
-        windows: roles.iter().enumerate().map(|(i, r)| window(i as f64, *r)).collect(),
+        windows: roles.iter().enumerate().map(|(i, r)| window(i as f64, r.clone())).collect(),
     };
     // Talking over music for 3 of 8 windows still makes it a dialogue clip.
-    let c = t(&[Some(Music), Some(Music), Some(Dialogue), Some(Dialogue), Some(Dialogue), Some(Music), Some(Music), Some(Music)]);
-    assert_eq!(c.dominant(), Some(Dialogue));
-    let c = t(&[Some(Music), Some(Sfx), Some(Sfx), None, None, Some(Sfx)]);
-    assert_eq!(c.dominant(), Some(Sfx));
+    let m = || Some(music.clone());
+    let d = || Some(dialogue.clone());
+    let x = || Some(sfx.clone());
+    let c = t(&[m(), m(), d(), d(), d(), m(), m(), m()]);
+    assert_eq!(c.dominant(), d());
+    let c = t(&[m(), x(), x(), None, None, x()]);
+    assert_eq!(c.dominant(), x());
     assert_eq!(t(&[None, None]).dominant(), None);
-    let segs = t(&[Some(Music), Some(Music), Some(Sfx), None, Some(Sfx)]).segments();
+    let segs = t(&[m(), m(), x(), None, x()]).segments();
     assert_eq!(segs.len(), 3);
-    assert_eq!(segs[0].1, Music);
+    assert_eq!(segs[0].1, music);
     assert_eq!(segs[0].0.start, Time::ZERO);
-    assert_eq!(c.role_at(Time::from_secs(2.0)), Some(Sfx));
+    assert_eq!(c.role_at(Time::from_secs(2.0)), x());
 }
 
 #[test]
@@ -289,19 +292,19 @@ pub fn synthetic_clips() -> Vec<(String, AudioRole, Vec<f32>)> {
     let mut rng = Rng::new(42);
     let mut v = Vec::new();
     for s in [MusicStyle::Band, MusicStyle::Pad, MusicStyle::Arp, MusicStyle::Drums] {
-        v.push((format!("music {s:?}"), AudioRole::Music, testsig::music(n, sr, s, &mut rng)));
+        v.push((format!("music {s:?}"), AudioRole::music(), testsig::music(n, sr, s, &mut rng)));
     }
     for s in [SfxStyle::Impacts, SfxStyle::Beeps, SfxStyle::Whooshes, SfxStyle::Clanks, SfxStyle::Shots] {
-        v.push((format!("sfx {s:?}"), AudioRole::Sfx, testsig::sfx(n, sr, s, &mut rng)));
+        v.push((format!("sfx {s:?}"), AudioRole::effects(), testsig::sfx(n, sr, s, &mut rng)));
     }
     for s in [AmbienceStyle::Pink, AmbienceStyle::Rumble, AmbienceStyle::Rain, AmbienceStyle::Wind, AmbienceStyle::Room] {
-        v.push((format!("ambience {s:?}"), AudioRole::Ambience, testsig::ambience(n, sr, s, &mut rng)));
+        v.push((format!("ambience {s:?}"), AudioRole::ambience(), testsig::ambience(n, sr, s, &mut rng)));
     }
     // SAPI speech, when the e2e fixtures exist (helper_e2e makes them).
     for i in 1..=4 {
         let p = std::path::PathBuf::from(format!(r"F:\Space\Razor\Test\Enhance\Work\speech{}.wav", i - 1));
         if let Ok(a) = Audio::read(&p) {
-            v.push((format!("dialogue sapi {i}"), AudioRole::Dialogue, a.mono()));
+            v.push((format!("dialogue sapi {i}"), AudioRole::dialogue(), a.mono()));
         }
     }
     for c in &mut v {
@@ -319,7 +322,7 @@ fn heuristic_tags_synthetic_clips() {
         let got = tags.dominant();
         let f = heuristic::window_features(&Audio::from_mono(48_000, x.clone()));
         eprintln!("{name:>20}: {:?} {:?} {:?}", got, tags.shares(), f[3].2);
-        if got == Some(*truth) {
+        if got.as_ref() == Some(truth) {
             right += 1;
         }
     }
@@ -370,13 +373,13 @@ fn heuristic_tag_job_runs_without_the_helper() {
     let id = jobs.submit(JobSpec::tag_many(&p, &streams, TagBackend::Heuristic, &dir).unwrap());
     let out = jobs.wait(id, std::time::Duration::from_secs(120)).expect("finishes").expect("ok");
     let JobOutput::TaggedMany { results, stats } = out else { panic!() };
-    assert_eq!(results.iter().map(|r| r.role).collect::<Vec<_>>(), vec![Some(AudioRole::Music), Some(AudioRole::Ambience)]);
+    assert_eq!(results.iter().map(|r| r.role.clone()).collect::<Vec<_>>(), vec![Some(AudioRole::music()), Some(AudioRole::ambience())]);
     assert!(results.iter().all(|r| r.path.is_file()));
     assert!((stats.audio_seconds - 16.0).abs() < 0.01);
     assert_eq!(jobs.progress(id).unwrap().state, JobState::Done);
     // Apply as one undo step.
     let mut h = History::default();
-    let roles: Vec<(MediaId, Option<AudioRole>)> = results.iter().map(|r| (r.media, r.role)).collect();
+    let roles: Vec<(MediaId, Option<AudioRole>)> = results.iter().map(|r| (r.media, r.role.clone())).collect();
     h.apply("Tag audio", &mut p, |p| p.set_audio_roles(&roles)).unwrap();
-    assert_eq!(p.media_with_role(AudioRole::Music).count(), 1);
+    assert_eq!(p.media_with_role(AudioRole::music()).count(), 1);
 }

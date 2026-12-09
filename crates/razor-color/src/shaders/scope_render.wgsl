@@ -3,9 +3,9 @@
 struct SP {
     // frame width, frame height, out width, out height
     a: vec4<f32>,
-    // sample step, intensity, kind, vectorscope scale (px per unit of chroma)
+    // sample step in x, intensity, kind, vectorscope scale (px per unit of chroma)
     b: vec4<f32>,
-    // waveform value at the bottom row, at the top row
+    // waveform value at the bottom row, at the top row, sample step in y
     c: vec4<f32>,
 };
 

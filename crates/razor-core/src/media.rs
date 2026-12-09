@@ -7,6 +7,12 @@ use crate::time::{Rate, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Audio roles have one definition, in `ops::roles`. Re-exported here (and so at the crate
+/// root through `media::*`) under the same item, so `razor_core::AudioRole`,
+/// `razor_core::media::AudioRole` and `razor_core::ops::AudioRole` are one type and glob
+/// imports of both `razor_core::*` and `razor_core::ops::*` can't be ambiguous.
+pub use crate::ops::{AudioRole, RoleKind};
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKind {
@@ -237,41 +243,6 @@ pub enum AnalysisKind {
     Subject,
 }
 
-/// What an audio clip mostly is, like Premiere's Essential Sound types. Set by audio tagging
-/// (razor-enhance: PANNs CNN14 on the helper, or a Rust heuristic) or by hand.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioRole {
-    Dialogue,
-    Music,
-    Sfx,
-    Ambience,
-}
-
-impl AudioRole {
-    pub const ALL: [AudioRole; 4] = [AudioRole::Dialogue, AudioRole::Music, AudioRole::Sfx, AudioRole::Ambience];
-    /// Id used in files and tools: `dialogue`, `music`, `sfx`, `ambience`.
-    pub fn id(self) -> &'static str {
-        match self {
-            AudioRole::Dialogue => "dialogue",
-            AudioRole::Music => "music",
-            AudioRole::Sfx => "sfx",
-            AudioRole::Ambience => "ambience",
-        }
-    }
-    /// Name shown in the UI.
-    pub fn label(self) -> &'static str {
-        match self {
-            AudioRole::Dialogue => "Dialogue",
-            AudioRole::Music => "Music",
-            AudioRole::Sfx => "SFX",
-            AudioRole::Ambience => "Ambience",
-        }
-    }
-    pub fn from_id(s: &str) -> Option<AudioRole> {
-        AudioRole::ALL.into_iter().find(|r| r.id() == s)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisEntry {
@@ -304,10 +275,11 @@ pub struct MediaItem {
     /// Markers in source time.
     #[serde(default)]
     pub markers: Vec<Marker>,
-    /// Essential Sound role of the audio (dialogue, music, SFX, ambience), from audio tagging or
-    /// set by hand with `Project::set_audio_role`. None until tagged.
+    /// What the audio mostly is (dialogue, music, effects, ambience, or a custom role), from
+    /// audio tagging (razor-enhance) or set by hand with `Project::set_audio_role`. The same
+    /// role type tracks and items use (`ops::AudioRole`). None until tagged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_role: Option<AudioRole>,
+    pub audio_role: Option<crate::ops::AudioRole>,
 }
 
 impl MediaItem {
@@ -358,8 +330,8 @@ pub enum SmartRule {
     Label { label: Label },
     /// Matches file name, notes, and the transcript when there is one.
     Text { query: String },
-    /// Media whose `audio_role` is `role` (dialogue, music, SFX, ambience).
-    AudioRole { role: AudioRole },
+    /// Media whose `audio_role` falls under `role` (a plain role also matches its subroles).
+    AudioRole { role: crate::ops::AudioRole },
     All { rules: Vec<SmartRule> },
     Any { rules: Vec<SmartRule> },
     /// A keyword collection: media with this keyword on any range (case ignored). Needs the

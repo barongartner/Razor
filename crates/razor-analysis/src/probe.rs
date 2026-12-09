@@ -5,7 +5,7 @@
 use crate::audio::init;
 use anyhow::{Context as _, Result};
 use ffmpeg_next as ff;
-use razor_core::{AudioInfo, MediaId, MediaInfo, MediaItem, MediaKind, Rate, Time, VideoInfo};
+use razor_core::{AudioInfo, MediaId, MediaInfo, MediaItem, MediaKind, Rate, Sar, Time, VideoInfo};
 use std::path::Path;
 
 pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
@@ -32,8 +32,17 @@ pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
                         if ccw.is_nan() { 0 } else { (-ccw.round() as i32).rem_euclid(360) }
                     }
                 };
-                let fr = st.avg_frame_rate();
-                let fps = if fr.denominator() != 0 { f64::from(fr) } else { 0.0 };
+                let q = |r: ff::Rational| if r.numerator() > 0 && r.denominator() > 0 { f64::from(r) } else { 0.0 };
+                let fps = q(st.avg_frame_rate());
+                let base = q(st.rate());
+                // Phones: the average and the base rate disagree on variable rate footage.
+                let vfr = fps > 0.0 && base > 0.0 && (fps - base).abs() / base > 0.01;
+                let sar = {
+                    // The stream's pixel shape, else the codec's (0:1 means not set).
+                    let sr = unsafe { (*st.as_ptr()).sample_aspect_ratio };
+                    let r = if sr.num > 0 && sr.den > 0 { sr } else { p.sample_aspect_ratio };
+                    if r.num > 0 && r.den > 0 { Sar::new(r.num as u32, r.den as u32) } else { Sar::SQUARE }
+                };
                 let fmt: ff::format::Pixel = unsafe { std::mem::transmute::<i32, ff::ffi::AVPixelFormat>(p.format) }.into();
                 let desc = fmt.descriptor();
                 let bit_depth = desc.map(|d| unsafe { (*d.as_ptr()).comp[0].depth as u8 }).unwrap_or(8);
@@ -52,6 +61,10 @@ pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
                     color_matrix: name(unsafe { ff::ffi::av_color_space_name(p.color_space) }),
                     full_range: p.color_range == ff::ffi::AVColorRange::AVCOL_RANGE_JPEG,
                     stream_index: st.index() as u32,
+                    sar,
+                    vfr,
+                    avg_fps: fps,
+                    max_fps: if vfr { base.max(fps) } else { 0.0 },
                 });
             }
             ff::media::Type::Audio => {

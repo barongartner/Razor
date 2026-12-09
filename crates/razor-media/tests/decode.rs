@@ -3,7 +3,7 @@
 mod common;
 
 use common::{media, optional, out_dir};
-use razor_core::{MediaKind, Rate, Time, TimeRange};
+use razor_core::{MediaKind, Rate, Sar, Time, TimeRange};
 use razor_media::*;
 
 fn sw() -> DecoderOptions {
@@ -58,6 +58,26 @@ fn probe_h264_with_audio() {
     assert!((i.duration.secs() - 10.0).abs() < 0.1, "{}", i.duration);
     assert!(i.file_size > 1000);
     assert!(!needs_proxy(&i));
+    // Constant rate, square pixels, measured from the MP4 sample table.
+    assert_eq!(v.sar, Sar::SQUARE);
+    assert!(!v.vfr);
+    assert!((v.avg_fps - 30.0).abs() < 0.05, "{}", v.avg_fps);
+    assert!((v.max_fps - 30.0).abs() < 0.05, "{}", v.max_fps);
+}
+
+#[test]
+fn probe_sar_and_variable_rate() {
+    let i = probe(&media("Anamorphic 360p.mp4")).unwrap();
+    let v = i.video.as_ref().unwrap();
+    assert_eq!(v.sar, Sar::new(4, 3));
+    assert_eq!(v.display_size(), (640, 360));
+    // 30 frames at 30 fps, then 15 at 15 fps: 45 frames over 2 s.
+    let i = probe(&media("VFR 360p.mp4")).unwrap();
+    let v = i.video.as_ref().unwrap();
+    assert!(v.vfr);
+    assert!((v.max_fps - 30.0).abs() < 0.5, "{}", v.max_fps);
+    assert!(v.avg_fps > 20.0 && v.avg_fps < 24.0, "{}", v.avg_fps);
+    assert_eq!(v.sar, Sar::SQUARE);
 }
 
 #[test]

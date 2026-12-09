@@ -282,9 +282,14 @@ fn loc_label(s: &str) -> Option<Label> {
 
 /// Write a timeline as a CMX 3600 EDL.
 pub fn write(tl: &Timeline, opts: &EdlOptions) -> Exported {
+    let mut warnings = lossy_warnings(tl, Caps::default());
+    let mut flat = tl.clone();
+    flat.flatten_multicam(&mut warnings);
+    flat.flatten_nested(&mut warnings);
+    let tl = &flat;
     let rate = tl.rate;
     let drop = opts.drop_frame.unwrap_or(true) && can_drop(rate);
-    let mut ctx = Ctx { tl, rate, reels: reel_names(tl, opts.reels), warnings: Vec::new(), comments: opts.comments };
+    let mut ctx = Ctx { tl, rate, reels: reel_names(tl, opts.reels), warnings, comments: opts.comments };
     let mut events = Vec::new();
     match tl.video.get(opts.video_track) {
         Some(t) if t.enabled => events.extend(track_events(&mut ctx, t, Chan::V)),
@@ -719,6 +724,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
                     markers: Vec::new(),
                     look: XLook::default(),
                     label: Label::None,
+                    effects: Vec::new(),
                 };
                 tracks.entry(c).or_default().push(clip);
             }

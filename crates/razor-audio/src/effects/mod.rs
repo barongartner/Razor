@@ -68,9 +68,32 @@ pub const IMPLEMENTED: &[&str] = &[
     "razor.audio.tone",
 ];
 
+/// Builds a processor for an effect id another crate implements (same signature as [`make`]).
+pub type MakeFn = fn(&str, f64, usize, usize) -> Option<Box<dyn Processor>>;
+
+static EXTRA_FACTORY: std::sync::OnceLock<MakeFn> = std::sync::OnceLock::new();
+
+/// Let another crate (razor-audio-extra, which depends on this one) build the effects razor-audio
+/// doesn't implement. [`make`] asks it for any id it doesn't know. The first call wins; later
+/// calls are ignored. Set it before building the first mixer.
+pub fn set_extra_factory(f: MakeFn) {
+    let _ = EXTRA_FACTORY.set(f);
+}
+
+/// True when an extra factory is installed.
+pub fn has_extra_factory() -> bool {
+    EXTRA_FACTORY.get().is_some()
+}
+
 /// Build the processor for an effect id. None for ids that aren't audio effects (the mixer
-/// passes those through untouched).
+/// passes those through untouched). Ids razor-audio doesn't implement go to the factory set
+/// with [`set_extra_factory`].
 pub fn make(kind: &str, rate: f64, channels: usize, max_block: usize) -> Option<Box<dyn Processor>> {
+    make_builtin(kind, rate, channels, max_block).or_else(|| EXTRA_FACTORY.get().and_then(|f| f(kind, rate, channels, max_block)))
+}
+
+/// Only the effects razor-audio itself implements ([`IMPLEMENTED`]).
+pub fn make_builtin(kind: &str, rate: f64, channels: usize, max_block: usize) -> Option<Box<dyn Processor>> {
     Some(match kind {
         "razor.volume" => Box::new(Volume::new("level", rate)),
         "razor.audio.gain" => Box::new(Volume::new("gain", rate)),
@@ -370,10 +393,16 @@ mod tests {
 
     #[test]
     fn every_registered_audio_effect_is_implemented() {
-        // Pre-rendered AI effects (razor-enhance) are swapped in at the source stage instead.
-        for d in registry::of_kind(EffectKind::Audio).filter(|d| !registry::is_prerendered_audio(d.id)) {
+        // Pre-rendered AI effects (razor-enhance) are swapped in at the source stage instead, and
+        // razor-audio-extra implements the ids in AUDIO_EXTRA_IDS through set_extra_factory
+        // (its own tests cover them).
+        let extra = registry::AUDIO_EXTRA_IDS;
+        for d in registry::of_kind(EffectKind::Audio).filter(|d| !registry::is_prerendered_audio(d.id) && !extra.contains(&d.id)) {
             assert!(IMPLEMENTED.contains(&d.id), "{} has no implementation", d.id);
-            assert!(make(d.id, 48000.0, 2, 512).is_some(), "{} make failed", d.id);
+            assert!(make_builtin(d.id, 48000.0, 2, 512).is_some(), "{} make failed", d.id);
+        }
+        for id in IMPLEMENTED {
+            assert!(!extra.contains(id), "{id} is implemented both here and in razor-audio-extra");
         }
         for id in IMPLEMENTED {
             assert!(registry::get(id).is_some(), "{id} not registered");
