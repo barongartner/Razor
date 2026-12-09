@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- .razor project file icon, pixel-fitted on a 32 grid (used for 32 and 40 px). -->
+  <!-- .razorproj project file icon, pixel-fitted on a 32 grid (used for 32 and 40 px). -->
   <path d="M5,1 H21 L28,8 V30 A1,1 0 0 1 27,31 H5 A1,1 0 0 1 4,30 V2 A1,1 0 0 1 5,1 Z" fill="#3A3D45"/>
   <path d="M5,2 H20 V9 H27 V30 H5 Z" fill="#1D1F24"/>
   <rect x="5" y="15" width="13" height="5" fill="#E6E8EC"/>

@@ -1,0 +1,31 @@
+{
+  "id": "date-stamp",
+  "name": "Date Stamp: Film Camera",
+  "category": "caption",
+  "description": "The orange date a film camera burns into the corner of the frame, with the glow that bleeds around it, flickering on like the camera's LED. Format it the way old cameras did: '26 12 08.",
+  "tags": ["date", "stamp", "film", "retro", "camera", "vlog", "time"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 4,
+  "min_duration": 0.5,
+  "preview_at": 2,
+  "fields": [
+    {"id": "date", "label": "Date", "type": "text", "default": "'26 12 08"},
+    {"id": "color", "label": "Color", "type": "color", "default": "#FF9A3C"},
+    {"id": "glow", "label": "Glow", "type": "color", "default": "#FF4E00"}
+  ],
+  "layers": [
+    {
+      "id": "halo", "type": "title", "text": "{date}",
+      "style": {"font": "SF Pro Display", "size": 60, "weight": 500, "color": "{glow}@0.55", "tracking": 90, "shadow": {"color": "{glow}@0.9", "offset": [0, 0], "blur": 40}},
+      "layout": {"anchor": "bottom_right", "origin": [1, 1], "at": [-8, -6]},
+      "opacity": 70,
+      "keys": {"opacity": [[0, 0], [0.05, 100], [0.09, 30], [0.14, 100]]}
+    },
+    {
+      "id": "stamp", "type": "title", "text": "{date}",
+      "style": {"font": "SF Pro Display", "size": 60, "weight": 500, "color": "{color}", "tracking": 90, "shadow": {"color": "{glow}@0.8", "offset": [0, 0], "blur": 12}},
+      "layout": {"anchor": "bottom_right", "origin": [1, 1], "at": [-8, -6]},
+      "keys": {"opacity": [[0, 0], [0.05, 100], [0.09, 35], [0.14, 100]]}
+    }
+  ]
+}

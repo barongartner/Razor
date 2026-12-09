@@ -143,20 +143,23 @@ struct Profiler {
 }
 
 /// One Kit per device, shared by the effect, transition and generator passes.
-///
-/// `Device` equality only compares ids inside one wgpu instance, and every `razor_gpu::open`
-/// makes its own instance, so two devices can compare equal. The `adapter_info` Arc is shared
-/// by every clone of one `Gpu` and is distinct per open, so it tells the devices apart.
 pub(crate) fn kit(gpu: &Gpu) -> Arc<Kit> {
     static KITS: Mutex<Vec<Weak<Kit>>> = Mutex::new(Vec::new());
     let mut kits = KITS.lock().unwrap_or_else(|e| e.into_inner());
     kits.retain(|k| k.strong_count() > 0);
-    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| k.gpu.device == gpu.device && Arc::ptr_eq(&k.gpu.adapter_info, &gpu.adapter_info)) {
+    // wgpu compares devices by id only, and ids restart in every Instance, so two GPUs from two
+    // `razor_gpu::open` calls compare equal. The adapter info Arc is made once per open and shared by
+    // every clone of that Gpu, so it tells the devices apart.
+    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| same_device(&k.gpu, gpu)) {
         return k;
     }
     let k = Arc::new(Kit::new(gpu));
     kits.push(Arc::downgrade(&k));
     k
+}
+
+fn same_device(a: &Gpu, b: &Gpu) -> bool {
+    Arc::ptr_eq(&a.adapter_info, &b.adapter_info) && a.device == b.device
 }
 
 impl Kit {
@@ -446,4 +449,24 @@ pub(crate) fn premul(c: razor_core::Rgba) -> [f32; 4] {
 
 pub(crate) fn straight(c: razor_core::Rgba) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two GPUs opened separately (say the preview and an export) must not share a Kit: their
+    /// device ids collide, and a pipeline from one device panics on the other.
+    #[test]
+    fn separate_gpus_get_separate_kits() {
+        let (Ok(a), Ok(b)) = (razor_gpu::open(None), razor_gpu::open(None)) else {
+            eprintln!("no GPU, skipping");
+            return;
+        };
+        let ka = kit(&a);
+        let kb = kit(&b);
+        assert!(!Arc::ptr_eq(&ka, &kb), "two devices got the same Kit");
+        assert!(Arc::ptr_eq(&ka, &kit(&a.clone())), "a clone of the same Gpu should reuse its Kit");
+        assert!(Arc::ptr_eq(&kb, &kit(&b)));
+    }
 }

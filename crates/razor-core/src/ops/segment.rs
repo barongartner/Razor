@@ -174,6 +174,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         let track = p.sequence(seq).unwrap().video_tracks[0].id;
         let item: ItemId = p.alloc();

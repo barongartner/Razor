@@ -285,6 +285,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         let v1 = p.sequence(seq).unwrap().video_tracks[0].id;
         let ids = p.add_clip(seq, m, None, Time::ZERO, Some(v1), None, PlaceMode::Overwrite).unwrap();

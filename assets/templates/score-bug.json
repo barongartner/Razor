@@ -1,0 +1,107 @@
+{
+  "id": "score-bug",
+  "name": "Score Bug",
+  "category": "sports",
+  "description": "A broadcast score bug for the top corner: both teams with their colors and scores, plus the period and clock. Leave it up over game footage and change the score fields as goals go in.",
+  "tags": ["hockey", "score", "broadcast", "scoreboard", "game"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 10,
+  "min_duration": 1.5,
+  "preview_at": 3,
+  "fields": [
+    {"id": "away", "label": "Away", "type": "text", "default": "SPR"},
+    {"id": "away_score", "label": "Away Score", "type": "text", "default": "2"},
+    {"id": "away_color", "label": "Away Color", "type": "color", "default": "#2E6FD8"},
+    {"id": "home", "label": "Home", "type": "text", "default": "MCK"},
+    {"id": "home_score", "label": "Home Score", "type": "text", "default": "5"},
+    {"id": "home_color", "label": "Home Color", "type": "color", "default": "#E25A28"},
+    {"id": "period", "label": "Period", "type": "text", "default": "2ND"},
+    {"id": "clock", "label": "Clock", "type": "text", "default": "12:41"},
+    {"id": "accent", "label": "Clock Panel", "type": "color", "default": "#F2A93B"}
+  ],
+  "layers": [
+    {
+      "id": "plate", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#0A0A0C@0.92", "stroke": {"color": "#FFFFFF@0.16", "width": 1.5}},
+      "layout": {"anchor": "top_left", "origin": [0, 0], "size": [700, 84]},
+      "aspect": {"9:16": {"anchor": "top", "origin": [0.5, 0]}},
+      "enter": {"preset": "wipe_right", "dur": 0.5},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "away_stripe", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{away_color}"},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0, 0.5], "size": [10, "100%"]},
+      "enter": {"preset": "fade", "dur": 0.2, "delay": 0.25},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "away_cell", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#FFFFFF@0.09"},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0, 0.5], "at": [150, 0], "size": [100, "100%"]},
+      "enter": {"preset": "fade", "dur": 0.2, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "home_stripe", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{home_color}"},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0, 0.5], "at": [250, 0], "size": [10, "100%"]},
+      "enter": {"preset": "fade", "dur": 0.2, "delay": 0.32},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "home_cell", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#FFFFFF@0.09"},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0, 0.5], "at": [400, 0], "size": [100, "100%"]},
+      "enter": {"preset": "fade", "dur": 0.2, "delay": 0.36},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "clock_cell", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{accent}"},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0, 0.5], "at": [500, 0], "size": [200, "100%"]},
+      "enter": {"preset": "wipe_right", "dur": 0.35, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "away_name", "type": "title", "text": "{away}",
+      "style": {"font": "Barlow Condensed", "size": 48, "weight": 700, "color": "#FFFFFF", "uppercase": true, "tracking": 40, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 28},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0.5, 0.5], "at": [80, 0], "max_width": 124},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.38},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "away_score_text", "type": "title", "text": "{away_score}",
+      "style": {"font": "Anton", "size": 56, "weight": 400, "color": "#FFFFFF", "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 34},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0.5, 0.5], "at": [200, 0], "max_width": 92},
+      "enter": {"preset": "pop", "dur": 0.35, "delay": 0.42},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "home_name", "type": "title", "text": "{home}",
+      "style": {"font": "Barlow Condensed", "size": 48, "weight": 700, "color": "#FFFFFF", "uppercase": true, "tracking": 40, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 28},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0.5, 0.5], "at": [330, 0], "max_width": 124},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.44},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "home_score_text", "type": "title", "text": "{home_score}",
+      "style": {"font": "Anton", "size": 56, "weight": 400, "color": "#FFFFFF", "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 34},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0.5, 0.5], "at": [450, 0], "max_width": 92},
+      "enter": {"preset": "pop", "dur": 0.35, "delay": 0.48},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "clock", "type": "title", "text": "{period}  {clock}",
+      "style": {"font": "Barlow Condensed", "size": 42, "weight": 700, "color": "#1A1206", "uppercase": true, "tracking": 30, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 26},
+      "layout": {"rel": "plate", "anchor": "left", "origin": [0.5, 0.5], "at": [600, 0], "max_width": 184},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.5},
+      "exit": {"preset": "fade", "dur": 0.25}
+    }
+  ]
+}

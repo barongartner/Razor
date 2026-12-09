@@ -117,8 +117,8 @@ mod tests {
 
     #[test]
     fn mixes_positionals_values_and_flags() {
-        let p = parse(&v(&["a.razor", "--adapter", "gl", "1.5", "--json", "--remap=C:\\x=/y", "--remap", "D:\\=/d", "out.png"]), &SPEC).unwrap();
-        assert_eq!(p.pos, v(&["a.razor", "1.5", "out.png"]));
+        let p = parse(&v(&["a.razorproj", "--adapter", "gl", "1.5", "--json", "--remap=C:\\x=/y", "--remap", "D:\\=/d", "out.png"]), &SPEC).unwrap();
+        assert_eq!(p.pos, v(&["a.razorproj", "1.5", "out.png"]));
         assert_eq!(p.value("adapter"), Some("gl"));
         assert_eq!(p.values("remap"), vec!["C:\\x=/y", "D:\\=/d"]);
         assert!(p.flag("json"));

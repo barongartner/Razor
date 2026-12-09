@@ -7,13 +7,12 @@ description = "Compositor: turns a FrameGraph into a frame on the GPU (layers, t
 [dependencies]
 razor-core = { path = "../razor-core" }
 razor-gpu = { path = "../razor-gpu" }
-razor-fx = { path = "../razor-fx" }
-razor-color = { path = "../razor-color" }
+# No razor-fx / razor-color here: the engine registers their passes with
+# Renderer::add_video_passes / add_transitions / add_generators, so the compositor builds and
+# tests on its own while those crates change.
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
-glam = "0.34"
 glyphon = "0.12"
 cosmic-text = "0.19"
 anyhow = "1"
-parking_lot = "0.13"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

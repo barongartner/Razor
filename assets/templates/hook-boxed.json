@@ -1,0 +1,75 @@
+{
+  "id": "hook-boxed",
+  "name": "Hook Text: Creator Boxes",
+  "category": "social",
+  "description": "The hook for the first second of a reel: up to three lines, each on its own rounded white box like TikTok's text style, popping in one after another near the top of the frame.",
+  "tags": ["hook", "reel", "tiktok", "intro", "text"],
+  "best_for": ["9:16", "4:5"],
+  "duration": 3,
+  "min_duration": 1,
+  "preview_at": 1.6,
+  "fields": [
+    {"id": "line1", "label": "Line 1", "type": "text", "default": "I built my own"},
+    {"id": "line2", "label": "Line 2", "type": "text", "default": "video editor"},
+    {"id": "line3", "label": "Line 3", "type": "text", "default": "in one week", "help": "Leave empty for two lines."},
+    {"id": "box", "label": "Box", "type": "color", "default": "#FFFFFF"},
+    {"id": "ink", "label": "Text", "type": "color", "default": "#0A0A0A"},
+    {"id": "font", "label": "Font", "type": "font", "default": "SF Pro Display"}
+  ],
+  "layers": [
+    {
+      "id": "box1", "type": "shape",
+      "shape": {"kind": "rect", "radius": 16, "fill": "{box}"},
+      "layout": {"rel": "line1", "size": ["100%+52", "100%+38"]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "box2", "type": "shape",
+      "shape": {"kind": "rect", "radius": 16, "fill": "{box}"},
+      "layout": {"rel": "line2", "size": ["100%+52", "100%+38"]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4, "delay": 0.14},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "box3", "type": "shape",
+      "shape": {"kind": "rect", "radius": 16, "fill": "{box}"},
+      "layout": {"rel": "line3", "size": ["100%+52", "100%+38"]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4, "delay": 0.28},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "line1", "type": "title", "text": "{line1}",
+      "style": {"font": "{font}", "size": 70, "weight": 700, "color": "{ink}", "align": "center", "tracking": -8},
+      "shrink": {"max_lines": 1, "min_size": 44},
+      "layout": {"anchor": "top", "origin": [0.5, 0], "at": [0, "10%"], "max_width": "92%"},
+      "aspect": {"16:9": {"font_size": 60, "at": [0, "14%"]}, "1:1": {"at": [0, "8%"]}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "line2", "type": "title", "text": "{line2}",
+      "style": {"font": "{font}", "size": 70, "weight": 700, "color": "{ink}", "align": "center", "tracking": -8},
+      "shrink": {"max_lines": 1, "min_size": 44},
+      "layout": {"rel": "line1", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 36], "max_width": "92%"},
+      "aspect": {"16:9": {"font_size": 60}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4, "delay": 0.14},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "line3", "type": "title", "text": "{line3}",
+      "style": {"font": "{font}", "size": 70, "weight": 700, "color": "{ink}", "align": "center", "tracking": -8},
+      "shrink": {"max_lines": 1, "min_size": 44},
+      "layout": {"rel": "line2", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 36], "max_width": "92%"},
+      "aspect": {"16:9": {"font_size": 60}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.4, "delay": 0.28},
+      "exit": {"preset": "fade", "dur": 0.2}
+    }
+  ]
+}
