@@ -62,6 +62,8 @@
 //!   out again for a new canvas
 //! - `source_marks.rs`: source monitor in and out marks per media file
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
+//! - `frame_size.rs`: Scale to Frame Size (the transform's fit switch) and Set to Frame Size
+//!   (native size with Scale set to fit)
 //! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
 //!   place on top, close up (punch-in copy on the track above), swap two clips
 
@@ -72,6 +74,7 @@ mod holds;
 mod compare;
 mod extras;
 mod folders;
+mod frame_size;
 mod index;
 mod keywords;
 mod presets;
