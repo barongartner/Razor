@@ -30,11 +30,11 @@
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
+//! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
 
 pub(crate) mod common;
 mod captions;
 mod edit3pt;
-//! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
 mod audio;
 mod effects;
 mod items;
