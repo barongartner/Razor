@@ -39,8 +39,11 @@ impl<'a> Params<'a> {
         self.get(name).map(|v| v.as_color()).unwrap_or(Rgba::BLACK)
     }
 
+    /// A point param; a non-finite one (degenerate keyframe math) falls back to the default.
     pub(crate) fn v2(&self, name: &str) -> [f32; 2] {
-        let v = self.get(name).map(|v| v.as_vec2()).unwrap_or([0.0, 0.0]);
+        let finite = |v: &[f64; 2]| v.iter().all(|c| c.is_finite());
+        let v = self.map.get(name).map(|v| v.as_vec2()).filter(finite);
+        let v = v.or_else(|| self.desc.and_then(|d| d.param_desc(name)).map(|p| p.default.as_vec2())).filter(finite).unwrap_or([0.0, 0.0]);
         [v[0] as f32, v[1] as f32]
     }
 }

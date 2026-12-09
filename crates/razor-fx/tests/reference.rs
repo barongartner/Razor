@@ -191,7 +191,7 @@ fn extreme_params_stay_finite() {
         }
         let d = registry::get(id).unwrap();
         for p in d.params.iter().filter(|p| matches!(p.default, Value::Float(_) | Value::Int(_))) {
-            for v in [p.min, p.max, -1.0e6, 1.0e6, 0.0] {
+            for v in [p.min, p.max, -1.0e6, 1.0e6, 0.0, f64::NAN, f64::INFINITY] {
                 let e = fx(id, &[(p.name, fl(v))]);
                 let out = if video.contains(id) {
                     env.effect(&e, &input, 1.0)
@@ -202,6 +202,21 @@ fn extreme_params_stay_finite() {
                 };
                 if !finite(&out) {
                     bad.push(format!("{id}.{} = {v}", p.name));
+                }
+            }
+        }
+        for p in d.params.iter().filter(|p| matches!(p.default, Value::Vec2(_))) {
+            for v in [[f64::NAN, 0.5], [1.0e9, -1.0e9], [f64::INFINITY, 0.5]] {
+                let e = fx(id, &[(p.name, Value::Vec2(v))]);
+                let out = if video.contains(id) {
+                    env.effect(&e, &input, 1.0)
+                } else if gens.contains(id) {
+                    env.generate(&e, w, h, Time::from_secs(1.5))
+                } else {
+                    env.transition(id, &e.params, 0.37, Some(&input), Some(&other), w, h)
+                };
+                if !finite(&out) {
+                    bad.push(format!("{id}.{} = {v:?}", p.name));
                 }
             }
         }
