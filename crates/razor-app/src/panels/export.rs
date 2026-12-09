@@ -57,6 +57,8 @@ pub struct Export {
     /// `RAZOR_SHOT_EXPORT_PRESET` was applied.
     shot_done: bool,
     note: Option<(String, bool)>,
+    /// When the current note first showed (success notes clear after `NOTE_HOLD`).
+    note_since: Option<(String, std::time::Instant)>,
     save: Option<Pending<Option<PathBuf>>>,
     folder_pick: Option<Pending<Option<PathBuf>>>,
     exists: ExistsCheck,
@@ -80,6 +82,7 @@ impl Default for Export {
             focus_name: false,
             shot_done: false,
             note: None,
+            note_since: None,
             save: None,
             folder_pick: None,
             exists: ExistsCheck::default(),
@@ -501,8 +504,18 @@ impl Panel for Export {
                 }
             }
         });
+        // A success note ("Saved ... under My Presets") clears after a few seconds or once the
+        // settings change again; it used to stay up next to the CUSTOM badge it contradicted.
+        // Errors stay until they're dealt with.
+        let now = std::time::Instant::now();
+        if note_expired(&self.note, &mut self.note_since, modified, now) {
+            self.note = None;
+        }
         if let Some((msg, ok)) = &self.note {
             rui.label(RichText::new(msg).color(if *ok { style::GOOD } else { style::BAD }));
+            if *ok {
+                rui.ctx().request_repaint_after(NOTE_HOLD);
+            }
         }
 
         // Footer (estimate, problems, button) is laid out from the bottom up first, so the
@@ -1206,6 +1219,21 @@ impl Export {
     }
 }
 
+const NOTE_HOLD: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// True when a success note should go: shown for `NOTE_HOLD`, or the settings were changed
+/// after it. `since` remembers which note is showing and from when.
+fn note_expired(note: &Option<(String, bool)>, since: &mut Option<(String, std::time::Instant)>, modified: bool, now: std::time::Instant) -> bool {
+    let Some((msg, ok)) = note else {
+        *since = None;
+        return false;
+    };
+    if since.as_ref().map(|s| &s.0 != msg).unwrap_or(true) {
+        *since = Some((msg.clone(), now));
+    }
+    *ok && (modified || since.as_ref().map(|s| now.duration_since(s.1) >= NOTE_HOLD).unwrap_or(false))
+}
+
 /// One full-width settings row: the label column, then the controls.
 fn line(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -1319,6 +1347,23 @@ mod tests {
         // A bare file name (no folder) or a relative one never leaves a relative path.
         assert!(default_folder(Some(Path::new("Edit.razorproj")), None, None).is_absolute());
         assert!(default_folder(Some(Path::new("rel/Edit.razorproj")), None, None).is_absolute());
+    }
+
+    #[test]
+    fn success_notes_clear_errors_stay() {
+        let t0 = std::time::Instant::now();
+        let mut since = None;
+        let saved = Some(("Saved \"Mustangs Reel\" under My Presets".to_string(), true));
+        assert!(!note_expired(&saved, &mut since, false, t0));
+        assert!(!note_expired(&saved, &mut since, false, t0 + std::time::Duration::from_secs(2)));
+        assert!(note_expired(&saved, &mut since, false, t0 + NOTE_HOLD));
+        // Changing a setting clears it at once.
+        let mut since = None;
+        assert!(note_expired(&saved, &mut since, true, t0));
+        // An error stays.
+        let mut since = None;
+        let err = Some(("A preset with that name exists".to_string(), false));
+        assert!(!note_expired(&err, &mut since, true, t0 + NOTE_HOLD * 10));
     }
 
     #[test]
