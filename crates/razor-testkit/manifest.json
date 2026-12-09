@@ -108,7 +108,14 @@
           "color_transfer": "arib-std-b67",
           "color_matrix": "bt2020nc",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -223,7 +230,14 @@
           "color_transfer": "",
           "color_matrix": "bt709",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 60.0,
+          "max_fps": 60.0
         },
         "audio": [
           {
@@ -330,7 +344,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": true,
+          "avg_fps": 36.923,
+          "max_fps": 60.0
         },
         "audio": [
           {
@@ -435,7 +456,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 23.976,
+          "max_fps": 23.976023976023978
         },
         "audio": [
           {
@@ -545,7 +573,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 29.97,
+          "max_fps": 29.97002997002997
         },
         "audio": [
           {
@@ -654,7 +689,14 @@
           "color_transfer": "",
           "color_matrix": "bt470bg",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [
           {
@@ -760,7 +802,14 @@
           "color_transfer": "",
           "color_matrix": "bt709",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 24.0,
+          "max_fps": 24.0
         },
         "audio": [
           {
@@ -864,7 +913,14 @@
           "color_transfer": "",
           "color_matrix": "bt709",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 24.0,
+          "max_fps": 24.0
         },
         "audio": [
           {
@@ -967,7 +1023,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -1070,7 +1133,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -1160,7 +1230,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mov",
@@ -1240,7 +1317,14 @@
           "color_transfer": "",
           "color_matrix": "gbr",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mov",
@@ -1319,7 +1403,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "webm",
@@ -1421,7 +1512,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -1508,7 +1606,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mp4",
@@ -1589,7 +1694,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mkv",
@@ -1671,7 +1783,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mp4",
@@ -1755,7 +1874,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [],
         "container": "mp4",
@@ -1851,7 +1977,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -1941,7 +2074,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 4,
+            "den": 3
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "mp4",
@@ -2050,7 +2190,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.0,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -2163,7 +2310,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.02,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -2270,7 +2424,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.021,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -2377,7 +2538,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.022,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -2485,7 +2653,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 30.02,
+          "max_fps": 30.0
         },
         "audio": [
           {
@@ -2570,7 +2745,14 @@
           "color_transfer": "",
           "color_matrix": "gbr",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "png",
@@ -2648,7 +2830,14 @@
           "color_transfer": "",
           "color_matrix": "bt470bg",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "jpg",
@@ -2728,7 +2917,14 @@
           "color_transfer": "",
           "color_matrix": "gbr",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "png",
@@ -2803,7 +2999,14 @@
           "color_transfer": "",
           "color_matrix": "bt470bg",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "webp",
@@ -2880,7 +3083,14 @@
           "color_transfer": "",
           "color_matrix": "",
           "full_range": false,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 1.0,
+          "max_fps": 1.0
         },
         "audio": [],
         "container": "avif",
@@ -2953,7 +3163,14 @@
           "color_transfer": "iec61966-2-1",
           "color_matrix": "smpte170m",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 1.0,
+          "max_fps": 0.04
         },
         "audio": [],
         "container": "heic",
@@ -3038,7 +3255,14 @@
           "color_transfer": "",
           "color_matrix": "bt470bg",
           "full_range": true,
-          "stream_index": 0
+          "stream_index": 0,
+          "sar": {
+            "num": 1,
+            "den": 1
+          },
+          "vfr": false,
+          "avg_fps": 25.0,
+          "max_fps": 25.0
         },
         "audio": [],
         "container": "jpg",

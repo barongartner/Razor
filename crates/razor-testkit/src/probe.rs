@@ -4,7 +4,7 @@
 //! orientation) are read directly, so indexing thousands of photos stays quick.
 
 use crate::library::{AudioFacts, VideoFacts};
-use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Time, VideoInfo};
+use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Sar, Time, VideoInfo};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -149,6 +149,11 @@ pub fn from_ffprobe(path: &Path, j: &Value) -> Probed {
             color_matrix: v.color_matrix.clone(),
             full_range: v.full_range,
             stream_index: v.index,
+            sar: Sar::parse(&v.sar).unwrap_or_default(),
+            vfr: v.vfr,
+            avg_fps: v.avg_fps,
+            // ffprobe's r_frame_rate is the rate every timestamp fits: the fastest the frames come.
+            max_fps: v.fps_value,
         }),
         audio: audio
             .iter()
