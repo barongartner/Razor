@@ -26,7 +26,9 @@
 //!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
 //!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
-//!   `save:<file>` (File > Save to that path)
+//!   `save:<file>` (File > Save to that path), `menu:<Menu>/<Item>` or `menu:<Menu>/<Sub>/<Item>`
+//!   (run a menu item), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
+//!   `select+:V1@<secs>` (add to the selection), `sleep:<secs>` (wait mid-walk for xdotool)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
 //!   `<shot>.<name>.png` without closing).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
@@ -333,6 +335,9 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             Step::Creative(c) => {
                 if let Some(again) = crate::creative_shot::run(app, c, ctx) {
                     s.steps.push_front(Step::Creative(again));
+                    return false;
+                }
+            }
             Step::Do(d) => {
                 eprintln!("script: do {d}");
                 if let Some(next) = run_do(app, &d, ctx) {
@@ -422,7 +427,14 @@ pub fn dump_state(app: &RazorApp, label: &str) {
                 .iter()
                 .map(|it| {
                     let sel = if app.cx.selection.items.contains(&it.id) { "*" } else { "" };
-                    format!("{sel}[{} {}..{} src {:?}{}]", it.name, f(it.start), f(it.end()), it.source_in().map(f), if it.enabled { "" } else { " off" })
+                    let extra = match &it.kind {
+                        razor_core::ItemKind::Nested { .. } => " nested".to_string(),
+                        razor_core::ItemKind::Adjustment => format!(" adjustment fx {}", it.effects.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>().join(",")),
+                        _ => String::new(),
+                    };
+                    let speed = it.speed().filter(|s| s.rate != 1.0).map(|s| format!(" speed {}", s.rate)).unwrap_or_default();
+                    let group = it.group.map(|g| format!(" group {g}")).unwrap_or_default();
+                    format!("{sel}[{} {}..{} src {:?}{}{extra}{speed}{group}]", it.name, f(it.start), f(it.end()), it.source_in().map(f), if it.enabled { "" } else { " off" })
                 })
                 .collect();
             let tx = if tr.transitions.is_empty() { String::new() } else { format!(" +{} transitions", tr.transitions.len()) };
@@ -432,6 +444,17 @@ pub fn dump_state(app: &RazorApp, label: &str) {
     if !seq.markers.is_empty() {
         out += &format!("\n  markers: {}", seq.markers.iter().map(|m| f(m.time)).collect::<Vec<_>>().join(" "));
     }
+    let p = &app.cx.project;
+    let name = |s: &razor_core::SequenceId| p.sequence(*s).map(|x| x.name.clone()).unwrap_or_else(|| format!("{s}?"));
+    out += &format!(
+        "\n  sequence {} | tabs [{}] | bin sequences [{}] | bin adjustment layers [{}] | pps {:.1} scroll {:.2}",
+        seq.name,
+        app.timeline.tabs.open.iter().map(name).collect::<Vec<_>>().join(", "),
+        p.sequences.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", "),
+        p.adjustment_layers.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "),
+        app.timeline.pps,
+        app.timeline.scroll
+    );
     eprintln!("script: {out}");
 }
 
@@ -465,12 +488,25 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 }
             }
         }
+        // `select+:V1@12`: add a clip (and its linked clips) to the selection.
+        "select+" => match item_at(app, arg) {
+            Some(i) => {
+                for x in app.cx.project.expand_linked(app.cx.seq, &[i]) {
+                    if !app.cx.selection.items.contains(&x) {
+                        app.cx.selection.items.push(x);
+                    }
+                }
+            }
+            None => eprintln!("script: nothing at {arg}"),
+        },
         "tool" => match crate::timeline::Tool::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(arg)) {
             Some(t) => app.timeline.tool = t,
             None => eprintln!("script: no tool {arg}"),
         },
         "panel" => app.show_panel(arg),
         "wait" => return Some(Step::Wait(arg.parse().unwrap_or(1))),
+        // `sleep:<secs>`: stay open mid-walk (xdotool drives the window meanwhile).
+        "sleep" => return Some(Step::Hold(arg.parse().unwrap_or(1.0))),
         "play" => {
             return Some(Step::Play(arg.parse().unwrap_or(1.0)));
         }
@@ -495,6 +531,64 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        // `menu:Clip/Video Options/Add Frame Hold`: run a menu item by its labels, the way a
+        // click on it does (disabled items are reported, not run).
+        "menu" => {
+            let path: Vec<&str> = arg.split('/').collect();
+            let st = crate::shell::menus::MenuState {
+                recent: &[],
+                panels: &[],
+                page: app.page,
+                snapping: app.timeline.snapping,
+                linked: app.timeline.linked_selection,
+                safe_margins: false,
+                loop_playback: app.cx.loop_playback,
+                fullscreen: false,
+                frame_times: false,
+            };
+            let mut nodes = crate::shell::menus::build(path[0], &app.cx, &app.keymap, &st);
+            let mut found = None;
+            for (k, part) in path.iter().enumerate().skip(1) {
+                let last = k == path.len() - 1;
+                let hit = nodes.into_iter().find(|n| match n {
+                    crate::shell::menus::Node::Item(i) => last && i.label == *part,
+                    crate::shell::menus::Node::Sub { label, .. } => !last && label == part,
+                    _ => false,
+                });
+                match hit {
+                    Some(crate::shell::menus::Node::Sub { kids, .. }) => nodes = kids,
+                    Some(crate::shell::menus::Node::Item(i)) => {
+                        found = Some(i);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            match found {
+                Some(crate::shell::menus::Item { cmd: Some(c), .. }) => app.menu_cmd(ctx, c),
+                Some(_) => eprintln!("script: menu {arg} is disabled"),
+                None => eprintln!("script: no menu item {arg}"),
+            }
+        }
+        // `seq:<name>`: show that sequence, as clicking its tab does.
+        "seq" => match app.cx.project.sequences.iter().find(|s| s.name == arg).map(|s| s.id) {
+            Some(s) => app.show_sequence(s, None),
+            None => eprintln!("script: no sequence {arg}"),
+        },
+        // `fx:<registry id>`: apply an effect to the selection (double-click in Effects).
+        "fx" => match razor_core::registry::get(arg) {
+            Some(d) => {
+                let (seq, sel) = (app.cx.seq, app.cx.selection.items.clone());
+                let kind = d.id;
+                app.cx.edit("Apply Effect", |p| {
+                    for i in &sel {
+                        p.add_effect(seq, *i, kind, None)?;
+                    }
+                    Ok(())
+                });
+            }
+            None => eprintln!("script: no effect {arg}"),
+        },
         "save" => {
             app.cx.project_path = Some(PathBuf::from(arg));
             app.save(false, ctx);
