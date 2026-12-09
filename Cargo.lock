@@ -3084,6 +3084,7 @@ dependencies = [
  "ffmpeg-sys-next",
  "image",
  "parking_lot 0.13.0",
+ "razor-colorspace",
  "razor-core",
  "serde",
  "serde_json",
