@@ -112,6 +112,9 @@ pub struct Project {
     /// Saved effect stacks and single effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_presets: Vec<crate::ops::EffectPreset>,
+    /// Custom audio roles, and the subroles and colors of every role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_roles: Vec<crate::ops::RoleDef>,
 }
 
 impl Project {
@@ -133,6 +136,7 @@ impl Project {
             keyword_ranges: Vec::new(),
             rated_ranges: Vec::new(),
             effect_presets: Vec::new(),
+            audio_roles: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
@@ -197,6 +201,7 @@ impl Project {
             master_volume_db: 0.0,
             auditions: Vec::new(),
             track_folders: Vec::new(),
+            item_roles: Vec::new(),
         });
         id
     }

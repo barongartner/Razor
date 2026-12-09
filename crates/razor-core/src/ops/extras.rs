@@ -14,6 +14,7 @@ impl Project {
         for s in &mut self.sequences {
             let live: std::collections::HashSet<ItemId> = s.items().map(|i| i.id).collect();
             s.auditions.retain(|a| live.contains(&a.item));
+            s.item_roles.retain(|r| live.contains(&r.item));
         }
     }
 
@@ -54,4 +55,9 @@ pub(crate) fn copy_sequence_extras(src: &Sequence, copy: &mut Sequence, ids: &Id
     }
     copy.auditions = super::auditions::copy_auditions(&src.auditions, &items, ids);
     copy.track_folders = super::folders::copy_folders(&src.track_folders, &tracks, ids);
+    copy.item_roles = src
+        .item_roles
+        .iter()
+        .filter_map(|r| Some(super::roles::ItemRole { item: *items.get(&r.item)?, role: r.role.clone() }))
+        .collect();
 }
