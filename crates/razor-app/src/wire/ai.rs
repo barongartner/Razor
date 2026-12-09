@@ -37,7 +37,7 @@ impl AiShared {
     pub fn new(snapshot: Snapshot, ctx: egui::Context, gpu: Gpu) -> Arc<AiShared> {
         Arc::new(AiShared { ops: Mutex::new(Vec::new()), editor_state: Mutex::new(String::new()), snapshot, ctx, gpu, offline: Mutex::new(None) })
     }
-    fn push(&self, op: UiOp) {
+    pub fn push(&self, op: UiOp) {
         self.ops.lock().push(op);
         self.ctx.request_repaint();
     }
@@ -76,7 +76,7 @@ impl EditorHost for Host {
 
 /// The panel's `AiChat` on the runner.
 pub struct Chat {
-    server: ToolServer,
+    server: Arc<ToolServer>,
     runner: Runner,
     rx: Receiver<razor_ai::AiEvent>,
     shared: Arc<AiShared>,
@@ -90,7 +90,7 @@ pub struct Chat {
 
 impl Chat {
     pub fn start(shared: Arc<AiShared>, ctx: egui::Context) -> Result<Chat, String> {
-        let server = ToolServer::start(Arc::new(Host(shared.clone()))).map_err(|e| format!("tool server: {e}"))?;
+        let server = Arc::new(ToolServer::start(Arc::new(Host(shared.clone()))).map_err(|e| format!("tool server: {e}"))?);
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let work = crate::shell::paths::root().join("Claude");
         let _ = std::fs::create_dir_all(&work);
@@ -109,6 +109,10 @@ impl Chat {
 
     pub fn port(&self) -> u16 {
         self.server.port()
+    }
+
+    pub fn server(&self) -> Arc<ToolServer> {
+        self.server.clone()
     }
 }
 

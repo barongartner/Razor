@@ -55,6 +55,8 @@ pub struct Wire {
     pub analysis: Option<Arc<hooks::Analysis>>,
     analysis_events: Option<crossbeam_channel::Receiver<razor_analysis::jobs::JobEvent>>,
     pub ai: Option<Arc<ai::AiShared>>,
+    /// razor-ai's tool server (what Claude calls), for the scripted self-test.
+    pub tools: Option<Arc<razor_ai::ToolServer>>,
     fonts: Option<Receiver<hooks::Fonts>>,
     rev: u64,
     seq: Option<SequenceId>,
@@ -138,6 +140,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         c2.request_repaint();
     });
 
+    let tools = chat.as_ref().map(|c| c.server());
     let h = &mut app.cx.panels.hooks;
     h.frames = Some(Box::new(vis.clone()));
     h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone())));
@@ -158,6 +161,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         analysis,
         analysis_events,
         ai: Some(ai_shared),
+        tools,
         fonts: Some(frx),
         rev: u64::MAX,
         seq: None,

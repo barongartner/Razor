@@ -10,6 +10,10 @@
 //! - `RAZOR_SHOT_PLAY=<secs>`: play for that long, then stop (logs the frames the engine drew).
 //! - `RAZOR_SHOT_EXPORT=<out.mp4>`: queue an export through the Export hook
 //!   (`RAZOR_SHOT_PRESET`, default `youtube_1080p`) and wait for it.
+//! - `RAZOR_SHOT_AI=<secs>`: Ask AI self-test without the claude CLI. Calls razor-ai's tools
+//!   through the real tool server and `EditorHost`, in one History transaction like a chat
+//!   message: `get_project`, `split` at that time, then `look` there (the JPEG is written next
+//!   to the screenshot as `<shot>.look.jpg`).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 
 use crate::app::RazorApp;
@@ -34,6 +38,8 @@ enum Step {
     WaitExport(u64),
     Hold(f64),
     Holding(Instant),
+    Ai(f64),
+    AiWait(std::sync::mpsc::Receiver<String>),
 }
 
 pub struct Script {
@@ -65,6 +71,9 @@ impl Script {
         if let Some(t) = secs("RAZOR_SHOT_PLAY") {
             steps.push_back(Step::WaitFrame);
             steps.push_back(Step::Play(t));
+        }
+        if let Some(t) = secs("RAZOR_SHOT_AI") {
+            steps.push_back(Step::Ai(t));
         }
         if let Some(out) = env("RAZOR_SHOT_EXPORT") {
             steps.push_back(Step::Export(PathBuf::from(out), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into())));
@@ -186,6 +195,55 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                     other => eprintln!("script: export finished: {other:?}"),
                 }
             }
+            Step::Ai(t) => {
+                let (Some(tools), Some(shared)) = (app.wire.as_ref().and_then(|w| w.tools.clone()), app.wire.as_ref().and_then(|w| w.ai.clone())) else {
+                    eprintln!("script: Ask AI isn't connected");
+                    continue;
+                };
+                let look_path = std::env::var("RAZOR_SHOT").map(|p| PathBuf::from(p).with_extension("look.jpg")).ok();
+                let (tx, rx) = std::sync::mpsc::channel();
+                shared.push(crate::wire::ai::UiOp::Begin(format!("{}: self-test", crate::panels::hooks::AI_UNDO_PREFIX)));
+                std::thread::spawn(move || {
+                    let mut log = Vec::new();
+                    let text = |r: &razor_ai::tools::Reply| r.blocks.iter().filter_map(|b| if let razor_ai::tools::Block::Text(t) = b { Some(t.clone()) } else { None }).collect::<Vec<_>>().join(" ");
+                    match tools.call("get_project", serde_json::json!({})) {
+                        Ok(r) => log.push(format!("get_project ok ({} chars)", text(&r).len())),
+                        Err(e) => log.push(format!("get_project failed: {e}")),
+                    }
+                    match tools.call("split", serde_json::json!({ "at": t })) {
+                        Ok(r) => log.push(format!("split ok: {}", text(&r))),
+                        Err(e) => log.push(format!("split failed: {e}")),
+                    }
+                    shared.push(crate::wire::ai::UiOp::Commit);
+                    match tools.call("look", serde_json::json!({ "times": [t], "width": 480 })) {
+                        Ok(r) => {
+                            for b in &r.blocks {
+                                if let razor_ai::tools::Block::Image { mime, data } = b {
+                                    log.push(format!("look ok: {mime}, {} bytes", data.len()));
+                                    if let Some(p) = &look_path {
+                                        let _ = std::fs::write(p, data);
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => log.push(format!("look failed: {e}")),
+                    }
+                    let _ = tx.send(log.join("; "));
+                });
+                s.steps.push_front(Step::AiWait(rx));
+                return false;
+            }
+            Step::AiWait(rx) => match rx.try_recv() {
+                Ok(log) => {
+                    eprintln!("script: Ask AI self-test: {log}");
+                    eprintln!("script: undo top is {:?}, {} items", app.cx.history.undo_label(), app.cx.sequence().items().count());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    s.steps.push_front(Step::AiWait(rx));
+                    return false;
+                }
+                Err(e) => eprintln!("script: Ask AI self-test died: {e}"),
+            },
             Step::Hold(t) => {
                 s.steps.push_front(Step::Holding(Instant::now() + Duration::from_secs_f64(t)));
                 return false;
