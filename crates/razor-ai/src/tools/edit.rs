@@ -753,17 +753,18 @@ pub(crate) fn set_canvas(_ctx: &Ctx, args: J) -> Result<Op, String> {
     }
     Ok(Box::new(move |p: &mut Project| {
         let seq = seq_of(p, a.sequence.as_deref())?;
-        // TODO(core): switch to a set_sequence_settings op if razor-core adds one.
-        let s = p.seq_mut(seq).map_err(e2s)?;
+        let mut st = p.seq(seq).map_err(e2s)?.settings.clone();
         if let Some(w) = w {
-            s.settings.width = w;
+            st.width = w;
         }
         if let Some(h) = h {
-            s.settings.height = h;
+            st.height = h;
         }
         if let Some(f) = a.fps {
-            s.settings.rate = Rate::from_f64(f);
+            st.rate = Rate::from_f64(f);
         }
+        p.set_sequence_settings(seq, st).map_err(e2s)?;
+        let s = p.seq(seq).map_err(e2s)?;
         let st = s.settings.clone();
         Ok(Done::new(seq, format!("canvas {}x{} at {} fps", st.width, st.height, r3(st.rate.fps()))).with("canvas", json!({"width": st.width, "height": st.height, "fps": r3(st.rate.fps())})))
     }))
