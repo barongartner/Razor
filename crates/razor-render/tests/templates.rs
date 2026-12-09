@@ -11,15 +11,21 @@
 //!
 //! Writes `F:\Space\Razor\TestMedia\render\templates\<id> Sheet.png` (thumbnail | GPU | CPU
 //! rasterizer, then the GPU vs CPU difference x4) and `<id> GPU.png`. Look at them.
+//!
+//! Everything here is generated (the stand-in footage is `preview::backdrop`), except the
+//! McKnight Mustangs logo the committed thumbnails were drawn with, which lives on Baron's PC.
+//! Without it the logo field falls back to Razor's mark, so the thumbnail comparison is
+//! skipped for those templates and the GPU frame is checked against the CPU rasterizer drawing
+//! the very same frame.
+
+mod common;
 
 use razor_core::*;
 use razor_render::*;
-use razor_templates::preview::{backdrop, backdrop_for, canvas, preview_fields, repo};
+use razor_templates::preview::{backdrop, backdrop_for, canvas, preview_fields, repo, MUSTANGS_LOGO};
 use razor_templates::raster::{Img, Raster};
 use razor_templates::{fonts, images, FieldKind};
-use std::path::PathBuf;
-
-const OUT: &str = r"F:\Space\Razor\TestMedia\render\templates";
+use std::path::Path;
 /// Media id for the stand-in footage under the template.
 const BACKDROP: MediaId = MediaId(u64::MAX - 7);
 
@@ -71,8 +77,7 @@ fn measured(fs: &mut glyphon::cosmic_text::FontSystem, t: &Title, width: u32) ->
 
 #[test]
 fn templates_match_their_thumbnails() {
-    let out_dir = PathBuf::from(OUT);
-    std::fs::create_dir_all(&out_dir).unwrap();
+    let out_dir = common::dir("templates");
     let gpu = razor_gpu::open(None).expect("gpu");
     eprintln!("GPU: {}", gpu.describe());
     let mut r = Renderer::new(&gpu);
@@ -193,8 +198,16 @@ fn templates_match_their_thumbnails() {
         sheet.blit(&rgba_to_img(540, 960, &dpx), 560, 980);
         sheet.save_png(&out_dir.join(format!("{id} Sheet.png"))).unwrap();
 
+        // The GPU draws what the rasterizer draws: text in the same place at the same size,
+        // shapes, logos and footage alike.
+        assert!(full.mean < 1.0 && full.over8 < 1.0, "{id}: GPU vs CPU rasterizer mean {} ({}% over 8)", full.mean, full.over8);
+        // The thumbnail was drawn with Baron's logo; without it only the above holds.
+        if t.category == "mustangs" && !Path::new(MUSTANGS_LOGO).is_file() {
+            eprintln!("{id}: {MUSTANGS_LOGO} missing, not comparing with the committed thumbnail");
+            continue;
+        }
         // The rasterizer reproduces the thumbnail (same code, same fonts), and the GPU lands
-        // on it: text in the same place at the same size, shapes and footage alike.
+        // on it.
         assert!(cpu_vs_thumb.mean < 0.5, "{id}: the CPU rasterizer no longer makes the committed thumbnail");
         assert!(vs_thumb.mean < 3.0 && vs_thumb.over8 < 3.0, "{id}: GPU vs thumbnail mean {} ({}% over 8)", vs_thumb.mean, vs_thumb.over8);
     }
