@@ -100,7 +100,7 @@ impl Panel for AskAi {
                     ui.set_min_width(220.0);
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.label(egui::RichText::new("Assistant").font(theme::semibold(12.0)).color(theme::TEXT));
-                    egui::Grid::new("ai_settings").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    egui::Grid::new("ai_settings").num_columns(2).striped(false).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
                         ui.label(egui::RichText::new("Model").font(style::small()).color(theme::TEXT_FAINT));
                         let model = cx.panels.hooks.ai.as_ref().map(|a| pretty_model(a.model())).unwrap_or_else(|| "Not available".into());
                         ui.label(egui::RichText::new(model).font(style::small()).color(theme::TEXT));
