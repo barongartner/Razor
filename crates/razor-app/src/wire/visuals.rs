@@ -2,11 +2,11 @@
 //! (local work: thumbnail sheets and peak files are light). The timeline (`ClipVisuals`) and
 //! the bin (`FrameSource`) read the same cache; nothing here blocks the UI thread.
 //!
-//! The timeline draws tiles straight out of whole sheet textures (a texture per sheet, cut to
-//! the rows it uses), so a screen of thumbnails is a handful of textures and draw calls rather
-//! than one of each per tile. Sheets are decoded and turned into egui images on the worker;
-//! the UI thread starts at most one sheet upload per frame. The bin crops single tiles (one
-//! per bin row), also at most one new upload per frame.
+//! `sheet_thumbnail` hands out tiles as cells of whole sheet textures (a texture per sheet, cut
+//! to the rows it uses), so a screen of thumbnails is a handful of textures and draw calls
+//! rather than one of each per tile. `thumbnail` and the bin get single-tile textures. Sheets
+//! are decoded and turned into egui images on the worker; the UI thread starts at most one
+//! new texture (sheet or tile) per frame and asks for another frame for the rest.
 
 use crate::panels::hooks::{FrameSource, Picture};
 use crate::timeline::visuals::{ClipVisuals, Thumb};
@@ -244,6 +244,11 @@ impl Visuals {
 
 impl ClipVisuals for Visuals {
     fn thumbnail(&mut self, media: MediaId, source_time: Time) -> Option<Thumb> {
+        let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        self.tile(media, source_time).map(|(texture, s)| Thumb { texture, size: egui::vec2(s[0] as f32, s[1] as f32), uv: full })
+    }
+
+    fn sheet_thumbnail(&mut self, media: MediaId, source_time: Time) -> Option<Thumb> {
         self.sheet_tile(media, source_time)
     }
 

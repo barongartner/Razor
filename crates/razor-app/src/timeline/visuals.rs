@@ -10,14 +10,31 @@ pub struct Thumb {
     pub texture: TextureId,
     /// Pixel size of the image (for aspect).
     pub size: Vec2,
-    /// The part of `texture` holding this thumbnail (tiles share their sheet's texture).
+    /// The part of `texture` holding this thumbnail: the whole texture (0..1) from
+    /// `thumbnail`, the tile's cell of a shared sheet from `sheet_thumbnail`.
     pub uv: Rect,
+}
+
+impl Thumb {
+    /// `local` (0..1 across this thumbnail, e.g. the visible part of a clipped tile) as UVs
+    /// in `texture`.
+    pub fn uv_of(&self, local: Rect) -> Rect {
+        Rect::from_min_max(self.uv.lerp_inside(local.min.to_vec2()), self.uv.lerp_inside(local.max.to_vec2()))
+    }
 }
 
 pub trait ClipVisuals {
     /// The cached thumbnail nearest `source_time`, or None if it isn't ready (the cache should
     /// queue it and call `ctx.request_repaint` when it lands). Must not block.
     fn thumbnail(&mut self, media: MediaId, source_time: Time) -> Option<Thumb>;
+
+    /// Like `thumbnail`, but the texture is the whole thumbnail sheet the tile lives in and
+    /// `uv` is its cell: every tile of a clip shares one texture, so a track's thumbnails
+    /// batch into a few draw calls instead of one each. Draw with `Thumb::uv_of`. Defaults to
+    /// `thumbnail`.
+    fn sheet_thumbnail(&mut self, media: MediaId, source_time: Time) -> Option<Thumb> {
+        self.thumbnail(media, source_time)
+    }
 
     /// Fill `out` with `columns` (min, max) sample peaks in -1..1 covering `source` for one audio
     /// stream. Returns false (and leaves `out` alone) if the peaks aren't cached yet. Must not
