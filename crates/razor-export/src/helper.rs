@@ -919,6 +919,12 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     Ok(report)
 }
 
+/// The default export as a queue job: a snapshot of the project goes to the helper, so the user
+/// can keep editing while it runs.
+pub fn queue_job(cfg: HelperConfig, project: Project, spec: ExportSpec) -> crate::queue::JobFn {
+    Box::new(move |cancel, progress| export_on_helper(&cfg, &project, &spec, cancel, progress))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
