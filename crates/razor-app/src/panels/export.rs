@@ -118,7 +118,7 @@ impl Panel for Export {
         ui.painter().vline(full.left() + list_w + 5.0, left.y_range(), egui::Stroke::new(1.0, style::line(ui)));
 
         // Presets.
-        let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left).id_salt("presets"));
+        let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("presets"));
         egui::ScrollArea::vertical().id_salt("preset_scroll").auto_shrink([false, false]).show(&mut lui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut group = "";
@@ -144,7 +144,7 @@ impl Panel for Export {
         });
 
         // Settings.
-        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).id_salt("export_settings"));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("export_settings"));
         rui.spacing_mut().item_spacing = vec2(4.0, 3.0);
         if let Some(p) = preset {
             rui.label(egui::RichText::new(&p.name).font(egui::FontId::proportional(13.0)).strong());
@@ -199,7 +199,7 @@ impl Panel for Export {
         // Queue.
         let qr = Rect::from_min_max(pos2(full.left(), full.top() + top_h + 6.0), full.max);
         ui.painter().hline(full.x_range(), qr.top() - 3.0, egui::Stroke::new(1.0, style::line(ui)));
-        let mut qui = ui.new_child(egui::UiBuilder::new().max_rect(qr).id_salt("export_queue"));
+        let mut qui = ui.new_child(egui::UiBuilder::new().max_rect(qr).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("export_queue"));
         let jobs = q.jobs();
         qui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("QUEUE  ({})", jobs.len())).font(egui::FontId::proportional(9.5)).color(style::dim(ui)));

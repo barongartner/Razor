@@ -977,10 +977,14 @@ impl eframe::App for Demo {
                 let done = self.shot_done.clone();
                 ctx.request_screenshot(move |img| {
                     let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
-                    if let Err(e) = write_png(&path, img.resolution()[0] as u32, img.resolution()[1] as u32, &raw) {
-                        eprintln!("screenshot failed: {e}");
+                    match write_png(&path, img.resolution()[0] as u32, img.resolution()[1] as u32, &raw) {
+                        Ok(()) => println!("saved {}", path.display()),
+                        Err(e) => eprintln!("screenshot failed: {e}"),
                     }
                     done.store(true, Ordering::SeqCst);
+                    // Leave straight away: tearing down wgpu on this driver can crash after
+                    // the picture is safely on disk.
+                    std::process::exit(0);
                 });
             }
             if self.shot_done.load(Ordering::SeqCst) {

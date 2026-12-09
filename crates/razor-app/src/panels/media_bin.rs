@@ -69,6 +69,8 @@ pub enum SortCol {
     Audio,
     Rating,
     Label,
+    /// Offline first, then proxy state, then how much analysis is done.
+    Status,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -188,10 +190,16 @@ pub fn build_rows(p: &Project, folder: Folder, search: &str, sort: SortCol, asc:
             SortCol::Audio => ach(ma).cmp(&ach(mb)),
             SortCol::Rating => rating(ma).cmp(&rating(mb)),
             SortCol::Label => (ma.label as u8).cmp(&(mb.label as u8)),
+            SortCol::Status => status_key(mb).cmp(&status_key(ma)),
         }
         .then_with(|| ma.name.cmp(&mb.name));
         if asc { o } else { o.reverse() }
     });
+}
+
+fn status_key(m: &MediaItem) -> (bool, u8, usize) {
+    let proxy = m.proxy.as_ref().map(|p| 1 + p.status as u8).unwrap_or(0);
+    (m.offline, proxy, m.analysis.values().filter(|a| a.status == JobStatus::Done).count())
 }
 
 /// Selection after clicking `id` with modifiers, given the visible order.
@@ -293,6 +301,21 @@ fn paint_status(ui: &Ui, r: Rect, m: &MediaItem) -> String {
     tip
 }
 
+/// Which of `COLS` fit next to a readable name column, most useful first.
+pub fn visible_columns(width: f32) -> [bool; 7] {
+    const PRIORITY: [usize; 7] = [0, 6, 1, 2, 5, 3, 4];
+    const NAME_MIN: f32 = 150.0;
+    let mut show = [false; 7];
+    let mut used = 0.0;
+    for i in PRIORITY {
+        if NAME_MIN + used + COLS[i].2 + 8.0 <= width {
+            show[i] = true;
+            used += COLS[i].2;
+        }
+    }
+    show
+}
+
 const COLS: [(SortCol, &str, f32); 7] = [
     (SortCol::Duration, "Duration", 84.0),
     (SortCol::Resolution, "Resolution", 80.0),
@@ -300,7 +323,7 @@ const COLS: [(SortCol, &str, f32); 7] = [
     (SortCol::Codec, "Codec", 60.0),
     (SortCol::Audio, "Audio", 66.0),
     (SortCol::Rating, "Rating", 46.0),
-    (SortCol::Label, "Status", 74.0),
+    (SortCol::Status, "Status", 74.0),
 ];
 
 impl Panel for MediaBin {
@@ -331,9 +354,9 @@ impl Panel for MediaBin {
         let tree_rect = Rect::from_min_size(body.min, vec2(tree_w, body.height() - bottom_h));
         let list_rect = Rect::from_min_max(pos2(body.left() + tree_w + 6.0, body.top()), pos2(body.right(), body.bottom() - bottom_h));
         ui.painter().vline(body.left() + tree_w + 3.0, tree_rect.y_range(), Stroke::new(1.0, style::line(ui)));
-        let mut tree_ui = ui.new_child(egui::UiBuilder::new().max_rect(tree_rect).id_salt("bin_tree"));
+        let mut tree_ui = ui.new_child(egui::UiBuilder::new().max_rect(tree_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_tree"));
         self.tree(&mut tree_ui, cx);
-        let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect).id_salt("bin_list"));
+        let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_list"));
         match self.view {
             View::List => self.list(&mut list_ui, cx),
             View::Grid => self.grid(&mut list_ui, cx),
@@ -341,7 +364,7 @@ impl Panel for MediaBin {
         if bottom_h > 0.0 {
             let info_rect = Rect::from_min_max(pos2(body.left(), body.bottom() - bottom_h + 4.0), body.max);
             ui.painter().hline(body.x_range(), info_rect.top() - 2.0, Stroke::new(1.0, style::line(ui)));
-            let mut info_ui = ui.new_child(egui::UiBuilder::new().max_rect(info_rect).id_salt("bin_info"));
+            let mut info_ui = ui.new_child(egui::UiBuilder::new().max_rect(info_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_info"));
             self.info(&mut info_ui, cx);
         }
         ui.allocate_rect(body, Sense::hover());
@@ -635,7 +658,8 @@ impl MediaBin {
     fn list(&mut self, ui: &mut Ui, cx: &AppCtx) {
         let rate = cx.sequence().settings.rate;
         let w = ui.available_width();
-        let fixed: f32 = COLS.iter().map(|c| c.2).sum();
+        let show = visible_columns(w);
+        let fixed: f32 = COLS.iter().zip(show).filter(|(_, on)| *on).map(|(c, _)| c.2).sum();
         let name_w = (w - fixed - 8.0).max(120.0);
         // Header.
         let (hr, _) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::hover());
@@ -659,8 +683,10 @@ impl MediaBin {
             *x += cw;
         };
         header(ui, SortCol::Name, "Name", name_w, &mut x);
-        for (c, t, cw) in COLS {
-            header(ui, c, t, cw, &mut x);
+        for ((c, t, cw), on) in COLS.into_iter().zip(show) {
+            if on {
+                header(ui, c, t, cw, &mut x);
+            }
         }
         if self.rows.is_empty() {
             style::empty_note(ui, if cx.project.media.is_empty() { "No media yet" } else { "Nothing here" }, if cx.project.media.is_empty() { "Import footage, music and images with the import button or by dropping files here." } else { "No clips match this bin and search." });
@@ -718,20 +744,27 @@ impl MediaBin {
                 let codec = m.info.video.as_ref().map(|v| v.codec.clone()).or_else(|| m.info.audio.first().map(|a| a.codec.clone())).unwrap_or_default();
                 let cells = [duration_text(m, rate), res, fps_text(m), codec, audio_text(m)];
                 for (k, txt) in cells.into_iter().enumerate() {
+                    if !show[k] {
+                        continue;
+                    }
                     let cw = COLS[k].2;
                     let font = if k == 0 { style::mono() } else { style::small() };
                     p.with_clip_rect(Rect::from_min_size(pos2(x, rect.top()), vec2(cw - 2.0, row_h))).text(pos2(x + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, txt, font, style::dim(ui));
                     x += cw;
                 }
-                // Rating.
-                let rr = Rect::from_center_size(pos2(x + 14.0, rect.center().y), vec2(12.0, 12.0));
-                match m.rating {
-                    Rating::Favorite => style::paint_icon(&p, rr, Icon::Star, style::WARN),
-                    Rating::Reject => style::paint_icon(&p, rr, Icon::Reject, style::BAD),
-                    Rating::None => {}
+                if show[5] {
+                    let rr = Rect::from_center_size(pos2(x + 14.0, rect.center().y), vec2(12.0, 12.0));
+                    match m.rating {
+                        Rating::Favorite => style::paint_icon(&p, rr, Icon::Star, style::WARN),
+                        Rating::Reject => style::paint_icon(&p, rr, Icon::Reject, style::BAD),
+                        Rating::None => {}
+                    }
+                    x += COLS[5].2;
                 }
-                x += COLS[5].2;
-                let tip = paint_status(ui, Rect::from_min_size(pos2(x, rect.top()), vec2(COLS[6].2, row_h)), m);
+                // Status always gets drawn (it's the proxy and analysis state); when its column
+                // doesn't fit it overlays the end of the name cell.
+                let st_x = if show[6] { x } else { rect.left() + name_w - COLS[6].2 };
+                let tip = paint_status(ui, Rect::from_min_size(pos2(st_x, rect.top()), vec2(COLS[6].2, row_h)), m);
                 let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
                 self.row_interact(ui, cx, &resp, m);
                 resp.context_menu(|ui| self.media_menu(ui, cx, m));
@@ -1005,6 +1038,14 @@ mod tests {
         let sb = p.add_smart_bin("Songs", SmartRule::Kind { kind: MediaKind::Audio }).unwrap();
         build_rows(&p, Folder::Smart(sb), "", SortCol::Name, true, &mut rows);
         assert_eq!(ids(&rows, &p), vec![b]);
+    }
+
+    #[test]
+    fn columns_drop_by_priority() {
+        assert_eq!(visible_columns(2000.0), [true; 7]);
+        let narrow = visible_columns(150.0 + 84.0 + 74.0 + 10.0);
+        assert_eq!(narrow, [true, false, false, false, false, false, true], "duration and status first");
+        assert_eq!(visible_columns(100.0), [false; 7]);
     }
 
     #[test]

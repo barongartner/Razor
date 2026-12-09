@@ -90,7 +90,8 @@ pub fn curve_editor(ui: &mut Ui, id: Id, curve: &Curve, size: Vec2, color: Color
     let hover_idx = resp.hover_pos().and_then(|p| hit_test(&curve.points, to_norm(p), tol));
 
     if resp.drag_started() {
-        if let Some(p) = resp.interact_pointer_pos() {
+        // Where the press happened, not where the drag got recognised a few pixels later.
+        if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
             let n = to_norm(p);
             drag.0 = hit_test(&curve.points, n, tol);
             if drag.0.is_none() {

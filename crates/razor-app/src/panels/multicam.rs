@@ -114,7 +114,7 @@ impl Panel for MulticamPanel {
             if ui.rect_contains_pointer(area) {
                 let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7, egui::Key::Num8, egui::Key::Num9];
                 for (i, k) in keys.iter().enumerate().take(mc.angles.len()) {
-                    if ui.input(|inp| inp.key_pressed(*k)) && i as u32 != active {
+                    if i as u32 != active && ui.input_mut(|inp| inp.consume_key(egui::Modifiers::NONE, *k)) {
                         cut = Some((item.id, i as u32));
                     }
                 }

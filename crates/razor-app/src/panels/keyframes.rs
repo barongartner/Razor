@@ -282,7 +282,7 @@ impl KeyframeEditor {
                 v += vstep;
             }
         }
-        let tstep = nice_step((t1 - t0) / (plot.width() / 90.0).max(1.0) as f64).max(frame.secs());
+        let tstep = nice_step((t1 - t0) / (plot.width() / 120.0).max(1.0) as f64).max(frame.secs());
         let mut t = (t0 / tstep).ceil() * tstep;
         while t <= t1 {
             let x = map.to_screen(t, v0).x;
@@ -319,7 +319,8 @@ impl KeyframeEditor {
         let key_pos = |k: &Keyframe, c: usize| -> Pos2 {
             if ncomp == 0 { pos2(map.to_screen(k.t.secs(), v0).x, plot.center().y) } else { map.to_screen(k.t.secs(), components(&k.v).0[c]) }
         };
-        let hover = resp.hover_pos();
+        // A drag is recognised a few pixels after the press: hit-test where the press was.
+        let hover = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()).or(resp.hover_pos()) } else { resp.hover_pos() };
         let mut hot_key: Option<(usize, usize)> = None;
         let mut hot_handle: Option<(usize, usize, usize)> = None;
         if let Some(h) = hover {
@@ -446,7 +447,7 @@ impl KeyframeEditor {
             });
         }
         if let Some(i) = sel {
-            if resp.hovered() && ui.input(|inp| inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace)) {
+            if resp.hovered() && ui.input_mut(|inp| inp.consume_key(egui::Modifiers::NONE, egui::Key::Delete) || inp.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)) {
                 self.remove_key(&r, p, i);
             }
         }

@@ -109,7 +109,7 @@ impl Mixer {
                 let any_solo = s.audio_tracks.iter().any(|t| t.solo);
                 for t in &s.audio_tracks {
                     let (rect, _) = ui.allocate_exact_size(vec2(STRIP_W, h), Sense::hover());
-                    let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(3.0, 0.0))).id_salt(("strip", t.id)));
+                    let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(3.0, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)).id_salt(("strip", t.id)));
                     ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.noninteractive.bg_fill);
                     let silenced = t.muted || (any_solo && !t.solo);
                     self.strip(&mut strip, t, meters.and_then(|m| m.track(t.id)), silenced);
@@ -117,7 +117,7 @@ impl Mixer {
                 ui.add_space(6.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(MASTER_W, h), Sense::hover());
                 ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.noninteractive.bg_fill);
-                let mut m = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 0.0))).id_salt("master_strip"));
+                let mut m = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("master_strip"));
                 self.master(&mut m, s, cx);
             });
         });
@@ -171,7 +171,7 @@ impl Mixer {
         });
         // Mute / solo.
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 2.0) / 2.0;
+            let w = ((ui.available_width() - 2.0) / 2.0).max(8.0);
             let m = ui.add_sized(vec2(w, 18.0), egui::Button::new(egui::RichText::new("M").font(style::small()).color(if t.muted { Color32::BLACK } else { style::text(ui) })).fill(if t.muted { style::WARN } else { ui.visuals().widgets.inactive.bg_fill }));
             if m.on_hover_text("Mute").clicked() {
                 self.acts.push(Act::Mute(t.id, !t.muted));

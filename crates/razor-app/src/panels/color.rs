@@ -182,8 +182,15 @@ impl ColorWheels {
                     });
                 }
             });
-            // Everything else on the effect (saturation, tint balance...).
-            for pd in d.params.iter().filter(|p| p.hint != Hint::Wheel && !wheels.iter().any(|w| luma_of(d, w.name).map(|l| l.name == p.name).unwrap_or(false))) {
+            // The rest of a wheels effect (its saturation) lives here too; effects that are mostly
+            // other controls (Creative) show those on the Color panel instead.
+            let rest: Vec<&registry::ParamDescriptor> = d.params.iter().filter(|p| p.hint != Hint::Wheel && !wheels.iter().any(|w| luma_of(d, w.name).map(|l| l.name == p.name).unwrap_or(false))).collect();
+            if rest.len() > 2 {
+                ui.label(egui::RichText::new(format!("{} more controls on the Color panel", rest.len())).font(style::small()).color(style::dim(ui)));
+                ui.add_space(4.0);
+                continue;
+            }
+            for pd in rest {
                 let mut fb = None;
                 let p = param_of(e, pd, &mut fb);
                 param_ui::param_row(ui, &rc, pd, p, &mut self.acts);
@@ -440,7 +447,7 @@ impl ColorTools {
                 .iter()
                 .filter(|p| p.hint != Hint::Wheel && p.hint != Hint::Curve && !d.params.iter().any(|w| w.hint == Hint::Wheel && luma_of(d, w.name).map(|l| l.name == p.name).unwrap_or(false)))
                 .collect();
-            if rest.is_empty() || (has_hint(d, Hint::Wheel) && rest.len() <= 1) {
+            if rest.is_empty() || (has_hint(d, Hint::Wheel) && rest.len() <= 2) {
                 continue;
             }
             let rc = row_ctx(s, item, e, cx.playhead);
@@ -527,7 +534,7 @@ impl Panel for Scopes {
         ui.allocate_rect(rect, egui::Sense::hover());
         ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(8));
         let Some(src) = cx.panels.hooks.scopes.as_ref() else {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
             style::empty_note(&mut child, "Scopes not connected", "The scope renderer isn't hooked up in this build.");
             return;
         };

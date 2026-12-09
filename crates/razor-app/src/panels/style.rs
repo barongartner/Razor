@@ -342,7 +342,8 @@ pub fn tinted_icon_button(ui: &mut Ui, icon: Icon, color: Color32, tip: &str) ->
         if resp.hovered() {
             ui.painter().rect_filled(rect, 3.0, hover_fill(ui));
         }
-        paint_icon(ui.painter(), rect.shrink(1.0), icon, color);
+        let c = if ui.is_enabled() { color } else { dim(ui).gamma_multiply(0.5) };
+        paint_icon(ui.painter(), rect.shrink(1.0), icon, c);
     }
     resp
 }
@@ -369,10 +370,10 @@ pub fn section(ui: &mut Ui, id: egui::Id, title: &str, default_open: bool, right
         ui.data_mut(|d| d.insert_temp(open_id, open));
     }
     let right_rect = Rect::from_min_max(pos2(rect.left() + rect.width() * 0.4, rect.top() + 1.0), rect.max - vec2(2.0, 1.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-        ui.spacing_mut().item_spacing.x = 1.0;
-        right(ui);
-    });
+    // A child, not a scope: it must not move the parent's cursor back up into the header.
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(egui::Layout::right_to_left(egui::Align::Center)).id_salt(id.with("right")));
+    child.spacing_mut().item_spacing.x = 1.0;
+    right(&mut child);
     (open, resp)
 }
 

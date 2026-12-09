@@ -175,7 +175,7 @@ impl Default for Transcript {
     }
 }
 
-const GUTTER: f32 = 64.0;
+const GUTTER: f32 = 82.0;
 const LINE_H: f32 = 20.0;
 const PARA_GAP: Time = Time(705_600_000 + 705_600_000 / 5);
 
@@ -450,7 +450,8 @@ impl Panel for Transcript {
             }
         }
         let hovered = ui.rect_contains_pointer(area.inner_rect);
-        if hovered && self.mode == Mode::Timeline && self.sel.is_some() && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
+        // Consumed, so the timeline's own Delete shortcut doesn't fire as well.
+        if hovered && self.mode == Mode::Timeline && self.sel.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete) || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)) {
             delete = Some(self.selected());
         }
         if hovered && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
