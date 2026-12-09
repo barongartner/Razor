@@ -352,3 +352,38 @@ fn gaussian_blur_of_a_line_keeps_energy_position_and_width() {
         }
     }
 }
+
+#[test]
+fn transform_identity_and_flips_are_exact_at_odd_sizes() {
+    let mut env = Env::new();
+    let (w, h) = (61u32, 37u32);
+    let img = pattern_a(w, h);
+    let input = env.upload(&img);
+    let id = env.effect(&fx(ids::TRANSFORM, &[]), &input, 1.0);
+    for (i, (a, b)) in id.px.iter().zip(&img.px).enumerate() {
+        assert!((0..4).all(|k| a[k] == b[k]), "identity transform at {},{}: {a:?} from {b:?}", i as u32 % w, i as u32 / w);
+    }
+    let fl_h = env.effect(&fx(ids::TRANSFORM, &[("flip_h", on(true))]), &input, 1.0);
+    let fl_v = env.effect(&fx(ids::TRANSFORM, &[("flip_v", on(true))]), &input, 1.0);
+    // Moved right by exactly 3 px.
+    let mv = env.effect(&fx(ids::TRANSFORM, &[("position", Value::Vec2([0.5 + 3.0 / w as f64, 0.5]))]), &input, 1.0);
+    for y in 0..h {
+        for x in 3..w {
+            assert_eq!(mv.at(x, y), img.at(x - 3, y), "3 px move at {x},{y}");
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            assert_eq!(fl_h.at(x, y), img.at(w - 1 - x, y), "flip h at {x},{y}");
+            assert_eq!(fl_v.at(x, y), img.at(x, h - 1 - y), "flip v at {x},{y}");
+        }
+    }
+    // Mirror at the center: the right half is the left half reflected.
+    let m = env.effect(&fx(ids::MIRROR, &[]), &input, 1.0);
+    for y in 0..h {
+        for x in 0..w / 2 {
+            assert!((0..4).all(|k| (m.at(w - 1 - x, y)[k] - m.at(x, y)[k]).abs() < F16), "mirror at {x},{y}");
+            assert_eq!(m.at(x, y), img.at(x, y), "mirror keeps the left half at {x},{y}");
+        }
+    }
+}
