@@ -154,24 +154,15 @@ impl TransitionPass for TransitionFx {
                     buf[2] = [1.0, 0.0, 0.0, 0.0];
                     (Prog::Whip, 3)
                 } else {
-                    // n taps across the span, then n taps across one gap: n * n samples. Long
-                    // streaks hide resolution, so those frames blur at half size.
-                    let half = span_px > 24.0;
-                    let (tw, th) = if half { (output.width.div_ceil(2), output.height.div_ceil(2)) } else { (output.width, output.height) };
-                    let n = (if half { span_px * 0.5 } else { span_px }).sqrt().ceil().clamp(2.0, 16.0);
+                    // n taps across the span, then n taps across one gap: n * n samples. Stays
+                    // at full size: a half-size target reads both clips minified (26 taps per
+                    // pixel spread over 4x the texels), which measured twice as slow on the R7.
+                    let n = span_px.sqrt().ceil().clamp(2.0, 16.0);
                     buf[2] = [n, 1.0, 0.0, 0.0];
-                    let tmp = ctx.pool.get(ctx.gpu, tw, th);
+                    let tmp = ctx.pool.get(ctx.gpu, output.width, output.height);
                     kit.draw(ctx.encoder, Prog::Whip, &tmp, a, b, Samp::Linear, &buf[..3]);
                     let st = [m[0] * span / (n * n), m[1] * span / (n * n)];
-                    let line = [[st[0], st[1], n, -(n - 1.0) * 0.5], [0.0, (!half) as u32 as f32, 0.0, 0.0]];
-                    if half {
-                        let t2 = ctx.pool.get(ctx.gpu, tw, th);
-                        kit.draw(ctx.encoder, Prog::Line, &t2, &tmp, &tmp, Samp::Linear, &line);
-                        kit.draw(ctx.encoder, Prog::Up, output, &t2, &t2, Samp::Linear, &[]);
-                        ctx.pool.put(t2);
-                    } else {
-                        kit.draw(ctx.encoder, Prog::Line, output, &tmp, &tmp, Samp::Linear, &line);
-                    }
+                    kit.draw(ctx.encoder, Prog::Line, output, &tmp, &tmp, Samp::Linear, &[[st[0], st[1], n, -(n - 1.0) * 0.5], [0.0, 1.0, 0.0, 0.0]]);
                     ctx.pool.put(tmp);
                     return Ok(());
                 }
