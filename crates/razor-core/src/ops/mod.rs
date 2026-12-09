@@ -61,6 +61,8 @@
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
 //! - `source_marks.rs`: source monitor in and out marks per media file
+//! - `grade.rs`: Auto Color and Match Color write their solved values into a clip's color
+//!   effects (find or add, set static values, remove a kind)
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 //! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
 //!   place on top, close up (punch-in copy on the track above), swap two clips
@@ -102,6 +104,7 @@ mod reframe;
 mod ingest;
 mod templates;
 mod hdr;
+mod grade;
 mod repair;
 mod timeline;
 mod voiceover;
@@ -131,4 +134,5 @@ pub use templates::*;
 pub use textedit::*;
 pub use audio::Bus;
 pub use timeline::*;
+pub use grade::*;
 pub use voiceover::*;
