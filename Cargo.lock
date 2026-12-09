@@ -2969,6 +2969,7 @@ dependencies = [
  "anyhow",
  "base64",
  "razor-audio",
+ "razor-color",
  "razor-core",
  "razor-enhance",
  "razor-interchange",

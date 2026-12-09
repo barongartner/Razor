@@ -23,6 +23,7 @@ Which tool for the job:
 - Finding shots: search_footage gives source times; place them with add_clip source_start and source_end, then look.
 - Long recordings: highlights_reel for a short cut of the best moments, split_at_scene_cuts to break up a long take, multicam_auto_switch for a multicam conversation.
 - Audio cleanup: enhance_speech for noisy dialogue, isolate_voice to separate voice from music. They render on the render helper; the original plays until they finish.
+- Color: auto_color fixes white balance and levels (do it first on badly lit clips); match_color with all: true makes a reel's clips look like the reference clip. Both write Basic Correction, editable afterwards with set_param; check with look.
 - AI masks: mask_person (cut people out, or limit an effect to them), mask_object (points on one frame; find them with look first).
 - Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions.
 - generate_voiceover, mask_person, mask_object, reframe_sequence, reframe_clip and search_footage wait on the render helper and can take a minute: call each once with everything it needs, not in a loop.

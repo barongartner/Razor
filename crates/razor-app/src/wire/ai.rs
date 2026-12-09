@@ -73,6 +73,13 @@ impl EditorHost for Host {
         Ok(out)
     }
 
+    /// auto_color and match_color measure clips drawn alone by an offline renderer of their
+    /// own, the same frames the Color page's buttons measure.
+    fn color_frames(&self, project: Arc<Project>) -> Option<Box<dyn razor_color::auto::FrameSource + Send>> {
+        let seq = project.active_sequence.or_else(|| project.sequences.first().map(|s| s.id))?;
+        Some(Box::new(super::grade::AppFrames::new(&self.0.gpu, project, seq)))
+    }
+
     /// normalize_loudness measures the mix with the same decoder export uses (audio only, light
     /// on the CPU). Voiceover, search, masks, reframe detection and AI audio renders use
     /// razor-ai's default `HelperServices`, which run on the render helper.
