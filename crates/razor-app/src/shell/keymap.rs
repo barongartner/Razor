@@ -114,6 +114,7 @@ actions! {
     ZoomFit => "timeline.zoom_fit", "Zoom to Sequence", "View", false;
     ToggleSafeMargins => "view.safe_margins", "Safe Margins", "View", false;
     ToggleFullscreen => "view.fullscreen", "Full Screen", "View", false;
+    MaximizePanel => "window.maximize_panel", "Maximize or Restore Panel", "View", false;
     NewProject => "file.new_project", "New Project", "File", false;
     OpenProject => "file.open", "Open Project...", "File", false;
     Save => "file.save", "Save", "File", false;
@@ -322,6 +323,7 @@ impl Keymap {
             (ZoomOut, vec![k(Key::Minus)]),
             (ZoomFit, vec![k(Key::Backslash)]),
             (ToggleFullscreen, vec![k(Key::F11)]),
+            (MaximizePanel, vec![k(Key::Backtick)]),
             (NewProject, vec![k(Key::N).ctrl().alt()]),
             (OpenProject, vec![k(Key::O).ctrl()]),
             (Save, vec![k(Key::S).ctrl()]),

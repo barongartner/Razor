@@ -1035,8 +1035,6 @@ dependencies = [
 [[package]]
 name = "egui_dock"
 version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67313f06bce15333ce98bd4dfa0a21ef13980e6f68a535493305338b54fa7802"
 dependencies = [
  "duplicate",
  "egui",

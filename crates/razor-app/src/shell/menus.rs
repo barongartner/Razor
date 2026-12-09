@@ -187,6 +187,7 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             m.check(ui, Action::ToggleSafeMargins, st.safe_margins);
             m.check(ui, Action::ToggleLoop, st.loop_playback);
             m.item(ui, Action::ToggleFullscreen, true);
+            m.item(ui, Action::MaximizePanel, true);
             m.cmd(ui, "Reset Page Layout", MenuCmd::ResetLayout);
         });
         ui.menu_button("Help", |ui| {

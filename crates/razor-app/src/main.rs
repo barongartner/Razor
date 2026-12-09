@@ -32,6 +32,10 @@ use std::sync::Arc;
 /// Score an adapter: the R7 (AMD) on DX12 first, Vulkan next, then the Intel HD 4600. The GT
 /// 730 is never used.
 fn adapter_score(info: &wgpu::AdapterInfo, prefer: &str) -> Option<i32> {
+    // RAZOR_GPU naming an adapter picks it, software ones included (`llvmpipe` for tests).
+    if prefer.len() > 2 && !matches!(prefer, "dx12" | "vulkan" | "amd" | "intel") && info.name.to_ascii_lowercase().contains(prefer) {
+        return Some(1000);
+    }
     if info.name.contains("GT 730") || info.device_type == wgpu::DeviceType::Cpu {
         return None;
     }

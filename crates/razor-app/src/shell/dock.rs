@@ -11,6 +11,7 @@ use crate::theme;
 use crate::timeline::visuals::ClipVisuals;
 use crate::timeline::TimelineView;
 use eframe::egui::{self, Align2, Id, WidgetText};
+use egui_dock::{DockState, Node, NodeIndex, NodePath, SurfaceIndex, TabDestination, TabInsert};
 
 /// Which panel last took a click: decides where I/O/J/K/L go.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,10 @@ pub struct DockViewer<'a> {
     pub keymap: &'a Keymap,
     pub focus: &'a mut Focus,
     pub monitor_actions: &'a mut Vec<(MonitorKind, MonitorAction)>,
+    /// Tab context menu picks, applied to the dock after it's drawn.
+    pub cmds: Vec<DockCmd>,
+    /// Showing one panel maximized (its menu offers Restore).
+    pub maximized: bool,
 }
 
 impl egui_dock::TabViewer for DockViewer<'_> {
@@ -131,8 +136,277 @@ impl egui_dock::TabViewer for DockViewer<'_> {
         }
     }
 
+    fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut String, path: NodePath) {
+        let name = tab.clone();
+        let pick = |ui: &mut egui::Ui, label: &str, hint: &str, cmd: DockCmd, cmds: &mut Vec<DockCmd>| {
+            if ui.add(egui::Button::new(label).shortcut_text(hint)).clicked() {
+                cmds.push(cmd);
+                ui.close();
+            }
+        };
+        let cmds = &mut self.cmds;
+        if self.maximized {
+            pick(ui, "Restore Panel Size", "`", DockCmd::Restore, cmds);
+            return;
+        }
+        pick(ui, "Close Panel", "Middle-click", DockCmd::Close(name.clone()), cmds);
+        pick(ui, "Close Other Panels in Group", "", DockCmd::CloseOthers(name.clone()), cmds);
+        ui.separator();
+        if path.surface.is_main() {
+            pick(ui, "Float Panel", "Ctrl+drag", DockCmd::Float(name.clone()), cmds);
+            pick(ui, "Undock Panel Group", "", DockCmd::FloatGroup(name.clone()), cmds);
+        } else {
+            pick(ui, "Dock Panel", "", DockCmd::Dock(name.clone()), cmds);
+        }
+        pick(ui, "Maximize Panel", "`", DockCmd::Maximize(name), cmds);
+        ui.separator();
+        pick(ui, "Reset Page Layout", "", DockCmd::ResetLayout, cmds);
+    }
+
     fn scroll_bars(&self, tab: &String) -> [bool; 2] {
         if pages::BUILT_IN.contains(&tab.as_str()) { [false, false] } else { [true, true] }
+    }
+}
+
+/// Dock state the shell keeps beside the page layouts: the maximized panel and what was last
+/// seen, to notice layout changes.
+#[derive(Default)]
+pub struct DockUi {
+    /// The page and the one-panel dock shown in place of its layout while a panel is maximized.
+    maximized: Option<(Page, DockState<String>)>,
+    /// Each page's layout as last seen, serialized.
+    seen: std::collections::HashMap<Page, String>,
+}
+
+impl DockUi {
+    pub fn maximized(&self, page: Page) -> Option<&str> {
+        match &self.maximized {
+            Some((p, d)) if *p == page => d.iter_all_tabs().next().map(|(_, t)| t.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn maximize(&mut self, page: Page, name: String) {
+        self.maximized = Some((page, DockState::new(vec![name])));
+    }
+
+    pub fn restore(&mut self) {
+        self.maximized = None;
+    }
+
+    /// ` toggles: restore if a panel is maximized, else maximize the one under the pointer (or
+    /// the focused one).
+    pub fn toggle(&mut self, page: Page, dock: &DockState<String>, pointer: Option<egui::Pos2>) {
+        if self.maximized(page).is_some() {
+            self.restore();
+        } else if let Some(name) = panel_to_maximize(dock, pointer) {
+            self.maximize(page, name);
+        }
+    }
+
+    /// True when `dock` differs from how it looked the last time this was asked (the first look
+    /// only records it).
+    pub fn layout_changed(&mut self, page: Page, dock: &DockState<String>) -> bool {
+        let Ok(now) = serde_json::to_string(dock) else { return false };
+        match self.seen.insert(page, now.clone()) {
+            Some(before) => before != now,
+            None => false,
+        }
+    }
+}
+
+/// Draw a page's dock (or its maximized panel). Returns the menu picks the app must handle
+/// (Reset); the others are applied here.
+pub fn show(ui: &mut egui::Ui, page: Page, dock: &mut DockState<String>, dui: &mut DockUi, viewer: &mut DockViewer, style: egui_dock::Style) -> Vec<DockCmd> {
+    let screen = ui.ctx().content_rect();
+    if let Some((_, max)) = dui.maximized.as_mut().filter(|(p, _)| *p == page) {
+        viewer.maximized = true;
+        let area = ui.available_rect_before_wrap();
+        egui_dock::DockArea::new(max)
+            .id(Id::new(("razor-dock-max", page.key())))
+            .style(style)
+            .draggable_tabs(false)
+            .show_close_buttons(false)
+            .show_add_buttons(false)
+            .tab_context_menus(true)
+            .builtin_tab_menu(false)
+            .show_leaf_close_all_buttons(false)
+            .show_leaf_collapse_buttons(false)
+            .show_inside(ui, viewer);
+        maximized_hint(ui, area);
+    } else {
+        viewer.maximized = false;
+        let default = pages::default_layout(page);
+        let shape = dock.clone();
+        egui_dock::DockArea::new(dock)
+            .id(Id::new(("razor-dock", page.key())))
+            .style(style)
+            .show_close_buttons(true)
+            .show_add_buttons(false)
+            .tab_context_menus(true)
+            .builtin_tab_menu(false)
+            .show_leaf_close_all_buttons(false)
+            .show_leaf_collapse_buttons(false)
+            .reset_fraction(move |path| default_fraction(&default, &shape, path))
+            .show_inside(ui, viewer);
+    }
+    let mut back = Vec::new();
+    for c in std::mem::take(&mut viewer.cmds) {
+        match c {
+            DockCmd::Maximize(name) => dui.maximize(page, name),
+            DockCmd::Restore => dui.restore(),
+            c => back.extend(apply(dock, c, screen)),
+        }
+    }
+    back
+}
+
+/// A quiet note at the right of a maximized panel's tab strip.
+fn maximized_hint(ui: &egui::Ui, area: egui::Rect) {
+    let at = egui::pos2(area.right() - 10.0, area.top() + 14.0);
+    ui.painter().text(at, Align2::RIGHT_CENTER, "Maximized  \u{b7}  press ` to restore", theme::body(11.0), theme::TEXT_FAINT);
+}
+
+/// A tab menu pick, applied by [`apply`] once the dock is drawn. Panels are named by their
+/// tab key, which is unique within a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DockCmd {
+    Close(String),
+    CloseOthers(String),
+    /// Float one panel in its own window.
+    Float(String),
+    /// Float a panel and every tab grouped with it.
+    FloatGroup(String),
+    /// Put a floating panel back into the main dock.
+    Dock(String),
+    Maximize(String),
+    Restore,
+    ResetLayout,
+}
+
+/// Size a panel floats at when it's floated from the menu.
+const FLOAT_SIZE: egui::Vec2 = egui::vec2(520.0, 340.0);
+
+/// Where a floated panel opens: offset from its leaf's top left, or the middle of the window.
+fn float_rect(dock: &DockState<String>, path: NodePath, screen: egui::Rect) -> egui::Rect {
+    let size = dock[path].rect().map_or(FLOAT_SIZE, |r| r.size().min(FLOAT_SIZE)).max(egui::vec2(240.0, 160.0));
+    let min = dock[path].rect().map_or(screen.center() - size * 0.5, |r| r.min + egui::vec2(24.0, 24.0));
+    // `detach_tab` shrinks main surface windows to 80%.
+    egui::Rect::from_min_size(min, size / 0.8)
+}
+
+/// Apply one menu pick to a page's dock. Maximize, Restore and Reset are the app's to handle
+/// (returns them back).
+pub fn apply(dock: &mut DockState<String>, cmd: DockCmd, screen: egui::Rect) -> Option<DockCmd> {
+    let find = |dock: &DockState<String>, name: &str| dock.find_tab(&name.to_string());
+    match cmd {
+        DockCmd::Close(name) => {
+            if let Some(p) = find(dock, &name) {
+                dock.remove_tab(p);
+            }
+        }
+        DockCmd::CloseOthers(name) => {
+            let Some(p) = find(dock, &name) else { return None };
+            let others: Vec<String> = dock[p.node_path()].iter_tabs().filter(|t| **t != name).cloned().collect();
+            for o in others {
+                if let Some(q) = find(dock, &o) {
+                    dock.remove_tab(q);
+                }
+            }
+        }
+        DockCmd::Float(name) => {
+            if let Some(p) = find(dock, &name) {
+                let r = float_rect(dock, p.node_path(), screen);
+                dock.detach_tab(p, r);
+            }
+        }
+        DockCmd::FloatGroup(name) => {
+            let Some(p) = find(dock, &name) else { return None };
+            let group: Vec<String> = dock[p.node_path()].iter_tabs().filter(|t| **t != name).cloned().collect();
+            let r = float_rect(dock, p.node_path(), screen);
+            let win = dock.detach_tab(p, r);
+            for g in group {
+                if let Some(q) = find(dock, &g) {
+                    dock.move_tab(q, TabDestination::Node(NodePath { surface: win, node: NodeIndex::root() }, TabInsert::Append));
+                }
+            }
+            if let Some(p) = find(dock, &name) {
+                let _ = dock.set_active_tab(p);
+            }
+        }
+        DockCmd::Dock(name) => {
+            let Some(p) = find(dock, &name) else { return None };
+            let main = SurfaceIndex::main();
+            let dst = if dock.main_surface().is_empty() {
+                TabDestination::EmptySurface(main)
+            } else {
+                let leaf = dock
+                    .focused_leaf()
+                    .filter(|f| f.surface.is_main())
+                    .map(|f| f.node)
+                    .or_else(|| largest_leaf(dock))
+                    .unwrap_or(NodeIndex::root());
+                TabDestination::Node(NodePath { surface: main, node: leaf }, TabInsert::Append)
+            };
+            dock.move_tab(p, dst);
+            if let Some(p) = find(dock, &name) {
+                let _ = dock.set_active_tab(p);
+                dock.set_focused_node_and_surface(p.node_path());
+            }
+        }
+        other => return Some(other),
+    }
+    None
+}
+
+/// The biggest leaf on the main surface (where a panel docked back from a window goes when no
+/// main leaf has focus).
+fn largest_leaf(dock: &DockState<String>) -> Option<NodeIndex> {
+    let mut best: Option<(f32, NodeIndex)> = None;
+    for (i, node) in dock.main_surface().iter().enumerate() {
+        if let Node::Leaf(leaf) = node {
+            let a = leaf.rect.area();
+            if best.is_none_or(|(b, _)| a > b) {
+                best = Some((a, NodeIndex(i)));
+            }
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// The panel to maximize: the active tab of the leaf under the pointer, else of the focused
+/// leaf.
+pub fn panel_to_maximize(dock: &DockState<String>, pointer: Option<egui::Pos2>) -> Option<String> {
+    if let Some(p) = pointer {
+        // Floating windows sit over the main dock, so look at them first.
+        let nodes: Vec<_> = dock.iter_all_nodes().collect();
+        for (_, node) in nodes.into_iter().rev() {
+            if let Node::Leaf(leaf) = node
+                && leaf.rect.contains(p)
+            {
+                return leaf.tabs.get(leaf.active.0).cloned();
+            }
+        }
+    }
+    let f = dock.focused_leaf()?;
+    let leaf = dock[f.surface][f.node].get_leaf()?;
+    leaf.tabs.get(leaf.active.0).cloned()
+}
+
+/// The split fraction a separator returns to on double-click: the page's default layout's, for
+/// the same split, when the layout still has that shape there.
+pub fn default_fraction(default: &DockState<String>, current: &DockState<String>, path: NodePath) -> Option<f32> {
+    if !path.surface.is_main() {
+        return None;
+    }
+    let d = default.main_surface();
+    let c = current.main_surface();
+    if path.node.0 >= d.len() || path.node.0 >= c.len() {
+        return None;
+    }
+    match (&d[path.node], &c[path.node]) {
+        (Node::Horizontal(a), Node::Horizontal(_)) | (Node::Vertical(a), Node::Vertical(_)) => Some(a.fraction),
+        _ => None,
     }
 }
 
