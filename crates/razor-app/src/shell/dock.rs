@@ -298,7 +298,7 @@ const FLOAT_SIZE: egui::Vec2 = egui::vec2(520.0, 340.0);
 
 /// Where a floated panel opens: offset from its leaf's top left, or the middle of the window.
 fn float_rect(dock: &DockState<String>, path: NodePath, screen: egui::Rect) -> egui::Rect {
-    let size = dock[path].rect().map_or(FLOAT_SIZE, |r| r.size().min(FLOAT_SIZE)).max(egui::vec2(240.0, 160.0));
+    let size = FLOAT_SIZE;
     let min = dock[path].rect().map_or(screen.center() - size * 0.5, |r| r.min + egui::vec2(24.0, 24.0));
     // `detach_tab` shrinks main surface windows to 80%.
     egui::Rect::from_min_size(min, size / 0.8)

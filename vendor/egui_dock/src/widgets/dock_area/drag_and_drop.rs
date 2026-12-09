@@ -625,10 +625,9 @@ pub(super) struct DropContext<'a> {
     pub tab_rects: &'a [(NodePath, Vec<Rect>)],
     pub area_rect: Option<Rect>,
     pub float_requested: bool,
-    /// The dragged tab, its leaf's tab count, and that leaf's rect.
+    /// The dragged tab and its leaf's tab count.
     pub src: TabPath,
     pub src_count: usize,
-    pub src_leaf: Option<Rect>,
     /// Width of the dragged tab's title, for the ghost slot in a tab strip.
     pub src_tab_width: Option<f32>,
     /// Minimum size of the dragged panel, and of the hovered leaf.
@@ -644,10 +643,8 @@ impl DragDropState {
 
         // Float: Ctrl held, or dragged off the dock area.
         if cx.windows_allowed && (cx.float_requested || outside) {
-            let mut size = style.drop.float_size;
-            if let Some(r) = cx.src_leaf {
-                size = size.min(r.size()).max(vec2(240.0, 160.0));
-            }
+            // A floating panel opens at a comfortable size, never under its own minimum.
+            let size = style.drop.float_size.max(cx.src_min);
             let rect = Rect::from_min_size(pointer - vec2(40.0, 14.0), size);
             let rect = constrain_rect_to_area(ui, rect, cx.window_bounds);
             painter.rect(rect, 8.0, style.drop.fill, Stroke::new(2.0, style.drop.accent), StrokeKind::Inside);

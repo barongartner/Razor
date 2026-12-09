@@ -261,7 +261,6 @@ impl<Tab> DockArea<'_, Tab> {
                 return None;
             };
             let src_count = self.dock_state[src.node_path()].tabs_count();
-            let src_leaf = self.dock_state[src.node_path()].rect();
             let float_requested = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
             let src_min = match &self.dock_state[src.node_path()] {
                 Node::Leaf(leaf) => tab_viewer.minimum_size(&leaf.tabs[src.tab.0]),
@@ -290,7 +289,6 @@ impl<Tab> DockArea<'_, Tab> {
                 float_requested,
                 src,
                 src_count,
-                src_leaf,
                 src_tab_width,
                 src_min,
                 dst_min,
