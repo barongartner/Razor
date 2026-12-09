@@ -14,6 +14,7 @@
 
 mod audio;
 mod color;
+mod fx_extra;
 mod generators;
 mod intrinsic;
 mod transitions;
@@ -227,6 +228,7 @@ fn registry() -> &'static Registry {
         list.extend(transitions::descriptors());
         list.extend(generators::descriptors());
         list.extend(audio::descriptors());
+        list.extend(fx_extra::descriptors());
         let mut by_id = HashMap::new();
         for (i, d) in list.iter().enumerate() {
             let dup = by_id.insert(d.id, i);
