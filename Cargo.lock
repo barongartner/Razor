@@ -3001,11 +3001,9 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "parking_lot 0.13.0",
- "razor-audio",
  "razor-core",
- "razor-gpu",
- "razor-media",
- "razor-render",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
