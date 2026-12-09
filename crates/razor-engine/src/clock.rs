@@ -62,6 +62,8 @@ pub struct PlaybackClock {
     source: ClockSource,
     pending_since: Duration,
     last: Time,
+    /// The audio output accepted this run, so its position is the clock whenever it has one.
+    audio_master: bool,
 }
 
 impl Default for PlaybackClock {
@@ -80,6 +82,7 @@ impl PlaybackClock {
             source: ClockSource::Stopped,
             pending_since: Duration::ZERO,
             last: Time::ZERO,
+            audio_master: false,
         }
     }
 
@@ -91,6 +94,7 @@ impl PlaybackClock {
         self.speed = speed;
         self.last = pos;
         self.pending_since = now;
+        self.audio_master = audio_master;
         self.source = if audio_master { ClockSource::AudioPending } else { ClockSource::Wall };
     }
 
@@ -100,6 +104,7 @@ impl PlaybackClock {
         self.anchor_pos = pos;
         self.last = pos;
         self.speed = 0.0;
+        self.audio_master = false;
     }
 
     pub fn running(&self) -> bool {
@@ -138,7 +143,15 @@ impl PlaybackClock {
                 Some(p) => p,
                 None => self.fall_back_to_wall(now),
             },
-            ClockSource::Wall => self.anchor_pos + dur_to_time(now.saturating_sub(self.anchor_wall)).scale(self.speed),
+            // Sound that starts late (after the timeout) or comes back after a gap takes the
+            // clock back; the direction clamp below holds the picture until it catches up.
+            ClockSource::Wall => match audio.filter(|_| self.audio_master).and_then(|a| a.position()) {
+                Some(p) => {
+                    self.source = ClockSource::Audio;
+                    p
+                }
+                None => self.anchor_pos + dur_to_time(now.saturating_sub(self.anchor_wall)).scale(self.speed),
+            },
             ClockSource::Stopped => self.anchor_pos,
         };
         let p = if self.speed >= 0.0 { raw.max(self.last) } else { raw.min(self.last) };
@@ -220,5 +233,31 @@ mod tests {
         audio.nudge(-Time::from_millis(30));
         let b = c.position(time.now(), Some(&audio));
         assert_eq!(a, b);
+    }
+
+    /// A slow output (Bluetooth, a device waking up) that starts sounding after the timeout
+    /// used to leave the clock on the wall for the rest of playback, so the picture ran ahead
+    /// of the sound by the extra start-up time (and drifted from then on).
+    #[test]
+    fn late_audio_takes_the_clock_back() {
+        let time = Arc::new(ManualTime::new());
+        let latency = AUDIO_START_TIMEOUT + Duration::from_millis(200);
+        let audio = SimAudio::new(time.clone(), latency);
+        let mut c = PlaybackClock::new();
+        assert!(audio.play(Time::ZERO, 1.0));
+        c.start(time.now(), Time::ZERO, 1.0, true);
+        time.advance(AUDIO_START_TIMEOUT);
+        c.position(time.now(), Some(&audio));
+        assert_eq!(c.source(), ClockSource::Wall);
+        // Sound starts: the picture holds until the sound catches up, then follows it.
+        let mut prev = Time::ZERO;
+        for _ in 0..40 {
+            time.advance(Duration::from_millis(50));
+            let p = c.position(time.now(), Some(&audio));
+            assert!(p >= prev);
+            prev = p;
+        }
+        assert_eq!(c.source(), ClockSource::Audio);
+        assert_eq!(c.position(time.now(), Some(&audio)), audio.position().unwrap());
     }
 }
