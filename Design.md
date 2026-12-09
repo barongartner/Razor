@@ -248,7 +248,13 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 
 Tools: `tool-selection`, `tool-track-select`, `tool-ripple`, `tool-roll`, `tool-rate-stretch`, `tool-razor`, `tool-slip`, `tool-slide`, `tool-hand`, `tool-zoom`, `tool-text`.
 
-UI: `play`, `pause`, `step-back`, `step-forward`, `loop`, `mark-in`, `mark-out`, `marker`, `marker-filled`, `lock`, `eye`, `mute`, `volume`, `solo`, `target`, `sync-lock`, `keyframe`, `keyframe-empty`, `stopwatch`, `add`, `remove`, `settings`, `search`, `ai-spark`, `snap`, `link`, `record`.
+UI: `play`, `pause`, `stop`, `step-back`, `step-forward`, `go-to-in`, `go-to-out`, `loop`, `mark-in`, `mark-out`, `insert`, `overwrite`, `safe-margins`, `marker`, `marker-filled`, `lock`, `eye`, `eye-off`, `mute`, `volume`, `solo`, `target`, `sync-lock`, `keyframe`, `keyframe-empty`, `caret-left`, `caret-right`, `stopwatch`, `reset`, `add`, `remove`, `trash`, `close`, `check`, `settings`, `search`, `ai-spark`, `snap`, `link`, `record`, `import`, `fx`, `transition`, `generator`, `grip`, `disclosure-right`, `disclosure-down`.
+
+Media bin: `folder` (a bin, drawn solid in the bin color), `folder-smart` (smart and built-in bins), `view-grid`, `view-list`, `media-video`, `media-audio`, `media-image`, `star` (Favorite), `reject` (Reject), `sort-up`, `sort-down` (the sorted column's header).
+
+Pairs that look alike on purpose: `caret-left` / `caret-right` are the previous and next buttons (keyframes, search matches) and `disclosure-right` / `disclosure-down` are the smaller twirl-down triangles on tree rows and section headers. `reject` is the heavy X for a rating, `close` the light one for dismissing or clearing.
+
+The app draws every icon through `crates/razor-app/src/icons.rs` (`icons::draw(painter, rect, "name", tint)`), including the panels and the menu checkmarks. Nothing paints icons out of egui shapes or font glyphs.
 
 Rules for drawing new ones:
 

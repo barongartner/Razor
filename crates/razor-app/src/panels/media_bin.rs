@@ -669,8 +669,15 @@ impl MediaBin {
             let r = Rect::from_min_size(pos2(*x, hr.top()), vec2(cw, ROW_H));
             let resp = ui.interact(r, Id::unique(("bin_hdr", title)), Sense::click());
             let on = self.sort == col;
-            let txt = if on { format!("{title} {}", if self.asc { "^" } else { "v" }) } else { title.to_string() };
-            ui.painter().text(pos2(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, txt, style::small(), if on { style::text(ui) } else { style::dim(ui) });
+            let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+            let tc = if on { style::text(ui) } else { style::dim(ui) };
+            let g = p.layout_no_wrap(title.to_string(), style::small(), tc);
+            let tw = g.size().x;
+            p.galley(pos2(r.left() + 6.0, r.center().y - g.size().y / 2.0), g, tc);
+            if on {
+                let ir = Rect::from_center_size(pos2(r.left() + 6.0 + tw + 8.0, r.center().y), vec2(12.0, 12.0));
+                style::paint_icon(&p, ir, if self.asc { Icon::SortUp } else { Icon::SortDown }, style::dim(ui));
+            }
             ui.painter().vline(r.right(), r.y_range(), Stroke::new(1.0, style::line(ui)));
             if resp.clicked() {
                 if on {
@@ -714,9 +721,9 @@ impl MediaBin {
                     p.rect_filled(Rect::from_min_size(pos2(x + 2.0, rect.top() + 3.0), vec2(3.0, row_h - 6.0)), 1.0, style::label_color(m.label));
                 }
                 let glyph = match m.info.kind {
-                    MediaKind::Video => Icon::Play,
-                    MediaKind::Audio => Icon::List,
-                    MediaKind::Image => Icon::Grid,
+                    MediaKind::Video => Icon::Video,
+                    MediaKind::Audio => Icon::Audio,
+                    MediaKind::Image => Icon::Image,
                 };
                 style::paint_icon(&p, Rect::from_center_size(pos2(x + 15.0, rect.center().y), vec2(12.0, 12.0)), glyph, style::dim(ui));
                 let renaming = self.renaming_media.as_ref().map(|(id, _)| *id == m.id).unwrap_or(false);
@@ -816,10 +823,15 @@ impl MediaBin {
                                 p.text(thumb.center(), egui::Align2::CENTER_CENTER, "...", style::small(), style::dim(ui));
                             }
                             Picture::Unavailable => {
-                                let (icon, txt) = match m.info.kind {
-                                    MediaKind::Audio => (Icon::List, "Audio"),
-                                    _ if cx.panels.hooks.frames.is_none() => (Icon::Play, "Thumbnails not connected"),
-                                    _ => (Icon::Reject, "No picture"),
+                                let icon = match m.info.kind {
+                                    MediaKind::Video => Icon::Video,
+                                    MediaKind::Audio => Icon::Audio,
+                                    MediaKind::Image => Icon::Image,
+                                };
+                                let txt = match m.info.kind {
+                                    MediaKind::Audio => "Audio",
+                                    _ if cx.panels.hooks.frames.is_none() => "Thumbnails not connected",
+                                    _ => "No picture",
                                 };
                                 style::paint_icon(p, Rect::from_center_size(thumb.center() - vec2(0.0, 6.0), vec2(20.0, 20.0)), icon, style::dim(ui));
                                 p.text(thumb.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(9.5), style::dim(ui));

@@ -4,8 +4,9 @@
 use super::keymap::{Action, Keymap};
 use super::pages::Page;
 use crate::ctx::AppCtx;
+use crate::icons;
 use crate::theme;
-use eframe::egui::{self, pos2, vec2, RichText, Stroke};
+use eframe::egui::{self, pos2, vec2, Atom, Atoms, IdSalt, RichText, Stroke, WidgetAtomResponse};
 use razor_core::TrackKind;
 use std::path::PathBuf;
 
@@ -39,9 +40,13 @@ impl M<'_> {
         }
     }
     fn check(&mut self, ui: &mut egui::Ui, a: Action, on: bool) {
-        let label = if on { format!("{}  \u{2713}", a.label()) } else { a.label().to_string() };
-        let b = egui::Button::new(label).shortcut_text(RichText::new(self.keymap.text(a)).color(theme::TEXT_FAINT));
-        if ui.add(b).clicked() {
+        self.check_label(ui, a, a.label(), on);
+    }
+    fn check_label(&mut self, ui: &mut egui::Ui, a: Action, label: &str, on: bool) {
+        let b = egui::Button::new(check_atoms(label, on)).shortcut_text(RichText::new(self.keymap.text(a)).color(theme::TEXT_FAINT));
+        let r = b.atom_ui(ui);
+        paint_check(ui, &r);
+        if r.clicked() {
             self.out.push(MenuCmd::Act(a));
             ui.close();
         }
@@ -51,6 +56,34 @@ impl M<'_> {
             self.out.push(c);
             ui.close();
         }
+    }
+    fn cmd_check(&mut self, ui: &mut egui::Ui, label: &str, on: bool, c: MenuCmd) {
+        let r = egui::Button::new(check_atoms(label, on)).atom_ui(ui);
+        paint_check(ui, &r);
+        if r.clicked() {
+            self.out.push(c);
+            ui.close();
+        }
+    }
+}
+
+fn check_slot() -> IdSalt {
+    IdSalt::new("razor_menu_check")
+}
+
+/// A menu item's label, with a 16 point slot after it for the checkmark when it's on.
+fn check_atoms(label: &str, on: bool) -> Atoms<'static> {
+    let mut atoms = Atoms::new(label.to_string());
+    if on {
+        atoms.push_right(Atom::custom(check_slot(), vec2(16.0, 16.0)));
+    }
+    atoms
+}
+
+/// The checkmark comes from the icon atlas, in the accent like every toggle that's on.
+fn paint_check(ui: &egui::Ui, r: &WidgetAtomResponse) {
+    if let Some(slot) = r.rect(check_slot()) {
+        icons::draw(ui.painter(), slot, "check", theme::ACCENT);
     }
 }
 
@@ -139,8 +172,7 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             ui.menu_button("Canvas", |ui| {
                 for (label, w, h) in [("9:16 Vertical (1080 x 1920)", 1080, 1920), ("16:9 (1920 x 1080)", 1920, 1080), ("16:9 4K (3840 x 2160)", 3840, 2160), ("1:1 Square (1080 x 1080)", 1080, 1080), ("4:5 Portrait (1080 x 1350)", 1080, 1350)] {
                     let cur = cx.sequence().settings.width == w && cx.sequence().settings.height == h;
-                    let txt = if cur { format!("{label}  \u{2713}") } else { label.to_string() };
-                    m.cmd(ui, &txt, MenuCmd::Canvas(w, h));
+                    m.cmd_check(ui, label, cur, MenuCmd::Canvas(w, h));
                 }
             });
             m.cmd(ui, "Add Video Track", MenuCmd::AddTrack(TrackKind::Video));
@@ -175,8 +207,7 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
         });
         ui.menu_button("Window", |ui| {
             for p in Page::ALL {
-                let txt = if p == st.page { format!("{} Page  \u{2713}", p.label()) } else { format!("{} Page", p.label()) };
-                m.item_label(ui, p.action(), &txt, true);
+                m.check_label(ui, p.action(), &format!("{} Page", p.label()), p == st.page);
             }
             ui.separator();
             ui.label(RichText::new("Panels").color(theme::TEXT_FAINT).small());
