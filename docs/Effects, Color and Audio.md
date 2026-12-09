@@ -547,7 +547,7 @@ Quick scale pulse on each beat: the picture jumps bigger with a zoom blur and ea
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Beat Times | "0" | text | no | Seconds from the clip start, separated by commas, e.g. "0, 0.48, 0.96". With BPM set, the first time is where the pulse starts. |
-| BPM | 0 | 0 to 200 (slider), 0 to 400 typed | no | 0 uses only the Beat Times list; above 0 pulses on every beat at this tempo. |
+| BPM | 0 | 0 to 200 BPM (slider), 0 to 400 typed | no | 0 uses only the Beat Times list; above 0 pulses on every beat at this tempo. |
 | Amount | 12 | 0 to 40 % (slider), 0 to 100 typed | yes | How much bigger the picture gets on the hit. |
 | Decay | 0.25 | 0 to 5 s | yes | Seconds to ease back to normal size. |
 | Zoom Blur | 50 | 0 to 200 % | yes |  |
@@ -591,7 +591,7 @@ Cinematic bars: covers the picture outside a target aspect ratio. Bars go top an
 
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
-| Aspect Ratio | 2.39 | 0.5 to 3 (slider), 0.2 to 5 typed | yes | Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625. |
+| Aspect Ratio | 2.39 | 0.5 to 3 :1 (slider), 0.2 to 5 typed | yes | Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625. |
 | Bar Color | #000000 | color | yes |  |
 | Opacity | 100 | 0 to 100 % | yes |  |
 | Edge Softness | 0 | 0 to 40 px (slider), 0 to 200 typed | yes |  |
@@ -1107,7 +1107,7 @@ The outgoing shot spins away with rotational blur and the next spins in to land 
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Rotation | clockwise | clockwise, counterclockwise | no |  |
-| Turns | 0.5 | 0.1 to 3 | yes | Total turns across the transition. |
+| Turns | 0.5 | 0.1 to 3 turns | yes | Total turns across the transition. |
 | Center | 0.5, 0.5 | x, y in frame units | yes |  |
 | Blur | 100 | 0 to 200 % | yes |  |
 
