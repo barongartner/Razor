@@ -53,14 +53,14 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | Feature | Tier | Status | Evidence |
 |---|---|---|---|
 | Inspector: position, scale, rotation, anchor, crop, opacity, blend modes | Core | works | All rows present for a video clip; dragging a value is one undo step ("Change Blurriness"). |
-| Keyframes on every parameter, with ease and Bezier | Core | works (basic) | Stopwatch on, move 1 s, change value: keyframe diamond set, prev arrow lit. Ease/Bezier curves not tried. Keyframes aren't drawn on timeline clips. |
+| Keyframes on every parameter, with ease and Bezier | Core | works (basic) | Stopwatch on, move 1 s, change value: keyframe diamond set, prev arrow lit. Ease/Bezier curves not tried. cloud/gap-captions: clips now draw the keys of one parameter (clip menu Show Keyframes picks it); a real mouse drag moved a Scale key 8 s to 7 s as one "Move Keyframe" step. |
 | Transitions | Core | works | Ctrl+D at a cut adds a centered dissolve; frame at the cut is a 50/50 blend. Without a tail handle the last frame repeats. |
 | Effects: blurs, sharpen, vignette, glow, noise, mosaic, mirror, lens distortion | Core | works (fixed) | 18 video effects listed. Gaussian Blur at 55 px visibly blurs the preview. Fixed: effect rows ignored clicks and double-clicks (only drag worked). |
 | Generators: solid, gradient, bars, noise | Core | works | Generators section in the browser (Color Matte found by "solid"). |
 | Titles: font, size, color, stroke, shadow, background box, alignment | Core | works | New Title at playhead renders "Title" on the program monitor; inspector has every listed control. Right edge of the title inspector clips at a 760 px panel. |
 | Title animations and saved title styles | Core | works (present) | Animate In dropdown and Saved Styles row present; animations not played back. |
-| Shapes: rectangle, ellipse, line | Core | untested | Not found in the browser in this pass. |
-| Captions: auto from transcript, styling, SRT import/export, burned in | Core | partial | New caption track, + Cue at Playhead: "Caption" renders over the program. Style section and Burn in toggle. No SRT import or export button; auto needs a transcript (helper). Caption track not drawn on the timeline. |
+| Shapes: rectangle, ellipse, line | Core | works (cloud/gap-captions) | Effects browser > Generators lists Rectangle, Ellipse, Line; each drops as a shape item with fill, stroke, corner radius and Transform in the Inspector. A rounded red rectangle with white stroke, a blue ellipse with yellow stroke and a green line showed on the program monitor and in an exported MP4 frame. |
+| Captions: auto from transcript, styling, SRT import/export, burned in | Core | works except auto (cloud/gap-captions) | File > Import > Captions read a 3-cue SRT into a new track; File > Export > Captions wrote SRT (same as the source but for a trailing blank line) and VTT. Caption tracks now have timeline lanes: with xdotool, click, body drag (+2 s), edge trim (snapped to the next cue), double-click edit, double-click add, Delete and Ctrl+Z all worked, each one undo step. Auto still needs a transcript (helper). |
 | Shape masks, chroma key, stabilization | Next | untested | Keying category exists in the browser; not applied. |
 
 ## Color
@@ -99,7 +99,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | H.264 / HEVC / ProRes / AV1 in MP4, MOV, MKV | Core | works (H.264 MP4 checked) | instagram_reel export: h264 1080x1920 30 fps, AAC, 20.000 s; frames at 2 s and 9 s match the timeline (rotation kept, talk at its 1 s frame). |
 | Export on the helper or here | Core | works (here) | "This PC (full power)" path ran; helper unreachable. |
 | Export queue | Core | works | Job queued and finished ("Done"); queue list on the Export page. |
-| Export captions SRT, stills PNG, EDL, FCPXML, OTIO | Core | partial | PNG still preset exists. No EDL/FCPXML/OTIO/SRT export UI in the app. |
+| Export captions SRT, stills PNG, EDL, FCPXML, OTIO | Core | works (cloud/gap-captions) | File > Export > Timeline: EDL, FCPXML, Final Cut XML, OTIO; File > Import > Timeline reads them back as a new sequence. A cut, two-clip project came back with the same cuts and source ins from all four, and a second export of each import matched the first except for the sequence name. Result toast lists what a format couldn't carry (EDL: captions). |
 | Every export checked against the preview | Core | untested | |
 | Render previews, smart rendering | Next | untested | |
 
