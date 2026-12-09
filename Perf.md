@@ -70,7 +70,26 @@ UI ms, p50 / p95 / max:
 Color page (scopes visible), play phase, UI ms p50 / p95 / max: before 6.38 / 13.43 / 15.65,
 after 0.72 / 1.03 / 3.65.
 
-MORE
+A second run of each gave the same picture (before / after, UI ms p50 / p95 / max): play
+5.81 / 10.31 / 14.18 vs 1.48 / 2.25 / 4.09, slider 3.31 / 17.79 / 29.31 vs 2.02 / 3.26 / 5.13,
+all phases 1.29 / 11.07 / 29.31 vs 1.26 / 2.46 / 5.83.
+
+1900 item timeline (`RAZOR_SHOT_PERF_CLIPS=190`, 9:20 long, after only, 120 frames a phase),
+UI ms p50 / p95 / max:
+
+| Phase | After |
+|---|---|
+| zoom | 1.15 / 3.03 / 3.46 |
+| pan | 1.46 / 2.16 / 2.90 |
+| scrub | 3.19 / 6.26 / 13.99 |
+| play | 2.90 / 4.56 / 9.12 |
+| drag | 1.84 / 2.63 / 5.11 |
+| trim | 1.77 / 2.43 / 2.74 |
+| slider | 6.55 / 10.80 / 12.90 |
+
+The live trim at this size was about 10 ms a frame with the whole-sequence copy (the timeline
+agent's measurement on 1882 items). The slider is now the slowest phase at this size, and
+that is the per-revision Project clone below.
 
 
 ## What moved off the UI thread
