@@ -393,7 +393,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.cmd("Adjustment Layer", MenuCmd::AddAdjustmentLayer, true);
             b.sep();
             b.cmd("Captions", MenuCmd::ShowPanel(pages::CAPTIONS.into()), true);
-            b.todo("Auto Captions...");
+            b.cmd("Auto Captions...", MenuCmd::Item(crate::items::Cmd::AutoCaptions), !busy);
         }
         "Color" => {
             b.act_l(Action::PageColor, "Color Page", st.page != Page::Color);
