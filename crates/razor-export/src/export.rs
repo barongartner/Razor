@@ -406,7 +406,14 @@ pub fn export(
             audio_samples: 0,
             seq_audio: (req.source.sample_rate, req.source.channels),
         };
-        let enc1 = Encoder::open(&setup1).with_context(|| format!("opening the first pass {}", tmp.display()))?;
+        let enc1 = match Encoder::open(&setup1).with_context(|| format!("opening the first pass {}", tmp.display())) {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                remove_stats(&stats);
+                return Err(e);
+            }
+        };
         let color = p.video.as_ref().map(|v| v.color).unwrap_or_default();
         let mut first = |pr: &Progress| progress(&half(pr, 0));
         let r = run_pipeline(enc1, &timing, geom, layout, color, video.as_deref_mut(), None, cancel, &mut first);
