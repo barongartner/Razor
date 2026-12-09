@@ -203,11 +203,27 @@ impl Project {
     pub fn from_json(s: &str) -> Result<Project, serde_json::Error> {
         serde_json::from_str(s)
     }
-    /// Atomic save: write a temp file next to it, then rename over.
+    /// Atomic save: write a temp file next to it, flush it to disk, keep the file it replaces
+    /// as `<name>.bak`, then rename over, retrying while antivirus or the indexer briefly
+    /// holds the old file. See `atomic` and `save_with`.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let tmp = path.with_extension("razor.tmp");
-        std::fs::write(&tmp, self.to_json())?;
-        std::fs::rename(&tmp, path)
+        self.save_with(path, &crate::atomic::SaveOptions { backup_check: Some(looks_like_project), ..Default::default() }).map(|_| ())
+    }
+
+    /// `save` with the options spelled out. Refuses to write a project whose format is newer
+    /// than this build's (it was opened read-only from a newer Razor; saving would drop what
+    /// this build doesn't understand).
+    pub fn save_with(&self, path: &Path, opts: &crate::atomic::SaveOptions) -> std::io::Result<crate::atomic::SaveOutcome> {
+        if self.version > PROJECT_VERSION {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "this project is format {} from a newer Razor; this build writes format {PROJECT_VERSION}, so it won't save over it",
+                    self.version
+                ),
+            ));
+        }
+        crate::atomic::write_atomic(path, self.to_json().as_bytes(), opts)
     }
     pub fn load(path: &Path) -> std::io::Result<Project> {
         let s = std::fs::read_to_string(path)?;
@@ -258,4 +274,10 @@ impl Project {
     pub fn default_still_duration(&self) -> Time {
         Time::from_secs(5.0)
     }
+}
+
+/// Cheap check that bytes are a saved project (JSON object with a version), used so a corrupt
+/// file never replaces a good `.bak`.
+pub fn looks_like_project(b: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(b).ok().and_then(|v| v.get("version").and_then(|x| x.as_u64())).is_some()
 }

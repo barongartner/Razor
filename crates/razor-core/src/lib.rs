@@ -17,9 +17,11 @@
 //! - `history`: undo and redo by snapshot
 //! - `validate`: project invariants
 //! - `versions`: the last N autosaves of a project in a folder
+//! - `atomic`: crash-safe file replace (temp, flush, rename with retries, one `.bak`)
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
 
+pub mod atomic;
 pub mod graph;
 pub mod helper;
 pub mod history;
