@@ -56,7 +56,7 @@ impl Project {
         let (vt, ats) = self.edit_targets(seq)?;
         let track = vt.or_else(|| ats.first().copied());
         let at = self.nearest_cut(seq, playhead, track)?;
-        let plan = self.cut_plan(src, at)?;
+        let plan = self.cut_plan(seq, src, at)?;
         let items = self.edit_with_plan(seq, src, &plan, PlaceMode::Insert)?;
         Ok(CutEdit { items, range: plan.sequence })
     }
@@ -75,7 +75,7 @@ impl Project {
             let it = &t.items[i];
             (it.range(), self.expand_linked(seq, &[it.id]))
         };
-        let plan = self.cut_plan(src, old.start)?;
+        let plan = self.cut_plan(seq, src, old.start)?;
         let tracks = self.group_tracks(seq, &group)?;
         self.remove_items(seq, &group, false)?;
         let d = plan.sequence.duration() - old.duration();
@@ -92,7 +92,7 @@ impl Project {
     /// everything already there for its length (and its sound on the first free audio track
     /// below), adding tracks when the sequence runs out. Nothing underneath changes.
     pub fn place_on_top_edit(&mut self, seq: SequenceId, src: &SourceMarks, playhead: Time) -> EditResult<CutEdit> {
-        let plan = self.cut_plan(src, playhead)?;
+        let plan = self.cut_plan(seq, src, playhead)?;
         let (v, a) = self.source_parts(seq, src, &plan)?;
         let r = plan.sequence;
         // One part at a time, so each audio stream finds the track below the last one placed.
@@ -247,9 +247,10 @@ impl Project {
     }
 
     /// Where a cut page source edit lands: the source's marks (or all of it) starting at `at`.
-    fn cut_plan(&self, src: &SourceMarks, at: Time) -> EditResult<EditPlan> {
+    fn cut_plan(&self, seq: SequenceId, src: &SourceMarks, at: Time) -> EditResult<EditPlan> {
         let (bounds, _) = self.source_bounds(src.source)?;
-        plan_three_point(bounds, src.mark_in, src.mark_out, Some(at), None, at, FourPoint::IgnoreSourceOut, self.default_still_duration())
+        let plan = plan_three_point(bounds, src.mark_in, src.mark_out, Some(at), None, at, FourPoint::IgnoreSourceOut, self.default_still_duration())?;
+        Ok(super::edit3pt::snap_plan(&plan, self.seq(seq)?.settings.rate))
     }
 
     /// The tracks a group of items sits on plus every unlocked sync-locked track: what a
