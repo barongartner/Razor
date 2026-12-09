@@ -106,6 +106,34 @@ fn log_path() -> PathBuf {
     std::env::var_os("RAZOR_PROFILE_OUT").map(PathBuf::from).unwrap_or_else(|| crate::shell::paths::root().join("Profile.log"))
 }
 
+fn open_log(r: &mut Recorder) {
+    if r.out.is_none() {
+        r.path = log_path();
+        if let Some(d) = r.path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        r.out = std::fs::File::create(&r.path).ok().map(std::io::BufWriter::new);
+        if let Some(o) = r.out.as_mut() {
+            let _ = writeln!(o, "# Razor UI profile: frame, UI ms, slowest spans (ms)");
+        }
+    }
+}
+
+/// Write a `# ` comment line to the log (the UI thread's log; startup time goes here).
+pub fn note(line: &str) {
+    if !enabled() {
+        return;
+    }
+    REC.with(|r| {
+        let mut r = r.borrow_mut();
+        open_log(&mut r);
+        if let Some(o) = r.out.as_mut() {
+            let _ = writeln!(o, "# {line}");
+            let _ = o.flush();
+        }
+    });
+}
+
 /// Close the frame: write its line and keep its numbers for the summary.
 pub fn end_frame(ui_ms: f32) {
     if !enabled() {
@@ -114,16 +142,7 @@ pub fn end_frame(ui_ms: f32) {
     REC.with(|r| {
         let mut r = r.borrow_mut();
         r.frame += 1;
-        if r.out.is_none() {
-            r.path = log_path();
-            if let Some(d) = r.path.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            r.out = std::fs::File::create(&r.path).ok().map(std::io::BufWriter::new);
-            if let Some(o) = r.out.as_mut() {
-                let _ = writeln!(o, "# Razor UI profile: frame, UI ms, slowest spans (ms)");
-            }
-        }
+        open_log(&mut r);
         let mut all: Vec<(String, f32)> = r.spans.drain(..).map(|(n, ms)| (n.to_string(), ms)).collect();
         all.extend(r.dynamic.drain(..));
         for (n, ms) in &all {
