@@ -72,7 +72,32 @@ pub enum TagBackend {
 #[derive(Clone, Debug, PartialEq)]
 pub enum JobKind {
     Render(Recipe),
+    /// Tag the spec's one media stream.
     Tag(TagBackend),
+    /// Tag every stream in `JobSpec::batch` in one helper run (one lock, one model load): what
+    /// import should use for a whole bin.
+    TagMany(TagBackend),
+}
+
+/// One media stream to tag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TagItem {
+    pub media: MediaId,
+    pub source: PathBuf,
+    pub stream: u32,
+    /// Length at 48 kHz.
+    pub frames: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TagResult {
+    pub media: MediaId,
+    pub stream: u32,
+    pub tags: ClipTags,
+    /// What to store with `Project::set_audio_role`.
+    pub role: Option<AudioRole>,
+    /// The tags JSON in the cache.
+    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +111,8 @@ pub struct JobSpec {
     pub kind: JobKind,
     /// Blocks to render, sorted (render jobs).
     pub blocks: Vec<i64>,
+    /// Streams to tag (`TagMany` jobs).
+    pub batch: Vec<TagItem>,
     pub cache_dir: PathBuf,
 }
 
@@ -100,6 +127,7 @@ impl JobSpec {
             key: need.key.clone(),
             kind: JobKind::Render(need.recipe.clone()),
             blocks: need.missing.clone(),
+            batch: Vec::new(),
             cache_dir: cache_dir.to_path_buf(),
         })
     }
@@ -117,6 +145,31 @@ impl JobSpec {
             key: CacheKey::new(m, stream, &Recipe::enhance()),
             kind: JobKind::Tag(backend),
             blocks: Vec::new(),
+            batch: Vec::new(),
+            cache_dir: cache_dir.to_path_buf(),
+        })
+    }
+    /// Tag many media streams in one helper run. Unknown media ids are skipped; None if none
+    /// are left.
+    pub fn tag_many(project: &Project, streams: &[(MediaId, u32)], backend: TagBackend, cache_dir: &Path) -> Option<JobSpec> {
+        let batch: Vec<TagItem> = streams
+            .iter()
+            .filter_map(|(m, s)| {
+                let item = project.media(*m)?;
+                let key = CacheKey::new(item, *s, &Recipe::enhance());
+                Some(TagItem { media: *m, source: PathBuf::from(&item.path), stream: *s, frames: key.frames })
+            })
+            .collect();
+        let first = batch.first()?.clone();
+        let m = project.media(first.media)?;
+        Some(JobSpec {
+            media: first.media,
+            source: first.source.clone(),
+            stream: first.stream,
+            key: CacheKey::new(m, first.stream, &Recipe::enhance()),
+            kind: JobKind::TagMany(backend),
+            blocks: Vec::new(),
+            batch,
             cache_dir: cache_dir.to_path_buf(),
         })
     }
@@ -164,6 +217,7 @@ impl RunStats {
 pub enum JobOutput {
     Rendered { key: CacheKey, blocks: Vec<i64>, files: Vec<PathBuf>, stats: RunStats },
     Tagged { tags: ClipTags, role: Option<AudioRole>, path: PathBuf, stats: RunStats },
+    TaggedMany { results: Vec<TagResult>, stats: RunStats },
 }
 
 pub type JobId = u64;
@@ -303,6 +357,10 @@ pub fn spans(blocks: &[i64], max: usize) -> Vec<Vec<i64>> {
 
 static RUN: AtomicU64 = AtomicU64::new(0);
 
+/// How a signal death looks in `remote_run`'s error (the remote shell reports 128 + signal):
+/// SIGILL, SIGBUS, SIGSEGV and SIGKILL.
+const SIGNAL_EXIT: [&str; 4] = ["exit code: 132)", "exit code: 135)", "exit code: 139)", "exit code: 137)"];
+
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<JobId, Entry>> {
         self.jobs.lock().unwrap_or_else(|e| e.into_inner())
@@ -321,12 +379,21 @@ impl Shared {
             ctx.progress(0.0, "starting");
             match &spec.kind {
                 JobKind::Render(recipe) => self.render(&ctx, &spec, recipe),
-                JobKind::Tag(backend) => self.tag(&ctx, &spec, *backend),
+                JobKind::Tag(backend) => {
+                    let item = TagItem { media: spec.media, source: spec.source.clone(), stream: spec.stream, frames: spec.key.frames };
+                    self.tag(&ctx, &[item], *backend, &spec.cache_dir).map(|(mut r, stats)| {
+                        let t = r.remove(0);
+                        JobOutput::Tagged { tags: t.tags, role: t.role, path: t.path, stats }
+                    })
+                }
+                JobKind::TagMany(backend) => self.tag(&ctx, &spec.batch, *backend, &spec.cache_dir).map(|(results, stats)| JobOutput::TaggedMany { results, stats }),
             }
         };
         let r = r.map(|mut o| {
             match &mut o {
-                JobOutput::Rendered { stats, .. } | JobOutput::Tagged { stats, .. } => stats.wall_seconds = started.elapsed().as_secs_f64(),
+                JobOutput::Rendered { stats, .. } | JobOutput::Tagged { stats, .. } | JobOutput::TaggedMany { stats, .. } => {
+                    stats.wall_seconds = started.elapsed().as_secs_f64()
+                }
             }
             o
         });
@@ -346,8 +413,23 @@ impl Shared {
     }
 
     /// Runs `razor_enhance.py <args>` in remote dir `dir` under the helper lock, reporting
-    /// progress through `on_progress`, and returns its RESULT json.
+    /// progress through `on_progress`, and returns its RESULT json. A run killed by a signal
+    /// (SIGILL from torch's MKL on the helper's CPU, an OOM kill) is retried up to twice; a
+    /// clean error exit is not.
     fn remote_run(&self, ctx: &Ctx, dir: &str, args: &str, mut on_progress: impl FnMut(f64, &str)) -> Result<serde_json::Value> {
+        let mut tries = 0;
+        loop {
+            match self.remote_run_once(ctx, dir, args, &mut on_progress) {
+                Err(Error::Helper(msg)) if tries < 2 && SIGNAL_EXIT.iter().any(|c| msg.contains(c)) => {
+                    tries += 1;
+                    on_progress(0.0, &format!("helper process crashed, retrying ({tries} of 2)"));
+                }
+                r => return r,
+            }
+        }
+    }
+
+    fn remote_run_once(&self, ctx: &Ctx, dir: &str, args: &str, on_progress: &mut impl FnMut(f64, &str)) -> Result<serde_json::Value> {
         let c = &self.cfg.helper;
         // sshd gives each session its own process group, so `kill -- -<pid>` reaches flock,
         // python and deep-filter together.
@@ -473,7 +555,9 @@ impl Shared {
         Ok(JobOutput::Rendered { key: key.clone(), blocks: spec.blocks.clone(), files, stats })
     }
 
-    fn tag(&self, ctx: &Ctx, spec: &JobSpec, backend: TagBackend) -> Result<JobOutput> {
+    /// Tags every item in one helper run (one lock, one model load). Long media go in pieces of
+    /// `max_span_tag` seconds and come back merged.
+    fn tag(&self, ctx: &Ctx, items: &[TagItem], backend: TagBackend, cache_dir: &Path) -> Result<(Vec<TagResult>, RunStats)> {
         let use_helper = match backend {
             TagBackend::Heuristic => false,
             TagBackend::Helper => {
@@ -486,62 +570,85 @@ impl Shared {
                 self.helper.ensure_ready().is_ok()
             }
         };
-        let key = &spec.key;
         let piece = (self.cfg.max_span_tag * CACHE_RATE as i64).max(CACHE_RATE as i64);
-        let total = key.frames.max(1);
-        let mut merged: Option<ClipTags> = None;
-        let mut stats = RunStats::default();
-        let mut s = 0i64;
-        let mut k = 0;
-        while s < key.frames {
-            ctx.check()?;
-            let len = piece.min(key.frames - s);
-            let at = |f: f64| (s as f64 + f * len as f64) / total as f64;
-            let run = format!("{}-{}-{}-{}", std::process::id(), ctx.id, k, RUN.fetch_add(1, Ordering::Relaxed));
-            let local = self.cfg.work_dir.join(&run);
-            let remote = self.helper.path(&format!("jobs/{run}"));
-            let r = (|| -> Result<ClipTags> {
-                ctx.progress(at(0.0), "extracting audio");
-                let input = local.join("in.wav");
-                let audio = extract::extract(&self.cfg.ffmpeg, &spec.source, spec.stream, s, len, 1, &input)?;
-                ctx.check()?;
-                stats.audio_seconds += len as f64 / CACHE_RATE as f64;
-                if !use_helper {
-                    ctx.progress(at(0.5), "tagging (heuristic)");
-                    let t0 = Instant::now();
-                    let t = heuristic::tag(&audio);
-                    stats.helper_seconds += t0.elapsed().as_secs_f64();
-                    return Ok(t);
-                }
-                ctx.progress(at(0.05), "uploading");
-                self.helper.upload(&input, &format!("{remote}/in.wav"))?;
-                let res = self.remote_run(ctx, &remote, "tag in.wav out.json", |f, m| ctx.progress(at(0.1 + 0.85 * f), if m.is_empty() { "tagging" } else { m }))?;
-                stats.helper_seconds += res.get("seconds").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                stats.peak_rss_mb = stats.peak_rss_mb.max(res.get("peak_rss_mb").and_then(|v| v.as_f64()).unwrap_or(0.0));
-                let json = local.join("out.json");
-                self.helper.download(&format!("{remote}/out.json"), &json)?;
-                ClipTags::load(&json)
-            })();
-            if use_helper {
-                let _ = self.helper.exec(&format!("rm -rf {}", sq(&remote)));
+        // (item, start frame, frames)
+        let mut pieces: Vec<(usize, i64, i64)> = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            let mut s = 0;
+            while s < it.frames {
+                let len = piece.min(it.frames - s);
+                pieces.push((i, s, len));
+                s += len;
             }
-            let _ = std::fs::remove_dir_all(&local);
-            let t = r?.offset(s as f64 / CACHE_RATE as f64);
-            merged = Some(match merged {
-                None => t,
-                Some(mut m) => {
-                    m.windows.extend(t.windows);
-                    m
-                }
-            });
-            s += len;
-            k += 1;
         }
-        let mut tags = merged.unwrap_or(ClipTags { model: if use_helper { "panns_cnn14" } else { "heuristic" }.into(), duration: 0.0, window: 2.0, hop: 1.0, windows: Vec::new() });
-        tags.duration = key.frames as f64 / CACHE_RATE as f64;
-        let path = CacheKey::tags_path(&spec.cache_dir, spec.media, spec.stream, &tags.model);
-        tags.save(&path)?;
-        let role = tags.dominant();
-        Ok(JobOutput::Tagged { tags, role, path, stats })
+        let total: i64 = pieces.iter().map(|p| p.2).sum::<i64>().max(1);
+        let mut stats = RunStats::default();
+        let run = format!("{}-{}-tag-{}", std::process::id(), ctx.id, RUN.fetch_add(1, Ordering::Relaxed));
+        let local = self.cfg.work_dir.join(&run);
+        let remote = self.helper.path(&format!("jobs/{run}"));
+        // The heuristic runs on every piece either way (a few ms per second of audio): on its own
+        // when the helper is out, or as the fallback inside CNN14's unsure windows.
+        let mut heur: Vec<ClipTags> = Vec::new();
+        let r = (|| -> Result<Vec<ClipTags>> {
+            let mut out = Vec::new();
+            let mut done = 0i64;
+            for (k, &(i, s, len)) in pieces.iter().enumerate() {
+                ctx.check()?;
+                let at = |f: f64| (done as f64 + f * len as f64) / total as f64;
+                ctx.progress(if use_helper { 0.3 * at(0.0) } else { at(0.0) }, "extracting audio");
+                let input = local.join(format!("in_{k}.wav"));
+                let audio = extract::extract(&self.cfg.ffmpeg, &items[i].source, items[i].stream, s, len, 1, &input)?;
+                stats.audio_seconds += len as f64 / CACHE_RATE as f64;
+                let t0 = Instant::now();
+                let h = heuristic::tag(&audio);
+                if use_helper {
+                    heur.push(h);
+                    ctx.progress(0.3 * at(0.5), "uploading");
+                    self.helper.upload(&input, &format!("{remote}/in_{k}.wav"))?;
+                } else {
+                    ctx.progress(at(0.5), "tagging (heuristic)");
+                    out.push(h);
+                    stats.helper_seconds += t0.elapsed().as_secs_f64();
+                }
+                let _ = std::fs::remove_file(&input);
+                done += len;
+            }
+            if !use_helper {
+                return Ok(out);
+            }
+            let args: Vec<String> = (0..pieces.len()).map(|k| format!("in_{k}.wav out_{k}.json")).collect();
+            let res = self.remote_run(ctx, &remote, &format!("tag {}", args.join(" ")), |f, m| ctx.progress(0.3 + 0.65 * f, if m.is_empty() { "tagging" } else { m }))?;
+            stats.helper_seconds += res.get("seconds").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            stats.peak_rss_mb = stats.peak_rss_mb.max(res.get("peak_rss_mb").and_then(|v| v.as_f64()).unwrap_or(0.0));
+            ctx.progress(0.95, "downloading");
+            for k in 0..pieces.len() {
+                let json = local.join(format!("out_{k}.json"));
+                self.helper.download(&format!("{remote}/out_{k}.json"), &json)?;
+                out.push(ClipTags::load(&json)?.with_heuristic(&heur[k]));
+            }
+            Ok(out)
+        })();
+        if use_helper {
+            let _ = self.helper.exec(&format!("rm -rf {}", sq(&remote)));
+        }
+        let _ = std::fs::remove_dir_all(&local);
+        let per_piece = r?;
+        let model = if use_helper { "panns_cnn14" } else { "heuristic" };
+        let mut results = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            let mut tags = ClipTags { model: model.into(), duration: it.frames as f64 / CACHE_RATE as f64, window: 2.0, hop: 1.0, windows: Vec::new() };
+            for (&(pi, s, _), t) in pieces.iter().zip(&per_piece) {
+                if pi == i {
+                    tags.window = t.window;
+                    tags.hop = t.hop;
+                    tags.windows.extend(t.clone().offset(s as f64 / CACHE_RATE as f64).windows);
+                }
+            }
+            let path = CacheKey::tags_path(cache_dir, it.media, it.stream, model);
+            tags.save(&path)?;
+            let role = tags.dominant();
+            results.push(TagResult { media: it.media, stream: it.stream, tags, role, path });
+        }
+        Ok((results, stats))
     }
 }

@@ -46,6 +46,11 @@ impl RoleScores {
     }
 }
 
+/// CNN14 scores below this mean the model isn't sure; the window then goes by the signal
+/// heuristic instead. CNN14 is weak on 2 s windows that are mostly silence between short
+/// effects (impacts, beeps, shots scored under 0.15 for every class).
+pub const CONFIDENT: f64 = 0.3;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowTag {
     /// Seconds from the start of the media.
@@ -56,14 +61,29 @@ pub struct WindowTag {
     /// Top AudioSet labels with probabilities (CNN14 only).
     #[serde(default)]
     pub top: Vec<(String, f64)>,
+    /// The Rust heuristic's scores for the same window, when the model was CNN14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heuristic: Option<RoleScores>,
 }
 
 impl WindowTag {
+    /// The window's role. With CNN14 scores plus heuristic scores: a confident model wins,
+    /// except that an "effect" whose level never moves for the whole window is a bed
+    /// (traffic rumble came out as CNN14 "Vehicle" 0.43); an unsure model defers to the heuristic.
     pub fn role(&self) -> Option<AudioRole> {
         if self.level_db < SILENT_DB {
             return None;
         }
         let (r, s) = self.scores.best();
+        if let Some(h) = &self.heuristic {
+            if s < CONFIDENT {
+                let (hr, hs) = h.best();
+                return (hs >= MIN_SCORE).then_some(hr);
+            }
+            if r == AudioRole::Sfx && h.ambience >= 0.5 {
+                return Some(AudioRole::Ambience);
+            }
+        }
         (s >= MIN_SCORE).then_some(r)
     }
 }
@@ -129,6 +149,25 @@ impl ClipTags {
             }
         }
         out
+    }
+
+    /// Attach the heuristic's scores to each window (the heuristic window starting nearest).
+    pub fn with_heuristic(mut self, h: &ClipTags) -> ClipTags {
+        if h.windows.is_empty() {
+            return self;
+        }
+        for w in &mut self.windows {
+            let near = h.windows.iter().min_by(|a, b| (a.start - w.start).abs().total_cmp(&(b.start - w.start).abs())).unwrap();
+            w.heuristic = Some(near.scores);
+        }
+        self
+    }
+
+    /// The same tags with the heuristic dropped (the model on its own).
+    pub fn model_only(&self) -> ClipTags {
+        let mut t = self.clone();
+        t.windows.iter_mut().for_each(|w| w.heuristic = None);
+        t
     }
 
     /// Shift every window by `offset` seconds (merging tags of pieces of a long file).

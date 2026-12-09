@@ -37,7 +37,7 @@ pub const BLOCK_SECONDS: i64 = 30;
 pub const BLOCK_FRAMES: i64 = BLOCK_SECONDS * CACHE_RATE as i64;
 pub const CACHE_SUBDIR: &str = "ai_audio";
 /// Bumped when the helper script changes what it renders, so old cache files stop matching.
-pub const HELPER_REV: u32 = 2;
+pub const HELPER_REV: u32 = 3;
 
 pub const ENHANCE_SPEECH: &str = "razor.audio.enhance_speech";
 pub const ISOLATE_VOICE: &str = "razor.audio.isolate_voice";
@@ -220,12 +220,13 @@ impl CacheKey {
 pub struct CacheReader {
     cache_dir: PathBuf,
     open: Vec<(PathBuf, Arc<Audio>)>,
+    missing: Vec<(PathBuf, std::time::Instant)>,
     cap: usize,
 }
 
 impl CacheReader {
     pub fn new(cache_dir: impl Into<PathBuf>) -> CacheReader {
-        CacheReader { cache_dir: cache_dir.into(), open: Vec::new(), cap: 8 }
+        CacheReader { cache_dir: cache_dir.into(), open: Vec::new(), missing: Vec::new(), cap: 8 }
     }
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
@@ -238,15 +239,32 @@ impl CacheReader {
             self.open.insert(0, e);
             return Some(a);
         }
-        let a = Arc::new(Audio::read(path).ok()?);
-        self.open.insert(0, (path.to_path_buf(), a.clone()));
-        self.open.truncate(self.cap);
-        Some(a)
+        // A block that isn't rendered yet gets looked for again after a second, not on every
+        // engine block.
+        if let Some((_, at)) = self.missing.iter().find(|(p, _)| p == path) {
+            if at.elapsed() < std::time::Duration::from_secs(1) {
+                return None;
+            }
+        }
+        self.missing.retain(|(p, _)| p != path);
+        match Audio::read(path) {
+            Ok(a) => {
+                let a = Arc::new(a);
+                self.open.insert(0, (path.to_path_buf(), a.clone()));
+                self.open.truncate(self.cap);
+                Some(a)
+            }
+            Err(_) => {
+                self.missing.push((path.to_path_buf(), std::time::Instant::now()));
+                None
+            }
+        }
     }
 
     /// Forget loaded blocks (after a re-render).
     pub fn clear(&mut self) {
         self.open.clear();
+        self.missing.clear();
     }
 
     /// Fill `out` (interleaved, `key.channels` channels) with cached audio from source frame

@@ -245,7 +245,7 @@ fn window(start: f64, role: Option<AudioRole>) -> WindowTag {
     } else {
         -80.0
     };
-    WindowTag { start, end: start + 2.0, level_db, scores, top: vec![] }
+    WindowTag { start, end: start + 2.0, level_db, scores, top: vec![], heuristic: None }
 }
 
 #[test]
@@ -325,4 +325,58 @@ fn heuristic_tags_synthetic_clips() {
     }
     eprintln!("heuristic synthetic accuracy {right}/{}", clips.len());
     assert!(right as f64 >= clips.len() as f64 * 0.7, "{right}/{}", clips.len());
+}
+
+#[test]
+fn heuristic_tag_job_runs_without_the_helper() {
+    use razor_enhance::jobs::*;
+    let dir = tmp("tagjob");
+    let mut rng = Rng::new(9);
+    let n = 8 * 48_000;
+    let mut p = Project::new("t");
+    let mut streams = Vec::new();
+    for (name, mut x) in [("music", testsig::music(n, 48_000, MusicStyle::Band, &mut rng)), ("rain", testsig::ambience(n, 48_000, AmbienceStyle::Rain, &mut rng))] {
+        testsig::normalize(&mut x, -23.0);
+        let path = dir.join(format!("{name}.wav"));
+        Audio::from_mono(48_000, x).write(&path).unwrap();
+        let id: MediaId = p.alloc();
+        p.media.push(MediaItem {
+            id,
+            path: path.to_string_lossy().into_owned(),
+            name: name.into(),
+            bin: None,
+            info: MediaInfo {
+                kind: MediaKind::Audio,
+                duration: Time::from_samples(n as i64, 48_000),
+                video: None,
+                audio: vec![AudioInfo { stream_index: 0, sample_rate: 48_000, channels: 1, codec: "pcm_f32le".into() }],
+                container: "wav".into(),
+                creation_time: None,
+                timecode: None,
+                file_size: 0,
+            },
+            proxy: None,
+            label: Label::None,
+            rating: Rating::None,
+            notes: String::new(),
+            analysis: Default::default(),
+            offline: false,
+            markers: vec![],
+            audio_role: None,
+        });
+        streams.push((id, 0));
+    }
+    let jobs = Jobs::new(EnhanceConfig { work_dir: dir.join("work"), ..Default::default() });
+    let id = jobs.submit(JobSpec::tag_many(&p, &streams, TagBackend::Heuristic, &dir).unwrap());
+    let out = jobs.wait(id, std::time::Duration::from_secs(120)).expect("finishes").expect("ok");
+    let JobOutput::TaggedMany { results, stats } = out else { panic!() };
+    assert_eq!(results.iter().map(|r| r.role).collect::<Vec<_>>(), vec![Some(AudioRole::Music), Some(AudioRole::Ambience)]);
+    assert!(results.iter().all(|r| r.path.is_file()));
+    assert!((stats.audio_seconds - 16.0).abs() < 0.01);
+    assert_eq!(jobs.progress(id).unwrap().state, JobState::Done);
+    // Apply as one undo step.
+    let mut h = History::default();
+    let roles: Vec<(MediaId, Option<AudioRole>)> = results.iter().map(|r| (r.media, r.role)).collect();
+    h.apply("Tag audio", &mut p, |p| p.set_audio_roles(&roles)).unwrap();
+    assert_eq!(p.media_with_role(AudioRole::Music).count(), 1);
 }

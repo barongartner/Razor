@@ -408,21 +408,27 @@ fn tagging_accuracy() {
     }
     let jobs = Jobs::new(config("tags"));
     for backend in [TagBackend::Helper, TagBackend::Heuristic] {
-        let specs: Vec<JobSpec> = clips.iter().zip(&ids).map(|((_, _, _, s), m)| JobSpec::tag(&proj, *m, *s, backend, &cache).unwrap()).collect();
-        let outs = run_all(&jobs, specs);
+        // The whole set in one job: one helper lock, one model load.
+        let streams: Vec<(MediaId, u32)> = clips.iter().zip(&ids).map(|((_, _, _, s), m)| (*m, *s)).collect();
+        let outs = run_all(&jobs, vec![JobSpec::tag_many(&proj, &streams, backend, &cache).unwrap()]);
+        let JobOutput::TaggedMany { results, stats } = &outs[0] else { panic!() };
+        assert_eq!(results.len(), clips.len());
         let (mut right, mut scored, mut win_right, mut win_total) = (0, 0, 0, 0);
-        let (mut secs, mut audio) = (0.0, 0.0);
+        // CNN14 on its own (no heuristic fallback), for comparison.
+        let (mut right_model, mut win_right_model, mut win_total_model) = (0, 0, 0);
+        let (secs, audio) = (stats.helper_seconds, stats.audio_seconds);
         eprintln!("\nTagging with {backend:?}");
-        for ((name, truth, _, _), out) in clips.iter().zip(&outs) {
-            let JobOutput::Tagged { tags, role, stats, .. } = out else { panic!() };
-            secs += stats.helper_seconds;
-            audio += stats.audio_seconds;
+        for ((name, truth, _, _), res) in clips.iter().zip(results) {
+            let (tags, role) = (&res.tags, &res.role);
+            let model = tags.model_only();
+            let model_role = model.dominant();
             let sh = tags.shares();
             let top = tags.windows.get(tags.windows.len() / 2).map(|w| w.top.iter().take(3).map(|(l, p)| format!("{l} {p:.2}")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
             eprintln!(
-                "{:<46} -> {:<10} (d {:.2} m {:.2} s {:.2} a {:.2}) {}{}",
+                "{:<40} -> {:<8} (model alone {:<8}) (d {:.2} m {:.2} s {:.2} a {:.2}) {}{}",
                 name,
                 role.map(|r| r.label()).unwrap_or("none"),
+                model_role.map(|r| r.label()).unwrap_or("none"),
                 sh.dialogue,
                 sh.music,
                 sh.sfx,
@@ -436,27 +442,32 @@ fn tagging_accuracy() {
             );
             if let Some(t) = truth {
                 scored += 1;
-                if Some(*t) == *role {
-                    right += 1;
-                }
+                right += (Some(*t) == *role) as i32;
+                right_model += (Some(*t) == model_role) as i32;
                 if !name.starts_with("dialogue +") {
-                    for w in &tags.windows {
-                        if let Some(r) = w.role() {
-                            win_total += 1;
-                            if r == *t {
-                                win_right += 1;
-                            }
-                        }
+                    // Every window that isn't silence counts; "no role" counts as wrong.
+                    for (w, m) in tags.windows.iter().zip(&model.windows).filter(|(w, _)| w.level_db >= razor_enhance::tags::SILENT_DB) {
+                        win_total += 1;
+                        win_right += (w.role() == Some(*t)) as i32;
+                        win_total_model += 1;
+                        win_right_model += (m.role() == Some(*t)) as i32;
                     }
                 }
             }
         }
         eprintln!(
-            "{backend:?}: clips {right}/{scored} ({:.0}%), windows {win_right}/{win_total} ({:.0}%), {:.2} s per minute of audio",
+            "{backend:?}: clips {right}/{scored} ({:.0}%), non-silent windows {win_right}/{win_total} ({:.0}%), {:.2} s per minute of audio",
             100.0 * right as f64 / scored as f64,
             100.0 * win_right as f64 / win_total.max(1) as f64,
             60.0 * secs / audio.max(1e-9)
         );
+        if backend == TagBackend::Helper {
+            eprintln!(
+                "CNN14 alone: clips {right_model}/{scored} ({:.0}%), windows {win_right_model}/{win_total_model} ({:.0}%)",
+                100.0 * right_model as f64 / scored as f64,
+                100.0 * win_right_model as f64 / win_total_model.max(1) as f64
+            );
+        }
         if backend == TagBackend::Helper {
             assert!(right as f64 >= 0.85 * scored as f64);
         }
@@ -489,6 +500,14 @@ fn cancel_stops_the_helper() {
         assert!(!matches!(pr.state, JobState::Failed(_)), "{pr:?}");
         std::thread::sleep(Duration::from_millis(500));
     }
+    // This job's run folder on the helper (other tests may have their own there) and the
+    // process group the remote shell recorded.
+    let prefix = format!("{}-{}-", std::process::id(), id);
+    let dir = jobs.helper().exec(&format!("ls -d razor/enhance/jobs/{prefix}*")).unwrap().trim().to_string();
+    let pid = jobs.helper().exec(&format!("cat {dir}/pid")).unwrap().trim().to_string();
+    assert!(!pid.is_empty());
+    let alive = |pid: &str| jobs.helper().exec(&format!("pgrep -g {pid} | wc -l")).unwrap().trim().parse::<u32>().unwrap();
+    assert!(alive(&pid) >= 2, "flock and python should be running");
     let t0 = std::time::Instant::now();
     assert!(jobs.cancel(id));
     let r = jobs.wait(id, Duration::from_secs(60)).expect("cancel finishes");
@@ -497,8 +516,10 @@ fn cancel_stops_the_helper() {
     eprintln!("cancelled in {:.1} s", t0.elapsed().as_secs_f64());
     // Nothing left running or lying around on the helper.
     std::thread::sleep(Duration::from_secs(2));
-    let left = jobs.helper().exec("pgrep -fa '[r]azor_enhance.py' || true; ls razor/enhance/jobs").unwrap();
-    eprintln!("left on helper: {left:?}");
-    assert!(!left.contains("razor_enhance.py"), "{left}");
+    assert_eq!(alive(&pid), 0, "process group {pid} still running");
+    let left = jobs.helper().exec(&format!("ls -d razor/enhance/jobs/{prefix}* 2>/dev/null || true")).unwrap();
     assert!(left.trim().is_empty(), "{left}");
+    // No half-written cache files either.
+    let partial = std::fs::read_dir(cache.join("ai_audio")).map(|d| d.flatten().flat_map(|m| std::fs::read_dir(m.path()).unwrap().flatten()).filter(|f| f.path().to_string_lossy().ends_with(".part")).count()).unwrap_or(0);
+    assert_eq!(partial, 0);
 }

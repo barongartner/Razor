@@ -3,7 +3,7 @@
 #
 #   razor_enhance.py enhance  IN.wav OUT.wav [--atten-lim 100] [--pf]
 #   razor_enhance.py separate IN.wav OUTDIR [--model hybrid|htdemucs|mrx] [--keep-raw]
-#   razor_enhance.py tag      IN.wav OUT.json [--window 2.0] [--hop 1.0]
+#   razor_enhance.py tag      IN.wav OUT.json [IN.wav OUT.json ...] [--window 2.0] [--hop 1.0]
 #   razor_enhance.py info
 #
 # Contract with the Rust side:
@@ -26,10 +26,15 @@ import sys
 import tempfile
 import time
 
-# The helper's i5-3550 has AVX but no AVX2 or AVX-512, yet torch's bundled MKL sometimes runs
-# its AVX-512 log10 kernel (mkl_vml_kernel_sLog10_Z0HAynn) and dies with SIGILL: 4 of 30 CNN14
-# runs crashed. Capping MKL at AVX stops it. Must be set before torch loads.
+# The helper's i5-3550 has AVX but no AVX2 or AVX-512, yet torch 2.6's bundled MKL sometimes
+# runs its AVX-512 log10 kernel (mkl_vml_kernel_sLog10_Z0HAynn) and dies with SIGILL: 4 of 30
+# and 3 of 30 CNN14 runs crashed, even with MKL_ENABLE_INSTRUCTIONS=AVX. It looks like MKL's
+# lazy per-function dispatch racing when OpenMP threads make the first call at once, so
+# `threads()` makes the first call of each vector math function on one thread, and MKL's
+# reproducible-results switch pins its code path to AVX. With both: 0 of 60 runs crashed.
+# Set before torch loads.
 os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX")
+os.environ.setdefault("MKL_CBWR", "AVX")
 
 ROOT = os.environ.get("RAZOR_ENHANCE_HOME", os.path.expanduser("~/razor/enhance"))
 sys.path.insert(0, os.path.join(ROOT, "pylib"))
@@ -113,9 +118,21 @@ def load_input(path):
     return x
 
 
+_warm = False
+
+
 def threads():
+    """torch, warmed up (see the MKL note at the top) and set to use every core."""
+    global _warm
     import torch
 
+    if not _warm:
+        torch.set_num_threads(1)
+        with torch.no_grad():
+            v = torch.rand(1 << 16) + 0.5
+            for f in (torch.log10, torch.log, torch.log1p, torch.exp, torch.expm1, torch.sqrt, torch.tanh, torch.sigmoid, torch.sin, torch.cos, torch.abs, torch.erf):
+                f(v)
+        _warm = True
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     return torch
 
@@ -150,41 +167,6 @@ def deep_filter(x, atten_lim=100.0, pf=False):
     return fit_len(y, n) / g
 
 
-def mains_hum(x):
-    """Mains frequency (50 or 60 Hz) when the input hums, else None. Hum shows as narrow peaks
-    at f0 and its harmonics standing well above the spectrum around them."""
-    from scipy.signal import welch
-
-    if len(x) < 4 * SR:
-        return None
-    f, P = welch(x.mean(1), SR, nperseg=2 * SR)  # 0.5 Hz bins
-    best = (None, 0.0)
-    for f0 in (50.0, 60.0):
-        proms = [_prominence(P, k * f0) for k in range(1, 6)]
-        if np.mean(proms) > best[1]:
-            best = (f0, float(np.mean(proms)))
-    return best[0] if best[1] >= 8.0 else None
-
-
-def _prominence(P, hz):
-    i = int(round(hz / 0.5))
-    ref = np.median(np.concatenate([P[i - 30 : i - 6], P[i + 6 : i + 30]])) + 1e-20
-    return 10 * np.log10(P[i - 1 : i + 2].max() / ref + 1e-20)
-
-
-def dehum(y, f0):
-    """Notch the mains harmonics DeepFilterNet left standing (6 dB or more above their
-    surroundings), with narrow zero-phase notches so speech and timing are untouched."""
-    from scipy.signal import filtfilt, iirnotch, welch
-
-    f, P = welch(y.mean(1), SR, nperseg=2 * SR)
-    for k in range(1, 9):
-        if _prominence(P, k * f0) >= 6.0:
-            b, a = iirnotch(k * f0, 60.0, SR)
-            y = filtfilt(b, a, y, axis=0).astype(np.float32)
-    return y
-
-
 def audio_mb(x):
     return x.size * 4 / 1e6
 
@@ -207,13 +189,9 @@ def cmd_enhance(a):
         y = deep_filter(x[a0:b0], a.atten_lim, a.pf)
         out[s:e] = y[s - a0 : s - a0 + (e - s)]
         progress(0.02 + 0.96 * (i + 1) / len(starts), "deepfilternet")
-    # DeepFilterNet leaves a little mains hum standing in pauses; notch it when the input hums.
-    f0 = mains_hum(x)
-    if f0 is not None:
-        out = dehum(out, f0)
     secs = time.time() - t0
     write_wav(a.out, out)
-    result({"seconds": secs, "duration": dur, "rtf": secs / max(dur, 1e-9), "model": "deepfilternet3", "atten_lim": a.atten_lim, "pf": a.pf, "hum": f0})
+    result({"seconds": secs, "duration": dur, "rtf": secs / max(dur, 1e-9), "model": "deepfilternet3", "atten_lim": a.atten_lim, "pf": a.pf})
 
 
 # ----------------------------------------------------------------------------------------------
@@ -496,21 +474,10 @@ def cnn14():
     return m.eval()
 
 
-def cmd_tag(a):
-    torch = threads()
-    x = load_input(a.inp)
-    # Measured peak 1045 MB on 30 s (model 330 MB, activations for a batch of 8 windows).
-    wait_for_memory(int(1100 + 3 * audio_mb(x)))
-    n = len(x)
-    dur = n / SR
-    mono = x.mean(1)
-    x32 = resample(mono[:, None], SR, 32000)[:, 0]
-    labels, roles = role_table()
-    role_idx = {r: [i for i, rr in enumerate(roles) if rr == r] for r in ROLES}
-    t0 = time.time()
-    model = cnn14()
-    progress(0.1, "cnn14 loaded")
-    win, hop = int(a.window * 32000), int(a.hop * 32000)
+def tag_one(model, torch, x, window, hop, labels, role_idx, prog):
+    """CNN14 over 2 s windows (1 s hop) of x (n, ch) at 48 kHz -> list of window dicts."""
+    x32 = resample(x.mean(1)[:, None], SR, 32000)[:, 0]
+    win, hop = int(window * 32000), int(hop * 32000)
     starts = list(range(0, max(1, len(x32) - win) + 1, hop)) if len(x32) > win else [0]
     if len(x32) > win and starts[-1] + win < len(x32):
         starts.append(len(x32) - win)
@@ -535,14 +502,40 @@ def cmd_tag(a):
                         "top": [[labels[i][1], float(p[i])] for i in top],
                     }
                 )
-            progress(0.1 + 0.88 * min(1.0, (b + batch) / len(starts)), "cnn14")
+            prog(min(1.0, (b + batch) / len(starts)))
+    return windows
+
+
+def cmd_tag(a):
+    """tag IN OUT [IN OUT ...]: one model load for any number of files."""
+    if len(a.pairs) % 2:
+        raise SystemExit("tag takes IN.wav OUT.json pairs")
+    pairs = list(zip(a.pairs[0::2], a.pairs[1::2]))
+    torch = threads()
+    # Measured peak 1045 MB on 30 s (model 330 MB, activations for a batch of 8 windows).
+    biggest = max(os.path.getsize(i) for i, _ in pairs) / 1e6
+    wait_for_memory(int(1100 + 3 * biggest))
+    labels, roles = role_table()
+    role_idx = {r: [i for i, rr in enumerate(roles) if rr == r] for r in ROLES}
+    t0 = time.time()
+    model = cnn14()
+    progress(0.05, "cnn14 loaded")
+    total = 0.0
+    nwin = 0
+    for k, (inp, outp) in enumerate(pairs):
+        x = load_input(inp)
+        dur = len(x) / SR
+        total += dur
+        base, span = 0.05 + 0.95 * k / len(pairs), 0.95 / len(pairs)
+        windows = tag_one(model, torch, x, a.window, a.hop, labels, role_idx, lambda f: progress(base + span * f, "cnn14"))
+        nwin += len(windows)
+        out = {"model": "panns_cnn14", "duration": dur, "window": a.window, "hop": a.hop, "windows": windows}
+        tmp = outp + ".part"
+        with open(tmp, "w") as f:
+            json.dump(out, f)
+        os.replace(tmp, outp)
     secs = time.time() - t0
-    out = {"model": "panns_cnn14", "duration": dur, "window": a.window, "hop": a.hop, "windows": windows}
-    tmp = a.out + ".part"
-    with open(tmp, "w") as f:
-        json.dump(out, f)
-    os.replace(tmp, a.out)
-    result({"seconds": secs, "duration": dur, "rtf": secs / max(dur, 1e-9), "model": "panns_cnn14", "windows": len(windows)})
+    result({"seconds": secs, "duration": total, "rtf": secs / max(total, 1e-9), "model": "panns_cnn14", "files": len(pairs), "windows": nwin})
 
 
 def cmd_info(a):
@@ -570,8 +563,7 @@ def main():
     s.add_argument("--atten-lim", type=float, default=100.0)
     s.add_argument("--keep-raw", action="store_true")
     t = sub.add_parser("tag")
-    t.add_argument("inp")
-    t.add_argument("out")
+    t.add_argument("pairs", nargs="+", help="IN.wav OUT.json, repeated")
     t.add_argument("--window", type=float, default=2.0)
     t.add_argument("--hop", type=float, default=1.0)
     sub.add_parser("info")

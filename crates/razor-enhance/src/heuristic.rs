@@ -253,7 +253,7 @@ pub fn window_features(audio: &Audio) -> Vec<(f64, f64, Features)> {
 pub fn tag(audio: &Audio) -> ClipTags {
     let windows = window_features(audio)
         .into_iter()
-        .map(|(start, end, f)| WindowTag { start, end, level_db: f.level_db, scores: classify(&f), top: Vec::new() })
+        .map(|(start, end, f)| WindowTag { start, end, level_db: f.level_db, scores: classify(&f), top: Vec::new(), heuristic: None })
         .collect();
     ClipTags { model: "heuristic".into(), duration: audio.seconds(), window: 2.0, hop: 1.0, windows }
 }

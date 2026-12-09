@@ -35,7 +35,7 @@ pub mod testsig;
 pub mod wav;
 
 pub use cache::{AiKind, CacheKey, CacheReader, Recipe, Stem};
-pub use jobs::{EnhanceConfig, JobId, JobKind, JobOutput, JobProgress, JobSpec, JobState, Jobs, RunStats, TagBackend};
+pub use jobs::{EnhanceConfig, JobId, JobKind, JobOutput, JobProgress, JobSpec, JobState, Jobs, RunStats, TagBackend, TagItem, TagResult};
 pub use plan::{Need, plan};
 pub use substitute::{Status, Substitute, mix_enhance, mix_isolate, source_stage};
 pub use tags::{ClipTags, RoleScores, WindowTag};
