@@ -2953,6 +2953,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "ffmpeg-sys-next",
  "image",
  "parking_lot 0.13.0",
  "razor-core",
@@ -2993,6 +2994,25 @@ dependencies = [
  "razor-core",
  "razor-gpu",
  "wgpu",
+]
+
+[[package]]
+name = "razor-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "ffmpeg-next",
+ "image",
+ "parking_lot 0.13.0",
+ "razor-audio",
+ "razor-core",
+ "razor-engine",
+ "razor-gpu",
+ "razor-import",
+ "razor-interchange",
+ "razor-media",
+ "razor-testkit",
 ]
 
 [[package]]

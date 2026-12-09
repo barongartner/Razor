@@ -166,7 +166,15 @@ fn video_info(input: &Input, i: usize) -> VideoInfo {
     }
 }
 
+/// Canvas size of a HEIF/AVIF tile grid (iPhone photos are 512x512 tiles). Stream groups are
+/// FFmpeg 7 and later; on older FFmpeg (Ubuntu 24.04's 6.1) there is no tile grid to read.
+#[cfg(not(razor_ff7))]
+pub(crate) fn tile_grid_size(_input: &Input) -> Option<(u32, u32)> {
+    None
+}
+
 /// Canvas size of a HEIF/AVIF tile grid (iPhone photos are 512x512 tiles).
+#[cfg(razor_ff7)]
 pub(crate) fn tile_grid_size(input: &Input) -> Option<(u32, u32)> {
     unsafe {
         let ctx = &*input.ctx;

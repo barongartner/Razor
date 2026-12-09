@@ -378,7 +378,7 @@ impl AudioDecoder {
         self.buf.resize(old + max * ch, 0.0);
         let dst = unsafe { self.buf.as_mut_ptr().add(old) as *mut u8 };
         let dst_arr = [dst];
-        let got = unsafe { ffi::swr_convert(self.swr, dst_arr.as_ptr(), max as i32, data, n_in) };
+        let got = unsafe { ffi::swr_convert(self.swr, dst_arr.as_ptr() as _, max as i32, data as _, n_in) };
         if got < 0 {
             self.buf.truncate(old);
             return Err(anyhow!("resample: {}", av_err(got)));
