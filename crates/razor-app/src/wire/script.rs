@@ -34,7 +34,9 @@
 //!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
 //!   or a timeline, as File > Import after its dialog) and `export:<srt|vtt|edl|fcpxml|xmeml|
 //!   otio>:<file>` (File > Export). Caption lanes: `cue:C1@<secs>`, `cueedit:C1@<secs>[:<text>]`,
-//!   `cuecommit`, `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` and `cuedrop`.
+//!   `cuecommit`, `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` and `cuedrop`. Clip
+//!   keyframes: `key:V1@<secs>:<effect>:<param>:<local secs>:<value>`, `kfshow:V1@<secs>:
+//!   <effect>:<param>`, `kfdrag:V1@<secs>:<effect>:<param>:<key secs>:<+secs>[:hold]`, `kfdrop`.
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -436,6 +438,14 @@ pub fn dump_state(app: &RazorApp, label: &str) {
                 .collect();
             let tx = if tr.transitions.is_empty() { String::new() } else { format!(" +{} transitions", tr.transitions.len()) };
             out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
+            for it in &tr.items {
+                for e in &it.effects {
+                    for (name, p) in e.params.iter().filter(|(_, p)| p.animated()) {
+                        let keys: Vec<String> = p.keys.iter().map(|k| format!("{}={:?}", f(k.t), k.v)).collect();
+                        out += &format!("\n    keys {} {}.{name}: {}", it.name, e.kind, keys.join(" "));
+                    }
+                }
+            }
         }
     }
     for (n, c) in seq.captions.iter().enumerate() {
@@ -578,6 +588,40 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 }
             }
         }
+        // Keyframes on clips: `key:V1@<secs>:<effect kind>:<param>:<local secs>:<value>` sets a
+        // float keyframe (what the Inspector's diamond button does), `kfshow:V1@<secs>:<effect
+        // kind>:<param>` picks the parameter the clip shows (its menu's Show Keyframes),
+        // `kfdrag:V1@<secs>:<effect kind>:<param>:<key local secs>:<+secs>[:hold]` drags a
+        // diamond and `kfdrop` lets go.
+        "key" | "kfshow" | "kfdrag" => {
+            let f: Vec<&str> = arg.split(':').collect();
+            let (Some(spec), Some(kind), Some(param)) = (f.first(), f.get(1), f.get(2)) else {
+                eprintln!("script: bad {verb} {arg}");
+                return Some(Step::Wait(2));
+            };
+            let Some(item) = item_at(app, spec) else {
+                eprintln!("script: nothing at {spec}");
+                return Some(Step::Wait(2));
+            };
+            let Some(effect) = app.cx.sequence().item(item).and_then(|i| i.effects.iter().find(|e| e.kind == *kind).map(|e| e.id)) else {
+                eprintln!("script: no {kind} on {spec}");
+                return Some(Step::Wait(2));
+            };
+            let num = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let seq = app.cx.seq;
+            match verb {
+                "key" => {
+                    let (t, v) = (Time::from_secs(num(3)), num(4));
+                    app.cx.edit("Add Keyframe", |p| p.set_keyframe(seq, item, effect, param, t, razor_core::Value::Float(v), razor_core::Interp::Linear));
+                }
+                "kfshow" => app.timeline.show_keys(item, effect, param),
+                _ => {
+                    let k = crate::timeline::keys::KeyRef { item, effect, param: param.to_string(), t: Time::from_secs(num(3)).round_frame(rate) };
+                    app.timeline.script_key_drag(&mut app.cx, k, Time::from_secs(num(4)), f.get(5) != Some(&"hold"));
+                }
+            }
+        }
+        "kfdrop" => app.timeline.finish_key_drag(&mut app.cx),
         "cuecommit" => app.timeline.commit_cue_edit(&mut app.cx),
         "cuedrop" => app.timeline.script_cue_drop(&mut app.cx),
         "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),

@@ -304,6 +304,8 @@ impl TimelineView {
             p.rect_stroke(r.expand(1.0), CornerRadius::same(4), Stroke::new(3.0, theme::alpha(theme::AI, 0.35)), StrokeKind::Outside);
             p.rect_stroke(r, radius, Stroke::new(1.0, theme::AI), StrokeKind::Inside);
         }
+        // Keyframes go over the selection border so a key on the first frame shows.
+        self.paint_keys(p, cx, map, it, r, reg);
         let _ = kind;
     }
 

@@ -13,6 +13,7 @@ pub mod chrome;
 pub mod edit;
 pub mod geom;
 pub mod icons;
+pub mod keys;
 pub mod layout;
 pub mod script;
 pub mod snap;
@@ -220,6 +221,11 @@ pub struct TimelineView {
     cue_drag: Option<captions::CueDrag>,
     cue_edit: Option<captions::CueEdit>,
     cue_ctx: Option<(CaptionTrackId, Option<CueId>, Time)>,
+    /// Keyframes on clips (`keys.rs`): the parameter each clip shows when picked in its menu,
+    /// the selected key and a key being dragged.
+    key_show: HashMap<ItemId, keys::KeyShow>,
+    key_sel: Option<keys::KeyRef>,
+    key_drag: Option<keys::KeyDrag>,
 }
 
 impl Default for TimelineView {
@@ -258,6 +264,9 @@ impl Default for TimelineView {
             cue_drag: None,
             cue_edit: None,
             cue_ctx: None,
+            key_show: HashMap::new(),
+            key_sel: None,
+            key_drag: None,
         }
     }
 }
@@ -358,6 +367,8 @@ impl TimelineView {
             self.drag = None;
             self.cue_drag = None;
             self.cue_edit = None;
+            self.key_drag = None;
+            self.key_sel = None;
         }
         let rate = cx.rate();
         self.rows.build(cx.sequence(), &self.heights);
@@ -850,6 +861,7 @@ impl TimelineView {
         cx.selection.transition = None;
         cx.selection.marker = None;
         cx.selection.cue = None;
+        self.key_sel = None;
         if modifiers.shift || modifiers.ctrl || modifiers.command {
             if cx.selection.items.contains(&item) {
                 cx.selection.items.retain(|i| !group.contains(i));
@@ -879,11 +891,22 @@ impl TimelineView {
         if resp.hovered() && self.drag.is_none() {
             if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
                 let h = self.hit(cx, &map, reg.tracks, p);
-                ui.ctx().set_cursor_icon(self.cursor_for(h, mods));
+                let on_key = self.tool == Tool::Selection && self.key_hit(cx, &map, reg.tracks, p).is_some();
+                ui.ctx().set_cursor_icon(if on_key { CursorIcon::Grab } else { self.cursor_for(h, mods) });
                 self.hover = Some((h, p));
             }
         }
-        if pressed && resp.hovered() {
+        // A press on a keyframe diamond picks the key, not the clip under it.
+        let mut on_key = None;
+        if pressed && resp.hovered() && self.tool == Tool::Selection {
+            if let Some(p) = press_origin.or(ptr) {
+                on_key = self.key_hit(cx, &map, reg.tracks, p);
+            }
+        }
+        if let Some(k) = &on_key {
+            self.pending_click = None;
+            self.select_key(cx, k);
+        } else if pressed && resp.hovered() {
             if let Some(p) = press_origin.or(ptr) {
                 let h = self.hit(cx, &map, reg.tracks, p);
                 self.pending_click = None;
@@ -940,9 +963,20 @@ impl TimelineView {
             if let Some(p) = press_origin {
                 self.drag = Some(Drag::Hand { start: p, scroll: self.scroll, scroll_y: self.scroll_y });
             }
-        } else if resp.drag_started_by(PointerButton::Primary) && self.drag.is_none() {
+        } else if resp.drag_started_by(PointerButton::Primary) && self.drag.is_none() && self.key_drag.is_none() {
             if let Some(p) = press_origin {
-                self.start_drag(cx, &map, reg, p, mods, rate);
+                match (self.tool == Tool::Selection).then(|| self.key_hit(cx, &map, reg.tracks, p)).flatten() {
+                    Some(k) => self.start_key_drag(cx, k, p.x),
+                    None => self.start_drag(cx, &map, reg, p, mods, rate),
+                }
+            }
+        }
+        if self.key_drag.is_some() && (resp.dragged() || resp.drag_stopped()) {
+            if let Some(p) = ptr {
+                self.update_key_drag(cx, &map, p.x, mods);
+            }
+            if resp.drag_stopped() {
+                self.finish_key_drag(cx);
             }
         }
         if self.drag.is_some() && (resp.dragged() || resp.drag_stopped()) {
@@ -1404,6 +1438,10 @@ impl TimelineView {
             }
         };
         let mut acts = Vec::new();
+        let menu_item = match self.ctx_hit {
+            Some(Hit::Item { item, .. }) => Some(item),
+            _ => cx.selection.items.first().copied(),
+        };
         if cx.selection.transition.is_some() && !has_sel {
             act(ui, Action::Delete, true, &mut acts);
             self.actions.extend(acts);
@@ -1442,6 +1480,9 @@ impl TimelineView {
                 }
             }
         });
+        if let Some(item) = menu_item {
+            self.key_menu(ui, cx, item);
+        }
         if let Some(Hit::Item { item, .. }) = self.ctx_hit {
             if let Some(m) = cx.sequence().item(item).and_then(|i| i.media()) {
                 ui.separator();
