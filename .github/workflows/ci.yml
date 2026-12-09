@@ -1,0 +1,57 @@
+name: CI
+
+# Build and test the workspace on Linux so Baron's PC doesn't have to.
+# One job, no matrix: the repo is private and Actions minutes are limited.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "assets/**"
+      - "packaging/**"
+      - "helper/**"
+      - "LICENSE*"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  # GPU tests run on Mesa lavapipe: the runner has no GPU, so wgpu's Vulkan
+  # backend finds llvmpipe from mesa-vulkan-drivers.
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages (FFmpeg dev libs, clang for bindgen, lavapipe, ALSA)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libswresample-dev libavfilter-dev libavdevice-dev ffmpeg \
+            mesa-vulkan-drivers libvulkan1 libasound2-dev
+          pkg-config --modversion libavcodec libavformat libavutil
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      # razor-app is left out: eframe is built without its winit platform
+      # features, so winit refuses to compile on Linux. That crate is Windows-only for now.
+      - name: Build
+        run: cargo build --workspace --exclude razor-app --all-targets --locked
+
+      - name: Test
+        run: cargo test --workspace --exclude razor-app --locked --no-fail-fast
