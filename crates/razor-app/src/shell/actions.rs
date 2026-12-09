@@ -114,20 +114,12 @@ impl RazorApp {
                 }
             }
             Action::PlayInToOut => self.play_in_to_out(),
+            Action::ShuttleLeft if src => self.source_shuttle(-1),
             Action::ShuttleLeft => self.shuttle(-1),
-            Action::ShuttleStop => {
-                self.shuttle(0);
-                self.source.playing = false;
-            }
-            Action::ShuttleRight => {
-                if src {
-                    if !self.source.playing {
-                        self.source_toggle();
-                    }
-                } else {
-                    self.shuttle(1);
-                }
-            }
+            Action::ShuttleStop if src => self.source_shuttle(0),
+            Action::ShuttleStop => self.shuttle(0),
+            Action::ShuttleRight if src => self.source_shuttle(1),
+            Action::ShuttleRight => self.shuttle(1),
             Action::StepBack => self.step(-1),
             Action::StepForward => self.step(1),
             Action::StepBack5 => self.step(-5),
