@@ -100,6 +100,10 @@ impl VideoPass for ExtraFx {
         let frame = ctx.local.frame(ctx.rate).rem_euclid(1 << 20) as f32;
         let hd = 0.5 * (w * w + h * h).sqrt();
         let pct = |name: &str, max: f32| (p.f(name) / 100.0).clamp(0.0, max);
+        // Normalized centers and positions are on the picture (a letterboxed clip keeps them off
+        // the bars), in output pixels.
+        let pic = ctx.picture();
+        let on_pic = |c: [f32; 2]| [pic[0] + c[0] * pic[2], pic[1] + c[1] * pic[3]];
         let mut buf = [[0.0f32; 4]; 5];
         let (prog, n, samp) = match effect.kind.as_str() {
             ids::RGB_SPLIT => {
@@ -114,7 +118,8 @@ impl VideoPass for ExtraFx {
                 let c = p.v2("center");
                 let radial = p.s("mode") != "linear";
                 buf[0] = [amount, if radial { 0.0 } else { 1.0 }, a.cos(), a.sin()];
-                buf[1] = [c[0] * w, c[1] * h, 1.0 / hd.max(1.0), 0.0];
+                let cp = on_pic(c);
+                buf[1] = [cp[0], cp[1], 1.0 / hd.max(1.0), 0.0];
                 (Prog::RgbSplit, 2, Samp::Linear)
             }
             ids::GLITCH => {
@@ -175,9 +180,10 @@ impl VideoPass for ExtraFx {
                 let k = input.width as f32 / w.max(1.0);
                 let radial = (p.f("blur") / 100.0).clamp(0.0, 2.0) * 0.25 * amt * env;
                 let taps = (radial * hd / 2.5).ceil().clamp(1.0, 12.0);
-                let ci = [c[0] * input.width as f32, c[1] * input.height as f32];
+                let cp = on_pic(c);
+                let ci = [cp[0] * k, cp[1] * k];
                 buf[0] = [k / s, 0.0, 0.0, k / s];
-                buf[1] = [c[0] * w, c[1] * h, ci[0], ci[1]];
+                buf[1] = [cp[0], cp[1], ci[0], ci[1]];
                 buf[2] = [0.0, 0.0, radial, taps];
                 buf[3] = [ci[0], ci[1], 0.0, 0.0];
                 (Prog::Xform, 4, Samp::Linear)
@@ -268,7 +274,8 @@ impl VideoPass for ExtraFx {
                 let c = p.v2("center");
                 let a = p.f("angle").to_radians();
                 let linear_mode = p.s("mode") == "linear";
-                buf[0] = [c[0] * w, c[1] * h, linear_mode as u32 as f32, p.f("density").clamp(1.0, 400.0).round()];
+                let cp = on_pic(c);
+                buf[0] = [cp[0], cp[1], linear_mode as u32 as f32, p.f("density").clamp(1.0, 400.0).round()];
                 buf[1] = premul(p.color("color"));
                 buf[2] = [pct("clear", 1.0) * hd, p.f("thickness").max(0.1) * sc, pattern_step(secs, p.f("speed")), op];
                 buf[3] = [a.cos(), a.sin(), seed_of(&p), hd];
@@ -289,8 +296,8 @@ impl VideoPass for ExtraFx {
                 let f = input.width as f32 / light.width as f32;
                 let heavy = gauss(kit, ctx, heavy_src, blur * 0.5 * 0.866 / f);
                 let params = [
-                    [c[0] * w, c[1] * h, -a.sin(), a.cos()],
-                    [pct("focus", 1.0) * h, pct("falloff", 1.0) * h, (p.s("shape") == "radial") as u32 as f32, pct("saturation", 2.0)],
+                    [on_pic(c)[0], on_pic(c)[1], -a.sin(), a.cos()],
+                    [pct("focus", 1.0) * pic[3], pct("falloff", 1.0) * pic[3], (p.s("shape") == "radial") as u32 as f32, pct("saturation", 2.0)],
                 ];
                 kit.draw3(ctx.encoder, Prog::TiltShift, output, input, &light, &heavy, Samp::Linear, &params);
                 ctx.pool.put(light);
