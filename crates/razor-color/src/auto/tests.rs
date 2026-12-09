@@ -153,11 +153,38 @@ fn overexposed_comes_down_and_spares_faces() {
 }
 
 #[test]
+fn blown_warm_highlights_are_not_turned_cyan() {
+    // Tungsten and two stops over: the ice clips to pale yellow. Fully correcting the light
+    // would paint it cyan.
+    let pool = lit([1.3, 1.0, 0.6], 2.4);
+    let r = auto_color(&pool).unwrap();
+    show("blown", &r);
+    let (before, n) = clipped_chroma(&pool, [0.0, 0.0]);
+    assert!(n * 10 > pool.px.len(), "the test frame is mostly blown");
+    let graded = pool.graded(|c| BasicModel::new(&r.params).apply(c));
+    // The areas that were blown: still near white, not tinted the other way.
+    let mut sum = [0.0f32; 2];
+    let mut k = 0;
+    for (src, out) in pool.px.iter().zip(&graded.px) {
+        if blown_white(src) {
+            let l = lab_of(*out);
+            sum[0] += l[1];
+            sum[1] += l[2];
+            k += 1;
+        }
+    }
+    let ab = [sum[0] / k as f32, sum[1] / k as f32];
+    eprintln!("blown areas: before chroma {before:.4}, after a/b {ab:?}");
+    assert!(ab[0].hypot(ab[1]) <= 0.02, "blown ice stays white: {ab:?}");
+    assert!(r.params.exposure < 0.0);
+}
+
+#[test]
 fn milky_blacks_are_set_down() {
     let r = auto_color(&scene_pool(2, |_| NEUTRAL, 0.9, 0.09)).unwrap();
     show("haze", &r);
     assert!(r.before.black > 0.1);
-    assert!(r.after.black < 0.035, "{:?}", r.after);
+    assert!(r.after.black < 0.07 && r.after.black < 0.5 * r.before.black, "{:?}", r.after);
     assert!(r.after.white > 0.9);
 }
 
@@ -314,10 +341,12 @@ impl FrameSource for FakeSource {
         let (l, g) = *self.lights.get(&media).ok_or("unknown media")?;
         Ok(times.iter().map(|_| self.frame(l, g, &BasicModel::new(&BasicParams::default()))).collect())
     }
-    fn item_frames(&mut self, seq: razor_core::SequenceId, item: razor_core::ItemId, times: &[Time]) -> Result<Vec<Rgba8>, String> {
+    fn clip_frames(&mut self, seq: razor_core::SequenceId, item: razor_core::ItemId, times: &[Time], graded: bool) -> Result<Vec<Rgba8>, String> {
+        self.calls += 1;
         let it = self.project.sequence(seq).and_then(|s| s.item(item)).ok_or("no item")?;
+        assert!(times.iter().all(|t| *t >= it.start && *t < it.end()), "timeline times inside the clip");
         let (l, g) = *self.lights.get(&item_media(it).unwrap()).ok_or("unknown media")?;
-        let grade = it.effect(BASIC).map(BasicParams::of_effect).unwrap_or_default();
+        let grade = if graded { it.effect(BASIC).map(BasicParams::of_effect).unwrap_or_default() } else { BasicParams::default() };
         Ok(times.iter().map(|_| self.frame(l, g, &BasicModel::new(&grade))).collect())
     }
 }
@@ -375,6 +404,9 @@ fn plans_grade_clips_in_one_undo_step() {
     back.revision = p.revision;
     assert!(p == back, "undo gives the project back");
 
+    // A still in the bin works as a reference too.
+    let rp = reference_pool(&p, seq, &Reference::Media { media: media[0], at: Time::ZERO }, &mut src).unwrap();
+    assert!(plan_match(&p, seq, items[2], &rp, &mut src).is_ok());
     // Things that can't be graded say why.
     assert!(gradable(&p, seq, ItemId(99_999)).is_err());
 }

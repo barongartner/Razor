@@ -6,13 +6,15 @@ use super::*;
 use razor_core::ops::GradeSlot;
 use razor_core::{EditResult, ItemId, MediaKind, Project, SequenceId, TrackKind};
 
-/// Where the pixels come from. Frames are small (about 320 px wide is plenty), display RGBA.
+/// Where the pixels come from. Frames are small (about 320 px wide is plenty), display RGBA
+/// with transparent pixels where the clip doesn't cover the frame.
 pub trait FrameSource {
-    /// Frames of a media file at source times: the clip's picture as it enters its effects
-    /// (after the HDR to SDR conversion), what Basic Correction works on.
+    /// A clip drawn alone (nothing else in the frame) at timeline times. `graded`: with its
+    /// color effects, as it looks now (a reference). Not graded: its color effects and opacity
+    /// off, the picture its Basic Correction gets (decoded, HDR brought into SDR).
+    fn clip_frames(&mut self, seq: SequenceId, item: ItemId, times: &[Time], graded: bool) -> Result<Vec<Rgba8>, String>;
+    /// Frames of a media file at source times (a still or frame grab in the bin as reference).
     fn media_frames(&mut self, media: MediaId, times: &[Time]) -> Result<Vec<Rgba8>, String>;
-    /// A clip as graded (its effects on, nothing else in the frame) at timeline times.
-    fn item_frames(&mut self, seq: SequenceId, item: ItemId, times: &[Time]) -> Result<Vec<Rgba8>, String>;
 }
 
 /// What to match to.
@@ -84,8 +86,8 @@ pub fn clip_pool(p: &Project, seq: SequenceId, item: ItemId, playhead: Option<Ti
     let media = item_media(it).ok_or("not a media clip")?;
     let still = p.media(media).map(|m| m.info.kind == MediaKind::Image).unwrap_or(false);
     let n = if still { 1 } else { SAMPLES };
-    let times: Vec<Time> = sample_times(it, playhead.map(|t| t - it.start), n).into_iter().map(|(_, s)| s).collect();
-    let frames = src.media_frames(media, &times)?;
+    let times: Vec<Time> = sample_times(it, playhead.map(|t| t - it.start), n).into_iter().map(|(local, _)| it.start + local).collect();
+    let frames = src.clip_frames(seq, item, &times, false)?;
     let pool = Pool::from_frames(&frames);
     if pool.px.len() < 64 {
         return Err(format!("couldn't decode {item}'s frames"));
@@ -110,7 +112,7 @@ pub fn reference_pool(p: &Project, seq: SequenceId, r: &Reference, src: &mut dyn
                     (0..n).map(|i| it.start + it.duration.scale((i as f64 + 0.5) / n as f64)).collect()
                 }
             };
-            src.item_frames(seq, item, &times)?
+            src.clip_frames(seq, item, &times, true)?
         }
         Reference::Media { media, at } => {
             let m = p.media(media).ok_or_else(|| format!("no media {media}"))?;

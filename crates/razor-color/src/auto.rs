@@ -282,8 +282,9 @@ pub struct Look {
     /// Mean and spread of Oklab L, a, b.
     pub lab_mean: [f32; 3],
     pub lab_std: [f32; 3],
-    /// 90th percentile of Oklab chroma.
-    pub chroma_p90: f32,
+    /// 95th percentile of Oklab chroma (how colorful the colorful parts are; a rink is
+    /// mostly white ice, so a lower percentile would only measure the ice).
+    pub chroma_p95: f32,
     /// 95th percentile display luma of skin-like pixels, when there are enough of them.
     pub skin_p95: Option<f32>,
 }
@@ -328,7 +329,7 @@ impl Look {
         let labs: Vec<[f32; 3]> = pool.px.iter().map(|&c| lab_of(c)).collect();
         let s = pool.stats();
         let mut chroma: Vec<f32> = labs.iter().map(|l| l[1].hypot(l[2])).collect();
-        let chroma_p90 = quantiles(&mut chroma, &[0.9])[0];
+        let chroma_p95 = quantiles(&mut chroma, &[0.95])[0];
         let mut skin: Vec<f32> = pool.px.iter().zip(&labs).filter(|(_, l)| is_skin(**l)).map(|(c, _)| luma(*c)).collect();
         let skin_p95 = (skin.len() >= (pool.px.len() / 300).max(20)).then(|| quantiles(&mut skin, &[0.95])[0]);
         let wp = white_point(pool).map(|w| w.est).unwrap_or([1.0; 3]);
@@ -342,7 +343,7 @@ impl Look {
             neutral_ab: [wl[1], wl[2]],
             lab_mean: s.lab_mean,
             lab_std: s.lab_std,
-            chroma_p90,
+            chroma_p95,
             skin_p95,
         }
     }
@@ -522,6 +523,48 @@ pub fn white_point(pool: &Pool) -> Option<WhitePoint> {
         est = light_from_ab([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
     }
     Some(WhitePoint { est, support: n as f32 / px.len() as f32, spread })
+}
+
+/// Blown to (nearly) white: a channel clipped and the others high too. Blown faces or jerseys
+/// (one channel clipped, the others well below) still carry their color and don't count.
+fn blown_white(c: &[f32; 3]) -> bool {
+    c.iter().any(|&v| v >= 0.98) && c.iter().all(|&v| v >= 0.8)
+}
+
+/// Mean Oklab chroma of blown white pixels after white balance `tt`, and how many there are.
+fn clipped_chroma(pool: &Pool, tt: [f32; 2]) -> (f32, usize) {
+    let m = white_balance(tt[0] as f64, tt[1] as f64);
+    let mut sum = 0.0f32;
+    let mut n = 0usize;
+    for c in pool.px.iter().filter(|c| blown_white(c)) {
+        // At a fixed brightness: exposure comes later and usually pulls blown areas back under
+        // white, where the tint shows in full, so a clamp here would hide it.
+        let ab = chroma_ab(apply_m3(&m, srgb_to_linear3(*c)));
+        sum += ab[0].hypot(ab[1]);
+        n += 1;
+    }
+    (if n > 0 { sum / n as f32 } else { 0.0 }, n)
+}
+
+/// The strength (at most `s`) at which white balance `full` leaves the frame's clipped areas no
+/// more colored than they were (or than 0.03, whichever is more). Frames with few clipped
+/// pixels keep `s`.
+fn protect_clipped(pool: &Pool, full: [f32; 2], s: f32) -> f32 {
+    let (before, n) = clipped_chroma(pool, [0.0, 0.0]);
+    if n * 50 < pool.px.len() {
+        return s;
+    }
+    let allow = before.max(0.03);
+    let ok = |k: f32| clipped_chroma(pool, [full[0] * k, full[1] * k]).0 <= allow;
+    if ok(s) {
+        return s;
+    }
+    let (mut lo, mut hi) = (0.0f32, s);
+    for _ in 0..12 {
+        let mid = (lo + hi) / 2.0;
+        if ok(mid) { lo = mid } else { hi = mid }
+    }
+    lo
 }
 
 /// Region estimates further apart than this (Oklab a/b, RMS) mean mixed light.
@@ -706,6 +749,14 @@ pub fn auto_color(pool: &Pool) -> Result<AutoResult, String> {
             warm_light = chroma_ab(wp.est)[1] > 0.0;
             notes.push(if warm_light { "very warm light (sodium or tungsten): corrected as far as white balance goes, some warmth stays".into() } else { "strong color cast: corrected as far as white balance goes".into() });
         }
+        // Clipped highlights (blown ice, lamps) carry no color information, so the correction
+        // can't be right for them: it would turn white ice cyan or pink. Back off until those
+        // areas are no more colored than they were (bisection on the strength).
+        let s2 = protect_clipped(pool, [t, n], s);
+        if s2 < s - 0.05 {
+            notes.push(format!("blown highlights: white balance at {:.0}% so they stay white", s2 / s * 100.0));
+        }
+        let s = s2;
         temp = t * s;
         tint = n * s;
         strength = s;
@@ -765,29 +816,61 @@ pub fn auto_color(pool: &Pool) -> Result<AutoResult, String> {
     let mid_t = mid_a + (0.42 - mid_a) * if low_key { 0.1 } else { 0.25 };
     let stage_b = |x: &[f32]| -> Vec<f32> {
         let m = measure(x);
-        let mut r = vec![(m[0] - lo_t) / 0.01, (m[2] - hi_t) / 0.01, (m[1] - mid_t) / 0.04];
+        let mut r = vec![(m[0] - lo_t) / 0.02, (m[2] - hi_t) / 0.01, (m[1] - mid_t) / 0.04];
         r.extend(guards(&m));
-        r.extend([(x[0] - e0) / 0.6, x[1] / 40.0, x[2] / 30.0, x[3] / 30.0]);
+        // Contrast moves every tone, so it costs the most; blacks only touch the bottom.
+        r.extend([(x[0] - e0) / 0.6, x[1] / 25.0, x[2] / 40.0, x[3] / 55.0]);
         r
     };
     let mut x = vec![e0, 0.0, 0.0, 0.0];
     // Blacks never lift (that's the milky look Auto Color removes).
-    least_squares(&stage_b, &mut x, &[-2.5, -40.0, -70.0, -70.0], &[ev_hi, 70.0, 70.0, 10.0], &[0.04, 2.0, 2.0, 2.0], 30);
+    least_squares(&stage_b, &mut x, &[-2.5, -30.0, -70.0, -90.0], &[ev_hi, 40.0, 70.0, 10.0], &[0.04, 2.0, 2.0, 2.0], 30);
 
     // 3. Saturation: bring flat pictures up a little, tame loud ones; never boost a picture
     // whose light we couldn't fully neutralize (that would boost the cast).
     let toned = BasicParams { exposure: x[0], contrast: x[1], whites: x[2], blacks: x[3], temperature: temp, tint, ..Default::default() };
     let tl = Look::of(&pool.graded(|c| BasicModel::new(&toned).apply(c)));
-    let c = tl.chroma_p90;
-    let mut sat = if c < 0.07 && c > 1e-3 {
-        (100.0 * (0.07 / c).powf(0.5)).min(115.0)
-    } else if c > 0.16 {
-        (100.0 * (0.16 / c).powf(0.5)).max(90.0)
+    let c = tl.chroma_p95;
+    let mut sat = if c < 0.08 && c > 1e-3 {
+        (100.0 * (0.08 / c).powf(0.5)).min(115.0)
+    } else if c > 0.2 {
+        (100.0 * (0.2 / c).powf(0.5)).max(90.0)
     } else {
         100.0
     };
     if (warm_light || strength < 0.7) && sat > 100.0 {
         sat = 100.0;
+    }
+    // Blown whites once more with the whole grade (contrast works per channel in log, so it
+    // deepens whatever tint the white balance left in them): back the white balance off until
+    // they look no more colored than before.
+    let mut toned = toned;
+    let graded_blown = |p: &BasicParams| -> f32 {
+        let m = BasicModel::new(p);
+        let v: Vec<f32> = pool.px.iter().filter(|c| blown_white(c)).map(|c| {
+            let l = lab_of(m.apply(*c).map(|v| v.clamp(0.0, 1.0)));
+            l[1].hypot(l[2])
+        }).collect();
+        if v.is_empty() { 0.0 } else { v.iter().sum::<f32>() / v.len() as f32 }
+    };
+    let blown_n = pool.px.iter().filter(|c| blown_white(c)).count();
+    if blown_n * 50 >= pool.px.len() && graded_blown(&toned) > 0.015 {
+        // They were white in the world, so the best strength is the one that leaves them most
+        // neutral (a magnitude check alone would let cream flip to an equally strong cyan).
+        let at = |k: f32| graded_blown(&BasicParams { temperature: temp * k, tint: tint * k, ..toned });
+        let (mut a, mut b) = (0.0f32, 1.0f32);
+        for _ in 0..14 {
+            let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+            if at(m1) <= at(m2) { b = m2 } else { a = m1 }
+        }
+        let k = (a + b) / 2.0;
+        if k < 0.95 {
+            notes.retain(|n| !n.starts_with("blown"));
+            notes.push(format!("blown highlights: white balance at {:.0}% so they stay white", strength * k * 100.0));
+            strength *= k;
+            toned.temperature = temp * k;
+            toned.tint = tint * k;
+        }
     }
     let params = BasicParams { saturation: sat, ..toned }.rounded();
     let after = Look::of(&pool.graded(|c| BasicModel::new(&params).apply(c)));
