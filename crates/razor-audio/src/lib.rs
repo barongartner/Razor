@@ -47,7 +47,7 @@ pub use offline::{LoudnessReport, loudness, loudness_of, normalize_gain_db, rend
 pub use output::{AudioOutput, ClockReading, OutputConfig, OutputStatus};
 pub use record::{InputLevel, RecordOptions, RecordState, Recorder, Recording, input_devices};
 
-use razor_core::{AudioSource, Time};
+use razor_core::{AudioSegment, AudioSource, Time};
 
 /// Source audio for the mixer. The engine implements this on top of razor-media's decoders.
 ///
@@ -65,6 +65,13 @@ pub trait AudioProvider: Send + Sync {
     /// `AudioSource::Nested` is the provider's to resolve too (render the nested sequence's
     /// `AudioGraph` with its own [`Mixer`]).
     fn read(&self, source: &AudioSource, source_time: Time, frames: usize, rate: u32, channels: u16, out: &mut [f32]) -> usize;
+
+    /// `read` for one timeline segment (the mixer calls this for every clip). Providers that
+    /// swap pre-rendered audio in for a clip's source (razor-enhance's Enhance Speech and
+    /// Isolate Voice, keyed by the clip's effects) override it; the default reads the source.
+    fn read_segment(&self, segment: &AudioSegment, source_time: Time, frames: usize, rate: u32, channels: u16, out: &mut [f32]) -> usize {
+        self.read(&segment.source, source_time, frames, rate, channels, out)
+    }
 }
 
 /// A provider with nothing in it (every read is silence). Handy for tests and for an engine

@@ -30,6 +30,12 @@ razor-export = { path = "../razor-export" }
 razor-analysis = { path = "../razor-analysis" }
 razor-ai = { path = "../razor-ai" }
 razor-templates = { path = "../razor-templates" }
+# Creative tools (src/creative): voiceover, smart edits, auto reframe, AI masks, enhance speech.
+razor-voice = { path = "../razor-voice" }
+razor-smart = { path = "../razor-smart" }
+razor-reframe = { path = "../razor-reframe" }
+razor-segment = { path = "../razor-segment" }
+razor-enhance = { path = "../razor-enhance" }
 parking_lot = "0.13"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

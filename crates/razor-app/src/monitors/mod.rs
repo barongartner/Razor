@@ -200,7 +200,8 @@ impl MonitorView {
             pp.line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], st);
             pp.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], st);
         }
-        if self.kind == MonitorKind::Program {
+        // AI mask object clicks take the program monitor while they're being picked.
+        if self.kind == MonitorKind::Program && !crate::creative::masks::monitor_overlay(ui, cx, canvas, frame_px, id) {
             self.handles(ui, cx, canvas, frame_px, id);
         }
 

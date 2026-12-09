@@ -49,6 +49,9 @@ pub struct Shared {
     /// The parameter the keyframe editor graphs (clicking a parameter name in the Inspector
     /// sets it).
     pub param_focus: Option<ParamRef>,
+    /// Creative tools' jobs and requests (templates, voiceover, smart edits, reframe, AI masks,
+    /// enhance). See `crate::creative`.
+    pub creative: crate::creative::Shared,
 }
 
 /// One parameter of one effect on one item.
@@ -78,7 +81,7 @@ pub const DEFAULT_TRANSITION: Time = Time(705_600_000);
 
 /// One of every panel, in the order the shell's default workspace lists them.
 pub fn all() -> Vec<Box<dyn Panel>> {
-    vec![
+    let v: Vec<Box<dyn Panel>> = vec![
         Box::new(media_bin::MediaBin::default()),
         Box::new(effects_browser::EffectsBrowser::default()),
         Box::new(inspector::Inspector::default()),
@@ -95,5 +98,6 @@ pub fn all() -> Vec<Box<dyn Panel>> {
         Box::new(markers::Markers::default()),
         Box::new(history::HistoryPanel::default()),
         Box::new(multicam::MulticamPanel::default()),
-    ]
+    ];
+    v.into_iter().chain(crate::creative::panels()).collect()
 }

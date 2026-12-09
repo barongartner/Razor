@@ -86,6 +86,10 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     }
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
     rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
+    // Enhance Speech / Isolate Voice audio rendered by razor-enhance plays from here.
+    if let Some(a) = rt.program_audio() {
+        a.provider().set_ai_audio_cache(&cache);
+    }
     let shown = Arc::new(Mutex::new(None));
     let mut mon = monitor::EngineMonitor::new(rt.clone(), rs.clone(), ctx.clone(), gpu.describe());
     mon.shown_out = Some(shown.clone());
@@ -244,6 +248,11 @@ pub fn tick(app: &mut RazorApp) {
     }
     if let Some(e) = app.cx.panels.hooks.export.as_mut() {
         e.poll();
+    }
+    if std::mem::take(&mut app.cx.panels.creative.enhance.reset_audio) {
+        if let Some(a) = w.rt.program_audio() {
+            a.provider().reset_ai_audio();
+        }
     }
 
     // The engine, the AI tools and export see every new revision.

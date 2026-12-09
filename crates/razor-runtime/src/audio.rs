@@ -103,6 +103,11 @@ pub struct MediaAudio {
     streams: Mutex<HashMap<(MediaId, u32), Arc<Mutex<Streams>>>>,
     nested: Mutex<HashMap<SequenceId, Arc<Mutex<Nested>>>>,
     counters: Counters,
+    /// Enhance Speech / Isolate Voice: razor-enhance's cache reader, once the app says where
+    /// the cache is (`set_ai_audio_cache`).
+    ai: Mutex<Option<razor_enhance::Substitute>>,
+    /// Blocks played as the original because their AI audio isn't rendered yet.
+    ai_pending: AtomicU64,
 }
 
 impl Default for MediaAudio {
@@ -113,6 +118,8 @@ impl Default for MediaAudio {
             streams: Mutex::new(HashMap::new()),
             nested: Mutex::new(HashMap::new()),
             counters: Counters::default(),
+            ai: Mutex::new(None),
+            ai_pending: AtomicU64::new(0),
         }
     }
 }
@@ -130,6 +137,24 @@ impl MediaAudio {
         }
         let rev = self.rev.fetch_add(1, Ordering::Relaxed) + 1;
         *g = Some((p, rev));
+    }
+
+    /// Where razor-enhance renders Enhance Speech and Isolate Voice audio (the project cache).
+    /// Until this is set, clips with those effects play their original sound.
+    pub fn set_ai_audio_cache(&self, dir: impl Into<std::path::PathBuf>) {
+        *self.ai.lock() = Some(razor_enhance::Substitute::new(dir));
+    }
+
+    /// Forget open AI audio blocks (after new blocks were rendered).
+    pub fn reset_ai_audio(&self) {
+        if let Some(s) = self.ai.lock().as_mut() {
+            s.reset();
+        }
+    }
+
+    /// Engine blocks so far that had an AI effect but no rendered audio yet.
+    pub fn ai_pending_blocks(&self) -> u64 {
+        self.ai_pending.load(Ordering::Relaxed)
     }
 
     fn snapshot(&self) -> Option<(Arc<Project>, u64)> {
@@ -289,6 +314,29 @@ impl AudioProvider for MediaAudio {
             AudioSource::Media { media, stream } => self.read_media(&p, rev, *media, *stream, source_time, frames, rate, channels, out),
             AudioSource::Nested { sequence } => self.read_nested(&p, rev, *sequence, source_time, frames, rate, channels, out),
         }
+    }
+
+    /// razor-enhance's contract (`razor_enhance::substitute`): the AI effect works on the
+    /// clip's source audio, so the decoded source block is swapped for the cached render here,
+    /// before speed and the clip's other effects. Not rendered yet: the original plays.
+    fn read_segment(&self, seg: &AudioSegment, source_time: Time, frames: usize, rate: u32, channels: u16, out: &mut [f32]) -> usize {
+        let got = self.read(&seg.source, source_time, frames, rate, channels, out);
+        let AudioSource::Media { media, stream } = seg.source else { return got };
+        // The cache is 48 kHz; at other mixer rates the original plays.
+        if got == 0 || rate != 48_000 || razor_enhance::substitute::source_stage(&seg.effects).is_none() {
+            return got;
+        }
+        let Some((p, _)) = self.snapshot() else { return got };
+        let mut ai = self.ai.lock();
+        let Some(sub) = ai.as_mut() else { return got };
+        // Item-local time of this block, for keyframed strength and levels.
+        let local = if seg.speed.is_normal() { (source_time - seg.source_in).max(Time::ZERO) } else { Time::ZERO };
+        let n = got * channels.max(1) as usize;
+        let st = sub.apply(&p, media, stream, &seg.effects, local, source_time.samples(48_000), channels, &mut out[..n]);
+        if st == razor_enhance::Status::Pending {
+            self.ai_pending.fetch_add(1, Ordering::Relaxed);
+        }
+        got
     }
 }
 

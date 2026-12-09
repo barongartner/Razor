@@ -20,6 +20,8 @@ pub enum MenuCmd {
     AddTrack(TrackKind),
     About,
     Quit,
+    /// Creative tools (templates, voiceover, smart edits, reframe, AI masks).
+    Creative(crate::creative::MenuAction),
 }
 
 struct M<'a> {
@@ -119,6 +121,8 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             m.item(ui, Action::SelectAll, true);
             m.item(ui, Action::DeselectAll, has_sel);
             ui.separator();
+            m.out.extend(crate::creative::menu_edit(ui, cx).map(MenuCmd::Creative));
+            ui.separator();
             m.item(ui, Action::ShortcutEditor, true);
         });
         ui.menu_button("Clip", |ui| {
@@ -134,6 +138,8 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             m.item(ui, Action::NudgeLeft, has_sel);
             m.item(ui, Action::NudgeRight, has_sel);
             m.item(ui, Action::AddTitle, true);
+            ui.separator();
+            m.out.extend(crate::creative::menu_clip(ui, cx).map(MenuCmd::Creative));
         });
         ui.menu_button("Sequence", |ui| {
             ui.menu_button("Canvas", |ui| {
@@ -145,6 +151,7 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             });
             m.cmd(ui, "Add Video Track", MenuCmd::AddTrack(TrackKind::Video));
             m.cmd(ui, "Add Audio Track", MenuCmd::AddTrack(TrackKind::Audio));
+            m.out.extend(crate::creative::menu_sequence(ui, cx).map(MenuCmd::Creative));
             ui.separator();
             m.item(ui, Action::DefaultTransition, true);
             m.item(ui, Action::DefaultAudioTransition, true);
