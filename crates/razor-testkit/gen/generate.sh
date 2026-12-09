@@ -3,13 +3,26 @@
 # from ~/razor/testkit, which holds this script, talking-head.txt, event.txt and the SAPI speech
 # folders work/talk and work/event (made on Windows by speech.ps1):
 #
+#   powershell -NoProfile -ExecutionPolicy Bypass -File speech.ps1 -Script talking-head.txt -OutDir <work>\talk -Voice "Microsoft David Desktop"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File speech.ps1 -Script event.txt -OutDir <work>\event -Voice "Microsoft Zira Desktop"
+#   (copy this folder and <work> to ~/razor/testkit on the helper)
 #   cd ~/razor/testkit && flock ~/razor-helper.lock bash generate.sh
+#   (copy ~/razor/testkit/Library back to F:\Space\Razor\TestMedia\Library)
 #
 # Writes Library/ next to itself. Every output is skipped when it already exists, so a rerun
 # only makes what's missing (delete a file to remake it). Ground truth for each clip (word
 # timings, silences, beats, cuts, camera shake, multicam offsets) goes in Library/truth.
-# Stills that ffmpeg can't write (HEIC, JPEG with EXIF orientation) are finished on Windows
-# with Pillow from the PNGs this leaves in Library/stills/src.
+#
+# Two stills ffmpeg can't write are finished on Windows with Pillow and pillow-heif from
+# Library/stills/src/Photo Upright 3024x4032.png, then src/ is deleted:
+#   Photo 12MP.heic: the source resized to 4032x5376, rows 1176 to 4200 kept (4032x3024),
+#     pillow_heif.from_pillow(img).save(path, quality=80).
+#   Photo EXIF Rotated.jpg: the source turned 90 degrees counter-clockwise
+#     (Image.Transpose.ROTATE_90, so stored 4032x3024), saved at quality 90 with EXIF
+#     Orientation 6, Make "Apple", Model "iPhone 17". It shows upright as 3024x4032.
+#
+# Last step, on Windows: cargo run -p razor-testkit --bin testkit-manifest (through
+# lowcargo.sh) checks every file against src/spec.rs and writes the manifests.
 set -euo pipefail
 cd "$(dirname "$0")"
 

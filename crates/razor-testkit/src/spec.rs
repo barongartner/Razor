@@ -176,7 +176,7 @@ pub fn specs() -> Vec<Spec> {
         v(id::STILL_AVIF, "stills/Still 1080p.avif", "1920x1080 AVIF still (AV1 intra).", &["still", "avif", "av1"],
           json!({"kind": "image", "container": "avif", "video": {"codec": "av1", "width": 1920, "height": 1080}}), &[]),
         v(id::PHOTO_HEIC, "stills/Photo 12MP.heic",
-          "iPhone-size 12 MP HEIC (4032x3024, written with pillow-heif): a landscape photo with a TOP label.",
+          "iPhone-size 12 MP HEIC (4032x3024, single HEVC image written with pillow-heif): a noisy gradient photo with a PHOTO 12MP label, landscape.",
           &["still", "heic", "hevc", "phone"],
           json!({"kind": "image", "container": "heic"}), &[]),
         v(id::PHOTO_EXIF_ROTATED, "stills/Photo EXIF Rotated.jpg",

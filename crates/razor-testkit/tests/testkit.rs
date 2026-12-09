@@ -286,6 +286,16 @@ fn library_files_are_there() {
     }
     let path = require_media!(id::TALKING_HEAD);
     assert!(path.ends_with("Talking Head.mp4"));
+    // The real-footage index and its short copies (Baron's PC only; the helper has no real/).
+    if let Some(real) = lib.real() {
+        assert!(real.files.len() > 100);
+        assert!(real.files.iter().all(|f| f.error.is_none()), "every real file probes");
+        for c in &real.copied {
+            assert!(lib.file(&c.file).is_file(), "{}", c.file);
+            assert!(c.seconds <= 20.1);
+        }
+        assert_eq!(lib.real_clips().len(), real.copied.len());
+    }
     // Demo media is online when the library is here.
     let d = demo(DemoKind::Reel);
     assert!(d.project.media.iter().all(|m| !m.offline));

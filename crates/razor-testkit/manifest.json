@@ -2892,7 +2892,7 @@
     {
       "id": "photo_heic",
       "file": "stills/Photo 12MP.heic",
-      "what": "iPhone-size 12 MP HEIC (4032x3024, written with pillow-heif): a landscape photo with a TOP label.",
+      "what": "iPhone-size 12 MP HEIC (4032x3024, single HEVC image written with pillow-heif): a noisy gradient photo with a PHOTO 12MP label, landscape.",
       "kind": "image",
       "tags": [
         "still",
