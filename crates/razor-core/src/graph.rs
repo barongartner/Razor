@@ -7,9 +7,12 @@ use crate::ids::*;
 use crate::project::Project;
 use crate::sequence::*;
 use crate::time::{Rate, Time, TimeRange};
-use crate::value::{Rgba, Value};
+use crate::value::{Param, Rgba, Value};
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+mod reuse;
+pub use reuse::resolve_frame_into;
 
 const MAX_NEST_DEPTH: u32 = 8;
 
@@ -217,6 +220,75 @@ fn layer_for(p: &Project, item: &Item, track: TrackId, t: Time, frame: Time, dep
     Some(Layer { item: item.id, track, local, duration: item.duration, source, effects: resolve_effects(&item.effects, local) })
 }
 
+// Lookups on a track's items, which are sorted by start and never overlap (the invariant
+// `Project::validate` checks and every op keeps), so a binary search finds what a scan would.
+
+/// The item that starts exactly at `at`.
+pub fn item_starting_at(track: &Track, at: Time) -> Option<&Item> {
+    let i = track.items.partition_point(|it| it.start < at);
+    track.items.get(i).filter(|it| it.start == at)
+}
+
+/// The item that ends exactly at `at`.
+pub fn item_ending_at(track: &Track, at: Time) -> Option<&Item> {
+    let i = track.items.partition_point(|it| it.start < at);
+    (i > 0).then(|| &track.items[i - 1]).filter(|it| it.end() == at)
+}
+
+/// `Track::transition_range` without scanning the items.
+pub fn transition_span(track: &Track, x: &Transition) -> TimeRange {
+    let from = item_ending_at(track, x.at).is_some();
+    let to = item_starting_at(track, x.at).is_some();
+    match (from, to) {
+        (false, true) => TimeRange::at(x.at, x.duration),
+        (true, false) => TimeRange::at(x.at - x.duration, x.duration),
+        _ => x.range(),
+    }
+}
+
+/// The first transition (in track order) playing at `t`, with its range.
+pub fn transition_at(track: &Track, t: Time) -> Option<(&Transition, TimeRange)> {
+    track.transitions.iter().find_map(|x| {
+        // A transition's range always lies within `at` plus or minus its length; skip the
+        // rest without touching the items.
+        if x.duration > Time::ZERO && (t < x.at - x.duration || t >= x.at + x.duration) {
+            return None;
+        }
+        let r = transition_span(track, x);
+        r.contains(t).then_some((x, r))
+    })
+}
+
+/// What one video track shows at an instant.
+pub(crate) enum Pick<'a> {
+    Nothing,
+    /// An enabled item.
+    Item(&'a Item),
+    /// A transition with at least one enabled side. `main` is `to`, else `from`.
+    Transition { x: &'a Transition, range: TimeRange, from: Option<&'a Item>, to: Option<&'a Item>, main: &'a Item },
+}
+
+pub(crate) fn pick(track: &Track, t: Time) -> Pick<'_> {
+    if let Some((x, range)) = transition_at(track, t) {
+        let from = item_ending_at(track, x.at).filter(|i| i.enabled);
+        let to = item_starting_at(track, x.at).filter(|i| i.enabled);
+        if let Some(main) = to.or(from) {
+            return Pick::Transition { x, range, from, to, main };
+        }
+    }
+    match track.item_at(t) {
+        Some(i) if track.items[i].enabled => Pick::Item(&track.items[i]),
+        _ => Pick::Nothing,
+    }
+}
+
+/// The cue showing at `t`. Cues are sorted and never overlap (`Project::validate`), so the
+/// only candidate is the last one starting at or before `t`.
+pub fn cue_at(c: &CaptionTrack, t: Time) -> Option<&Cue> {
+    let i = c.cues.partition_point(|q| q.start <= t);
+    (i > 0).then(|| &c.cues[i - 1]).filter(|q| t >= q.start && t < q.end)
+}
+
 pub fn resolve_frame(p: &Project, seq: SequenceId, t: Time) -> Option<FrameGraph> {
     resolve_frame_depth(p, seq, t, 0)
 }
@@ -229,16 +301,17 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
         if track.hidden {
             continue;
         }
-        let trans = track.transitions.iter().find(|x| track.transition_range(x).contains(t));
-        if let Some(x) = trans {
-            let from = track.items.iter().find(|i| i.end() == x.at && i.enabled);
-            let to = track.items.iter().find(|i| i.start == x.at && i.enabled);
-            if from.is_some() || to.is_some() {
-                let r = track.transition_range(x);
+        match pick(track, t) {
+            Pick::Nothing => {}
+            Pick::Item(item) => {
+                if let Some(l) = layer_for(p, item, track.id, t, frame, depth) {
+                    layers.push(l);
+                }
+            }
+            Pick::Transition { x, range: r, from, to, main } => {
                 let progress = ((t - r.start).0 as f64 / r.duration().0.max(1) as f64).clamp(0.0, 1.0);
                 let from_l = from.and_then(|i| layer_for(p, i, track.id, t, frame, depth)).map(Box::new);
                 let to_l = to.and_then(|i| layer_for(p, i, track.id, t, frame, depth)).map(Box::new);
-                let main = to.or(from).unwrap();
                 layers.push(Layer {
                     item: main.id,
                     track: track.id,
@@ -253,15 +326,6 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
                     },
                     effects: Vec::new(),
                 });
-                continue;
-            }
-        }
-        if let Some(i) = track.item_at(t) {
-            let item = &track.items[i];
-            if item.enabled {
-                if let Some(l) = layer_for(p, item, track.id, t, frame, depth) {
-                    layers.push(l);
-                }
             }
         }
     }
@@ -270,7 +334,7 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
         if !c.enabled || !c.burn_in {
             continue;
         }
-        if let Some(q) = c.cues.iter().find(|q| t >= q.start && t < q.end) {
+        if let Some(q) = cue_at(c, t) {
             captions.push(CaptionDraw {
                 track: c.id,
                 style: c.style.clone(),
@@ -359,14 +423,18 @@ pub fn resolve_audio(p: &Project, seq: SequenceId, range: TimeRange) -> Option<A
     let mut fades = Vec::new();
     for track in &s.audio_tracks {
         for x in &track.transitions {
-            let r = track.transition_range(x);
+            // A transition's range always lies within `at` plus or minus its length.
+            if !TimeRange::new(x.at - x.duration, x.at + x.duration).overlaps(range) && x.duration > Time::ZERO {
+                continue;
+            }
+            let r = transition_span(track, x);
             if r.overlaps(range) {
                 fades.push(AudioFade {
                     track: track.id,
                     kind: x.kind.clone(),
                     range: r,
-                    from: track.items.iter().find(|i| i.end() == x.at).map(|i| i.id),
-                    to: track.items.iter().find(|i| i.start == x.at).map(|i| i.id),
+                    from: item_ending_at(track, x.at).map(|i| i.id),
+                    to: item_starting_at(track, x.at).map(|i| i.id),
                 });
             }
         }
