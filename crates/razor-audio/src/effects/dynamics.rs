@@ -52,18 +52,28 @@ impl Processor for Compressor {
         let ch = buf.channels;
         let n = buf.frames;
         let mut gr = self.gr;
-        // Below the knee with no gain reduction pending there is nothing to do but makeup.
+        // Below the knee there's no gain computer to run (no log per sample), and once the
+        // release has finished the gain is just the makeup.
+        let knee_lo = db_to_gain(thr - knee.max(0.0) / 2.0) as f32;
+        let makeup_lin = db_to_gain(makeup) as f32;
+        const DB_TO_LN: f32 = std::f32::consts::LN_10 / 20.0;
         for i in 0..n {
             let mut peak = 0.0f32;
             for c in 0..ch {
                 peak = peak.max(buf.ch(c)[i].abs());
             }
-            let level = gain_to_db(peak as f64);
-            let target = compressor_curve(level, thr, ratio, knee);
+            let target = if peak <= knee_lo { 0.0 } else { compressor_curve(gain_to_db(peak as f64), thr, ratio, knee) };
             gr = if target < gr { aa * gr + (1.0 - aa) * target } else { ar * gr + (1.0 - ar) * target };
-            let g = db_to_gain(gr + makeup) as f32;
-            for c in 0..ch {
-                buf.ch_mut(c)[i] *= g;
+            let g = if gr > -1e-5 {
+                gr = if target == 0.0 { 0.0 } else { gr };
+                makeup_lin
+            } else {
+                ((gr + makeup) as f32 * DB_TO_LN).exp()
+            };
+            if g != 1.0 {
+                for c in 0..ch {
+                    buf.ch_mut(c)[i] *= g;
+                }
             }
         }
         self.gr = gr;

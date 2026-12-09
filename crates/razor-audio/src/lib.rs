@@ -9,6 +9,23 @@
 //! - [`offline`]: render a range to samples, measure loudness, normalize.
 //! - [`duck`]: auto-ducking keyframes.
 //! - [`record`]: voiceover recording.
+//!
+//! How the engine drives playback:
+//!
+//! ```ignore
+//! let out = AudioOutput::start(provider, OutputConfig::default()); // 48 kHz stream
+//! // After every committed edit (graph changes apply within the render-ahead, ~80 ms):
+//! out.set_graph(razor_core::resolve_audio(&project, seq, TimeRange::new(Time::ZERO, Time::MAX)).unwrap());
+//! out.play(playhead, 1.0);        // L = 2.0, 4.0, 8.0; J = -1.0, -2.0 ...; K = out.pause()
+//! out.seek(t); out.scrub(t);      // seek keeps playing if it was; scrub plays 70 ms
+//! let c = out.clock();            // c.time = timeline instant at the speakers: draw that frame
+//! let m = out.meters();           // per-track and master levels, LUFS, for the audible block
+//! ```
+//!
+//! Export renders with [`offline::render_stream`] on the sequence rate; normalize with
+//! [`offline::loudness`] + [`offline::normalize_gain_db`] and apply the gain through
+//! `Project::set_master_volume` (or a master limiter's input). Auto-duck results apply through
+//! `Project::apply_volume_keys`.
 
 pub mod dsp;
 pub mod duck;
@@ -26,9 +43,9 @@ pub use duck::{DuckParams, DuckTarget, ItemDuck, auto_duck};
 pub use fades::FadeShape;
 pub use meters::{ChannelMeter, LoudnessMeter, MeterSnapshot, TrackMeter};
 pub use mixer::{MAX_BLOCK, Mixer};
-pub use offline::{LoudnessReport, loudness, normalize_gain_db, render_offline};
+pub use offline::{LoudnessReport, loudness, loudness_of, normalize_gain_db, render_offline, render_stream};
 pub use output::{AudioOutput, ClockReading, OutputConfig, OutputStatus};
-pub use record::{RecordOptions, Recording, Recorder, input_devices};
+pub use record::{InputLevel, RecordOptions, RecordState, Recorder, Recording, input_devices};
 
 use razor_core::{AudioSource, Time};
 

@@ -664,6 +664,42 @@ pub(crate) mod tests {
         assert_eq!(peak + 6000, 12000);
     }
 
+    /// Load check: 16 stereo tracks, each clip with volume keys, EQ and a compressor, a
+    /// reverb on 4 of them, master limiter. Prints how much faster than real time it mixes.
+    /// `cargo test -p razor-audio --release -- --ignored mix_load_bench --nocapture`
+    #[test]
+    #[ignore]
+    fn mix_load_bench() {
+        let prov = VecProvider { data: sine(220.0, 12.0, 48000), channels: 1 };
+        let mut segs = Vec::new();
+        for t in 0..16u64 {
+            let mut s = seg(100 + t, t + 1, 0.0, 10.0, 0.0);
+            let mut vol = registry::get("razor.volume").unwrap().instantiate(EffectId(1000 + t));
+            let p = vol.params.get_mut("level").unwrap();
+            p.set_key(Time::ZERO, Value::Float(-20.0), Interp::Linear);
+            p.set_key(Time::from_secs(5.0), Value::Float(-12.0), Interp::EaseInOut);
+            s.effects.push(vol);
+            let mut eq = registry::get("razor.audio.eq").unwrap().instantiate(EffectId(2000 + t));
+            eq.params.get_mut("band3_gain").unwrap().value = Value::Float(3.0);
+            eq.params.get_mut("hpf").unwrap().value = Value::Bool(true);
+            s.effects.push(eq);
+            s.effects.push(registry::get("razor.audio.compressor").unwrap().instantiate(EffectId(3000 + t)));
+            if t % 4 == 0 {
+                s.effects.push(registry::get("razor.audio.reverb").unwrap().instantiate(EffectId(4000 + t)));
+            }
+            segs.push(s);
+        }
+        let mut g = graph_with(segs, vec![]);
+        g.master_effects.push(registry::get("razor.audio.limiter").unwrap().instantiate(EffectId(9)));
+        let mut m = Mixer::new(48000, 2);
+        m.set_graph(&g);
+        let t0 = std::time::Instant::now();
+        let out = render_all(&mut m, &prov, 0, 480000, 256);
+        let dt = t0.elapsed().as_secs_f64();
+        println!("16 tracks, 10 s mixed in {:.0} ms: {:.1}x real time ({:.1}% of a core)", dt * 1000.0, 10.0 / dt, dt / 10.0 * 100.0);
+        assert!(out.iter().any(|v| *v != 0.0));
+    }
+
     #[test]
     fn state_survives_graph_updates() {
         // Changing a param mid-play must not restart the clip (no click, no re-prime).

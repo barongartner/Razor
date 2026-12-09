@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 pub const SILENCE_DB: f32 = -100.0;
 /// Tracks beyond this many still play but have no meter.
 pub const MAX_METER_TRACKS: usize = 64;
-const SLOTS: usize = 128;
+/// Blocks of meter history: twice the output ring, so the audible block is never overwritten.
+const SLOTS: usize = 640;
 /// Peak meters fall at this rate.
 pub const PEAK_FALL_DB_PER_S: f32 = 24.0;
 /// RMS meters integrate over roughly this time constant.

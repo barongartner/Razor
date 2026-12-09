@@ -338,6 +338,38 @@ mod tests {
         }
     }
 
+    /// Cost of each effect on 10 s of stereo at 48 kHz, defaults plus a keyframed volume.
+    /// `cargo test -p razor-audio -- --ignored effect_costs --nocapture`
+    #[test]
+    #[ignore]
+    fn effect_costs() {
+        for id in IMPLEMENTED {
+            let d = registry::get(id).unwrap();
+            let mut e = d.instantiate(razor_core::EffectId(1));
+            if *id == "razor.volume" {
+                let p = e.params.get_mut("level").unwrap();
+                p.set_key(Time::ZERO, Value::Float(-20.0), Interp::Linear);
+                p.set_key(Time::from_secs(5.0), Value::Float(-12.0), Interp::EaseInOut);
+                p.set_key(Time::from_secs(9.0), Value::Float(-3.0), Interp::Linear);
+            }
+            let mut p = make(id, 48000.0, 2, 256).unwrap();
+            p.configure(&e);
+            let mut buf = Planar::new(2, 256);
+            let t0 = std::time::Instant::now();
+            for b in 0..1875 {
+                buf.set_len(2, 256);
+                for c in 0..2 {
+                    for (i, s) in buf.ch_mut(c).iter_mut().enumerate() {
+                        *s = 0.3 * (((b * 256 + i) as f32) * 0.0288).sin();
+                    }
+                }
+                p.process(&e, &Ctx { rate: 48000.0, t: Time::from_samples(b as i64 * 256, 48000) }, &mut buf);
+            }
+            let dt = t0.elapsed().as_secs_f64();
+            println!("{id:28} {:7.1} ms per 10 s ({:.2}% of a core)", dt * 1000.0, dt * 10.0);
+        }
+    }
+
     #[test]
     fn volume_ramp_is_sample_accurate() {
         // Level keyframes: -40 dB at 0, 0 dB at 0.5 s (linear in dB). Feed DC 1.0 and compare

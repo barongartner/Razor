@@ -443,6 +443,15 @@ mod tests {
         assert_eq!(r.push(&[1.0; 20]), 10);
     }
 
+    /// Lists devices (opens nothing). `cargo test -p razor-audio -- --ignored list_devices --nocapture`
+    #[test]
+    #[ignore]
+    fn list_devices() {
+        println!("inputs: {:?}", input_devices());
+        println!("outputs: {:?}", crate::AudioOutput::devices());
+        assert!(!input_devices().is_empty());
+    }
+
     /// Records 2 seconds from the default input (the Seiren on Baron's PC). Ignored by
     /// default: `cargo test -p razor-audio -- --ignored real_device_record`.
     #[test]

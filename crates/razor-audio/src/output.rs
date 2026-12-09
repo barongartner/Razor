@@ -40,11 +40,15 @@ pub struct OutputConfig {
     /// How far ahead the mixer renders. Lower is snappier for live edits, higher survives
     /// heavier CPU load. 80 ms is safe on a busy i7.
     pub render_ahead: Duration,
+    /// Rate to run the stream (and the mixer) at. Windows converts to the device's own rate,
+    /// so a 192 kHz Realtek doesn't make the mixer do four times the work. None uses the
+    /// device's default rate.
+    pub sample_rate: Option<u32>,
 }
 
 impl Default for OutputConfig {
     fn default() -> Self {
-        OutputConfig { device: None, render_ahead: Duration::from_millis(80) }
+        OutputConfig { device: None, render_ahead: Duration::from_millis(80), sample_rate: Some(48000) }
     }
 }
 
@@ -203,7 +207,7 @@ impl AudioOutput {
             threads.push(
                 std::thread::Builder::new()
                     .name("razor-audio-device".into())
-                    .spawn(move || device_thread(shared, tx, config.device, ready_tx))
+                    .spawn(move || device_thread(shared, tx, config.device, config.sample_rate, ready_tx))
                     .expect("spawn device thread"),
             );
             // Give the device a moment to open so the status is meaningful right away.
@@ -644,8 +648,15 @@ fn pick_device(host: &cpal::Host, want: &Option<String>) -> Option<cpal::Device>
     }
 }
 
-fn build_stream(sh: &Arc<Shared>, device: &cpal::Device) -> Result<(cpal::Stream, u32, u16), cpal::Error> {
-    let supported = device.default_output_config()?;
+fn build_stream(sh: &Arc<Shared>, device: &cpal::Device, want_rate: Option<u32>) -> Result<(cpal::Stream, u32, u16), cpal::Error> {
+    let default = device.default_output_config()?;
+    // Prefer f32 at the wanted rate with the device's channel count.
+    let preferred = want_rate.and_then(|r| {
+        device.supported_output_configs().ok()?.find_map(|c| {
+            (c.sample_format() == cpal::SampleFormat::F32 && c.channels() == default.channels()).then(|| c.try_with_sample_rate(r)).flatten()
+        })
+    });
+    let supported = preferred.unwrap_or(default);
     let config: cpal::StreamConfig = supported.config();
     let rate = config.sample_rate;
     let ch = config.channels;
@@ -711,7 +722,7 @@ fn build_typed<T: SizedSample + FromSample<f32> + Send + 'static>(sh: &Arc<Share
     )
 }
 
-fn device_thread(sh: Arc<Shared>, tx: Sender<Cmd>, want: Option<String>, ready: Sender<()>) {
+fn device_thread(sh: Arc<Shared>, tx: Sender<Cmd>, want: Option<String>, want_rate: Option<u32>, ready: Sender<()>) {
     let host = cpal::default_host();
     let mut ready = Some(ready);
     let follow_default = want.is_none();
@@ -731,7 +742,7 @@ fn device_thread(sh: Arc<Shared>, tx: Sender<Cmd>, want: Option<String>, ready: 
             continue;
         }
         sh.stream_broken.store(false, Ordering::Release);
-        let built = build_stream(&sh, &device).and_then(|(s, r, c)| s.play().map(|_| (s, r, c)));
+        let built = build_stream(&sh, &device, want_rate).or_else(|_| build_stream(&sh, &device, None)).and_then(|(s, r, c)| s.play().map(|_| (s, r, c)));
         match built {
             Ok((stream, rate, ch)) => {
                 sh.device_rate.store(rate, Ordering::Relaxed);
@@ -939,6 +950,54 @@ mod tests {
         sh.quit.store(true, Ordering::Release);
         let _ = tx.send(Cmd::Stop);
         th.join().unwrap();
+    }
+
+    /// Opens the real default device and plays silence (an empty timeline): checks the stream
+    /// builds, the clock follows the wall clock smoothly, and nothing underruns. Silent, but
+    /// still ignored by default because it needs a sound card:
+    /// `cargo test -p razor-audio -- --ignored real_device_silent_clock --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_device_silent_clock() {
+        let out = AudioOutput::start(Arc::new(crate::SilentProvider), OutputConfig::default());
+        let st = out.status();
+        println!("device: {:?}", st);
+        assert!(st.sample_rate > 0, "no device opened: {:?}", st.last_error);
+        out.set_graph(graph_with(vec![seg(1, 1, 0.0, 30.0, 0.0)], vec![]));
+        let start = Time::from_secs(5.0);
+        out.play(start, 1.0);
+        let t0 = Instant::now();
+        // Wait for sound to reach the speakers.
+        while !(out.clock().time > start) && t0.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let first_audible = t0.elapsed();
+        let (w0, c0) = (Instant::now(), out.clock().time);
+        let mut last = c0;
+        let mut worst_step = 0.0f64;
+        while w0.elapsed() < Duration::from_millis(1500) {
+            std::thread::sleep(Duration::from_millis(5));
+            let c = out.clock().time;
+            assert!(c >= last, "clock went backwards: {last} -> {c}");
+            worst_step = worst_step.max((c - last).secs());
+            last = c;
+        }
+        let wall = w0.elapsed().as_secs_f64();
+        let moved = (last - c0).secs();
+        let st = out.status();
+        println!(
+            "first audible after {:.1} ms; clock moved {moved:.4} s in {wall:.4} s wall; worst 5 ms step {:.1} ms; latency {:?}; underruns {}",
+            first_audible.as_secs_f64() * 1000.0,
+            worst_step * 1000.0,
+            st.device_latency,
+            st.underruns
+        );
+        assert!((moved - wall).abs() < 0.02, "clock drift: {moved} vs {wall}");
+        assert!(worst_step < 0.03, "clock jumps {worst_step}");
+        let paused = out.pause();
+        assert!(!out.clock().playing);
+        assert_eq!(out.clock().time, paused);
+        assert_eq!(st.underruns, 0);
     }
 
     /// Plays a short beep on the default device. Makes noise, so it's ignored by default:
