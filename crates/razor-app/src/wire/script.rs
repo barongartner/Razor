@@ -23,6 +23,8 @@
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
 //!   `<shot>.<name>.png` without closing).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
+//! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
+//!   mouse edits made with xdotool during a hold show up in the log.
 
 use crate::app::RazorApp;
 use crate::panels::hooks::{ExportRequest, ExportWhere, JobState};
@@ -59,6 +61,7 @@ enum Step {
 pub struct Script {
     steps: VecDeque<Step>,
     frame_wait: u32,
+    trace: Option<u64>,
 }
 
 fn env(k: &str) -> Option<String> {
@@ -103,7 +106,7 @@ impl Script {
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
         }
-        (!steps.is_empty()).then_some(Script { steps, frame_wait: 0 })
+        (!steps.is_empty()).then_some(Script { steps, frame_wait: 0, trace: env("RAZOR_SHOT_TRACE").map(|_| 0) })
     }
 }
 
@@ -123,6 +126,12 @@ pub fn tick(app: &mut RazorApp, ctx: &egui::Context) -> bool {
 
 fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
     ctx.request_repaint_after(Duration::from_millis(16));
+    if let Some(rev) = &mut s.trace {
+        if *rev != app.cx.project.revision && !app.cx.history.in_transaction() {
+            *rev = app.cx.project.revision;
+            dump_state(app, &format!("trace rev {rev}"));
+        }
+    }
     loop {
         let Some(step) = s.steps.pop_front() else {
             // Last: the exact frame at the playhead (give up after ~10 s and shoot anyway).
