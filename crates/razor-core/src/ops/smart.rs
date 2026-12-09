@@ -17,6 +17,8 @@ use crate::time::{Time, TimeRange};
 use crate::{EditError, EditResult};
 use serde::{Deserialize, Serialize};
 
+pub use super::smart_mark::{PlanEffect, PlanMarker};
+
 /// Transition used between remix segments on audio tracks.
 pub const SMART_AUDIO_CROSSFADE: &str = "razor.transition.audio_crossfade";
 /// Transition used between segments on video tracks.
@@ -142,6 +144,15 @@ pub enum SmartEdit {
         #[serde(default = "yes")]
         linked: bool,
     },
+    /// Add sequence markers (auto chapters). `replace` drops existing markers of the kinds
+    /// being added first.
+    AddMarkers {
+        markers: Vec<PlanMarker>,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// Add clip effects with parameter values (Match Color from shot matching).
+    AddEffects { effects: Vec<PlanEffect> },
 }
 
 /// A whole smart edit: what the UI previews and one undo step takes back.
@@ -176,6 +187,9 @@ pub struct SmartReport {
     pub removed: Time,
     /// Places where the project clamped a request (media handles, neighbours), one line each.
     pub notes: Vec<String>,
+    /// Sequence markers the plan added.
+    #[serde(default)]
+    pub markers: Vec<MarkerId>,
 }
 
 impl SmartReport {
@@ -266,6 +280,14 @@ impl Project {
                 self.remove_items(seq, &ids, *ripple)?;
                 report.touched.retain(|t| !ids.contains(t));
                 report.created.retain(|t| !ids.contains(t));
+            }
+            SmartEdit::AddMarkers { markers, replace } => {
+                report.markers.extend(self.smart_add_markers(seq, markers, *replace)?);
+            }
+            SmartEdit::AddEffects { effects } => {
+                for id in self.smart_add_effects(seq, effects)? {
+                    report.touch(id);
+                }
             }
         }
         Ok(())
@@ -892,5 +914,37 @@ mod tests {
         let errs = p.smart_check(seq);
         assert!(errs.iter().any(|e| e.contains("overlaps")), "{errs:?}");
         assert!(errs.iter().any(|e| e.contains("past the end")), "{errs:?}");
+    }
+
+    #[test]
+    fn markers_and_effects_steps() {
+        let (mut p, seq, v1, a1) = setup();
+        let m = add_media(&mut p, 10.0, true, true);
+        let ids = p.add_clip(seq, m, None, Time::ZERO, Some(v1), Some(a1), PlaceMode::Overwrite).unwrap();
+        p.add_marker(seq, secs(1.0), "old chapter", MarkerKind::Chapter, Label::None).unwrap();
+        p.add_marker(seq, secs(2.0), "keep me", MarkerKind::Todo, Label::None).unwrap();
+        let ch = |t: f64, n: &str| PlanMarker { time: secs(t), duration: secs(2.0), name: n.into(), note: "k".into(), kind: MarkerKind::Chapter, color: Label::Blue };
+        let fx = PlanEffect { item: ids[0], kind: "razor.color.match".into(), params: vec![("ref_l".into(), crate::Value::Float(0.6))], replace: true };
+        let plan = SmartPlan::new("x")
+            .with(SmartEdit::AddMarkers { markers: vec![ch(0.0, "Intro"), ch(5.0, "Ice")], replace: true })
+            .with(SmartEdit::AddEffects { effects: vec![fx.clone()] })
+            .with(SmartEdit::AddEffects { effects: vec![fx] });
+        let j = serde_json::to_string(&plan).unwrap();
+        assert_eq!(serde_json::from_str::<SmartPlan>(&j).unwrap(), plan);
+        let mut h = History::default();
+        let rep = h.apply("x", &mut p, |p| p.apply_smart_plan(seq, &plan)).unwrap();
+        assert_eq!(rep.markers.len(), 2);
+        assert_eq!(rep.touched, vec![ids[0]]);
+        let s = p.sequence(seq).unwrap();
+        let names: Vec<&str> = s.markers.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Intro", "keep me", "Ice"]);
+        assert_eq!(s.markers[0].duration, secs(2.0));
+        let it = s.item(ids[0]).unwrap();
+        assert_eq!(it.effects.iter().filter(|e| e.kind == "razor.color.match").count(), 1);
+        p.validate().unwrap();
+        assert!(h.undo(&mut p));
+        assert_eq!(p.sequence(seq).unwrap().markers.len(), 2);
+        let bad = SmartPlan::new("b").with(SmartEdit::AddEffects { effects: vec![PlanEffect { item: ids[0], kind: "razor.nope".into(), params: vec![], replace: false }] });
+        assert!(h.apply("b", &mut p, |p| p.apply_smart_plan(seq, &bad)).is_err());
     }
 }
