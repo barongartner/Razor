@@ -22,9 +22,8 @@ Razor uses Premiere Pro's default keyboard layout. If you know Premiere, you alr
 | End | Go to the end. |
 | Shift+K | Play around the playhead (2 seconds before and after, then return). |
 | Ctrl+Shift+Space | Play from in to out. |
-| Ctrl+L | Loop playback. |
 
-How J and L behave: each extra press doubles the speed. Pressing the opposite key drops straight to 1x the other way. At 4x and faster Razor shows the nearest keyframe instead of every frame, so it stays smooth. Sound plays up to 8x, then goes quiet.
+How J and L behave: each extra press doubles the speed. Pressing the opposite key drops straight to 1x the other way. At 4x and faster Razor shows the nearest keyframe instead of every frame, so it stays smooth. Sound plays up to 8x, then goes quiet. Loop playback (in to out, or the whole sequence) is a button in the viewer with no key by default.
 
 ## Marking
 
@@ -69,8 +68,6 @@ How J and L behave: each extra press doubles the speed. Pressing the opposite ke
 | Alt+Up / Alt+Down | Move the selected clips up or down a track. |
 | Alt+Left / Alt+Right | Nudge the selected clips one frame left or right. |
 | S | Snapping on or off. |
-
-Ctrl+L does two jobs, as in Premiere: with clips selected it links or unlinks them, otherwise it toggles loop playback.
 
 ## Tools
 
