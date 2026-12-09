@@ -94,6 +94,26 @@ pub fn generators(gpu: &Gpu) -> Vec<Box<dyn GeneratorPass>> {
     vec![Box::new(GeneratorFx::new(kit::kit(gpu)))]
 }
 
+/// Per-draw GPU timing for finding slow passes. Needs a device opened with
+/// `TIMESTAMP_QUERY | TIMESTAMP_QUERY_INSIDE_ENCODERS`; otherwise `start` returns false.
+/// Call `start`, encode the passes, `resolve` into the same encoder, submit, then `finish`.
+pub mod profile {
+    use razor_gpu::{wgpu, Gpu};
+
+    pub fn start(gpu: &Gpu) -> bool {
+        crate::kit::kit(gpu).profile_start()
+    }
+
+    pub fn resolve(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+        crate::kit::kit(gpu).profile_resolve(encoder)
+    }
+
+    /// Blocking. Each timed draw's fragment entry point and GPU milliseconds, in draw order.
+    pub fn finish(gpu: &Gpu) -> Vec<(&'static str, f64)> {
+        crate::kit::kit(gpu).profile_finish()
+    }
+}
+
 /// Ids handled by `passes`, `transitions` and `generators` (no GPU needed).
 pub fn implemented() -> (Vec<&'static str>, Vec<&'static str>, Vec<&'static str>) {
     let video = [blur::KINDS, stylize::KINDS, distort::KINDS, key::KINDS].concat();

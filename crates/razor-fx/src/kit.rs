@@ -7,7 +7,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use razor_gpu::{wgpu, Frame, Gpu, FRAME_FORMAT};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 const SLOT: u64 = 256;
@@ -128,6 +128,18 @@ pub(crate) struct Kit {
     pub empty: Frame,
     modules: [OnceLock<wgpu::ShaderModule>; MODULE_COUNT],
     pipes: Vec<OnceLock<wgpu::RenderPipeline>>,
+    /// Per-draw GPU timestamps, off unless `profile_start` turned them on.
+    profiling: AtomicBool,
+    profiler: Mutex<Option<Profiler>>,
+}
+
+const PROFILE_DRAWS: u32 = 128;
+
+struct Profiler {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    names: Vec<&'static str>,
 }
 
 /// One Kit per device, shared by the effect, transition and generator passes.
@@ -222,6 +234,8 @@ impl Kit {
             empty,
             modules: Default::default(),
             pipes: Prog::ALL.iter().map(|_| OnceLock::new()).collect(),
+            profiling: AtomicBool::new(false),
+            profiler: Mutex::new(None),
         }
     }
 
@@ -312,6 +326,12 @@ impl Kit {
                 },
             ],
         });
+        let timed = if self.profiling.load(Ordering::Relaxed) { self.profile_slot(prog) } else { None };
+        if let Some(i) = timed {
+            if let Some(p) = self.profiler.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                enc.write_timestamp(&p.set, 2 * i);
+            }
+        }
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(prog.entry()),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -325,6 +345,82 @@ impl Kit {
         rp.set_pipeline(self.pipeline(prog));
         rp.set_bind_group(0, &bg, &[]);
         rp.draw(0..3, 0..1);
+        drop(rp);
+        if let Some(i) = timed {
+            if let Some(p) = self.profiler.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                enc.write_timestamp(&p.set, 2 * i + 1);
+            }
+        }
+    }
+
+    fn profile_slot(&self, prog: Prog) -> Option<u32> {
+        let mut g = self.profiler.lock().unwrap_or_else(|e| e.into_inner());
+        let p = g.as_mut()?;
+        if p.names.len() as u32 >= PROFILE_DRAWS {
+            return None;
+        }
+        p.names.push(prog.entry());
+        Some(p.names.len() as u32 - 1)
+    }
+
+    /// Start timing every draw. Needs TIMESTAMP_QUERY and TIMESTAMP_QUERY_INSIDE_ENCODERS on
+    /// the device; returns false (and does nothing) without them.
+    pub(crate) fn profile_start(&self) -> bool {
+        let need = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        if !self.gpu.device.features().contains(need) {
+            return false;
+        }
+        let d = &self.gpu.device;
+        let size = PROFILE_DRAWS as u64 * 16;
+        *self.profiler.lock().unwrap_or_else(|e| e.into_inner()) = Some(Profiler {
+            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("razor-fx profile"), ty: wgpu::QueryType::Timestamp, count: PROFILE_DRAWS * 2 }),
+            resolve: d.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("razor-fx profile resolve"),
+                size,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            read: d.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("razor-fx profile read"),
+                size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            names: Vec::new(),
+        });
+        self.profiling.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Stop timing and record the resolve of every timed draw into `enc` (submit it, then call
+    /// `profile_finish`).
+    pub(crate) fn profile_resolve(&self, enc: &mut wgpu::CommandEncoder) {
+        self.profiling.store(false, Ordering::Relaxed);
+        if let Some(p) = self.profiler.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let n = p.names.len() as u32;
+            if n > 0 {
+                enc.resolve_query_set(&p.set, 0..2 * n, &p.resolve, 0);
+                enc.copy_buffer_to_buffer(&p.resolve, 0, &p.read, 0, n as u64 * 16);
+            }
+        }
+    }
+
+    /// Blocking: wait for the GPU and return each timed draw's GPU milliseconds, in order.
+    pub(crate) fn profile_finish(&self) -> Vec<(&'static str, f64)> {
+        let Some(p) = self.profiler.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Vec::new() };
+        let n = p.names.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        p.read.map_async(wgpu::MapMode::Read, .., |_| {});
+        let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        let Ok(v) = p.read.get_mapped_range(..) else { return Vec::new() };
+        let period = self.gpu.queue.get_timestamp_period() as f64;
+        let ts = |i: usize| u64::from_le_bytes(v[i * 8..i * 8 + 8].try_into().unwrap());
+        let out = (0..n).map(|i| (p.names[i], ts(2 * i + 1).saturating_sub(ts(2 * i)) as f64 * period / 1.0e6)).collect();
+        drop(v);
+        p.read.unmap();
+        out
     }
 
     /// Plain copy (an effect at zero strength).

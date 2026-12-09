@@ -154,13 +154,24 @@ impl TransitionPass for TransitionFx {
                     buf[2] = [1.0, 0.0, 0.0, 0.0];
                     (Prog::Whip, 3)
                 } else {
-                    // n taps across the span, then n taps across one gap: n * n samples.
-                    let n = span_px.sqrt().ceil().clamp(2.0, 24.0);
+                    // n taps across the span, then n taps across one gap: n * n samples. Long
+                    // streaks hide resolution, so those frames blur at half size.
+                    let half = span_px > 24.0;
+                    let (tw, th) = if half { (output.width.div_ceil(2), output.height.div_ceil(2)) } else { (output.width, output.height) };
+                    let n = (if half { span_px * 0.5 } else { span_px }).sqrt().ceil().clamp(2.0, 16.0);
                     buf[2] = [n, 1.0, 0.0, 0.0];
-                    let tmp = ctx.pool.get(ctx.gpu, output.width, output.height);
+                    let tmp = ctx.pool.get(ctx.gpu, tw, th);
                     kit.draw(ctx.encoder, Prog::Whip, &tmp, a, b, Samp::Linear, &buf[..3]);
                     let st = [m[0] * span / (n * n), m[1] * span / (n * n)];
-                    kit.draw(ctx.encoder, Prog::Line, output, &tmp, &tmp, Samp::Linear, &[[st[0], st[1], n, -(n - 1.0) * 0.5], [0.0, 1.0, 0.0, 0.0]]);
+                    let line = [[st[0], st[1], n, -(n - 1.0) * 0.5], [0.0, (!half) as u32 as f32, 0.0, 0.0]];
+                    if half {
+                        let t2 = ctx.pool.get(ctx.gpu, tw, th);
+                        kit.draw(ctx.encoder, Prog::Line, &t2, &tmp, &tmp, Samp::Linear, &line);
+                        kit.draw(ctx.encoder, Prog::Up, output, &t2, &t2, Samp::Linear, &[]);
+                        ctx.pool.put(t2);
+                    } else {
+                        kit.draw(ctx.encoder, Prog::Line, output, &tmp, &tmp, Samp::Linear, &line);
+                    }
                     ctx.pool.put(tmp);
                     return Ok(());
                 }
@@ -179,15 +190,25 @@ impl TransitionPass for TransitionFx {
                     // Scale first (one tap, linear light), then blur along the rays in two
                     // coherent passes of n taps. Blurring while minifying would read texels far
                     // apart for neighbouring pixels and thrash the texture cache.
-                    let n = streak.sqrt().ceil().clamp(2.0, 24.0);
+                    // Long streaks hide resolution, so those frames blur at half size.
+                    let half = streak > 24.0;
+                    let (tw, th) = if half { (output.width.div_ceil(2), output.height.div_ceil(2)) } else { (output.width, output.height) };
+                    let n = (if half { streak * 0.5 } else { streak }).sqrt().ceil().clamp(2.0, 16.0);
                     buf[2] = [to_side as u32 as f32, 1.0, 1.0, 0.0];
                     buf[1][3] = 0.0;
-                    let t1 = ctx.pool.get(ctx.gpu, output.width, output.height);
-                    let t2 = ctx.pool.get(ctx.gpu, output.width, output.height);
+                    let t1 = ctx.pool.get(ctx.gpu, tw, th);
+                    let t2 = ctx.pool.get(ctx.gpu, tw, th);
                     kit.draw(ctx.encoder, Prog::ZoomT, &t1, a, b, samp, &buf[..3]);
-                    let cp = [c[0] * w, c[1] * h];
+                    let cp = [c[0] * tw as f32, c[1] * th as f32];
                     kit.draw(ctx.encoder, Prog::Radial, &t2, &t1, &t1, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur, 0.0, 0.0, 0.0]]);
-                    kit.draw(ctx.encoder, Prog::Radial, output, &t2, &t2, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur / n, 0.0, 1.0, 0.0]]);
+                    if half {
+                        let t3 = ctx.pool.get(ctx.gpu, tw, th);
+                        kit.draw(ctx.encoder, Prog::Radial, &t3, &t2, &t2, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur / n, 0.0, 0.0, 0.0]]);
+                        kit.draw(ctx.encoder, Prog::Up, output, &t3, &t3, Samp::Linear, &[]);
+                        ctx.pool.put(t3);
+                    } else {
+                        kit.draw(ctx.encoder, Prog::Radial, output, &t2, &t2, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur / n, 0.0, 1.0, 0.0]]);
+                    }
                     ctx.pool.put(t1);
                     ctx.pool.put(t2);
                     return Ok(());

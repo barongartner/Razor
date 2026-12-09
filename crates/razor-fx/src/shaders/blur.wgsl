@@ -11,7 +11,9 @@ fn tap(uv: vec2<f32>, lin: bool, trans: bool) -> vec4<f32> {
     return c;
 }
 
-// Downsample by about 2 on the flagged axes with a 4-tap box (4 source texels wide).
+// Downsample by about 2 on the flagged axes. Already-linear input: a 4-tap box 4 source texels
+// wide (each bilinear tap averages 2x2). Gamma input: a 2x2 box of exact texel centers, so each
+// source texel is linearized once and no gamma values get blended by the sampler.
 // P(0): x, y offset in source texels (0 or 1), linearize, transparent edges
 @fragment
 fn fs_down(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -20,15 +22,11 @@ fn fs_down(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let lin = P(0).z > 0.5;
     let trans = P(0).w > 0.5;
     if (lin) {
-        // Linearize each source texel before averaging (a bilinear tap would blend gamma values).
-        let t = P(0).xy * a_texel();
-        var acc = vec4<f32>(0.0);
-        for (var j = 0; j < 4; j++) {
-            for (var i = 0; i < 4; i++) {
-                acc += tap(uv + vec2<f32>(f32(i) - 1.5, f32(j) - 1.5) * t, true, trans);
-            }
-        }
-        return acc * (1.0 / 16.0);
+        let h = o * 0.5;
+        return (tap(uv + vec2<f32>(-h.x, -h.y), true, trans)
+            + tap(uv + vec2<f32>(h.x, -h.y), true, trans)
+            + tap(uv + vec2<f32>(-h.x, h.y), true, trans)
+            + tap(uv + h, true, trans)) * 0.25;
     }
     let c = tap(uv + vec2<f32>(-o.x, -o.y), lin, trans)
         + tap(uv + vec2<f32>(o.x, -o.y), lin, trans)
@@ -156,7 +154,7 @@ fn fs_radial(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 @fragment
 fn fs_bright(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
-    let o = a_texel();
+    let o = a_texel() * 0.5;
     let c = (tap(uv + vec2<f32>(-o.x, -o.y), true, false)
         + tap(uv + vec2<f32>(o.x, -o.y), true, false)
         + tap(uv + vec2<f32>(-o.x, o.y), true, false)

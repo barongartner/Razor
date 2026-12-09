@@ -395,6 +395,19 @@ fn timings_1080x1920() {
         let ms = env.time_generator(&fx(kind, &[]), 1080, 1920, n);
         line(kind, ms);
     }
+    // Where the time goes inside the multi-pass effects.
+    for (name, e) in cases.iter().filter(|(n, _)| ["Gaussian Blur r10", "Gaussian Blur r100", "Glow r40", "Unsharp Mask", "Chroma Key choke 5"].contains(n)) {
+        let draws = env.profile_effect(e, &photo);
+        let s = format!("  {name}: {}\n", draws.iter().map(|(p, ms)| format!("{p} {ms:.2}")).collect::<Vec<_>>().join(", "));
+        eprint!("{s}");
+        report.push_str(&s);
+    }
+    for kind in [ids::ZOOM, ids::WHIP] {
+        let draws = env.profile_transition(kind, &photo, &other);
+        let s = format!("  {kind}: {}\n", draws.iter().map(|(p, ms)| format!("{p} {ms:.2}")).collect::<Vec<_>>().join(", "));
+        eprint!("{s}");
+        report.push_str(&s);
+    }
     let info = format!("GPU: {} ({:?})\n", env.gpu.adapter_info.name, env.gpu.adapter_info.backend);
     std::fs::write(harness::path("Timings 1080x1920.txt"), info + &report).unwrap();
 }

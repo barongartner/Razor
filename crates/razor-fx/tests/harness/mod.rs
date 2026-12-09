@@ -416,6 +416,43 @@ impl Env {
         t0.elapsed().as_secs_f64() * 1000.0 / n as f64
     }
 
+    /// GPU milliseconds of each draw one apply makes (empty without timestamp support).
+    pub fn profile_effect(&mut self, e: &ResolvedEffect, input: &Frame) -> Vec<(&'static str, f64)> {
+        let out = Frame::new(&self.gpu, input.width, input.height, "profile output");
+        let i = self.by_kind[e.kind.as_str()];
+        let passes = std::mem::take(&mut self.passes);
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        if razor_fx::profile::start(&self.gpu) {
+            {
+                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: input.width, height: input.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                passes[i].apply(&mut ctx, e, input, &out).unwrap();
+            }
+            razor_fx::profile::resolve(&self.gpu, &mut enc);
+        }
+        self.gpu.queue.submit([enc.finish()]);
+        self.passes = passes;
+        razor_fx::profile::finish(&self.gpu)
+    }
+
+    /// GPU milliseconds of each draw one transition apply makes at progress 0.5.
+    pub fn profile_transition(&mut self, kind: &str, from: &Frame, to: &Frame) -> Vec<(&'static str, f64)> {
+        let out = Frame::new(&self.gpu, from.width, from.height, "profile output");
+        let params: BTreeMap<String, Value> = registry::get(kind).unwrap().defaults().into_iter().map(|(k, p)| (k, p.value)).collect();
+        let t = std::mem::take(&mut self.trans);
+        let pass = t.iter().find(|p| p.kinds().contains(&kind)).unwrap();
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        if razor_fx::profile::start(&self.gpu) {
+            {
+                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: from.width, height: from.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                pass.apply(&mut ctx, kind, &params, 0.5, Some(from), Some(to), &out).unwrap();
+            }
+            razor_fx::profile::resolve(&self.gpu, &mut enc);
+        }
+        self.gpu.queue.submit([enc.finish()]);
+        self.trans = t;
+        razor_fx::profile::finish(&self.gpu)
+    }
+
     pub fn time_effect(&mut self, e: &ResolvedEffect, input: &Frame, n: u32) -> f64 {
         let out = Frame::new(&self.gpu, input.width, input.height, "timing output");
         let i = self.by_kind[e.kind.as_str()];

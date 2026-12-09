@@ -39,8 +39,9 @@ pub(crate) enum BlurOut<'a> {
     Linear,
 }
 
-/// Number of halvings and the kernel size left at that level, for one axis.
-pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32) -> (u32, f32) {
+/// Number of halvings and the kernel size left at that level, for one axis. `lin_in`: the
+/// first halving linearizes and uses a 2-texel box instead of the 4-texel one.
+pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32, lin_in: bool) -> (u32, f32) {
     if s <= 0.0 {
         return (0, 0.0);
     }
@@ -62,12 +63,20 @@ pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32) -> (u32, f32) {
         return (0, s);
     }
     let k = ((s / 2.0).log2().floor() as u32).min(max_k);
+    (k, level_sigma(s, k, lin_in))
+}
+
+/// Sigma left to apply at level `k` (in that level's texels) so the total matches `s`: each
+/// 4-texel downsample box adds 1.25 texel^2 (in the texels it reads), the linearizing 2-texel
+/// first box 0.25, and the final bilinear upsample about 1/6 of a level texel^2.
+pub(crate) fn level_sigma(s: f32, k: u32, lin_in: bool) -> f32 {
+    if k == 0 {
+        return s;
+    }
     let f = (1u32 << k) as f32;
-    // Downsample boxes add 1.25 texel^2 per level (in that level's texels), the final
-    // bilinear upsample about 1/6 of a level texel^2.
-    let pre = 1.25 * ((f * f) - 1.0) / 3.0 + if k > 0 { f * f / 6.0 } else { 0.0 };
-    let sk = ((s * s - pre).max(0.25)).sqrt() / f;
-    (k, sk)
+    let first = if lin_in { 0.25 } else { 1.25 };
+    let pre = first + 1.25 * (f * f - 4.0) / 3.0 + f * f / 6.0;
+    ((s * s - pre).max(0.25)).sqrt() / f
 }
 
 fn taps(s: f32, boxy: bool) -> f32 {
@@ -76,8 +85,8 @@ fn taps(s: f32, boxy: bool) -> f32 {
 
 /// Blur `input` per `req`. Returns the pooled linear frame for `BlurOut::Linear`.
 pub(crate) fn blur(kit: &Kit, ctx: &mut PassCtx, input: &Frame, req: &BlurReq, out: BlurOut) -> Option<Frame> {
-    let (kx, sxk) = plan_axis(req.sx, req.boxy, input.width);
-    let (ky, syk) = plan_axis(req.sy, req.boxy, input.height);
+    let (kx, sxk) = plan_axis(req.sx, req.boxy, input.width, req.lin_in);
+    let (ky, syk) = plan_axis(req.sy, req.boxy, input.height, req.lin_in);
     let steps = kx.max(ky);
     let trans = if req.transparent { 1.0 } else { 0.0 };
     let mut lin = req.lin_in;
@@ -311,7 +320,12 @@ impl VideoPass for BlurFx {
                 let dist = p.f("distance") * sc;
                 let sigma = p.f("softness").max(0.0) * sc / 2.0;
                 let off = [dir.sin() * dist / w, -dir.cos() * dist / h];
-                let src = ctx.pool.get(ctx.gpu, input.width, input.height);
+                // A soft shadow doesn't need full resolution: build it at half size (the
+                // bilinear tap there averages 2x2) and blur half as far.
+                let half = sigma >= 2.0;
+                let (sw, sh) = if half { (input.width.div_ceil(2), input.height.div_ceil(2)) } else { (input.width, input.height) };
+                let sigma = if half { sigma / 2.0 } else { sigma };
+                let src = ctx.pool.get(ctx.gpu, sw, sh);
                 kit.draw(ctx.encoder, Prog::ShadowSrc, &src, input, input, Samp::Linear, &[[off[0], off[1], 0.0, 0.0]]);
                 let req = BlurReq { sx: sigma, sy: sigma, boxy: false, iterations: 1, transparent: true, lin_in: false };
                 let level = if sigma >= 0.15 { blur(kit, ctx, &src, &req, BlurOut::Linear) } else { None };
@@ -365,27 +379,33 @@ mod tests {
 
     #[test]
     fn small_blurs_stay_full_res() {
-        assert_eq!(plan_axis(3.0, false, 1080), (0, 3.0));
-        assert_eq!(plan_axis(0.0, false, 1080).0, 0);
-        assert_eq!(plan_axis(6.0, true, 1080), (0, 6.0));
+        assert_eq!(plan_axis(3.0, false, 1080, true), (0, 3.0));
+        assert_eq!(plan_axis(0.0, false, 1080, true).0, 0);
+        assert_eq!(plan_axis(6.0, true, 1080, true), (0, 6.0));
     }
 
     #[test]
     fn big_blurs_downsample_and_keep_their_width() {
-        for s in [4.0f32, 9.0, 20.0, 60.0, 170.0] {
-            let (k, sk) = plan_axis(s, false, 1920);
-            assert!(k >= 1, "sigma {s} should downsample");
-            assert!((1.5..4.5).contains(&sk), "sigma {s}: level sigma {sk}");
-            let f = (1u32 << k) as f32;
-            let pre = 1.25 * (f * f - 1.0) / 3.0 + f * f / 6.0;
-            let total = (sk * f).powi(2) + pre;
-            assert!((total.sqrt() - s).abs() < 0.01 * s + 0.01, "sigma {s} rebuilt as {}", total.sqrt());
+        for lin_in in [false, true] {
+            for s in [4.0f32, 9.0, 20.0, 60.0, 170.0] {
+                let (k, sk) = plan_axis(s, false, 1920, lin_in);
+                assert!(k >= 1, "sigma {s} should downsample");
+                assert!((1.5..4.5).contains(&sk), "sigma {s}: level sigma {sk}");
+                // Rebuild the total variance level by level.
+                let mut var = if lin_in { 0.25 } else { 1.25 };
+                for l in 1..k {
+                    var += 1.25 * 4f32.powi(l as i32);
+                }
+                let f = (1u32 << k) as f32;
+                var += f * f / 6.0 + (sk * f).powi(2);
+                assert!((var.sqrt() - s).abs() < 0.01 * s + 0.01, "sigma {s} rebuilt as {}", var.sqrt());
+            }
         }
     }
 
     #[test]
     fn downsampling_stops_at_small_textures() {
-        let (k, _) = plan_axis(400.0, false, 64);
+        let (k, _) = plan_axis(400.0, false, 64, true);
         assert!(64 >> k >= 8);
     }
 }
