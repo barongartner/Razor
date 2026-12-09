@@ -172,7 +172,23 @@ fn interp(r: &[f32], x: f64) -> f32 {
 /// Best tempo (BPM) and its normalized autocorrelation strength.
 pub fn estimate_tempo(onset: &[f32], fr: f64) -> (f64, f32) {
     let max_lag = (fr * 60.0 / 40.0 * 4.0) as usize + 4;
-    let r = autocorr(onset, max_lag);
+    // Spread each one-frame onset peak over a few frames first, so a beat period that isn't a
+    // whole number of frames (174 BPM is 34.5) still correlates fully at its fractional lag.
+    let n = onset.len();
+    let smooth: Vec<f32> = (0..n)
+        .map(|i| {
+            let w = [1.0f32, 2.0, 3.0, 2.0, 1.0];
+            let mut s = 0.0;
+            for (k, wk) in w.iter().enumerate() {
+                let j = i as i64 + k as i64 - 2;
+                if j >= 0 && (j as usize) < n {
+                    s += wk * onset[j as usize];
+                }
+            }
+            s / 9.0
+        })
+        .collect();
+    let r = autocorr(&smooth, max_lag);
     if r.is_empty() || r[0] <= 0.0 {
         return (120.0, 0.0);
     }
@@ -188,6 +204,14 @@ pub fn estimate_tempo(onset: &[f32], fr: f64) -> (f64, f32) {
             best = (bpm, score, interp(&r, lag) / r0);
         }
         bpm += 0.05;
+    }
+    // Octave check: when the half-beat lag is about as periodic as the beat itself, there are
+    // hits between the beats as strong as on them, so the real pulse is twice as fast (drum
+    // and bass at 174 otherwise reads as 87 because of the accent every bar).
+    let lag = fr * 60.0 / best.0;
+    let half = interp(&r, lag / 2.0);
+    if best.0 * 2.0 <= 200.0 && half >= 0.8 * interp(&r, lag) && half > 0.0 {
+        return (best.0 * 2.0, (half / r0).clamp(0.0, 1.0));
     }
     (best.0, best.2.clamp(0.0, 1.0))
 }
@@ -289,7 +313,7 @@ fn analyse_envelope(env: &[f32], bass: &[f32], fr: f64, duration: f64, to_time: 
     if env.len() < (fr * 2.0) as usize {
         return empty;
     }
-    let half = (fr * 0.25) as usize;
+    let half = (fr * 0.1) as usize;
     let o = detrend(env, half);
     let ob = detrend(bass, half);
     let (bpm0, strength) = estimate_tempo(&o, fr);

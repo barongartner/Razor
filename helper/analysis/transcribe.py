@@ -29,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("audio")
     ap.add_argument("out")
-    ap.add_argument("--model", default="base.en")
+    ap.add_argument("--model", default="small.en")
     ap.add_argument("--offset", type=float, default=0.0, help="seconds added to every time")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--beam", type=int, default=5)

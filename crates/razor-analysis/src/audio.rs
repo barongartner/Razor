@@ -59,7 +59,8 @@ pub enum Flow {
 impl AudioReader {
     /// Open `path`. `stream` is the absolute stream index (`AudioInfo.stream_index`) or None for
     /// the best audio stream. `out_rate` None keeps the native rate. `out_channels` is 1
-    /// (downmix) or 2 (stereo; mono sources are duplicated, surround is downmixed).
+    /// (downmix), 2 (stereo; mono sources are duplicated, surround is downmixed) or 0 (mono
+    /// stays mono, anything else becomes stereo: what loudness measurement wants).
     pub fn open(path: impl AsRef<Path>, stream: Option<u32>, out_rate: Option<u32>, out_channels: u16) -> Result<AudioReader> {
         init();
         let path = path.as_ref();
@@ -94,7 +95,7 @@ impl AudioReader {
             swr: std::ptr::null_mut(),
             swr_in: None,
             out_rate: out_rate.unwrap_or(native_rate.max(1)),
-            out_channels: out_channels.clamp(1, 2),
+            out_channels: if out_channels == 0 { native_channels.clamp(1, 2) } else { out_channels.clamp(1, 2) },
             frame: ff::frame::Audio::empty(),
             buf: Vec::new(),
             lead_in,

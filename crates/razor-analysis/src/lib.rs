@@ -19,6 +19,7 @@ pub mod formats;
 pub mod helper;
 pub mod jobs;
 pub mod loudness;
+pub mod probe;
 pub mod proxy;
 pub mod remote;
 pub mod search;

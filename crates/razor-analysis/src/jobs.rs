@@ -35,7 +35,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub type JobId = u64;
 
-pub const DEFAULT_MODEL: &str = "base.en";
+/// small.en: 3.2x realtime on the helper (1 minute of speech in 19 s plus 6 s model load,
+/// 894 MB peak) and noticeably more accurate than base.en (8.9x realtime, 641 MB), which
+/// misheard names and invented a word on the same test.
+pub const DEFAULT_MODEL: &str = "small.en";
 
 fn default_model() -> String {
     DEFAULT_MODEL.into()
@@ -44,7 +47,7 @@ fn default_model() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JobKind {
-    /// faster-whisper on the helper. `model`: "base.en" (default, fast) or "small.en".
+    /// faster-whisper on the helper. `model`: "small.en" (default) or "base.en" (3x faster).
     Transcript {
         #[serde(default = "default_model")]
         model: String,
@@ -849,11 +852,8 @@ fn run_audio_batch(s: &Arc<Shared>, first: Job) {
     let all_stopped = AtomicBool::new(false);
     let t0 = Instant::now();
     let res = (|| -> Result<(Option<formats::Silences>, Option<formats::Loudness>, Option<formats::Beats>)> {
-        let mut r = AudioReader::open(&first.media.path, first.media.audio_stream, None, 2)?;
-        let ch = r.native_channels.clamp(1, 2);
-        drop(r);
-        let mut r = AudioReader::open(&first.media.path, first.media.audio_stream, None, ch)?;
-        let rate = r.rate();
+        let mut r = AudioReader::open(&first.media.path, first.media.audio_stream, None, 0)?;
+        let (rate, ch) = (r.rate(), r.channels());
         let want = |k: &JobKind| batch.iter().any(|j| &j.kind == k);
         let mut lv = want(&JobKind::Silences).then(|| silence::LevelMeter::new(rate, ch));
         let mut ld = want(&JobKind::Loudness).then(|| loudness::LoudnessMeter::new(rate, ch));
@@ -995,6 +995,8 @@ fn helper_worker(s: Arc<Shared>) {
 
 fn upload_scripts(h: &Helper) -> Result<()> {
     for (name, body) in remote::SCRIPTS {
+        // A Windows checkout may have given the scripts CRLF endings.
+        let body = body.replace("\r\n", "\n");
         h.run_with_input(&format!("mkdir -p {r}/bin && cat > {r}/bin/{name}", r = remote::ROOT), body.as_bytes())?;
     }
     Ok(())
@@ -1246,33 +1248,7 @@ fn collect_outputs(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use razor_core::{AudioInfo, MediaInfo, Speed, Stream, ItemKind};
-
-    pub(crate) fn audio_item(id: u64, path: &str, secs: f64) -> MediaItem {
-        MediaItem {
-            id: MediaId(id),
-            path: path.into(),
-            name: "test".into(),
-            bin: None,
-            info: MediaInfo {
-                kind: MediaKind::Audio,
-                duration: Time::from_secs(secs),
-                video: None,
-                audio: vec![AudioInfo { stream_index: 0, sample_rate: 48000, channels: 1, codec: "pcm_s16le".into() }],
-                container: "wav".into(),
-                creation_time: None,
-                timecode: None,
-                file_size: 0,
-            },
-            proxy: None,
-            label: Default::default(),
-            rating: Default::default(),
-            notes: String::new(),
-            analysis: Default::default(),
-            offline: false,
-            markers: Vec::new(),
-        }
-    }
+    use razor_core::{ItemKind, Speed, Stream};
 
     #[test]
     fn flow_request_rates() {

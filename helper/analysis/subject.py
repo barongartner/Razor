@@ -91,8 +91,8 @@ def main():
             mot = np.zeros_like(g)
         prev = g
         yy, xx = np.mgrid[0:H, 0:W]
-        prior = np.exp(-0.5 * (((xx - W / 2) / (0.35 * W)) ** 2 + ((yy - H / 2) / (0.35 * H)) ** 2))
-        s = (0.5 * sal + 0.5 * mot) * prior
+        prior = np.exp(-0.5 * (((xx - W / 2) / (0.5 * W)) ** 2 + ((yy - H / 2) / (0.5 * H)) ** 2))
+        s = (0.35 * sal + 0.65 * mot) * prior
         m = s.max()
         if m <= 1e-9:
             rows.append((t, 0.5, 0.5, 0.5, 0.5, 0.0))
