@@ -34,7 +34,7 @@ pub fn load_words(path: &Path) -> Vec<SpokenWord> {
 pub fn parse_words(v: &Value) -> Vec<SpokenWord> {
     let mut out = Vec::new();
     collect(v, &mut out, 0);
-    out.retain(|w| !w.text.trim().is_empty() && w.end >= w.start && w.start.is_finite());
+    out.retain(|w| !w.text.trim().is_empty() && w.end >= w.start && w.start.is_finite() && w.end.is_finite());
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     // Times stored as flicks (Razor's Time) instead of seconds: nothing real is 30 years long.
     if out.iter().any(|w| w.end > 1.0e9) {
@@ -284,6 +284,19 @@ mod tests {
         // Garbage is empty, not a panic.
         assert!(parse_words(&json!({"nope": 3})).is_empty());
         assert!(parse_words(&json!("text")).is_empty());
+    }
+
+    #[test]
+    fn one_unbounded_word_does_not_rescale_the_rest() {
+        // Times written as strings parse with f64's parser, which takes "inf". That one word
+        // used to pass the filter and trip the flicks check, dividing every real time by
+        // 705,600,000 (every spoken hit landed at 0 s).
+        let ws = parse_words(&json!({"segments":[
+            {"start":1.0,"end":2.0,"text":"hello"},
+            {"start":"3","end":"inf","text":"bad"},
+            {"start":"-inf","end":"4","text":"worse"}]}));
+        assert_eq!(ws.len(), 1, "{ws:?}");
+        assert_eq!((ws[0].start, ws[0].end), (1.0, 2.0));
     }
 
     #[test]
