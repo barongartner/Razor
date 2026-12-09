@@ -13,7 +13,9 @@
 //!    doesn't kill it), streams its `RAZOR-EVENT` progress lines back, and kills it on cancel.
 //! 6. Copies the output (and any sidecars) back, checks the size, probes it locally, and
 //!    deletes the job folder. The helper's own report (with its frame-by-frame PSNR check
-//!    against its renderer) comes back in the `ExportReport`.
+//!    against its renderer) comes back in the `ExportReport`, and its `times` gets this
+//!    side's upload, lock wait, download and local check seconds added to the helper's
+//!    render, encode and verify seconds.
 
 use crate::export::{CancelToken, ExportReport, Progress, ProgressMeter, Stage};
 use crate::ff::{self, InputCtx, OutputCtx, Packet, check};
@@ -789,10 +791,12 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     let total: u64 = need.iter().map(|u| std::fs::metadata(&u.local).map(|m| m.len()).unwrap_or(0)).sum();
     let mut meter = ProgressMeter::new(Stage::Uploading, total);
     let mut sent = 0u64;
+    let t_upload = std::time::Instant::now();
     for u in &need {
         upload(cfg, u, cancel, &mut meter, &mut sent, progress)?;
     }
     meter.tick(sent, true, progress);
+    let upload_secs = t_upload.elapsed().as_secs_f64();
 
     // Job files.
     let out_name = file_name(&req.output);
@@ -840,6 +844,9 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     let mut error: Option<String> = None;
     let mut exit: Option<i32> = None;
     let mut log_tail: Vec<String> = Vec::new();
+    // Until razor-cli prints its first event it is queued on the lock (or starting up).
+    let t_wait = std::time::Instant::now();
+    let mut wait_secs: Option<f64> = None;
     progress(&ProgressMeter::new(Stage::Waiting, 0).at(0));
     loop {
         if cancel.is_cancelled() {
@@ -850,6 +857,7 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => {
                 if let Some(ev) = parse_event(&line) {
+                    wait_secs.get_or_insert_with(|| t_wait.elapsed().as_secs_f64());
                     match ev {
                         HelperEvent::Progress { stage, done, total, fps, eta_s } => progress(&progress_from(&stage, done, total, fps, eta_s)),
                         HelperEvent::Done { elapsed_s, output, detail } => {
@@ -889,6 +897,7 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     }
 
     // Bring the file (and sidecars) back.
+    let t_download = std::time::Instant::now();
     let mut meter = ProgressMeter::new(Stage::Downloading, 0);
     if let Some(dir) = req.output.parent() {
         std::fs::create_dir_all(dir)?;
@@ -905,7 +914,9 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
         .collect();
     let out_dir = req.output.parent().map(Path::to_path_buf).unwrap_or_default();
     let local_files = download_many(cfg, &jobdir, &names, &out_dir, cancel, progress)?;
+    let download_secs = t_download.elapsed().as_secs_f64();
     drop(cleanup);
+    let t_verify = std::time::Instant::now();
 
     // Don't trust the copy: probe it here against what it should be.
     let mut verify_meter = ProgressMeter::new(Stage::Verifying, 1);
@@ -931,6 +942,10 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
             bail!("the file copied back from the helper is wrong: {}", local_check.problems.join("; "));
         }
     }
+    report.times.upload = upload_secs;
+    report.times.wait = wait_secs.unwrap_or(0.0);
+    report.times.download = download_secs;
+    report.times.local_verify = t_verify.elapsed().as_secs_f64();
     report.output = req.output.to_string_lossy().into_owned();
     report.files = local_files;
     report.helper = true;

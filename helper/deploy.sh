@@ -97,7 +97,8 @@ exec 9>~/razor-helper.lock
 flock 9
 echo "== got the lock"
 
-pkgs="build-essential pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libavfilter-dev libavdevice-dev libvulkan1 mesa-vulkan-drivers libegl1 libgles2"
+# libasound2-dev: razor-audio (linked for export mixing) pulls in cpal, which needs ALSA headers.
+pkgs="build-essential pkg-config clang libclang-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libavfilter-dev libavdevice-dev libasound2-dev libvulkan1 mesa-vulkan-drivers libegl1 libgles2"
 need=""
 for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || need="$need $p"; done
 if [ -n "$need" ]; then
@@ -150,16 +151,21 @@ S=~/razor/smoke
 mkdir -p "$S"
 ~/razor/bin/razor-cli info | tail -1
 ~/razor/bin/razor-cli test-frame "$S/test-frame.png" | tail -1
-~/razor/bin/razor-cli demo "$S/demo.razor" > /dev/null
-for tc in "1 214,40,40,255" "3 233,115,56,255" "7 20,33,61,255"; do
-  set -- $tc
-  line="$(~/razor/bin/razor-cli render-frame "$S/demo.razor" "$1" "$S/demo-$1.png" --size 270x480 | tail -1)"
-  echo "$line"
-  case "$line" in *"\"center_rgba\":[$2]"*) ;; *) echo "SMOKE FAIL: demo frame at $1 s should be $2"; exit 1;; esac
+~/razor/bin/razor-cli demo "$S/demo.razorproj" > /dev/null
+# Every renderer must agree on the demo: razor-render (gpu, the default), the CPU compositor
+# and the matte-only GPU fallback.
+for rn in gpu cpu fallback; do
+  for tc in "1 214,40,40,255" "3 233,115,56,255" "7 20,33,61,255"; do
+    set -- $tc
+    line="$(~/razor/bin/razor-cli render-frame "$S/demo.razorproj" "$1" "$S/demo-$rn-$1.png" --size 270x480 --renderer $rn | tail -1)"
+    echo "$line"
+    case "$line" in *"\"center_rgba\":[$2]"*) ;; *) echo "SMOKE FAIL: $rn demo frame at $1 s should be $2"; exit 1;; esac
+  done
 done
 
-# A project naming a Windows media path: the remap must find it, the media stretch must be
-# refused (not drawn wrong), and a missing file must stop the job.
+# A project naming a Windows media path: the remap must find it, razor-render and the CPU
+# compositor must draw the media (the middle SMPTE bar, green, lands in the center), the matte
+# fallback must refuse it (not draw it wrong), and a missing file must stop the job.
 mkdir -p "$S/media"
 [ -s "$S/media/bars.mp4" ] || ffmpeg -hide_banner -loglevel error -y -f lavfi -i smptebars=size=320x180:rate=30:duration=3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$S/media/bars.mp4"
 ~/razor/bin/razor-cli demo "$S/media.razorproj" --with-media 'C:\Razor Smoke\bars.mp4' > /dev/null
@@ -167,7 +173,14 @@ printf '{"project": "%s", "remap": [["C:\\\\Razor Smoke", "%s"]], "preset": {}, 
 line="$(~/razor/bin/razor-cli export "$S/job.json" --dry-run | tail -1)"
 echo "$line"
 case "$line" in *'"frames":270'*"$S/media/bars.mp4"*) ;; *) echo "SMOKE FAIL: export dry run"; exit 1;; esac
-line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/media" --size 270x480 | tail -1 || true)"
+for rn in gpu cpu; do
+  line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7-$rn.png" --remap "C:\\Razor Smoke=$S/media" --size 270x480 --renderer $rn | tail -1 || true)"
+  echo "$line"
+  case "$line" in *'"event":"done"'*"\"renderer\":\"$rn\""*) ;; *) echo "SMOKE FAIL: the $rn renderer should draw the media frame"; exit 1;; esac
+  set -- $(printf '%s' "$line" | sed -n 's/.*"center_rgba":\[\([0-9]*\),\([0-9]*\),\([0-9]*\),.*/\1 \2 \3/p')
+  [ "${1:-255}" -lt 60 ] && [ "${2:-0}" -gt 150 ] && [ "${3:-255}" -lt 60 ] || { echo "SMOKE FAIL: the $rn media frame's center should be the green bar, got ${1:-?} ${2:-?} ${3:-?}"; exit 1; }
+done
+line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7-fallback.png" --remap "C:\\Razor Smoke=$S/media" --size 270x480 --renderer fallback | tail -1 || true)"
 echo "$line"
 case "$line" in *'"kind":"unsupported"'*) ;; *) echo "SMOKE FAIL: media frame should be refused by the fallback"; exit 1;; esac
 line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/nowhere" | tail -1 || true)"
