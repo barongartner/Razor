@@ -3098,6 +3098,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-voice"
+version = "0.1.0"
+dependencies = [
+ "razor-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -25,6 +25,8 @@
 //!   markers, subclips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
+//! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
+//!   track with its words as the transcript, plus optional captions
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -44,6 +46,7 @@ mod sync;
 mod textedit;
 pub mod smart;
 mod timeline;
+mod voiceover;
 
 pub use captions::*;
 pub use edit3pt::*;
@@ -54,3 +57,4 @@ pub use sequences::*;
 pub use speed::*;
 pub use textedit::*;
 pub use timeline::*;
+pub use voiceover::*;
