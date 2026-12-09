@@ -162,11 +162,13 @@ impl Helper {
         if *ready {
             return Ok(());
         }
-        let rev = fnv_hex(&format!("{SCRIPT}\n{INSTALL}"));
+        // A Windows checkout with autocrlf would give bash and python CRLF line ends.
+        let (script, install) = (SCRIPT.replace("\r\n", "\n"), INSTALL.replace("\r\n", "\n"));
+        let rev = fnv_hex(&format!("{script}\n{install}"));
         let have = self.exec(&format!("cat {} 2>/dev/null || true", sq(&self.path(".rev"))))?;
         if have.trim() != rev {
-            self.upload_bytes(SCRIPT.as_bytes(), &self.path("razor_enhance.py"))?;
-            self.upload_bytes(INSTALL.as_bytes(), &self.path("install.sh"))?;
+            self.upload_bytes(script.as_bytes(), &self.path("razor_enhance.py"))?;
+            self.upload_bytes(install.as_bytes(), &self.path("install.sh"))?;
             self.exec(&format!(
                 "RAZOR_ENHANCE_HOME=\"$HOME/{root}\" RAZOR_PYTHON=\"$HOME/{py}\" bash {inst} >/dev/null && echo {rev} > {revf}",
                 root = self.cfg.root,

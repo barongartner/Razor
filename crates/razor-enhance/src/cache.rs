@@ -37,7 +37,7 @@ pub const BLOCK_SECONDS: i64 = 30;
 pub const BLOCK_FRAMES: i64 = BLOCK_SECONDS * CACHE_RATE as i64;
 pub const CACHE_SUBDIR: &str = "ai_audio";
 /// Bumped when the helper script changes what it renders, so old cache files stop matching.
-pub const HELPER_REV: u32 = 1;
+pub const HELPER_REV: u32 = 2;
 
 pub const ENHANCE_SPEECH: &str = "razor.audio.enhance_speech";
 pub const ISOLATE_VOICE: &str = "razor.audio.isolate_voice";

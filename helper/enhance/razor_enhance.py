@@ -26,6 +26,11 @@ import sys
 import tempfile
 import time
 
+# The helper's i5-3550 has AVX but no AVX2 or AVX-512, yet torch's bundled MKL sometimes runs
+# its AVX-512 log10 kernel (mkl_vml_kernel_sLog10_Z0HAynn) and dies with SIGILL: 4 of 30 CNN14
+# runs crashed. Capping MKL at AVX stops it. Must be set before torch loads.
+os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX")
+
 ROOT = os.environ.get("RAZOR_ENHANCE_HOME", os.path.expanduser("~/razor/enhance"))
 sys.path.insert(0, os.path.join(ROOT, "pylib"))
 sys.path.insert(1, os.path.join(ROOT, "mrx-src"))
@@ -51,6 +56,25 @@ def result(obj):
     obj["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     obj["peak_child_rss_mb"] = round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)
     print("RESULT " + json.dumps(obj), flush=True)
+
+
+def wait_for_memory(need_mb, timeout=600):
+    """The helper has 4 GB shared with other jobs that don't all take the lock. Wait until
+    `need_mb` is available (MemAvailable), up to `timeout` seconds, then give up loudly
+    rather than get OOM-killed halfway."""
+    t0 = time.time()
+    while True:
+        avail = 0
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) // 1024
+        if avail >= need_mb:
+            return avail
+        if time.time() - t0 > timeout:
+            raise SystemExit(f"helper short on memory: {avail} MB free, need {need_mb} MB")
+        progress(0.0, f"waiting for helper memory ({avail} of {need_mb} MB free)")
+        time.sleep(5)
 
 
 def read_wav(path):
@@ -126,8 +150,49 @@ def deep_filter(x, atten_lim=100.0, pf=False):
     return fit_len(y, n) / g
 
 
+def mains_hum(x):
+    """Mains frequency (50 or 60 Hz) when the input hums, else None. Hum shows as narrow peaks
+    at f0 and its harmonics standing well above the spectrum around them."""
+    from scipy.signal import welch
+
+    if len(x) < 4 * SR:
+        return None
+    f, P = welch(x.mean(1), SR, nperseg=2 * SR)  # 0.5 Hz bins
+    best = (None, 0.0)
+    for f0 in (50.0, 60.0):
+        proms = [_prominence(P, k * f0) for k in range(1, 6)]
+        if np.mean(proms) > best[1]:
+            best = (f0, float(np.mean(proms)))
+    return best[0] if best[1] >= 8.0 else None
+
+
+def _prominence(P, hz):
+    i = int(round(hz / 0.5))
+    ref = np.median(np.concatenate([P[i - 30 : i - 6], P[i + 6 : i + 30]])) + 1e-20
+    return 10 * np.log10(P[i - 1 : i + 2].max() / ref + 1e-20)
+
+
+def dehum(y, f0):
+    """Notch the mains harmonics DeepFilterNet left standing (6 dB or more above their
+    surroundings), with narrow zero-phase notches so speech and timing are untouched."""
+    from scipy.signal import filtfilt, iirnotch, welch
+
+    f, P = welch(y.mean(1), SR, nperseg=2 * SR)
+    for k in range(1, 9):
+        if _prominence(P, k * f0) >= 6.0:
+            b, a = iirnotch(k * f0, 60.0, SR)
+            y = filtfilt(b, a, y, axis=0).astype(np.float32)
+    return y
+
+
+def audio_mb(x):
+    return x.size * 4 / 1e6
+
+
 def cmd_enhance(a):
     x = load_input(a.inp)
+    # Measured: about 110 MB plus 3 copies of the audio.
+    wait_for_memory(int(200 + 4 * audio_mb(x)))
     dur = len(x) / SR
     progress(0.02, "deepfilternet")
     t0 = time.time()
@@ -142,9 +207,13 @@ def cmd_enhance(a):
         y = deep_filter(x[a0:b0], a.atten_lim, a.pf)
         out[s:e] = y[s - a0 : s - a0 + (e - s)]
         progress(0.02 + 0.96 * (i + 1) / len(starts), "deepfilternet")
+    # DeepFilterNet leaves a little mains hum standing in pauses; notch it when the input hums.
+    f0 = mains_hum(x)
+    if f0 is not None:
+        out = dehum(out, f0)
     secs = time.time() - t0
     write_wav(a.out, out)
-    result({"seconds": secs, "duration": dur, "rtf": secs / max(dur, 1e-9), "model": "deepfilternet3", "atten_lim": a.atten_lim, "pf": a.pf})
+    result({"seconds": secs, "duration": dur, "rtf": secs / max(dur, 1e-9), "model": "deepfilternet3", "atten_lim": a.atten_lim, "pf": a.pf, "hum": f0})
 
 
 # ----------------------------------------------------------------------------------------------
@@ -268,6 +337,10 @@ def run_mrx(x, prog=None):
 
 def cmd_separate(a):
     x = load_input(a.inp)
+    # Measured peaks on 60 s mono: mrx 1281 MB, hybrid 1588 MB; stems and resampled copies add
+    # about 12 copies of the audio on top.
+    base = {"mrx": 1300, "htdemucs": 1450, "hybrid": 1650}.get(a.model, 1650)
+    wait_for_memory(int(base + 12 * audio_mb(x)))
     n = len(x)
     dur = n / SR
     os.makedirs(a.outdir, exist_ok=True)
@@ -426,6 +499,8 @@ def cnn14():
 def cmd_tag(a):
     torch = threads()
     x = load_input(a.inp)
+    # Measured peak 1045 MB on 30 s (model 330 MB, activations for a batch of 8 windows).
+    wait_for_memory(int(1100 + 3 * audio_mb(x)))
     n = len(x)
     dur = n / SR
     mono = x.mean(1)

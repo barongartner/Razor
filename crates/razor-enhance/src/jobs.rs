@@ -364,8 +364,13 @@ impl Shared {
         let err = Helper::drain_stderr(&mut child);
         *ctx.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         let mut result = None;
+        let mut tail: Vec<String> = Vec::new();
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
+            tail.push(line.clone());
+            if tail.len() > 4 {
+                tail.remove(0);
+            }
             if let Some(p) = line.strip_prefix("PROGRESS ") {
                 let mut it = p.splitn(2, ' ');
                 let f: f64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
@@ -383,7 +388,12 @@ impl Shared {
         }
         match (status, result) {
             (Some(s), Some(r)) if s.success() => Ok(r),
-            _ => Err(Error::Helper(format!("helper run failed: {}", stderr.trim().lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ")))),
+            (status, _) => Err(Error::Helper(format!(
+                "helper run failed ({}): {} | stdout: {}",
+                status.map(|s| s.to_string()).unwrap_or_else(|| "killed".into()),
+                stderr.trim().lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "),
+                tail.join(" | ")
+            ))),
         }
     }
 
