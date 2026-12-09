@@ -4,7 +4,7 @@
 //! frame at the playhead:
 //!
 //! - `RAZOR_SHOT_IMPORT=<file>|<file>`: import through the normal import path (razor-media
-//!   probe, History op) and place the files on V1/A1 at 0.
+//!   probe, History op) and place the files on V1/A1 at 0. `RAZOR_SHOT_IMPORT_BIN=1` imports into the bin only.
 //! - `RAZOR_SHOT_SOURCE=<secs>`: open the first bin item in the source monitor at that time.
 //! - `RAZOR_SHOT_PROXY=off`: play the original files even when proxies are done (the
 //!   project's proxy mode), to measure decoding the originals.
@@ -233,11 +233,13 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             Step::Import(paths) => {
                 let seq = app.cx.sequence();
                 let place = Placement { video: seq.video_tracks.first().map(|t| t.id), audio: seq.audio_tracks.first().map(|t| t.id), at: Time::ZERO };
-                eprintln!("script: importing {} files", paths.len());
-                app.import(paths, Some(place), ctx);
+                // RAZOR_SHOT_IMPORT_BIN=1: into the bin only, like File > Import, to cut from there.
+                let bin_only = env("RAZOR_SHOT_IMPORT_BIN").is_some();
+                eprintln!("script: importing {} files{}", paths.len(), if bin_only { " into the bin" } else { "" });
+                app.import(paths, (!bin_only).then_some(place), ctx);
             }
             Step::WaitImport => {
-                if app.importer.busy() || app.cx.sequence().items().count() == 0 {
+                if app.importer.busy() || (app.cx.sequence().items().count() == 0 && (env("RAZOR_SHOT_IMPORT_BIN").is_none() || app.cx.project.media.is_empty())) {
                     s.steps.push_front(Step::WaitImport);
                     return false;
                 }
