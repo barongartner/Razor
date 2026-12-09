@@ -79,6 +79,18 @@ pub fn draw(p: &Painter, rect: Rect, name: &str, tint: Color32) -> bool {
     true
 }
 
+/// The glyph `name` as a 16 point egui image, for widgets that take one
+/// (`Button::image_and_text`, `Ui::menu_image_text_button`). Blank if the glyph is missing.
+pub fn image(ctx: &egui::Context, name: &str, tint: Color32) -> egui::Image<'static> {
+    match atlas(ctx).and_then(|a| a.rects.get(name).map(|r| (a, r))) {
+        Some((a, r)) => {
+            let uv = Rect::from_min_size(pos2(r[0] / a.size[0], r[1] / a.size[1]), vec2(r[2] / a.size[0], r[3] / a.size[1]));
+            egui::Image::from_texture((a.tex.id(), vec2(16.0, 16.0))).uv(uv).tint(tint)
+        }
+        None => egui::Image::from_texture((egui::TextureId::default(), vec2(16.0, 16.0))).tint(Color32::TRANSPARENT),
+    }
+}
+
 /// True if the atlas has a glyph called `name` (tests check every icon the app names).
 #[cfg(test)]
 pub fn has(name: &str) -> bool {

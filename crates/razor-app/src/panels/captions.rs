@@ -313,7 +313,7 @@ impl Captions {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("{} cues", t.cues.len())).font(style::small()).color(style::dim(ui)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::button(ui, "+ Cue at Playhead").clicked() {
+                if style::glyph_button(ui, "add", "Cue at Playhead").clicked() {
                     self.acts.push(Act::AddCue(t.id));
                 }
             });

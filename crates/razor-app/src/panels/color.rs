@@ -66,7 +66,7 @@ fn add_buttons(ui: &mut Ui, item: &Item, want: impl Fn(&EffectDescriptor) -> boo
     }
     ui.horizontal_wrapped(|ui| {
         for d in missing {
-            if style::button(ui, &format!("+ {}", d.name)).on_hover_text(d.description).clicked() {
+            if style::glyph_button(ui, "add", d.name).on_hover_text(format!("Add {}: {}", d.name, d.description)).clicked() {
                 out.push((item.id, d.id));
             }
         }

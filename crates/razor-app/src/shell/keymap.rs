@@ -528,7 +528,14 @@ impl ShortcutEditor {
                                         }
                                     }
                                     let capturing = self.capturing == Some(a);
-                                    if ui.add(egui::Button::new(if capturing { "..." } else { "+" }).small().selected(capturing)).on_hover_text("Add a shortcut").clicked() {
+                                    let add = if capturing {
+                                        ui.add(egui::Button::new("Press a key").small().selected(true))
+                                    } else {
+                                        let b = ui.add(egui::Button::new("").small().min_size(egui::vec2(18.0, 18.0)));
+                                        crate::icons::draw(ui.painter(), b.rect, "add", crate::theme::TEXT_DIM);
+                                        b
+                                    };
+                                    if add.on_hover_text("Add a shortcut").clicked() {
                                         self.capturing = Some(a);
                                     }
                                 });
