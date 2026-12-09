@@ -163,10 +163,13 @@ impl Panel for AskAi {
             for (i, e) in self.entries.iter_mut().enumerate() {
                 match e {
                     Entry::User(t) => {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        // Right-aligned but top-down: in a right-to-left layout the label never
+                        // wraps, so a long message grew left past the panel and pushed the whole
+                        // transcript off its left edge.
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                             egui::Frame::new().fill(theme::BG4).corner_radius(8).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                                 ui.set_max_width(w * 0.8);
-                                ui.label(egui::RichText::new(t.as_str()).font(style::body()).color(theme::TEXT));
+                                ui.add(egui::Label::new(egui::RichText::new(t.as_str()).font(style::body()).color(theme::TEXT)).wrap());
                             });
                         });
                     }
