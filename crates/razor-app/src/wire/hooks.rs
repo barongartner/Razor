@@ -439,42 +439,71 @@ impl AnalysisJobs for AnalysisHook {
 pub struct Transcripts {
     analysis: Arc<Analysis>,
     loaded: HashMap<MediaId, (String, Result<Vec<Word>, String>)>,
-    generation: u64,
+    /// Transcript files being read on a worker, by the path asked for.
+    loading: HashMap<MediaId, String>,
+    inbox: Arc<Mutex<Vec<(MediaId, String, Result<Vec<Word>, String>)>>>,
+    /// Bumped by the worker when a file lands, so the panel asks again.
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    /// cache_dir for the project's cache setting (it checks the disk, so not every call).
+    cache: Option<(String, PathBuf)>,
+    ctx: egui::Context,
 }
 
 impl Transcripts {
-    pub fn new(analysis: Arc<Analysis>) -> Transcripts {
-        Transcripts { analysis, loaded: HashMap::new(), generation: 0 }
+    pub fn new(analysis: Arc<Analysis>, ctx: egui::Context) -> Transcripts {
+        Transcripts { analysis, loaded: HashMap::new(), loading: HashMap::new(), inbox: Default::default(), generation: Default::default(), cache: None, ctx }
     }
 }
 
 impl TranscriptSource for Transcripts {
+    /// Never reads the disk on the caller's thread: a transcript file that isn't loaded yet
+    /// is read and parsed on a worker, and reads as Pending until it lands.
     fn words(&mut self, media: MediaId) -> TranscriptState<'_> {
+        for (m, key, r) in self.inbox.lock().drain(..) {
+            if self.loading.get(&m) == Some(&key) {
+                self.loading.remove(&m);
+            }
+            self.loaded.insert(m, (key, r));
+        }
         let p = self.analysis.snapshot.lock().clone();
         let done = p.media(media).and_then(|m| m.analysis_done(AnalysisKind::Transcript)).map(|s| {
             let path = PathBuf::from(s);
-            if path.is_absolute() { path } else { crate::wire::cache_dir(&p).join(path) }
+            if path.is_absolute() {
+                return path;
+            }
+            if self.cache.as_ref().map(|c| c.0 != p.settings.cache_dir).unwrap_or(true) {
+                self.cache = Some((p.settings.cache_dir.clone(), crate::wire::cache_dir(&p)));
+            }
+            self.cache.as_ref().map(|c| c.1.join(&path)).unwrap_or(path)
         });
         if let Some(path) = done {
             let key = path.to_string_lossy().into_owned();
-            if self.loaded.get(&media).map(|e| e.0 != key).unwrap_or(true) {
-                let r = std::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|s| serde_json::from_str::<razor_analysis::Transcript>(&s).map_err(|e| e.to_string()))
-                    .map(|t| t.to_core_words());
-                self.loaded.insert(media, (key, r));
-                self.generation += 1;
+            if self.loaded.get(&media).map(|e| e.0 == key).unwrap_or(false) {
+                return match &self.loaded[&media].1 {
+                    Ok(w) => TranscriptState::Ready(w),
+                    Err(e) => TranscriptState::Failed(e),
+                };
             }
-            return match &self.loaded[&media].1 {
-                Ok(w) => TranscriptState::Ready(w),
-                Err(e) => TranscriptState::Failed(e),
-            };
+            if self.loading.get(&media) != Some(&key) {
+                self.loading.insert(media, key.clone());
+                let (inbox, generation, ctx) = (self.inbox.clone(), self.generation.clone(), self.ctx.clone());
+                let _ = std::thread::Builder::new().name("razor-transcript-load".into()).spawn(move || {
+                    let r = std::fs::read_to_string(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| serde_json::from_str::<razor_analysis::Transcript>(&s).map_err(|e| e.to_string()))
+                        .map(|t| t.to_core_words());
+                    inbox.lock().push((media, key, r));
+                    generation.fetch_add(1, std::sync::atomic::Ordering::Release);
+                    ctx.request_repaint();
+                });
+            }
+            return TranscriptState::Pending;
         }
-        let pending = self.analysis.queue.jobs().iter().any(|j| j.media.id == media && matches!(j.kind, JobKind::Transcript { .. }) && !j.state.is_finished());
+        let pending = self.analysis.queue.any(|j| j.media.id == media && matches!(j.kind, JobKind::Transcript { .. }) && !j.state.is_finished());
         if pending { TranscriptState::Pending } else { TranscriptState::Missing }
     }
     fn generation(&self) -> u64 {
-        self.generation
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

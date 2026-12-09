@@ -152,7 +152,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     h.export = Some(Box::new(hooks::Export::new(&gpu, ctx.clone())));
     if let Some(a) = &analysis {
         h.analysis = Some(Box::new(hooks::AnalysisHook(a.clone())));
-        h.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone())));
+        h.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone(), ctx.clone())));
     }
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
 

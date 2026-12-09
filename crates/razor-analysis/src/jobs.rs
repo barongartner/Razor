@@ -508,6 +508,10 @@ impl JobQueue {
     pub fn jobs(&self) -> Vec<Job> {
         self.shared.state.lock().unwrap().jobs.clone()
     }
+    /// True if any job matches, without copying the list (the UI asks this every frame).
+    pub fn any(&self, f: impl Fn(&Job) -> bool) -> bool {
+        self.shared.state.lock().unwrap().jobs.iter().any(f)
+    }
     pub fn job(&self, id: JobId) -> Option<Job> {
         self.shared.state.lock().unwrap().jobs.iter().find(|j| j.id == id).cloned()
     }
