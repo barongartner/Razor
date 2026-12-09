@@ -676,6 +676,9 @@ pub fn flow_request(item: &Item, seq_rate: Rate, media_duration: Time) -> Option
 }
 
 impl Shared {
+    /// Write jobs.json. Only the serializing holds the state lock: the UI thread takes that
+    /// lock too (syncing results into the project, the transcript panel), so the disk write
+    /// happens after it's released.
     fn save(&self) {
         let st = self.state.lock().unwrap();
         // Keep the newest 2000 finished jobs; drop older history.
@@ -699,6 +702,7 @@ impl Shared {
         } else {
             serde_json::to_string(&*st)
         };
+        drop(st);
         if let Ok(s) = s {
             if std::fs::write(&tmp, s).is_ok() {
                 let _ = std::fs::rename(&tmp, &path);
