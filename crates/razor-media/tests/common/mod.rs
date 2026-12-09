@@ -52,6 +52,9 @@ pub fn media(name: &str) -> PathBuf {
             "-t", "10", "-c:v", "libx264", "-preset", "veryfast", "-g", "60", "-bf", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "128k", name,
         ]),
         "Plain 360p.mp4" => ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-pix_fmt", "yuv420p", name]),
+        "Anamorphic 360p.mp4" => ffmpeg(&[
+            "-f", "lavfi", "-i", "testsrc2=size=480x360:rate=30", "-t", "1", "-vf", "setsar=4/3", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", name,
+        ]),
         "Rotated 360p.mp4" => ffmpeg(&["-display_rotation", "90", "-i", "Plain 360p.mp4", "-c", "copy", name]),
         "VFR 360p.mp4" => ffmpeg(&[
             "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-frames:v", "45", "-vf", "setpts='if(lt(N,30),N/30,1+(N-30)/15)/TB'",

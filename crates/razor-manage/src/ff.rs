@@ -7,7 +7,7 @@
 
 use crate::ctl::{Ctl, IoContext, ManageError, Result};
 use crate::fsops::Meter;
-use razor_core::{AudioInfo, FLICKS_PER_SECOND, MediaInfo, MediaKind, Rate, Time, VideoInfo};
+use razor_core::{AudioInfo, FLICKS_PER_SECOND, MediaInfo, MediaKind, Rate, Sar, Time, VideoInfo};
 use serde_json::Value as J;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -171,6 +171,23 @@ fn rate_of(v: &J) -> Rate {
     Rate::FPS_30
 }
 
+/// A `num/den` rate from ffprobe, 0 when missing or `0/0`.
+fn ratio_of(v: &J, key: &str) -> f64 {
+    match s(v, key).split_once('/').map(|(a, b)| (a.parse::<f64>(), b.parse::<f64>())) {
+        Some((Ok(a), Ok(b))) if a > 0.0 && b > 0.0 => a / b,
+        _ => 0.0,
+    }
+}
+
+/// Measured timing from ffprobe's stream fields (no packets read): average rate, and variable
+/// rate when the average and the base rate disagree (phones). The base rate is then the
+/// fastest the stream runs.
+fn timing_of(v: &J) -> (bool, f64, f64) {
+    let (avg, base) = (ratio_of(v, "avg_frame_rate"), ratio_of(v, "r_frame_rate"));
+    let vfr = avg > 0.0 && base > 0.0 && (avg - base).abs() / base > 0.01;
+    (vfr, avg, if vfr { base.max(avg) } else { 0.0 })
+}
+
 const IMAGE_FORMATS: [&str; 8] = ["image2", "png_pipe", "jpeg_pipe", "webp_pipe", "bmp_pipe", "tiff_pipe", "gif", "jpegxl_pipe"];
 
 /// Probe a file. `kind`, `duration`, picture, sound, container, tags and size, plus the
@@ -242,6 +259,7 @@ pub(crate) fn parse_probe(j: &J, file_size: u64) -> Result<Probe> {
                         rotation = r.rem_euclid(360);
                     }
                 }
+                let (vfr, avg_fps, max_fps) = timing_of(&st);
                 video = Some(VideoInfo {
                     width: i(&st, "width").unwrap_or(0) as u32,
                     height: i(&st, "height").unwrap_or(0) as u32,
@@ -256,6 +274,10 @@ pub(crate) fn parse_probe(j: &J, file_size: u64) -> Result<Probe> {
                     color_matrix: s(&st, "color_space").to_string(),
                     full_range: s(&st, "color_range") == "pc",
                     stream_index: index,
+                    sar: Sar::parse(s(&st, "sample_aspect_ratio")).unwrap_or_default(),
+                    vfr,
+                    avg_fps,
+                    max_fps,
                 });
                 v_duration = duration;
             }

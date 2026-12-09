@@ -236,6 +236,9 @@ fn build<'a>(c: &mut Ctx<'a>, s: El<'a>, any_links: bool) {
         mark_out,
         master_effects: Vec::new(),
         master_volume_db: 0.0,
+        auditions: Default::default(),
+        item_roles: Default::default(),
+        track_folders: Default::default(),
     });
 }
 

@@ -4,7 +4,7 @@
 //! Stored per media stream as JSON at `CacheKey::tags_path` (see `cache`). The clip-level role
 //! goes into `MediaItem::audio_role` through `Project::set_audio_role`.
 
-use razor_core::{AudioRole, Time, TimeRange};
+use razor_core::{AudioRole, RoleKind, Time, TimeRange};
 use serde::{Deserialize, Serialize};
 
 /// Windows quieter than this are silence and get no role.
@@ -24,25 +24,35 @@ pub struct RoleScores {
 }
 
 impl RoleScores {
-    pub fn get(&self, r: AudioRole) -> f64 {
-        match r {
-            AudioRole::Dialogue => self.dialogue,
-            AudioRole::Music => self.music,
-            AudioRole::Sfx => self.sfx,
-            AudioRole::Ambience => self.ambience,
+    /// Score of a role. The tagger knows the four built-in roles; custom roles score 0.
+    pub fn get(&self, r: &AudioRole) -> f64 {
+        match r.role {
+            RoleKind::Dialogue => self.dialogue,
+            RoleKind::Music => self.music,
+            RoleKind::Effects => self.sfx,
+            RoleKind::Ambience => self.ambience,
+            RoleKind::Custom { .. } => 0.0,
         }
     }
-    pub fn set(&mut self, r: AudioRole, v: f64) {
-        match r {
-            AudioRole::Dialogue => self.dialogue = v,
-            AudioRole::Music => self.music = v,
-            AudioRole::Sfx => self.sfx = v,
-            AudioRole::Ambience => self.ambience = v,
+    pub fn set(&mut self, r: &AudioRole, v: f64) {
+        match r.role {
+            RoleKind::Dialogue => self.dialogue = v,
+            RoleKind::Music => self.music = v,
+            RoleKind::Effects => self.sfx = v,
+            RoleKind::Ambience => self.ambience = v,
+            RoleKind::Custom { .. } => {}
         }
     }
     /// Highest-scoring role and its score.
     pub fn best(&self) -> (AudioRole, f64) {
-        AudioRole::ALL.into_iter().map(|r| (r, self.get(r))).fold((AudioRole::Sfx, f64::MIN), |a, b| if b.1 > a.1 { b } else { a })
+        RoleKind::BUILTIN
+            .into_iter()
+            .map(AudioRole::new)
+            .map(|r| {
+                let v = self.get(&r);
+                (r, v)
+            })
+            .fold((AudioRole::effects(), f64::MIN), |a, b| if b.1 > a.1 { b } else { a })
     }
 }
 
@@ -80,8 +90,8 @@ impl WindowTag {
                 let (hr, hs) = h.best();
                 return (hs >= MIN_SCORE).then_some(hr);
             }
-            if r == AudioRole::Sfx && h.ambience >= 0.5 {
-                return Some(AudioRole::Ambience);
+            if r == AudioRole::effects() && h.ambience >= 0.5 {
+                return Some(AudioRole::ambience());
             }
         }
         (s >= MIN_SCORE).then_some(r)
@@ -108,7 +118,7 @@ impl ClipTags {
             return s;
         }
         for r in &roles {
-            s.set(*r, s.get(*r) + 1.0 / roles.len() as f64);
+            s.set(r, s.get(r) + 1.0 / roles.len() as f64);
         }
         s
     }
@@ -118,7 +128,7 @@ impl ClipTags {
     pub fn dominant(&self) -> Option<AudioRole> {
         let s = self.shares();
         if s.dialogue >= DIALOGUE_SHARE {
-            return Some(AudioRole::Dialogue);
+            return Some(AudioRole::dialogue());
         }
         let (r, v) = s.best();
         (v > 0.0).then_some(r)
