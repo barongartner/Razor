@@ -30,6 +30,8 @@
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
+//! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
+//!   out again for a new canvas
 
 pub(crate) mod common;
 mod captions;
@@ -47,6 +49,7 @@ mod textedit;
 pub mod smart;
 mod segment;
 mod reframe;
+mod templates;
 mod timeline;
 
 pub use captions::*;
@@ -56,5 +59,6 @@ pub use media::*;
 pub use nest::*;
 pub use sequences::*;
 pub use speed::*;
+pub use templates::*;
 pub use textedit::*;
 pub use timeline::*;

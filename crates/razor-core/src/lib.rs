@@ -17,6 +17,7 @@
 //! - `history`: undo and redo by snapshot
 //! - `validate`: project invariants
 //! - `versions`: the last N autosaves of a project in a folder
+//! - `template`: motion graphics templates (format, layout, field values); ops in `ops/templates.rs`
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
 
@@ -30,6 +31,7 @@ pub mod ops;
 pub mod project;
 pub mod registry;
 pub mod sequence;
+pub mod template;
 pub mod time;
 pub mod validate;
 pub mod value;
