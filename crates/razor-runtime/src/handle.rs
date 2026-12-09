@@ -3,9 +3,8 @@
 //! texture (orphan rule), so frames travel as `Shared<T>` (an `Arc<T>`, cheap to clone) and
 //! `T` says how many bytes it pins through `FrameBytes`.
 //!
+//! - `GpuFrame = Shared<GpuTexture>`: what the GPU compositor (razor-render) makes.
 //! - `CpuFrame = Shared<image::RgbaImage>`: what the CPU fallback compositor makes.
-//! - `GpuFrame = Shared<razor_gpu::Frame>` (feature `gpu`): what razor-render's compositor
-//!   should return.
 
 use razor_engine::FrameHandle;
 use std::ops::Deref;
@@ -51,17 +50,13 @@ impl FrameBytes for image::RgbaImage {
     }
 }
 
-/// A frame from the CPU fallback compositor: straight-alpha sRGB RGBA, upright.
-pub type CpuFrame = Shared<image::RgbaImage>;
-
 #[cfg(feature = "gpu")]
 impl FrameBytes for razor_gpu::Frame {
     fn frame_bytes(&self) -> usize {
-        // FRAME_FORMAT is Rgba16Float: 8 bytes a pixel.
-        self.width as usize * self.height as usize * 8
+        let bpp = if self.texture.format() == razor_gpu::wgpu::TextureFormat::Rgba8Unorm { 4 } else { 8 };
+        self.width as usize * self.height as usize * bpp
     }
 }
 
-/// A frame from razor-render's compositor: a `FRAME_FORMAT` texture on the GPU.
-#[cfg(feature = "gpu")]
-pub type GpuFrame = Shared<razor_gpu::Frame>;
+/// A frame from the CPU fallback compositor: straight-alpha sRGB RGBA, upright.
+pub type CpuFrame = Shared<image::RgbaImage>;

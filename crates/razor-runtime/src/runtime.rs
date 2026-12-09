@@ -4,6 +4,8 @@
 use crate::audio::ProgramAudio;
 use crate::cpu::CpuCompositor;
 use crate::decode::{DecodeHub, MediaDecoder, MediaFrame};
+#[cfg(feature = "gpu")]
+use crate::gpu::{GpuCompositor, GpuFrame, GpuStats};
 use crate::handle::CpuFrame;
 use parking_lot::Mutex;
 use razor_audio::OutputConfig;
@@ -12,6 +14,8 @@ use razor_engine::{
     AudioOut, Compositor, DecodedFrame, Engine, EngineConfig, FrameHandle, FrameSet, Mode, Presented, PreviewEncoderFactory, RenderThread,
     ShuttleKey, Stats,
 };
+#[cfg(feature = "gpu")]
+use razor_gpu::Gpu;
 use razor_media::{DEFAULT_FRAME_CACHE_BYTES, PoolConfig};
 use std::sync::Arc;
 
@@ -106,6 +110,8 @@ pub struct Runtime<O: FrameHandle> {
     hub: Arc<DecodeHub>,
     project: Mutex<Option<Arc<Project>>>,
     engine_cache_bytes: usize,
+    #[cfg(feature = "gpu")]
+    gpu_stats: Mutex<Option<Arc<Mutex<GpuStats>>>>,
     _timer: Option<crate::timer::FineTimer>,
 }
 
@@ -142,6 +148,8 @@ impl<O: FrameHandle> Runtime<O> {
             hub,
             project: Mutex::new(None),
             engine_cache_bytes: cfg.engine.cache_bytes,
+            #[cfg(feature = "gpu")]
+            gpu_stats: Mutex::new(None),
             _timer: timer,
         }
     }
@@ -272,10 +280,34 @@ impl<O: FrameHandle> Runtime<O> {
 }
 
 impl Runtime<CpuFrame> {
-    /// A runtime drawing with the CPU fallback compositor.
+    /// A runtime drawing with the CPU fallback compositor (headless tests, no usable GPU).
     pub fn with_cpu_compositor(cfg: RuntimeConfig) -> Runtime<CpuFrame> {
         let rt = Runtime::new(cfg);
         rt.slot.set(Some(Box::new(CpuCompositor::new())));
         rt
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl Runtime<GpuFrame> {
+    /// A runtime drawing with razor-render on `gpu` (share the UI's device). Returns the
+    /// compositor's live counters too.
+    pub fn with_gpu(cfg: RuntimeConfig, gpu: &Gpu) -> Runtime<GpuFrame> {
+        let rt = Runtime::new(cfg);
+        let c = GpuCompositor::new(gpu);
+        *rt.gpu_stats.lock() = Some(c.stats());
+        rt.slot.set(Some(Box::new(c)));
+        rt
+    }
+
+    /// Open the GPU (`razor_gpu::open(None)`: Vulkan first on this PC) and draw with it.
+    pub fn with_gpu_compositor(cfg: RuntimeConfig) -> anyhow::Result<(Runtime<GpuFrame>, Gpu)> {
+        let gpu = razor_gpu::open(None)?;
+        Ok((Runtime::with_gpu(cfg, &gpu), gpu))
+    }
+
+    /// The GPU compositor's counters (uploads, draw and wait times).
+    pub fn gpu_stats(&self) -> Option<GpuStats> {
+        self.gpu_stats.lock().as_ref().map(|s| s.lock().clone())
     }
 }

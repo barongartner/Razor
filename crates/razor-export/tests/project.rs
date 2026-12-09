@@ -91,6 +91,7 @@ fn import(p: &mut Project, path: &Path) -> MediaId {
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     });
     id
 }
