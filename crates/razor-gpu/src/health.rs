@@ -276,6 +276,12 @@ pub fn take_surface_retry() -> bool {
     counters().surface_retry.swap(false, Ordering::AcqRel)
 }
 
+/// Ask the UI to configure the surface again without counting an error (a run of acquire
+/// failures that wants a reconfigure).
+pub fn request_surface_retry() {
+    counters().surface_retry.store(true, Ordering::Release);
+}
+
 /// Log lines per class before the log goes quiet (then every 100th).
 const LOG_FIRST: u64 = 5;
 
