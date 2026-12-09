@@ -261,9 +261,16 @@ pub struct Export {
     info: HashMap<u64, (PathBuf, ExportWhere, String, bool)>,
     gpu: Gpu,
     ctx: egui::Context,
+    /// razor-enhance's rendered AI audio (Enhance Speech, Isolate Voice), for local exports.
+    ai_cache: Option<PathBuf>,
 }
 
 impl Export {
+    /// Local exports read Enhance Speech and Isolate Voice audio from here, like playback.
+    pub fn set_ai_audio_cache(&mut self, dir: PathBuf) {
+        self.ai_cache = Some(dir);
+    }
+
     pub fn new(gpu: &Gpu, ctx: egui::Context) -> Export {
         let path = presets_path();
         let presets = match razor_export::preset::load_or_init(&path) {
@@ -273,7 +280,7 @@ impl Export {
                 razor_export::preset::builtin()
             }
         };
-        let mut e = Export { queue: razor_export::ExportQueue::new(), presets, path, shown: Vec::new(), jobs: Vec::new(), info: HashMap::new(), gpu: gpu.clone(), ctx };
+        let mut e = Export { queue: razor_export::ExportQueue::new(), presets, path, shown: Vec::new(), jobs: Vec::new(), info: HashMap::new(), gpu: gpu.clone(), ctx, ai_cache: None };
         e.reshow();
         e
     }
@@ -371,9 +378,10 @@ impl ExportQueue for Export {
             ExportWhere::Local => {
                 let gpu = self.gpu.clone();
                 let project = Arc::new(snapshot);
+                let ai_cache = self.ai_cache.clone();
                 Box::new(move |cancel, progress| {
                     let mut frames = ExportFrames(Offline::new(&gpu, project.clone(), seq));
-                    let mut audio = ExportAudio::new(project.clone(), seq);
+                    let mut audio = ExportAudio::new(project.clone(), seq, ai_cache.as_deref());
                     let mut tick = |p: &razor_export::Progress| {
                         progress(p);
                         ctx.request_repaint();

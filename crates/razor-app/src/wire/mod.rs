@@ -155,7 +155,9 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     h.frames = Some(Box::new(vis.clone()));
     h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone(), ctx.clone())));
     h.meters = Some(Box::new(hooks::Meters::new(rt.clone())));
-    h.export = Some(Box::new(hooks::Export::new(&gpu, ctx.clone())));
+    let mut export = hooks::Export::new(&gpu, ctx.clone());
+    export.set_ai_audio_cache(cache.clone());
+    h.export = Some(Box::new(export));
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
     h.previews = Some(Box::new(previews::Previews::new(&gpu, ctx.clone(), cache.clone())));
 

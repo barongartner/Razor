@@ -273,9 +273,15 @@ pub struct ExportAudio {
 }
 
 impl ExportAudio {
-    pub fn new(project: Arc<Project>, seq: SequenceId) -> Option<ExportAudio> {
+    /// `ai_cache`: where razor-enhance keeps rendered Enhance Speech and Isolate Voice audio
+    /// (the project cache), so the export has the processed sound playback has. Blocks not
+    /// rendered yet export as the original.
+    pub fn new(project: Arc<Project>, seq: SequenceId, ai_cache: Option<&Path>) -> Option<ExportAudio> {
         let graph = razor_core::resolve_audio(&project, seq, TimeRange::new(Time::ZERO, Time::MAX))?;
         let provider = MediaAudio::new();
+        if let Some(dir) = ai_cache {
+            provider.set_ai_audio_cache(dir);
+        }
         provider.set_project(project);
         Some(ExportAudio { graph, provider })
     }
