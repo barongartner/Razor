@@ -21,16 +21,13 @@ mod panels;
 mod shell;
 mod theme;
 mod timeline;
+mod wire;
 
 use eframe::egui;
 use eframe::wgpu;
 use razor_core::Project;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-fn arg_value(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
-}
 
 /// Score an adapter: the R7 (AMD) on DX12 first, Vulkan next, then the Intel HD 4600. The GT
 /// 730 is never used.
@@ -72,7 +69,7 @@ fn backends(pref: &str) -> wgpu::Backends {
     }
 }
 
-fn wgpu_options(bench: bool) -> eframe::egui_wgpu::WgpuConfiguration {
+fn wgpu_options(bench: bool, shared: Option<&razor_gpu::GpuContext>) -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{SurfaceConfig, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
     let pref = gpu_pref();
     let mut setup = WgpuSetupCreateNew::without_display_handle();
@@ -99,7 +96,12 @@ fn wgpu_options(bench: bool) -> eframe::egui_wgpu::WgpuConfiguration {
     } else {
         SurfaceConfig::LOW_LATENCY
     };
-    WgpuConfiguration { surface, wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
+    // The device razor-gpu opened (renderer, scopes and egui on one device), else eframe's own.
+    let wgpu_setup = match shared {
+        Some(c) => wire::gpu::existing(c),
+        None => WgpuSetup::CreateNew(setup),
+    };
+    WgpuConfiguration { surface, wgpu_setup, ..Default::default() }
 }
 
 fn list_gpus() {
@@ -140,20 +142,13 @@ fn pollster_block<F: std::future::Future>(f: F) -> F::Output {
 }
 
 fn main() {
+    // `Razor mcp --port P --token T`: Claude Code's MCP server process. It relays stdio to the
+    // running editor's tool server and never opens a window.
+    if let Some(code) = razor_ai::bridge::main_if_mcp() {
+        std::process::exit(code);
+    }
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
-        Some("mcp") => {
-            let port = arg_value(&args, "--port");
-            let token = arg_value(&args, "--token");
-            // TODO(integration): dispatch to razor-ai's bridge once it lands, e.g.
-            //     razor_ai::bridge::run(port, token)
-            // The bridge talks MCP over stdio to `claude -p` and forwards tool calls to the
-            // running editor on 127.0.0.1:<port>, authenticated with <token>. The editor side
-            // (a listener that applies edits on the UI thread inside one History transaction
-            // per Claude message) also lands with razor-ai.
-            eprintln!("Razor: MCP bridge isn't built yet (port {:?}, token given: {})", port, token.is_some());
-            std::process::exit(2);
-        }
         Some("demo") => {
             let Some(out) = args.get(2) else {
                 eprintln!("usage: Razor demo <out.razor> [cuts]");
@@ -225,10 +220,12 @@ fn main() {
     viewport = if shot.is_some() { viewport.with_inner_size([1904.0, 1150.0]).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
     let settings_dir = shell::paths::settings_dir();
     let _ = std::fs::create_dir_all(&settings_dir);
+    let gpu_ctx = wire::gpu::open();
+    let gpu_ctx2 = gpu_ctx.clone();
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: wgpu_options(bench),
+        wgpu_options: wgpu_options(bench, gpu_ctx.as_ref()),
         persist_window: shot.is_none(),
         persistence_path: Some(settings_dir.join("Window.ron")),
         clipboard_shortcuts: false,
@@ -239,7 +236,7 @@ fn main() {
         "Razor",
         options,
         Box::new(move |cc| {
-            let app = app::RazorApp::new(cc, project, path, shot);
+            let app = app::RazorApp::new(cc, project, path, shot, gpu_ctx2);
             Ok(Box::new(app))
         }),
     );

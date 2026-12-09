@@ -18,6 +18,21 @@ razor-core = { path = "../razor-core" }
 # (`Razor mcp`).
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence", "x11", "wayland"] }
 egui_dock = { version = "0.23", features = ["serde"] }
+razor-gpu = { path = "../razor-gpu" }
+razor-render = { path = "../razor-render" }
+razor-fx = { path = "../razor-fx" }
+razor-color = { path = "../razor-color" }
+razor-media = { path = "../razor-media" }
+razor-audio = { path = "../razor-audio" }
+razor-engine = { path = "../razor-engine" }
+razor-runtime = { path = "../razor-runtime", features = ["gpu"] }
+razor-export = { path = "../razor-export" }
+razor-analysis = { path = "../razor-analysis" }
+razor-ai = { path = "../razor-ai" }
+razor-templates = { path = "../razor-templates" }
+parking_lot = "0.13"
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.18"
 directories = "6"
 crossbeam-channel = "0.5"

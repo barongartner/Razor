@@ -158,6 +158,8 @@ pub trait ExportQueue {
     fn cancel(&mut self, job: u64);
     /// Drop finished, failed and cancelled jobs from the list.
     fn clear_finished(&mut self);
+    /// Refresh `jobs()` from the queue. The shell calls it once per frame.
+    fn poll(&mut self) {}
 }
 
 /// What the Claude runner reports while it works on a message.

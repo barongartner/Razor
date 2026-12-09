@@ -1,0 +1,201 @@
+//! Scripted steps for the screenshot mode (`RAZOR_SHOT`), so an end-to-end check needs no
+//! person at the keyboard. Each variable adds a step; they run in this order and the
+//! screenshot is taken once all of them are done and the program monitor shows the exact
+//! frame at the playhead:
+//!
+//! - `RAZOR_SHOT_IMPORT=<file>|<file>`: import through the normal import path (razor-media
+//!   probe, History op) and place the files on V1/A1 at 0.
+//! - `RAZOR_SHOT_SEEK=<secs>`: move the playhead.
+//! - `RAZOR_SHOT_CUT=<secs>`: add an edit (split) at that time on the targeted tracks.
+//! - `RAZOR_SHOT_PLAY=<secs>`: play for that long, then stop (logs the frames the engine drew).
+//! - `RAZOR_SHOT_EXPORT=<out.mp4>`: queue an export through the Export hook
+//!   (`RAZOR_SHOT_PRESET`, default `youtube_1080p`) and wait for it.
+//! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
+
+use crate::app::RazorApp;
+use crate::panels::hooks::{ExportRequest, ExportWhere, JobState};
+use crate::shell::import::Placement;
+use eframe::egui;
+use razor_core::{Time, TimeRange};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+enum Step {
+    Import(Vec<PathBuf>),
+    WaitImport,
+    Seek(f64),
+    WaitFrame,
+    Cut(f64),
+    Play(f64),
+    Playing { until: Instant, start: Time, frames: Vec<Time> },
+    Export(PathBuf, String),
+    WaitExport(u64),
+    Hold(f64),
+    Holding(Instant),
+}
+
+pub struct Script {
+    steps: VecDeque<Step>,
+    frame_wait: u32,
+}
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn secs(k: &str) -> Option<f64> {
+    env(k).and_then(|v| v.parse().ok())
+}
+
+impl Script {
+    pub fn from_env() -> Option<Script> {
+        let mut steps = VecDeque::new();
+        if let Some(v) = env("RAZOR_SHOT_IMPORT") {
+            steps.push_back(Step::Import(v.split('|').map(PathBuf::from).collect()));
+            steps.push_back(Step::WaitImport);
+        }
+        if let Some(t) = secs("RAZOR_SHOT_SEEK") {
+            steps.push_back(Step::Seek(t));
+        }
+        if let Some(t) = secs("RAZOR_SHOT_CUT") {
+            steps.push_back(Step::Cut(t));
+        }
+        if let Some(t) = secs("RAZOR_SHOT_PLAY") {
+            steps.push_back(Step::WaitFrame);
+            steps.push_back(Step::Play(t));
+        }
+        if let Some(out) = env("RAZOR_SHOT_EXPORT") {
+            steps.push_back(Step::Export(PathBuf::from(out), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into())));
+        }
+        if let Some(t) = secs("RAZOR_SHOT_HOLD") {
+            steps.push_back(Step::Hold(t));
+        }
+        (!steps.is_empty()).then_some(Script { steps, frame_wait: 0 })
+    }
+}
+
+/// The program monitor shows the exact frame at the playhead, drawn from the current project.
+fn frame_ready(app: &RazorApp) -> bool {
+    let Some(w) = &app.wire else { return true };
+    w.shown.lock().as_ref().map(|p| p.time == app.cx.playhead && p.revision == app.cx.project.revision).unwrap_or(false)
+}
+
+/// Run the next steps. True once everything is done and the picture is settled.
+pub fn tick(app: &mut RazorApp, ctx: &egui::Context) -> bool {
+    let Some(mut s) = app.script.take() else { return true };
+    let done = run(app, &mut s, ctx);
+    app.script = Some(s);
+    done
+}
+
+fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
+    ctx.request_repaint_after(Duration::from_millis(16));
+    loop {
+        let Some(step) = s.steps.pop_front() else {
+            // Last: the exact frame at the playhead (give up after ~10 s and shoot anyway).
+            s.frame_wait += 1;
+            return frame_ready(app) || s.frame_wait > 600;
+        };
+        match step {
+            Step::Import(paths) => {
+                let seq = app.cx.sequence();
+                let place = Placement { video: seq.video_tracks.first().map(|t| t.id), audio: seq.audio_tracks.first().map(|t| t.id), at: Time::ZERO };
+                eprintln!("script: importing {} files", paths.len());
+                app.import(paths, Some(place), ctx);
+            }
+            Step::WaitImport => {
+                if app.importer.busy() || app.cx.sequence().items().count() == 0 {
+                    s.steps.push_front(Step::WaitImport);
+                    return false;
+                }
+                let sq = app.cx.sequence();
+                eprintln!("script: imported; {} media, {} items, sequence {:.2} s", app.cx.project.media.len(), sq.items().count(), sq.duration().secs());
+                app.timeline.fit();
+            }
+            Step::Seek(t) => {
+                let t = Time::from_secs(t).round_frame(app.cx.rate());
+                app.seek(t);
+                eprintln!("script: seek {:.3} s", t.secs());
+            }
+            Step::WaitFrame => {
+                if !frame_ready(app) {
+                    s.steps.push_front(Step::WaitFrame);
+                    return false;
+                }
+                eprintln!("script: monitor shows {:.3} s", app.cx.playhead.secs());
+            }
+            Step::Cut(t) => {
+                let t = Time::from_secs(t).round_frame(app.cx.rate());
+                app.seek(t);
+                let before = app.cx.sequence().items().count();
+                crate::timeline::edit::split_at_playhead(&mut app.cx, false);
+                eprintln!("script: add edit at {:.3} s: {} -> {} items", t.secs(), before, app.cx.sequence().items().count());
+            }
+            Step::Play(t) => {
+                let start = app.cx.playhead;
+                app.play(1.0);
+                eprintln!("script: play from {:.3} s for {t} s", start.secs());
+                s.steps.push_front(Step::Playing { until: Instant::now() + Duration::from_secs_f64(t), start, frames: Vec::new() });
+                return false;
+            }
+            Step::Playing { until, start, mut frames } => {
+                if let Some(p) = app.wire.as_ref().and_then(|w| w.shown.lock().as_ref().map(|p| p.time)) {
+                    if frames.last() != Some(&p) {
+                        frames.push(p);
+                    }
+                }
+                if Instant::now() < until {
+                    s.steps.push_front(Step::Playing { until, start, frames });
+                    return false;
+                }
+                app.pause();
+                let distinct = frames.len();
+                eprintln!(
+                    "script: played {:.3} s -> {:.3} s, the monitor showed {distinct} different frames ({})",
+                    start.secs(),
+                    app.cx.playhead.secs(),
+                    frames.iter().take(12).map(|t| format!("{:.3}", t.secs())).collect::<Vec<_>>().join(" ")
+                );
+                s.steps.push_front(Step::WaitFrame);
+            }
+            Step::Export(out, preset) => {
+                let seq = app.cx.seq;
+                let range = TimeRange::new(Time::ZERO, app.cx.sequence().duration());
+                let req = ExportRequest { preset, sequence: seq, range, output: out.clone(), location: ExportWhere::Local };
+                let project = app.cx.project.clone();
+                match app.cx.panels.hooks.export.as_mut().map(|q| q.add(&project, req)) {
+                    Some(Ok(id)) => {
+                        eprintln!("script: export {} queued (job {id})", out.display());
+                        s.steps.push_front(Step::WaitExport(id));
+                    }
+                    Some(Err(e)) => eprintln!("script: export refused: {e}"),
+                    None => eprintln!("script: no export hook"),
+                }
+                crate::app::show_export_page(app);
+                return false;
+            }
+            Step::WaitExport(id) => {
+                let st = app.cx.panels.hooks.export.as_ref().and_then(|q| q.jobs().iter().find(|j| j.id == id).map(|j| j.state.clone()));
+                match st {
+                    Some(JobState::Queued) | Some(JobState::Running { .. }) => {
+                        s.steps.push_front(Step::WaitExport(id));
+                        return false;
+                    }
+                    other => eprintln!("script: export finished: {other:?}"),
+                }
+            }
+            Step::Hold(t) => {
+                s.steps.push_front(Step::Holding(Instant::now() + Duration::from_secs_f64(t)));
+                return false;
+            }
+            Step::Holding(until) => {
+                if Instant::now() < until {
+                    s.steps.push_front(Step::Holding(until));
+                    return false;
+                }
+            }
+        }
+    }
+}

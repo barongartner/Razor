@@ -76,10 +76,19 @@ pub struct RazorApp {
     bench: Vec<Stats>,
     bench_queue: Vec<(ScriptKind, String)>,
     last_cpu: f32,
+    /// The real crates behind the shell (engine, GPU, hooks). None without a GPU.
+    pub wire: Option<crate::wire::Wire>,
+    /// Scripted steps for the screenshot mode.
+    pub script: Option<crate::wire::script::Script>,
+}
+
+/// Bring the Export page forward (scripted exports show their queue).
+pub fn show_export_page(app: &mut RazorApp) {
+    app.set_page(Page::Export);
 }
 
 impl RazorApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>) -> RazorApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>, gpu_ctx: Option<razor_gpu::GpuContext>) -> RazorApp {
         let fonts = theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         if !crate::timeline::icons::load_atlas(&cc.egui_ctx) {
@@ -146,7 +155,10 @@ impl RazorApp {
             bench: Vec::new(),
             bench_queue: Vec::new(),
             last_cpu: 0.0,
+            wire: None,
+            script: None,
         };
+        crate::wire::install(&mut app, cc, gpu_ctx);
         std::mem::swap(&mut app.timeline, &mut timeline);
         if let Some(p) = path {
             app.settings.add_recent(&p);
@@ -156,6 +168,7 @@ impl RazorApp {
             app.status.set("Import isn't wired: ffprobe.exe not found and razor-media's prober isn't connected yet".into());
         }
         if let Some(plan) = shot {
+            app.script = crate::wire::script::Script::from_env();
             app.setup_shot(&plan);
             app.shooter = Some(Shooter::new(plan));
         }
@@ -553,6 +566,9 @@ impl RazorApp {
         for done in self.importer.poll() {
             let placed = done.place.is_some();
             let ids = import::apply(&mut self.cx, done);
+            if let Some(w) = &self.wire {
+                w.on_import(&self.cx.project, &ids);
+            }
             if !placed {
                 if let Some(first) = ids.first() {
                     if self.cx.source.is_none() {
@@ -960,6 +976,7 @@ impl eframe::App for RazorApp {
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();
         }
+        crate::wire::tick(self);
 
         // Quit with unsaved work asks first.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed && self.cx.dirty() && self.shooter.is_none() {
@@ -981,7 +998,7 @@ impl eframe::App for RazorApp {
 
         // Screenshot / benchmark.
         if self.shooter.is_some() {
-            let ready = self.bench_tick();
+            let ready = self.bench_tick() && crate::wire::script::tick(self, &ctx);
             let close = self.shooter.as_mut().map(|s| s.tick(&ctx, ready)).unwrap_or(false);
             if close {
                 self.quit_confirmed = true;
