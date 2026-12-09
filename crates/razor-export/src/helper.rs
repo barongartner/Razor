@@ -926,7 +926,7 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
             Some((g, r)) => (Some(g), r),
             None => (None, req.source.rate),
         };
-        let sr = req.preset.audio.as_ref().and_then(|a| a.sample_rate).unwrap_or(req.source.sample_rate);
+        let sr = req.preset.audio.as_ref().map(|a| a.output_rate(req.source.sample_rate)).unwrap_or(req.source.sample_rate);
         let t = Timing::new(req.range, rate, sr, geom.is_some());
         let exp = Expected {
             container: req.preset.container,

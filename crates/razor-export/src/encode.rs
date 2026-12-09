@@ -29,6 +29,7 @@ pub fn av_pix_fmt(p: PixFmt) -> AVPixelFormat {
     match p {
         PixFmt::Yuv420p => AVPixelFormat::AV_PIX_FMT_YUV420P,
         PixFmt::Yuv420p10 => AVPixelFormat::AV_PIX_FMT_YUV420P10LE,
+        PixFmt::Yuv422p => AVPixelFormat::AV_PIX_FMT_YUV422P,
         PixFmt::Yuv422p10 => AVPixelFormat::AV_PIX_FMT_YUV422P10LE,
         PixFmt::Yuv444p10 => AVPixelFormat::AV_PIX_FMT_YUV444P10LE,
         PixFmt::Yuva444p10 => AVPixelFormat::AV_PIX_FMT_YUVA444P10LE,
@@ -174,10 +175,16 @@ fn configure_video(
         }
         (RateControl::Crf { crf, max_kbps, buffer_kbps }, _) => {
             vbv(ctx, *max_kbps, *buffer_kbps);
-            if name == "libaom-av1" {
+            if name == "libaom-av1" || name == "libvpx-vp9" {
+                // Constant quality: libaom and libvpx only honor crf with no target bitrate.
                 ctx.bit_rate = 0;
             }
             ff::set_opt(obj, "crf", &format!("{crf}"))?;
+        }
+        (RateControl::TwoPass { kbps, max_kbps }, _) => {
+            // The pass itself (flags and stats file) comes in through `options`, set by export.
+            ctx.bit_rate = *kbps as i64 * 1000;
+            vbv(ctx, *max_kbps, None);
         }
         (RateControl::Bitrate { kbps, max_kbps, buffer_kbps }, _) => {
             ctx.bit_rate = *kbps as i64 * 1000;
@@ -205,23 +212,51 @@ fn configure_video(
         ff::set_opt(obj, "profile", p)?;
     }
     if let Some(l) = &v.level {
-        ff::set_opt(obj, "level", l)?;
+        // x265 takes its level through x265-params (below).
+        if name != "libx265" {
+            ff::set_opt(obj, "level", l)?;
+        }
     }
     if let Some(s) = &v.speed {
-        let key = if codec == VideoCodec::H264Amf { "quality" } else if name == "libaom-av1" { "cpu-used" } else { "preset" };
+        let key = if codec == VideoCodec::H264Amf {
+            "quality"
+        } else if name == "libaom-av1" || name == "libvpx-vp9" {
+            "cpu-used"
+        } else {
+            "preset"
+        };
         ff::set_opt(obj, key, s)?;
     }
-    if name == "libx265" && !v.options.contains_key("x265-params") {
-        ff::set_opt(obj, "x265-params", "log-level=error")?;
+    if name == "libvpx-vp9" {
+        ff::set_opt(obj, "row-mt", "1")?;
+        ff::set_opt(obj, "deadline", "good")?;
+    }
+    if name == "libx265" {
+        ff::set_opt(obj, "x265-params", &x265_params(v))?;
     }
     if codec == VideoCodec::ProRes && !v.options.contains_key("vendor") {
         // Apple's vendor id makes Final Cut and QuickTime treat the file as their own.
         ff::set_opt(obj, "vendor", "apl0")?;
     }
     for (k, val) in &v.options {
+        if name == "libx265" && k == "x265-params" {
+            continue;
+        }
         ff::set_opt(obj, k, val)?;
     }
     Ok(())
+}
+
+/// x265-params for a preset: quiet logging, the level, then the preset's own params.
+pub fn x265_params(v: &VideoSettings) -> String {
+    let mut parts = vec!["log-level=error".to_string()];
+    if let Some(l) = v.level.as_deref().filter(|l| !l.is_empty()) {
+        parts.push(format!("level-idc={l}"));
+    }
+    if let Some(extra) = v.options.get("x265-params").filter(|e| !e.is_empty()) {
+        parts.push(extra.clone());
+    }
+    parts.join(":")
 }
 
 /// Smart rendering splices copied packets and several encoder runs into one stream, so their
@@ -326,6 +361,7 @@ pub struct EncoderSetup<'a> {
 fn audio_fmt(codec: AudioCodec) -> AVSampleFormat {
     match codec {
         AudioCodec::Aac | AudioCodec::Mp3 => AVSampleFormat::AV_SAMPLE_FMT_FLTP,
+        AudioCodec::Opus => AVSampleFormat::AV_SAMPLE_FMT_FLT,
         AudioCodec::Pcm16 => AVSampleFormat::AV_SAMPLE_FMT_S16,
         AudioCodec::Pcm24 => AVSampleFormat::AV_SAMPLE_FMT_S32,
         AudioCodec::Flac => AVSampleFormat::AV_SAMPLE_FMT_S32,
@@ -617,7 +653,7 @@ fn open_video(out: &mut OutputCtx, v: &VideoSettings, s: &EncoderSetup, global: 
 fn open_audio(out: &mut OutputCtx, a: &AudioSettings, s: &EncoderSetup, input: (u32, u16), global: bool, info: &mut EncoderInfo) -> Result<AudioOut> {
     let name = a.codec.encoder();
     let enc = ff::find_encoder(name).ok_or_else(|| anyhow!("no {name} encoder in this FFmpeg build"))?;
-    let out_rate = a.sample_rate.unwrap_or(s.seq_audio.0);
+    let out_rate = a.output_rate(s.seq_audio.0);
     let out_ch = a.channels.unwrap_or(s.seq_audio.1).max(1);
     let fmt = audio_fmt(a.codec);
     let layout = ff::layout_for(out_ch);

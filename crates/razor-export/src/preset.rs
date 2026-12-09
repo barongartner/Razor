@@ -23,6 +23,10 @@ pub enum Container {
     /// One PNG per frame: `<name> 1.png`, `<name> 2.png`, ...
     PngSequence,
     Gif,
+    /// WebM (VP9 or AV1 with Opus).
+    Webm,
+    /// Audio only, lossless.
+    Flac,
 }
 
 impl Container {
@@ -36,6 +40,38 @@ impl Container {
             Container::M4a => "m4a",
             Container::Png | Container::PngSequence => "png",
             Container::Gif => "gif",
+            Container::Webm => "webm",
+            Container::Flac => "flac",
+        }
+    }
+    /// Every container, in the order the export settings list them.
+    pub const ALL: [Container; 11] = [
+        Container::Mp4,
+        Container::Mov,
+        Container::Mkv,
+        Container::Webm,
+        Container::Wav,
+        Container::Mp3,
+        Container::M4a,
+        Container::Flac,
+        Container::Png,
+        Container::PngSequence,
+        Container::Gif,
+    ];
+    /// What the export settings call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Container::Mp4 => "MP4",
+            Container::Mov => "QuickTime (MOV)",
+            Container::Mkv => "Matroska (MKV)",
+            Container::Webm => "WebM",
+            Container::Wav => "WAV (audio only)",
+            Container::Mp3 => "MP3 (audio only)",
+            Container::M4a => "AAC / M4A (audio only)",
+            Container::Flac => "FLAC (audio only)",
+            Container::Png => "PNG still",
+            Container::PngSequence => "PNG sequence",
+            Container::Gif => "Animated GIF",
         }
     }
     /// FFmpeg muxer name. None for the PNG outputs (written frame by frame).
@@ -48,6 +84,8 @@ impl Container {
             Container::Mp3 => "mp3",
             Container::M4a => "ipod",
             Container::Gif => "gif",
+            Container::Webm => "webm",
+            Container::Flac => "flac",
             Container::Png | Container::PngSequence => return None,
         })
     }
@@ -55,7 +93,7 @@ impl Container {
         matches!(self, Container::Png | Container::PngSequence)
     }
     pub fn has_video(self) -> bool {
-        !matches!(self, Container::Wav | Container::Mp3 | Container::M4a)
+        !matches!(self, Container::Wav | Container::Mp3 | Container::M4a | Container::Flac)
     }
     pub fn has_audio(self) -> bool {
         !matches!(self, Container::Png | Container::PngSequence | Container::Gif)
@@ -78,6 +116,11 @@ pub enum VideoCodec {
     Av1,
     Png,
     Gif,
+    /// libvpx-vp9.
+    Vp9,
+    /// Avid DNxHR (the `dnxhd` encoder). The flavour comes from `profile` (dnxhr_lb, dnxhr_sq,
+    /// dnxhr_hq, dnxhr_hqx, dnxhr_444).
+    Dnxhr,
 }
 
 impl VideoCodec {
@@ -91,7 +134,30 @@ impl VideoCodec {
             VideoCodec::Av1 => &["libsvtav1", "libaom-av1"],
             VideoCodec::Png => &["png"],
             VideoCodec::Gif => &["gif"],
+            VideoCodec::Vp9 => &["libvpx-vp9"],
+            VideoCodec::Dnxhr => &["dnxhd"],
         }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            VideoCodec::H264 => "H.264",
+            VideoCodec::H264Amf => "H.264 (AMD hardware)",
+            VideoCodec::H265 => "H.265 / HEVC",
+            VideoCodec::ProRes => "Apple ProRes",
+            VideoCodec::Av1 => "AV1",
+            VideoCodec::Png => "PNG",
+            VideoCodec::Gif => "GIF",
+            VideoCodec::Vp9 => "VP9",
+            VideoCodec::Dnxhr => "Avid DNxHR",
+        }
+    }
+    /// Quality comes from a CRF-style number (or a bitrate), not from the profile.
+    pub fn has_rate_control(self) -> bool {
+        matches!(self, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::Av1 | VideoCodec::Vp9)
+    }
+    /// Two-pass bitrate encoding (x264, x265).
+    pub fn has_two_pass(self) -> bool {
+        matches!(self, VideoCodec::H264 | VideoCodec::H265)
     }
 }
 
@@ -105,9 +171,27 @@ pub enum AudioCodec {
     /// 24-bit PCM.
     Pcm24,
     Flac,
+    /// libopus (WebM, MKV, MP4).
+    Opus,
 }
 
 impl AudioCodec {
+    /// Every audio codec, in the order the export settings list them.
+    pub const ALL: [AudioCodec; 6] = [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Opus, AudioCodec::Pcm16, AudioCodec::Pcm24, AudioCodec::Flac];
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioCodec::Aac => "AAC",
+            AudioCodec::Mp3 => "MP3",
+            AudioCodec::Pcm16 => "PCM 16-bit",
+            AudioCodec::Pcm24 => "PCM 24-bit",
+            AudioCodec::Flac => "FLAC",
+            AudioCodec::Opus => "Opus",
+        }
+    }
+    /// Lossy codecs take a bitrate.
+    pub fn has_bitrate(self) -> bool {
+        matches!(self, AudioCodec::Aac | AudioCodec::Mp3 | AudioCodec::Opus)
+    }
     pub fn encoder(self) -> &'static str {
         match self {
             AudioCodec::Aac => "aac",
@@ -115,6 +199,7 @@ impl AudioCodec {
             AudioCodec::Pcm16 => "pcm_s16le",
             AudioCodec::Pcm24 => "pcm_s24le",
             AudioCodec::Flac => "flac",
+            AudioCodec::Opus => "libopus",
         }
     }
 }
@@ -126,6 +211,8 @@ pub enum PixFmt {
     #[default]
     Yuv420p,
     Yuv420p10,
+    /// 8-bit 4:2:2 (DNxHR LB, SQ, HQ).
+    Yuv422p,
     Yuv422p10,
     Yuv444p10,
     /// ProRes 4444 with alpha.
@@ -153,7 +240,7 @@ impl PixFmt {
     pub fn alignment(self) -> (u32, u32) {
         match self {
             PixFmt::Yuv420p | PixFmt::Yuv420p10 => (2, 2),
-            PixFmt::Yuv422p10 => (2, 1),
+            PixFmt::Yuv422p | PixFmt::Yuv422p10 => (2, 1),
             _ => (1, 1),
         }
     }
@@ -161,12 +248,27 @@ impl PixFmt {
         match self {
             PixFmt::Yuv420p => "yuv420p",
             PixFmt::Yuv420p10 => "yuv420p10le",
+            PixFmt::Yuv422p => "yuv422p",
             PixFmt::Yuv422p10 => "yuv422p10le",
             PixFmt::Yuv444p10 => "yuv444p10le",
             PixFmt::Yuva444p10 => "yuva444p10le",
             PixFmt::Rgb24 => "rgb24",
             PixFmt::Rgba => "rgba",
             PixFmt::Pal8 => "pal8",
+        }
+    }
+    /// What the export settings call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            PixFmt::Yuv420p => "8-bit 4:2:0",
+            PixFmt::Yuv420p10 => "10-bit 4:2:0",
+            PixFmt::Yuv422p => "8-bit 4:2:2",
+            PixFmt::Yuv422p10 => "10-bit 4:2:2",
+            PixFmt::Yuv444p10 => "10-bit 4:4:4",
+            PixFmt::Yuva444p10 => "10-bit 4:4:4 + alpha",
+            PixFmt::Rgb24 => "RGB 8-bit",
+            PixFmt::Rgba => "RGBA 8-bit (alpha)",
+            PixFmt::Pal8 => "256-color palette",
         }
     }
 }
@@ -220,6 +322,13 @@ pub enum RateControl {
     },
     /// Fixed quantizer (prores_ks qscale, AMF qp).
     Quantizer { q: u32 },
+    /// Two-pass average bitrate (x264, x265): a first pass writes encoder statistics, the
+    /// second encodes with them. Renders every frame twice.
+    TwoPass {
+        kbps: u32,
+        #[serde(default)]
+        max_kbps: Option<u32>,
+    },
     /// The encoder's own default (ProRes picks quality from its profile, PNG and GIF have none).
     Default,
 }
@@ -338,11 +447,40 @@ pub struct AudioSettings {
     /// None keeps the sequence channel count.
     #[serde(default)]
     pub channels: Option<u16>,
+    /// Measure the mix's integrated loudness first, then apply one gain so the file lands on
+    /// this target (capped so the peak stays under the ceiling).
+    #[serde(default)]
+    pub normalize: Option<LoudnessTarget>,
 }
 
 impl AudioSettings {
     pub fn new(codec: AudioCodec, bitrate_kbps: Option<u32>) -> AudioSettings {
-        AudioSettings { codec, bitrate_kbps, sample_rate: None, channels: None }
+        AudioSettings { codec, bitrate_kbps, sample_rate: None, channels: None, normalize: None }
+    }
+    /// Sample rate the file gets on a sequence at `seq_rate`. Opus only runs at 48, 24, 16, 12
+    /// or 8 kHz, so anything else becomes 48 kHz.
+    pub fn output_rate(&self, seq_rate: u32) -> u32 {
+        let r = self.sample_rate.unwrap_or(seq_rate);
+        if self.codec == AudioCodec::Opus && ![48000, 24000, 16000, 12000, 8000].contains(&r) { 48000 } else { r }
+    }
+}
+
+/// Loudness normalization target (EBU R128 / ITU BS.1770 integrated loudness).
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoudnessTarget {
+    pub lufs: f64,
+    /// Peak ceiling, dBFS. The gain never pushes the loudest sample above it.
+    #[serde(default = "default_peak_ceiling")]
+    pub peak_db: f64,
+}
+
+fn default_peak_ceiling() -> f64 {
+    -1.0
+}
+
+impl LoudnessTarget {
+    pub fn new(lufs: f64) -> LoudnessTarget {
+        LoudnessTarget { lufs, peak_db: default_peak_ceiling() }
     }
 }
 
@@ -394,18 +532,24 @@ impl Preset {
             let ok = match (c, v.codec) {
                 (Container::Png | Container::PngSequence, VideoCodec::Png) => true,
                 (Container::Gif, VideoCodec::Gif) => true,
-                (Container::Mp4, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::Av1) => true,
-                (Container::Mov, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::ProRes) => true,
-                (Container::Mkv, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::Av1 | VideoCodec::ProRes) => true,
+                (Container::Mp4, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::Av1 | VideoCodec::Vp9) => true,
+                (Container::Mov, VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::ProRes | VideoCodec::Dnxhr) => true,
+                (
+                    Container::Mkv,
+                    VideoCodec::H264 | VideoCodec::H264Amf | VideoCodec::H265 | VideoCodec::Av1 | VideoCodec::ProRes | VideoCodec::Vp9 | VideoCodec::Dnxhr,
+                ) => true,
+                (Container::Webm, VideoCodec::Vp9 | VideoCodec::Av1) => true,
                 _ => false,
             };
             if !ok {
                 bail!("{}: {:?} can't go in {:?}", self.name, v.codec, c);
             }
             let pix_ok = match v.codec {
-                VideoCodec::H264 => matches!(v.pix_fmt, PixFmt::Yuv420p | PixFmt::Yuv420p10 | PixFmt::Yuv422p10 | PixFmt::Yuv444p10),
+                VideoCodec::H264 => matches!(v.pix_fmt, PixFmt::Yuv420p | PixFmt::Yuv420p10 | PixFmt::Yuv422p | PixFmt::Yuv422p10 | PixFmt::Yuv444p10),
                 VideoCodec::H264Amf => v.pix_fmt == PixFmt::Yuv420p,
                 VideoCodec::H265 => matches!(v.pix_fmt, PixFmt::Yuv420p | PixFmt::Yuv420p10 | PixFmt::Yuv422p10 | PixFmt::Yuv444p10),
+                VideoCodec::Vp9 => matches!(v.pix_fmt, PixFmt::Yuv420p | PixFmt::Yuv420p10),
+                VideoCodec::Dnxhr => matches!(v.pix_fmt, PixFmt::Yuv422p | PixFmt::Yuv422p10 | PixFmt::Yuv444p10),
                 VideoCodec::ProRes => matches!(v.pix_fmt, PixFmt::Yuv422p10 | PixFmt::Yuv444p10 | PixFmt::Yuva444p10),
                 VideoCodec::Av1 => matches!(v.pix_fmt, PixFmt::Yuv420p | PixFmt::Yuv420p10),
                 VideoCodec::Png => matches!(v.pix_fmt, PixFmt::Rgb24 | PixFmt::Rgba),
@@ -414,14 +558,22 @@ impl Preset {
             if !pix_ok {
                 bail!("{}: {:?} can't encode {}", self.name, v.codec, v.pix_fmt.name());
             }
+            if matches!(v.rate_control, RateControl::TwoPass { .. }) && !v.codec.has_two_pass() {
+                bail!("{}: two-pass encoding needs H.264 or H.265, not {}", self.name, v.codec.label());
+            }
+            if let Some(p) = v.profile.as_deref() {
+                crate::custom::check_profile(v.codec, v.pix_fmt, p).map_err(|e| anyhow::anyhow!("{}: {e}", self.name))?;
+            }
         }
         if let Some(a) = &self.audio {
             let ok = match (c, a.codec) {
                 (Container::Wav, AudioCodec::Pcm16 | AudioCodec::Pcm24) => true,
                 (Container::Mp3, AudioCodec::Mp3) => true,
                 (Container::M4a, AudioCodec::Aac) => true,
-                (Container::Mp4, AudioCodec::Aac | AudioCodec::Mp3) => true,
+                (Container::Flac, AudioCodec::Flac) => true,
+                (Container::Mp4, AudioCodec::Aac | AudioCodec::Mp3 | AudioCodec::Opus) => true,
                 (Container::Mov, AudioCodec::Aac | AudioCodec::Pcm16 | AudioCodec::Pcm24) => true,
+                (Container::Webm, AudioCodec::Opus) => true,
                 (Container::Mkv, _) => true,
                 _ => false,
             };
