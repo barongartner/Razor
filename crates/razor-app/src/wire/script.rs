@@ -5,6 +5,7 @@
 //!
 //! - `RAZOR_SHOT_IMPORT=<file>|<file>`: import through the normal import path (razor-media
 //!   probe, History op) and place the files on V1/A1 at 0.
+//! - `RAZOR_SHOT_SOURCE=<secs>`: open the first bin item in the source monitor at that time.
 //! - `RAZOR_SHOT_SEEK=<secs>`: move the playhead.
 //! - `RAZOR_SHOT_CUT=<secs>`: add an edit (split) at that time on the targeted tracks.
 //! - `RAZOR_SHOT_PLAY=<secs>`: play for that long, then stop (logs the frames the engine drew).
@@ -30,6 +31,7 @@ enum Step {
     Import(Vec<PathBuf>),
     WaitImport,
     Seek(f64),
+    Source(f64),
     WaitFrame,
     Cut(f64),
     Play(f64),
@@ -61,6 +63,9 @@ impl Script {
         if let Some(v) = env("RAZOR_SHOT_IMPORT") {
             steps.push_back(Step::Import(v.split('|').map(PathBuf::from).collect()));
             steps.push_back(Step::WaitImport);
+        }
+        if let Some(t) = secs("RAZOR_SHOT_SOURCE") {
+            steps.push_back(Step::Source(t));
         }
         if let Some(t) = secs("RAZOR_SHOT_SEEK") {
             steps.push_back(Step::Seek(t));
@@ -127,6 +132,13 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 let t = Time::from_secs(t).round_frame(app.cx.rate());
                 app.seek(t);
                 eprintln!("script: seek {:.3} s", t.secs());
+            }
+            Step::Source(t) => {
+                if let Some(m) = app.cx.project.media.first().map(|m| m.id) {
+                    app.cx.commands.push(crate::ctx::Command::OpenSource(m));
+                    app.cx.source_time = Time::from_secs(t);
+                    eprintln!("script: source monitor opens {m} at {t:.3} s");
+                }
             }
             Step::WaitFrame => {
                 if !frame_ready(app) {
