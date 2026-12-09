@@ -52,6 +52,9 @@ pub enum MenuCmd {
     Creative(crate::creative::MenuAction),
     /// Version history, workspaces, ducking, recording (`crate::gaps`).
     Gap(crate::gaps::Cmd),
+    /// Add an effect (registry id) to the selected clips of its kind, or the clip under the
+    /// playhead, then bring a panel forward to adjust it.
+    AddEffect { kind: &'static str, panel: &'static str },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -370,7 +373,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
         }
         "Titles" => {
             b.act_l(Action::AddTitle, "New Title", true);
-            b.todo("Templates...");
+            b.cmd("Templates...", MenuCmd::ShowPanel(crate::creative::TEMPLATES.into()), true);
             b.sub("Shapes", |b| {
                 b.cmd("Rectangle", MenuCmd::AddShape(ShapeChoice::Rectangle), true);
                 b.cmd("Ellipse", MenuCmd::AddShape(ShapeChoice::Ellipse), true);
@@ -393,7 +396,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.todo("Auto Color");
             b.todo("Match Color...");
-            b.todo("Apply LUT...");
+            b.cmd("Apply LUT...", MenuCmd::AddEffect { kind: "razor.color.lut", panel: pages::COLOR }, !busy);
         }
         "Audio" => {
             b.act_l(Action::PageAudio, "Audio Page", st.page != Page::Audio);
@@ -401,7 +404,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.todo("Normalize...");
             b.cmd("Auto Duck...", MenuCmd::Gap(crate::gaps::Cmd::AutoDuck), !busy);
-            b.todo("Enhance Speech");
+            b.cmd("Enhance Speech", MenuCmd::AddEffect { kind: "razor.audio.enhance_speech", panel: pages::INSPECTOR }, !busy);
             b.sep();
             b.act_l(Action::DefaultAudioTransition, "Apply Audio Transition", true);
             b.cmd("Record Voiceover...", MenuCmd::Gap(crate::gaps::Cmd::RecordVoiceover), !busy);
