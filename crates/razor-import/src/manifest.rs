@@ -157,7 +157,11 @@ impl Manifest {
         let mut line = serde_json::to_string(&e)?;
         line.push('\n');
         let p = self.path();
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).with_context(|| format!("writing {}", p.display()))?;
+        let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(&p).with_context(|| format!("writing {}", p.display()))?;
+        if !ends_with_newline(&mut f)? {
+            // A crash left half a line: end it, or this line joins it and is lost on load.
+            line.insert(0, '\n');
+        }
         f.write_all(line.as_bytes())?;
         f.sync_data()?;
         self.put(e);
@@ -167,6 +171,18 @@ impl Manifest {
     pub fn entry(&self, file: &str) -> Option<&ManifestEntry> {
         self.entries.iter().find(|e| e.file.eq_ignore_ascii_case(file))
     }
+}
+
+/// True when the file is empty or its last byte is a newline.
+pub(crate) fn ends_with_newline(f: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    if f.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    f.seek(SeekFrom::End(-1))?;
+    let mut b = [0u8; 1];
+    f.read_exact(&mut b)?;
+    Ok(b[0] == b'\n')
 }
 
 /// Every import manifest under the media root, for skipping what's already been copied.
@@ -246,5 +262,60 @@ impl ManifestIndex {
 
     pub fn entries(&self) -> impl Iterator<Item = (&Path, &ManifestEntry)> {
         self.entries.iter().map(|(d, e)| (d.as_path(), e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::*;
+
+    fn entry(file: &str) -> ManifestEntry {
+        ManifestEntry {
+            file: file.into(),
+            device: "Baron\u{2019}s iPhone".into(),
+            source_path: format!("Internal Storage/202612_a/{file}"),
+            source_name: file.into(),
+            source_size: None,
+            source_date: None,
+            folder_month: Some("2026-12".into()),
+            size: 10,
+            hash: format!("xxh3-128:{file}"),
+            kind: ItemKind::Video,
+            codec: None,
+            duration: None,
+            width: None,
+            height: None,
+            date: None,
+            date_source: DateSource::Folder,
+            camera: None,
+            imported_at: LocalDateTime::parse_iso("2026-12-08T10:00:00").unwrap().0,
+            verified: Verified::default(),
+            warnings: vec![],
+            converted_copy_of: None,
+            info: None,
+        }
+    }
+
+    /// Append the first half of an entry's line, the way a crash or power cut mid-write leaves it.
+    fn torn(m: &Manifest, e: &ManifestEntry, cut: impl Fn(&str) -> usize) {
+        let full = serde_json::to_string(e).unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(m.path()).unwrap();
+        f.write_all(&full.as_bytes()[..cut(&full)]).unwrap();
+    }
+
+    #[test]
+    fn a_line_appended_after_a_torn_one_survives() {
+        let dir = scratch("manifest-torn");
+        let mut m = Manifest::load(&dir).unwrap();
+        m.append(entry("IMG_0001.MOV")).unwrap();
+        torn(&m, &entry("IMG_0002.MOV"), |s| s.len() / 2);
+        // The next import picks up and records the next file.
+        let mut m = Manifest::load(&dir).unwrap();
+        assert_eq!(m.entries.len(), 1);
+        m.append(entry("IMG_0003.MOV")).unwrap();
+        let again = Manifest::load(&dir).unwrap();
+        let files: Vec<&str> = again.entries.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(files, ["IMG_0001.MOV", "IMG_0003.MOV"]);
     }
 }
