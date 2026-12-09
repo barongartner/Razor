@@ -1,0 +1,83 @@
+{
+  "id": "app-feature",
+  "name": "App Feature Callout",
+  "category": "app",
+  "description": "For app launch videos: a pulsing pin on the part of the screen you're showing, a leader line, and a dark card with a step number, what the feature is and what it does for you. Move the pin with the Offset field.",
+  "tags": ["app", "feature", "ui", "launch", "demo", "callout", "tutorial"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 4.5,
+  "min_duration": 2,
+  "preview_at": 2.6,
+  "fields": [
+    {"id": "step", "label": "Step", "type": "text", "default": "1"},
+    {"id": "title", "label": "Feature", "type": "text", "default": "Cut on the beat"},
+    {"id": "detail", "label": "What It Does For You", "type": "text", "default": "Drop a song and every cut snaps to its beats.", "multiline": true},
+    {"id": "accent", "label": "App Color", "type": "color", "default": "#F2A93B"}
+  ],
+  "layers": [
+    {
+      "id": "pulse", "type": "shape", "in": 0.35, "out": 1.6,
+      "shape": {"kind": "ellipse", "fill": "{accent}@0.4"},
+      "layout": {"rel": "pin", "size": [30, 30]},
+      "pivot": [0.5, 0.5],
+      "keys": {"scale": [[0, 100, "out_cubic"], ["end", 360]], "opacity": [[0, 100], ["end", 0]]}
+    },
+    {
+      "id": "pin", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "{accent}", "stroke": {"color": "#FFFFFF", "width": 4}},
+      "layout": {"anchor": "center", "at": [-380, -20], "size": [26, 26]},
+      "aspect": {"9:16": {"at": [-330, -160]}, "1:1": {"at": [-330, -120]}, "4:5": {"at": [-330, -150]}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.35},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "leader", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{accent}", "width": 3}},
+      "layout": {"rel": "pin", "anchor": "right", "origin": [0, 0.5], "at": [8, 0], "size": [150, 0]},
+      "aspect": {"9:16": {"size": [90, 0]}, "1:1": {"size": [90, 0]}, "4:5": {"size": [90, 0]}},
+      "enter": {"preset": "wipe_right", "dur": 0.35, "delay": 0.25, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "card", "type": "shape",
+      "shape": {"kind": "rect", "radius": 22, "fill": "#16171B@0.95", "stroke": {"color": "#FFFFFF@0.1", "width": 1.5}},
+      "layout": {"rel": "chip,title,detail", "size": ["100%+68", "100%+58"]},
+      "enter": {"preset": "slide_left", "dist": 28, "dur": 0.55, "delay": 0.45},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "chip", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "{accent}"},
+      "layout": {"rel": "leader", "anchor": "right", "origin": [0, 0.5], "at": [34, -30], "size": [54, 54]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.35, "delay": 0.6},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "step", "type": "title", "text": "{step}",
+      "style": {"font": "SF Pro Rounded", "size": 31, "weight": 700, "color": "#1A1206", "align": "center"},
+      "layout": {"rel": "chip", "anchor": "center", "max_width": 48},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.35, "delay": 0.6},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "title", "type": "title", "text": "{title}",
+      "style": {"font": "SF Pro Display", "size": 48, "weight": 600, "color": "#FFFFFF", "tracking": -6},
+      "shrink": {"max_lines": 1, "min_size": 32},
+      "layout": {"rel": "chip", "anchor": "right", "origin": [0, 0.5], "at": [22, 0], "max_width": 760},
+      "aspect": {"9:16": {"max_width": 470}, "1:1": {"max_width": 480}, "4:5": {"max_width": 480}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.66},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "detail", "type": "title", "text": "{detail}",
+      "style": {"font": "SF Pro Text", "size": 31, "weight": 400, "color": "#A9ADB7", "line_height": 1.05},
+      "layout": {"rel": "title", "anchor": "bottom_left", "origin": [0, 0], "at": [0, 24], "max_width": 760},
+      "aspect": {"9:16": {"max_width": 470}, "1:1": {"max_width": 480}, "4:5": {"max_width": 480}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.76},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

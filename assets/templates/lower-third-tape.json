@@ -1,0 +1,73 @@
+{
+  "id": "lower-third-tape",
+  "name": "Lower Third: Stick Tape",
+  "category": "lower_third",
+  "description": "A name written on a strip of white hockey tape with a second strip of black tape under it, both a little crooked, pulled on left to right and peeled back at the end. Made for players and coaches.",
+  "tags": ["name", "hockey", "player", "tape", "sports"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 5,
+  "min_duration": 2,
+  "preview_at": 2.5,
+  "fields": [
+    {"id": "name", "label": "Name", "type": "text", "default": "Baron Gartner"},
+    {"id": "detail", "label": "Number or Position", "type": "text", "default": "Forward, U18"},
+    {"id": "tape", "label": "Top Tape", "type": "color", "default": "#F1EEE6"},
+    {"id": "ink", "label": "Top Writing", "type": "color", "default": "#151515"},
+    {"id": "tape2", "label": "Bottom Tape", "type": "color", "default": "#141414"},
+    {"id": "ink2", "label": "Bottom Writing", "type": "color", "default": "#F1EEE6"}
+  ],
+  "layers": [
+    {
+      "id": "name_shadow", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "#000000@0.3"},
+      "layout": {"rel": "name", "size": ["100%+72", "100%+42"], "at": [4, 8]},
+      "rotate": -2.2, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.45, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35, "delay": 0.1}
+    },
+    {
+      "id": "name_tape", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "{tape}"},
+      "layout": {"rel": "name", "size": ["100%+72", "100%+42"]},
+      "rotate": -2.2, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.45, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35, "delay": 0.1}
+    },
+    {
+      "id": "detail_shadow", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "#000000@0.3"},
+      "layout": {"rel": "detail", "size": ["100%+56", "100%+32"], "at": [4, 7]},
+      "rotate": 1.6, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.4, "delay": 0.28, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35}
+    },
+    {
+      "id": "detail_tape", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "{tape2}", "stroke": {"color": "#FFFFFF@0.22", "width": 1.5}},
+      "layout": {"rel": "detail", "size": ["100%+56", "100%+32"]},
+      "rotate": 1.6, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.4, "delay": 0.28, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35}
+    },
+    {
+      "id": "name", "type": "title", "text": "{name}",
+      "style": {"font": "Barlow Condensed", "size": 76, "weight": 700, "color": "{ink}", "uppercase": true, "tracking": 30},
+      "shrink": {"max_lines": 1, "min_size": 46},
+      "layout": {"anchor": "bottom_left", "origin": [0, 1], "at": [36, -104], "max_width": "80%"},
+      "aspect": {"9:16": {"font_size": 84, "max_width": "86%"}},
+      "rotate": -2.2, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.04, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35, "delay": 0.1}
+    },
+    {
+      "id": "detail", "type": "title", "text": "{detail}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 38, "weight": 600, "color": "{ink2}", "uppercase": true, "tracking": 110},
+      "shrink": {"max_lines": 1, "min_size": 26},
+      "layout": {"rel": "name", "anchor": "bottom_left", "origin": [0, 0], "at": [72, 30], "max_width": "70%"},
+      "aspect": {"9:16": {"font_size": 42}},
+      "rotate": 1.6, "pivot": [0, 0.5],
+      "enter": {"preset": "wipe_right", "dur": 0.4, "delay": 0.32, "ease": "out_cubic"},
+      "exit": {"preset": "wipe_left", "dur": 0.35}
+    }
+  ]
+}

@@ -38,6 +38,8 @@
 //! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
 //!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
 //! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
+//! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
+//!   out again for a new canvas
 
 pub(crate) mod common;
 mod captions;
@@ -59,6 +61,7 @@ pub mod smart;
 mod segment;
 mod reframe;
 mod ingest;
+mod templates;
 mod timeline;
 mod voiceover;
 
@@ -71,6 +74,7 @@ pub use media::*;
 pub use nest::*;
 pub use sequences::*;
 pub use speed::*;
+pub use templates::*;
 pub use textedit::*;
 pub use audio::Bus;
 pub use timeline::*;

@@ -1,0 +1,25 @@
+[package]
+name = "razor-templates"
+edition.workspace = true
+version.workspace = true
+description = "Razor's motion graphics template library (lower thirds, titles, social, sports, McKnight Mustangs), the font-backed text measurer that places them, and a thumbnail renderer."
+build = "build.rs"
+
+[features]
+default = ["fonts"]
+# Real text sizes from the fonts (cosmic-text, the renderer's layout engine).
+fonts = ["dep:cosmic-text"]
+# The `template-previews` thumbnail tool.
+preview = ["fonts", "dep:png"]
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cosmic-text = { version = "0.19", optional = true }
+png = { version = "0.18", optional = true }
+
+[[bin]]
+name = "template-previews"
+path = "src/bin/template-previews.rs"
+required-features = ["preview"]

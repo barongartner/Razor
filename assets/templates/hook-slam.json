@@ -1,0 +1,40 @@
+{
+  "id": "hook-slam",
+  "name": "Hook Text: Slam",
+  "category": "social",
+  "description": "Two giant condensed words, tilted, slammed in one after the other: the first left, the second offset right in the accent color with a hard shadow. The look of the approved Game Day story, for any reel opener.",
+  "tags": ["hook", "reel", "intro", "big", "kinetic", "sports"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 2.5,
+  "min_duration": 1,
+  "preview_at": 1.4,
+  "fields": [
+    {"id": "top", "label": "First Word", "type": "text", "default": "Game"},
+    {"id": "bottom", "label": "Second Word", "type": "text", "default": "Day"},
+    {"id": "color", "label": "First Color", "type": "color", "default": "#F7F5F0"},
+    {"id": "accent", "label": "Second Color", "type": "color", "default": "#F2A93B"},
+    {"id": "shadow", "label": "Shadow", "type": "color", "default": "#0A0A0C@0.65"}
+  ],
+  "layers": [
+    {
+      "id": "top", "type": "title", "text": "{top}",
+      "style": {"font": "Anton", "size": 250, "weight": 400, "color": "{color}", "uppercase": true, "shadow": {"color": "{shadow}", "offset": [0, 14], "blur": 0}},
+      "shrink": {"max_lines": 1, "min_size": 120},
+      "layout": {"anchor": "left", "origin": [0, 1], "at": [0, -10], "max_width": "96%"},
+      "aspect": {"16:9": {"font_size": 210, "anchor": "center", "origin": [1, 1], "at": [80, -6], "max_width": "60%"}},
+      "rotate": -4, "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.32},
+      "exit": {"preset": "slide_left", "dist": 80, "dur": 0.25}
+    },
+    {
+      "id": "bottom", "type": "title", "text": "{bottom}",
+      "style": {"font": "Anton", "size": 250, "weight": 400, "color": "{accent}", "uppercase": true, "shadow": {"color": "{shadow}", "offset": [0, 14], "blur": 0}},
+      "shrink": {"max_lines": 1, "min_size": 120},
+      "layout": {"anchor": "right", "origin": [1, 0], "at": [0, 26], "max_width": "96%"},
+      "aspect": {"16:9": {"font_size": 210, "anchor": "center", "origin": [0, 0], "at": [-40, 22], "max_width": "60%"}},
+      "rotate": -4, "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.32, "delay": 0.2},
+      "exit": {"preset": "slide_right", "dist": 80, "dur": 0.25}
+    }
+  ]
+}

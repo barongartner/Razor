@@ -34,6 +34,7 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 | razor-interchange | EDL, FCPXML, OTIO, SRT, VTT. |
 | razor-import | iPhone and camera import over USB (Shell, originals only, read-only on the device), checksum-verified copies and the import manifest, card offload (clone). |
 | razor-ai | MCP tools for Claude and the claude runner. |
+| razor-templates | Motion graphics template library (`assets/templates`, format in `assets/templates/Format.md`), font-backed text measuring, thumbnails. |
 | razor-app | The `Razor.exe` UI. |
 | razor-manage | Project manager: collect and copy, consolidate and trim with handles (stream copy, or exact to ProRes/DNxHR/H.264 on the helper), unused, duplicate and missing media, batch relink, archive and restore, space report, safe cache cleaning. |
 
