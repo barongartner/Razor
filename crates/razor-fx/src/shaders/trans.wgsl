@@ -27,9 +27,11 @@ fn fs_dip(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 fn fs_additive(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
     let p = prog();
-    let a = clamp(2.0 * (1.0 - p), 0.0, 1.0);
-    let b = clamp(2.0 * p, 0.0, 1.0);
-    return min(sa(uv) * a + sb(uv) * b, vec4<f32>(1.0));
+    let a = sa(uv) * clamp(2.0 * (1.0 - p), 0.0, 1.0);
+    let b = sb(uv) * clamp(2.0 * p, 0.0, 1.0);
+    // Clip the sum at white, but never below either side alone, so superwhites survive and the
+    // ends are exactly A and B.
+    return min(a + b, max(vec4<f32>(1.0), max(a, b)));
 }
 
 @fragment

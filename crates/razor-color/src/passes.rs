@@ -20,10 +20,13 @@ fn default_of(kind: &str, name: &str) -> Option<&'static Value> {
     registry::get(kind)?.param_desc(name).map(|p| &p.default)
 }
 
+/// A numeric param, or its registry default when missing or not finite (a NaN from degenerate
+/// keyframe math would otherwise clip the whole frame to a white or black flash).
 fn num(e: &ResolvedEffect, name: &str) -> f32 {
     e.params
         .get(name)
         .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
         .or_else(|| default_of(&e.kind, name).and_then(Value::as_f64))
         .unwrap_or(0.0) as f32
 }
@@ -36,7 +39,7 @@ fn flag(e: &ResolvedEffect, name: &str) -> bool {
 }
 
 fn vec2(e: &ResolvedEffect, name: &str) -> [f64; 2] {
-    e.params.get(name).map(Value::as_vec2).unwrap_or([0.0, 0.0])
+    e.params.get(name).map(Value::as_vec2).filter(|v| v.iter().all(|c| c.is_finite())).unwrap_or([0.0, 0.0])
 }
 
 fn curve<'a>(e: &'a ResolvedEffect, name: &str) -> &'a Curve {

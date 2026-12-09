@@ -5,9 +5,9 @@
 struct SP {
     // frame width, frame height, out width, out height
     a: vec4<f32>,
-    // sample step, intensity, kind, vectorscope scale (px per unit of chroma)
+    // sample step in x, intensity, kind, vectorscope scale (px per unit of chroma)
     b: vec4<f32>,
-    // waveform value at the bottom row, at the top row
+    // waveform value at the bottom row, at the top row, sample step in y
     c: vec4<f32>,
 };
 
@@ -17,8 +17,7 @@ struct SP {
 
 // Display value of the sampled pixel, or a < 0 when this invocation is off the frame.
 fn sample_at(gid: vec3<u32>) -> vec4<f32> {
-    let step = u32(u.b.x);
-    let p = gid.xy * step;
+    let p = gid.xy * vec2<u32>(u32(u.b.x), u32(max(u.c.z, 1.0)));
     if (p.x >= u32(u.a.x) || p.y >= u32(u.a.y)) {
         return vec4<f32>(0.0, 0.0, 0.0, -1.0);
     }
