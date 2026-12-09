@@ -62,14 +62,6 @@ fn color(e: &ResolvedEffect, name: &str) -> Rgba {
     }
 }
 
-pub(crate) fn copy(ctx: &mut PassCtx, input: &Frame, output: &Frame) {
-    ctx.encoder.copy_texture_to_texture(
-        input.texture.as_image_copy(),
-        output.texture.as_image_copy(),
-        wgpu::Extent3d { width: input.width.min(output.width), height: input.height.min(output.height), depth_or_array_layers: 1 },
-    );
-}
-
 /// Output size and preview scale, the only things besides params a stage's uniform depends on.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct Geom {
@@ -94,7 +86,9 @@ impl Owned {
     }
 }
 
-/// What one color effect does to a frame, ready to draw.
+/// What one color effect does to a frame, ready to draw. Short-lived (built per apply), so the
+/// two inline uniforms of the qualifier variant are fine.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Stage {
     /// Left at its defaults: the output is the input.
     Copy,
@@ -167,6 +161,54 @@ impl Kit {
     }
 }
 
+/// Gaussian sigma of the qualifier's matte blur in output pixels (blurred when >= 0.3).
+fn qualifier_sigma(e: &ResolvedEffect, scale: f32) -> f32 {
+    num(e, "matte_blur") * scale * 0.5
+}
+
+/// True when the effect reads pixels other than the one it writes (creative sharpen, the
+/// qualifier's matte blur). Such an effect has to see its real input texture, so it can only
+/// open a fused run. Vignette depends on position only and fuses anywhere.
+pub(crate) fn reads_neighbors(e: &ResolvedEffect, scale: f32) -> bool {
+    match e.kind.as_str() {
+        "razor.color.creative" => num(e, "sharpen") > 0.0,
+        "razor.color.qualifier" => qualifier_sigma(e, scale) >= 0.3,
+        _ => false,
+    }
+}
+
+/// Worst-case extra texture bindings an effect adds to a fused shader (the input frame and the
+/// clamp sampler are shared), as (textures, samplers).
+pub(crate) fn extra_bindings(e: &ResolvedEffect, scale: f32) -> (u32, u32) {
+    match e.kind.as_str() {
+        "razor.color.curves" | "razor.color.creative" => (1, 0),
+        "razor.color.hue_curves" => (1, 1),
+        "razor.color.lut" => (2, 0),
+        "razor.color.qualifier" if reads_neighbors(e, scale) => (1, 0),
+        _ => (0, 0),
+    }
+}
+
+impl Kit {
+    /// Draws one stage from `input` into `output` (what the stand-alone pass does).
+    pub fn run_stage(&self, encoder: &mut wgpu::CommandEncoder, stage: &Stage, input: &Frame, output: &Frame) {
+        match stage {
+            Stage::Copy => {
+                let size = wgpu::Extent3d { width: input.width.min(output.width), height: input.height.min(output.height), depth_or_array_layers: 1 };
+                encoder.copy_texture_to_texture(input.texture.as_image_copy(), output.texture.as_image_copy(), size);
+            }
+            Stage::Draw { shader, u, binds, .. } => {
+                let extras: Vec<Bind> = binds.iter().map(Owned::bind).collect();
+                self.s.draw(encoder, *shader, &input.view, &extras, u, &output.view);
+            }
+            Stage::Qualifier { key, blur, apply } => {
+                let matte = self.key_matte(encoder, input, key, *blur);
+                self.s.draw(encoder, Shader::QualApply, &input.view, &[Bind::View(&matte)], apply, &output.view);
+            }
+        }
+    }
+}
+
 /// The stand-alone pass for one color id.
 struct ColorPass {
     kit: Arc<Kit>,
@@ -179,17 +221,8 @@ impl VideoPass for ColorPass {
     }
     fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
         let geom = Geom { width: input.width, height: input.height, scale: ctx.scale };
-        match self.kit.prepare(e, geom)? {
-            Stage::Copy => copy(ctx, input, output),
-            Stage::Draw { shader, u, binds, .. } => {
-                let extras: Vec<Bind> = binds.iter().map(Owned::bind).collect();
-                self.kit.s.draw(ctx.encoder, shader, &input.view, &extras, &u, &output.view);
-            }
-            Stage::Qualifier { key, blur, apply } => {
-                let matte = self.kit.key_matte(ctx.encoder, input, &key, blur);
-                self.kit.s.draw(ctx.encoder, Shader::QualApply, &input.view, &[Bind::View(&matte)], &apply, &output.view);
-            }
-        }
+        let stage = self.kit.prepare(e, geom)?;
+        self.kit.run_stage(ctx.encoder, &stage, input, output);
         Ok(())
     }
 }
@@ -464,7 +497,7 @@ impl Kit {
             .v4(1.0 / geom.width as f32, 1.0 / geom.height as f32, 0.0, 0.0);
         let mut st = Stage::draw(Shader::Creative, u, vec![Owned::View(view.clone())]);
         if let Stage::Draw { neighbors, .. } = &mut st {
-            *neighbors = sharpen > 0.0;
+            *neighbors = reads_neighbors(e, geom.scale);
         }
         st
     }
@@ -527,7 +560,7 @@ impl Kit {
             .v4(g("hue_center").rem_euclid(360.0) / 360.0, g("hue_width") / 720.0, g("hue_soft") / 360.0, on("hue_on"))
             .v4(g("sat_center") / 100.0, g("sat_width") / 200.0, g("sat_soft") / 100.0, on("sat_on"))
             .v4(g("luma_center") / 100.0, g("luma_width") / 200.0, g("luma_soft") / 100.0, on("luma_on"));
-        let sigma = g("matte_blur") * geom.scale * 0.5;
+        let sigma = qualifier_sigma(e, geom.scale);
         let blur = (sigma >= 0.3).then(|| ((sigma * 3.0).ceil().min(64.0), sigma));
         let wb = white_balance(temp as f64, tint as f64);
         let au = U::new()
