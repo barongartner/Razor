@@ -25,7 +25,7 @@ pub(crate) mod dialogs;
 mod edit;
 mod effects_browser;
 pub mod fx_catalog;
-mod export;
+pub(crate) mod export;
 mod history;
 mod inspector;
 mod keyframes;

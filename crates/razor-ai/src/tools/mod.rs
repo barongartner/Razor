@@ -16,12 +16,17 @@
 //!   that name an item, the sequence that holds it).
 
 mod ai;
+mod cues;
+mod cutpage;
 mod edit;
+mod export;
 mod fx;
+mod keys;
 mod make;
 mod media;
 mod read;
 mod smart;
+mod structure;
 mod text;
 
 use crate::analysis::JsonCache;
@@ -226,22 +231,42 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "freeze_frame", edit::Freeze, edit::freeze_frame, "Hold the frame at a timeline time for `duration` seconds, inserted at that point (later material moves right)."),
     tool!(edit "rate_stretch", edit::RateStretch, edit::rate_stretch, "Make an item last `duration` seconds by changing its speed, keeping the same source range. Linked items stretch too."),
     tool!(edit "set_canvas", edit::SetCanvas, edit::set_canvas, "Change the sequence frame size and/or frame rate. Presets: 9:16 (1080x1920), 16:9 (1920x1080), 1:1 (1080x1080), 4:5 (1080x1350). Footage keeps its transform; set razor.transform fit to fill to make wide footage cover a vertical frame."),
-    tool!(edit "nest", edit::Nest, edit::nest, "Turn items into a nested sequence (compound clip) that sits where they were as one item. Every item on a track between the first start and last end must be included."),
-    tool!(edit "add_marker", edit::AddMarker, edit::add_marker, "Add a sequence marker at a timeline time (standard, chapter, todo or beat), with optional name, note, color and duration."),
+    tool!(edit "add_marker", edit::AddMarker, edit::add_marker, "Add a marker at a timeline time (standard, chapter, todo or beat) with optional name, note, color and duration. With item it is a clip marker that moves with the clip."),
+    tool!(edit "source_edit", cutpage::SourceEdit, cutpage::source_edit, "Edit a bin clip (or a whole sequence) into the timeline with source marks: append, replace, smart_insert, ripple_overwrite or place_on_top."),
+    tool!(edit "close_up", cutpage::CloseUp, cutpage::close_up, "Punch in: a scaled copy of the shot under `at` on the track above, to the end of the shot or `end`."),
+    tool!(edit "swap_clips", cutpage::Swap, cutpage::swap_clips, "Swap two clips on one track (with their linked sound); what sits between them shifts."),
+    // Sequences and structure
+    tool!(read "list_sequences", structure::ListSequences, structure::list_sequences, "Every sequence (id, name, canvas, fps, duration, which is active, nested uses) and the bin's adjustment layers."),
+    tool!(edit "sequence", structure::SequenceArgs, structure::sequence, "Sequences: new (empty, same settings as the current one), rename, switch (make active; later tools default to it) or duplicate."),
+    tool!(edit "nest", structure::Nest, structure::nest, "Nest items (and their linked items) into a new sequence that sits where they were as one nested clip."),
+    tool!(edit "unnest", structure::Unnest, structure::unnest, "Break a nested clip apart: its contents go back on the timeline in its place."),
+    tool!(edit "add_sequence_clip", structure::AddSequenceClip, structure::add_sequence_clip, "Place a whole sequence as a nested clip in another sequence."),
+    tool!(edit "add_adjustment_layer", structure::AddAdjustment, structure::add_adjustment_layer, "Add an adjustment layer (an empty video item whose effects apply to everything below it). Then add_effect on it."),
+    tool!(edit "frame_hold", structure::FrameHold, structure::frame_hold, "Frame holds. add: the clip holds the frame at `at` from there to its end (sound keeps playing). insert_segment: a 2 s hold of that frame goes in at `at`."),
+    tool!(edit "group", structure::Group, structure::group, "Group items so they select and move together, or ungroup them."),
+    tool!(edit "edit_marker", structure::EditMarker, structure::edit_marker, "Change or delete a sequence marker (or a clip marker with item): time, name, note, kind (chapter...), color, duration."),
     // Effects and audio
     tool!(edit "add_effect", fx::AddEffect, fx::add_effect, "Add an effect from list_effects to an item. Returns the new effect id and its parameters with defaults, ready for set_param."),
     tool!(edit "remove_effect", fx::RemoveEffect, fx::remove_effect, "Remove an effect from an item by effect id (or registry id). Built-in transform, opacity, volume and pan can't be removed; set their parameters instead."),
     tool!(edit "set_param", fx::SetParam, fx::set_param, "Set an effect parameter. `effect` is an effect id (e7) or a registry id; transform, opacity, volume and pan work as short names. Volume and pan on a video item apply to its linked audio. Numbers for sliders (percent params use 0..100), true/false, \"#rrggbb\" colors, [x, y] for positions (0..1, 0.5,0.5 = center), strings for choices. On a keyframed parameter `at` (timeline seconds) edits the key there."),
-    tool!(edit "set_keyframe", fx::SetKeyframe, fx::set_keyframe, "Add or replace a keyframe on a parameter at a timeline time. The first keyframe turns animation on for that parameter. interp sets how it eases into the next key."),
+    tool!(edit "set_keyframe", fx::SetKeyframe, fx::set_keyframe, "Add or replace a keyframe on a parameter at a timeline time. The first keyframe turns animation on for that parameter. interp sets how it eases into the next key (bezier takes CSS control points)."),
+    tool!(edit "edit_keyframes", keys::EditKeyframes, keys::edit_keyframes, "Keyframes on any effect or transition parameter: remove one, clear all, move one in time, or set easing (one key or all)."),
     tool!(edit "add_transition", fx::AddTransition, fx::add_transition, "Put a transition on a cut, or on an item's head/tail (a fade from or to black when nothing is adjacent). Give item + edge, or track + at. Linked audio gets a matching crossfade unless audio is false. Default: cross dissolve (video) or constant power crossfade (audio), 0.5 s, centered on the cut."),
     tool!(edit "set_volume", fx::SetVolume, fx::set_volume, "Set clip volume in dB (0 = unchanged, -6 = about half as loud). Works on video items through their linked audio. Existing volume keyframes keep their shape and move by the same amount."),
     tool!(edit "fade", fx::Fade, fx::fade, "Fade items in and/or out over the given seconds: opacity for picture, volume for sound (linked items included)."),
-    tool!(edit "duck_music", fx::DuckMusic, fx::duck_music, "Lower music under speech with volume keyframes. `music`: item ids or a track name (e.g. [\"A2\"]). Speech comes from transcripts of `speech` items/tracks (default: every other audio item with a transcript). Ramps take `attack`/`release` seconds; pauses shorter than `min_gap` stay ducked."),
+    tool!(edit "audio_fade", keys::AudioFade, keys::audio_fade, "Audio clip fade in/out (the timeline's fade handles); 0 removes a fade. For crossfades between clips use add_transition."),
+    tool!(edit "volume_keyframes", keys::VolumeKeys, keys::volume_keyframes, "Volume automation on an audio clip: keys [[seconds, dB], ...], replacing keys in that span."),
+    tool!(edit "duck_music", fx::DuckMusic, fx::duck_music, "Auto duck: lower music under speech with volume keyframes. `music`: item ids or tracks (e.g. [\"A2\"]). Speech from transcripts, or the speech tracks' level (detect). attack/release ramps; pauses under min_gap stay ducked."),
     // Graphics and captions
     tool!(edit "add_title", text::AddTitle, text::add_title, "Add a text title. Placed on the lowest free video track above V1 (a new track if none is free) unless track is given. Sizes are pixels at 1080 px frame height; position is the text center in 0..1 frame coordinates."),
     tool!(edit "edit_title", text::EditTitle, text::edit_title, "Change a title's text, style, position or animation. Only the fields you pass change."),
-    tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line as a graphic item. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
+    tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line with fill, stroke and corner radius. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
+    tool!(edit "edit_shape", text::EditShape, text::edit_shape, "Change a shape: kind, rect, fill, stroke (\"none\" removes either), stroke width or corner radius."),
     tool!(edit "add_captions", text::AddCaptions, text::add_captions, "Make a caption track from the transcript of what is audible on the timeline (or of `items`), split into short cues. look: subtitle (plain line), highlight (big words, current word colored) or word_pop (one word at a time). Replaces an earlier track with the same name."),
+    tool!(read "get_captions", cues::GetCaptions, cues::get_captions, "Cues of a caption track as [id, start, end, text] in timeline seconds."),
+    tool!(edit "caption_track", cues::CaptionTrackArgs, cues::caption_track, "Caption tracks: new (empty, for typed captions), delete, rename, enable or disable."),
+    tool!(edit "edit_cues", cues::EditCues, cues::edit_cues, "Edit caption cues in one step: add, edit (text/timing), delete, split, merge with the next, shift."),
+    tool!(edit "import_captions", cues::ImportCaptions, cues::import_captions, "Import an .srt or .vtt file as a new caption track."),
     // Templates and voiceover
     tool!(read "list_templates", make::ListTemplates, make::list_templates, "Motion graphics templates (lower thirds, titles, callouts, end cards...) with their fields and defaults. id: one template in full."),
     tool!(edit "add_template", make::AddTemplate, make::add_template, "Put a template on the timeline with field values. Its layers go on video tracks above what's there."),
@@ -267,7 +292,9 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
     tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
     tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
-    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence (fcpxml, edl, otio, xmeml) or its captions (srt, vtt) to a file."),
+    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Interchange: write the sequence as FCPXML, EDL, OTIO or Premiere XML (xmeml) or its captions (srt, vtt) to a file."),
+    tool!(read "export_queue", export::ExportQueueArgs, export::export_queue, "Export presets (ids) and the render queue's jobs with their state."),
+    tool!(read "queue_export", export::QueueExport, export::queue_export, "Render the sequence (or a range) to a video or audio file on the export queue: a preset plus any custom codec, size, fps, CRF or bitrate, and audio settings. Runs on the render helper."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];
@@ -298,6 +325,9 @@ pub fn call(ctx: &Ctx, name: &str, args: J) -> Result<Reply, String> {
     }
 }
 
+/// Read-kind tools (no undo step) that still act outside the project: not marked read-only.
+const SIDE_EFFECTS: &[&str] = &["queue_export"];
+
 /// The MCP tool list (built once).
 pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
     static LIST: OnceLock<Vec<rmcp::model::Tool>> = OnceLock::new();
@@ -308,7 +338,7 @@ pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
                 // Only the hint that differs from the MCP defaults Claude Code acts on: read
                 // tools are read-only (they may run in parallel). Every razor tool is allowed.
                 let tool = rmcp::model::Tool::new(t.name, t.description, t.input_schema());
-                if t.is_edit() { tool } else { tool.with_annotations(rmcp::model::ToolAnnotations::new().read_only(true)) }
+                if t.is_edit() || SIDE_EFFECTS.contains(&t.name) { tool } else { tool.with_annotations(rmcp::model::ToolAnnotations::new().read_only(true)) }
             })
             .collect()
     })
@@ -744,6 +774,20 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "enhance_speech" | "isolate_voice" => format!("{} on {} items", name.replace('_', " "), n("items")),
         "normalize_loudness" => format!("normalize to {} LUFS", f("target_lufs").unwrap_or(-14.0)),
         "export_timeline" => format!("export {}", s("format").unwrap_or_default()),
+        "sequence" => format!("{} sequence{}", s("action").unwrap_or_default(), s("name").or_else(|| s("sequence")).map(|x| format!(" {x}")).unwrap_or_default()),
+        "source_edit" => format!("{} {}{}", s("mode").unwrap_or_default().replace('_', " "), s("media").or_else(|| s("source_sequence")).unwrap_or_default(), f("at").map(|x| format!(" at {}", t(x))).unwrap_or_default()),
+        "close_up" => format!("close up at {}", f("at").map(t).unwrap_or_default()),
+        "edit_cues" => format!("edit cues{}", s("track").map(|x| format!(" on {x}")).unwrap_or_default()),
+        "import_captions" => format!("import captions {}", s("path").map(|x| x.rsplit(['/', '\\']).next().unwrap_or("").to_string()).unwrap_or_default()),
+        "edit_keyframes" => format!("{} keyframes {}.{}", s("action").unwrap_or_default(), s("item").unwrap_or_default(), s("param").unwrap_or_default()),
+        "audio_fade" => format!("audio fade {} items", n("items")),
+        "volume_keyframes" => format!("{} volume keys on {}", n("keys"), s("item").unwrap_or_default()),
+        "queue_export" => format!("export {}{}", s("preset").or_else(|| s("container")).unwrap_or_else(|| "video".into()), s("video_codec").map(|x| format!(" {x}")).unwrap_or_default()),
+        "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
+        "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
+        "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),
+        "add_adjustment_layer" => format!("adjustment layer at {}", f("start").map(t).unwrap_or_default()),
+        "add_marker" | "edit_marker" => format!("{} {}", name.replace('_', " "), s("name").or_else(|| s("marker")).unwrap_or_default()).trim_end().to_string(),
         _ => name.replace('_', " "),
     }
 }

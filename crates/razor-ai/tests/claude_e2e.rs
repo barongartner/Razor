@@ -71,3 +71,74 @@ fn claude_removes_the_silences() {
     }
     runner.shutdown();
 }
+
+/// The fixture host plus an export queue that records what it was asked to queue.
+struct QueueHost {
+    inner: std::sync::Arc<FakeHost>,
+    specs: std::sync::Mutex<Vec<razor_ai::ExportSpec>>,
+}
+
+impl razor_ai::EditorHost for QueueHost {
+    fn project(&self) -> std::sync::Arc<razor_core::Project> {
+        razor_ai::EditorHost::project(&*self.inner)
+    }
+    fn apply(&self, label: &str, edit: razor_ai::EditFn) -> Result<razor_ai::Applied, String> {
+        razor_ai::EditorHost::apply(&*self.inner, label, edit)
+    }
+    fn render_frames(&self, seq: razor_core::SequenceId, times: &[razor_core::Time], width: u32) -> Result<Vec<razor_ai::RenderedFrame>, String> {
+        razor_ai::EditorHost::render_frames(&*self.inner, seq, times, width)
+    }
+    fn queue_export(&self, spec: razor_ai::ExportSpec) -> Result<razor_ai::QueuedExport, String> {
+        let mut v = self.specs.lock().unwrap();
+        v.push(spec.clone());
+        let out = spec.output.unwrap_or_else(|| "/exports/Sequence 1.mkv".into());
+        Ok(razor_ai::QueuedExport { job: v.len() as u64, output: out, summary: format!("{:?} {:?} {:?} crf {:?}", spec.container, spec.video_codec, spec.size, spec.crf), warnings: vec![] })
+    }
+    fn export_queue(&self) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({"presets": [{"id": "youtube_1080p", "name": "YouTube 1080p"}, {"id": "prores_422_hq", "name": "ProRes 422 HQ master"}], "jobs": []}))
+    }
+}
+
+/// Real Claude runs of prompts that need the gap tools (sequences, shapes, audio fades,
+/// markers, frame holds, captions, export). Each prompt is one message and one undo step.
+/// `cargo test -p razor-ai --test claude_e2e gap -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn claude_uses_the_gap_tools() {
+    let f = fixture("e2e-gaps");
+    let host = std::sync::Arc::new(QueueHost { inner: f.host.clone(), specs: Default::default() });
+    let server = ToolServer::start(host.clone()).unwrap();
+    let work = std::env::temp_dir().join("razor-ai-e2e-gaps");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut cfg = RunnerConfig::new(server.mcp_config(Path::new(env!("CARGO_BIN_EXE_razor-mcp")), &[]), &work);
+    cfg.gate = Some(server.gate());
+    cfg.model = Some(std::env::var("RAZOR_E2E_MODEL").unwrap_or_else(|_| "sonnet".into()));
+    let (runner, rx) = Runner::new(cfg);
+    let prompts = [
+        "Make a new empty sequence called Teaser, then switch back to the main one.",
+        "Add YouTube chapter markers at 0 s (Intro) and 20 s (Part 2), both green.",
+        "Put a red box with rounded corners behind the bottom third for the first 3 seconds, and fade the second clip's sound out over 2 seconds.",
+        "Freeze the frame at 6 seconds of the first clip for the rest of that clip.",
+        "Make an empty caption track and type a caption 'Welcome back' from 0.5 to 2 seconds.",
+        "Queue an export of the whole sequence as H.265 in MKV, 1280x720, CRF 24, AAC 192k.",
+    ];
+    for (i, text) in prompts.iter().enumerate() {
+        println!("\n=== prompt {}: {text}", i + 1);
+        let before = f.host.snapshot();
+        f.host.begin(&format!("Ask AI: {text}"));
+        runner.send(text, Some("playhead 0.00s, nothing selected")).unwrap();
+        run_turn(&rx, text);
+        let changed = f.host.commit();
+        let p = f.host.snapshot();
+        p.validate().unwrap_or_else(|e| panic!("{text}: invalid project {e:?}"));
+        println!("project changed: {changed}");
+        if changed {
+            // One undo takes the message back; then redo it by keeping the edited project.
+            assert!(f.host.undo());
+            assert_eq!(f.host.snapshot().sequences, before.sequences, "{text}: one undo restores it");
+            *f.host.project.lock().unwrap() = p;
+        }
+    }
+    println!("\nexports queued: {:?}", host.specs.lock().unwrap());
+    runner.shutdown();
+}

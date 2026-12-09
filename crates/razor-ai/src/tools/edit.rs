@@ -256,19 +256,6 @@ pub(crate) struct SetCanvas {
     sequence: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Nest {
-    /// Items to nest.
-    items: Vec<String>,
-    /// Name of the new sequence. Default "Nested N".
-    #[serde(default)]
-    name: Option<String>,
-    /// Include linked items. Default true.
-    #[serde(default = "yes")]
-    linked: bool,
-}
-
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MarkerKindArg {
@@ -276,6 +263,17 @@ pub(crate) enum MarkerKindArg {
     Chapter,
     Todo,
     Beat,
+}
+
+impl MarkerKindArg {
+    pub(crate) fn core(self) -> MarkerKind {
+        match self {
+            MarkerKindArg::Standard => MarkerKind::Standard,
+            MarkerKindArg::Chapter => MarkerKind::Chapter,
+            MarkerKindArg::Todo => MarkerKind::Todo,
+            MarkerKindArg::Beat => MarkerKind::Beat,
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -296,11 +294,14 @@ pub(crate) struct AddMarker {
     /// Length for a range marker, seconds.
     #[serde(default)]
     duration: Option<f64>,
+    /// Put the marker on this clip instead of the sequence (it moves with the clip).
+    #[serde(default)]
+    item: Option<String>,
     #[serde(default)]
     sequence: Option<String>,
 }
 
-fn ids_of(list: &[String]) -> Result<Vec<ItemId>, String> {
+pub(crate) fn ids_of(list: &[String]) -> Result<Vec<ItemId>, String> {
     list.iter().map(|s| parse_item(s)).collect()
 }
 
@@ -310,7 +311,7 @@ pub(crate) fn partners(p: &Project, seq: SequenceId, id: ItemId) -> Vec<ItemId> 
 }
 
 /// The sequence holding the first id, checking every id is in it.
-fn seq_for_items(p: &Project, ids: &[ItemId]) -> Result<SequenceId, String> {
+pub(crate) fn seq_for_items(p: &Project, ids: &[ItemId]) -> Result<SequenceId, String> {
     let first = *ids.first().ok_or("no items given")?;
     let sid = seq_with_item(p, None, first)?;
     let s = p.seq(sid).map_err(e2s)?;
@@ -322,7 +323,7 @@ fn seq_for_items(p: &Project, ids: &[ItemId]) -> Result<SequenceId, String> {
     Ok(sid)
 }
 
-fn item_ref<'a>(p: &'a Project, seq: SequenceId, id: ItemId) -> Result<&'a Item, String> {
+pub(crate) fn item_ref<'a>(p: &'a Project, seq: SequenceId, id: ItemId) -> Result<&'a Item, String> {
     p.seq(seq).map_err(e2s)?.item(id).ok_or_else(|| format!("no item {id}"))
 }
 
@@ -752,89 +753,20 @@ pub(crate) fn set_canvas(_ctx: &Ctx, args: J) -> Result<Op, String> {
     }
     Ok(Box::new(move |p: &mut Project| {
         let seq = seq_of(p, a.sequence.as_deref())?;
-        // TODO(core): switch to a set_sequence_settings op if razor-core adds one.
-        let s = p.seq_mut(seq).map_err(e2s)?;
+        let mut st = p.seq(seq).map_err(e2s)?.settings.clone();
         if let Some(w) = w {
-            s.settings.width = w;
+            st.width = w;
         }
         if let Some(h) = h {
-            s.settings.height = h;
+            st.height = h;
         }
         if let Some(f) = a.fps {
-            s.settings.rate = Rate::from_f64(f);
+            st.rate = Rate::from_f64(f);
         }
+        p.set_sequence_settings(seq, st).map_err(e2s)?;
+        let s = p.seq(seq).map_err(e2s)?;
         let st = s.settings.clone();
         Ok(Done::new(seq, format!("canvas {}x{} at {} fps", st.width, st.height, r3(st.rate.fps()))).with("canvas", json!({"width": st.width, "height": st.height, "fps": r3(st.rate.fps())})))
-    }))
-}
-
-pub(crate) fn nest(_ctx: &Ctx, args: J) -> Result<Op, String> {
-    let a: Nest = parse("nest", args)?;
-    Ok(Box::new(move |p: &mut Project| {
-        // TODO(core): use the nest op when razor-core's nesting work lands; this builds the
-        // nested sequence from existing ops and model fields.
-        let ids = ids_of(&a.items)?;
-        let seq = seq_for_items(p, &ids)?;
-        let ids = if a.linked { p.expand_linked(seq, &ids) } else { ids };
-        let s = p.seq(seq).map_err(e2s)?.clone();
-        let its: Vec<(bool, usize, Item)> = ids
-            .iter()
-            .map(|id| {
-                let t = s.track_of(*id).unwrap();
-                let video = t.kind == TrackKind::Video;
-                let list = if video { &s.video_tracks } else { &s.audio_tracks };
-                (video, list.iter().position(|x| x.id == t.id).unwrap(), s.item(*id).unwrap().clone())
-            })
-            .collect();
-        let start = its.iter().map(|x| x.2.start).min().unwrap();
-        let end = its.iter().map(|x| x.2.end()).max().unwrap();
-        // Every item on the involved tracks inside [start, end) must be part of the nest, or
-        // placing the nested clip would overwrite it.
-        for (video, ti, _) in &its {
-            let t = if *video { &s.video_tracks[*ti] } else { &s.audio_tracks[*ti] };
-            if let Some(x) = t.items.iter().find(|x| x.start < end && x.end() > start && !ids.contains(&x.id)) {
-                return Err(format!("{} on {} sits between the nested items; include it or move it first", x.id, t.name));
-            }
-        }
-        let n = p.sequences.len() + 1;
-        let name = a.name.clone().unwrap_or_else(|| format!("Nested {n}"));
-        let new_seq = p.add_sequence(name.clone(), s.settings.clone());
-        for (video, ti, it) in &its {
-            let tid = track_ref(p, new_seq, &format!("{}{}", if *video { "V" } else { "A" }, ti + 1), true)?;
-            let mut moved = it.clone();
-            moved.start -= start;
-            p.place_item(new_seq, tid, moved, PlaceMode::Overwrite).map_err(e2s)?;
-        }
-        p.remove_items(seq, &ids, false).map_err(e2s)?;
-        let vt = its.iter().filter(|x| x.0).map(|x| x.1).min();
-        let at_ = its.iter().filter(|x| !x.0).map(|x| x.1).min();
-        let link: Option<LinkId> = (vt.is_some() && at_.is_some()).then(|| p.alloc());
-        let mut new_items = Vec::new();
-        for (video, ti) in [(true, vt), (false, at_)] {
-            let Some(ti) = ti else { continue };
-            let tid = {
-                let s = p.seq(seq).map_err(e2s)?;
-                if video { s.video_tracks[ti].id } else { s.audio_tracks[ti].id }
-            };
-            let item = Item {
-                id: p.alloc(),
-                name: name.clone(),
-                start,
-                duration: end - start,
-                kind: ItemKind::Nested { sequence: new_seq, source_in: Time::ZERO, speed: Speed::default() },
-                effects: p.intrinsic_effects(video, !video),
-                enabled: true,
-                link,
-                group: None,
-                label: Label::None,
-                markers: Vec::new(),
-            };
-            new_items.push(p.place_item(seq, tid, item, PlaceMode::Overwrite).map_err(e2s)?);
-        }
-        Ok(Done::new(seq, format!("nested {} item(s) into {name} ({new_seq})", ids.len()))
-            .touch(new_items.clone())
-            .with("new_sequence", json!(new_seq.to_string()))
-            .with("new", json!(new_items.iter().map(|i| i.to_string()).collect::<Vec<_>>())))
     }))
 }
 
@@ -844,19 +776,44 @@ pub(crate) fn label(s: &str) -> Result<Label, String> {
 
 pub(crate) fn add_marker(_ctx: &Ctx, args: J) -> Result<Op, String> {
     let a: AddMarker = parse("add_marker", args)?;
+    if let Some(d) = a.duration {
+        if !(d > 0.0) || !d.is_finite() {
+            return Err("duration must be above 0 seconds (leave it out for a point marker)".into());
+        }
+    }
     Ok(Box::new(move |p: &mut Project| {
-        let seq = seq_of(p, a.sequence.as_deref())?;
-        let t = at(p, seq, a.at)?;
-        let kind = match a.kind.unwrap_or(MarkerKindArg::Standard) {
-            MarkerKindArg::Standard => MarkerKind::Standard,
-            MarkerKindArg::Chapter => MarkerKind::Chapter,
-            MarkerKindArg::Todo => MarkerKind::Todo,
-            MarkerKindArg::Beat => MarkerKind::Beat,
-        };
+        let kind = a.kind.unwrap_or(MarkerKindArg::Standard).core();
         let color = match &a.color {
             Some(c) => label(c)?,
             None => Label::None,
         };
+        if let Some(i) = &a.item {
+            let id = parse_item(i)?;
+            let seq = seq_with_item(p, a.sequence.as_deref(), id)?;
+            let t = at(p, seq, a.at)?;
+            let it = item_ref(p, seq, id)?;
+            if t < it.start || t >= it.end() {
+                return Err(format!("{:.3}s is outside {id} ({:.3}s to {:.3}s)", a.at, it.start.secs(), it.end().secs()));
+            }
+            let local = t - it.start;
+            let mid = p.add_item_marker(seq, id, local, a.name.as_deref().unwrap_or(""), kind, color).map_err(e2s)?;
+            let dur = a.duration.map(|d| length(p, seq, d)).transpose()?;
+            let note = a.note.clone();
+            if note.is_some() || dur.is_some() {
+                p.update_item_marker(seq, id, mid, |m| {
+                    if let Some(n) = note {
+                        m.note = n;
+                    }
+                    if let Some(d) = dur {
+                        m.duration = d;
+                    }
+                })
+                .map_err(e2s)?;
+            }
+            return Ok(Done::new(seq, format!("clip marker on {id} at {:.2}s", t.secs())).touch([id]).with("new", json!(mid.to_string())));
+        }
+        let seq = seq_of(p, a.sequence.as_deref())?;
+        let t = at(p, seq, a.at)?;
         let id = p.add_marker(seq, t, a.name.as_deref().unwrap_or(""), kind, color).map_err(e2s)?;
         let dur = match a.duration {
             Some(d) => Some(length(p, seq, d)?),

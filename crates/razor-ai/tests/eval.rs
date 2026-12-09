@@ -492,9 +492,10 @@ fn tools_list_stays_compact() {
     for n in NEW_TOOLS {
         assert!(tools::find(n).is_some(), "{n} is missing");
     }
-    // Was 34,534 bytes for 39 tools before these (43,129 for 62 after). Keep it there.
+    // Was 34,534 bytes for 39 tools before these (43,129 for 62 after). The gap tools after
+    // them have their own budget in eval_gaps.rs.
     assert!(new_bytes < 13_000, "new tools take {new_bytes} bytes");
-    assert!(bytes < 44_000, "tools/list is {bytes} bytes");
+    assert!(bytes < 64_000, "tools/list is {bytes} bytes");
 }
 
 #[test]
@@ -984,6 +985,25 @@ fn panel_summaries() {
     assert_eq!(sum("mask_person", json!({"item": "c9"})), "mask person c9");
     assert_eq!(sum("export_timeline", json!({"format": "fcpxml"})), "export fcpxml");
     assert_eq!(sum("normalize_loudness", json!({})), "normalize to -14 LUFS");
+}
+
+#[test]
+fn auto_duck_by_speech_level() {
+    // The tone provider makes the interview audible from 0 to 45 s, pauses included, so level
+    // detection ducks straight through the pauses that transcript ducking leaves alone.
+    let e = build("ducklevel");
+    let before = e.p();
+    e.host.begin("Ask AI: duck");
+    let r = e.call("duck_music", json!({"music": [id(e.music)], "detect": "level", "threshold_db": -40}));
+    assert!(e.host.commit());
+    e.valid();
+    assert!(r["did"].as_str().unwrap().contains("speech level"), "{r}");
+    let lvl = e.s().item(e.music).unwrap().effect("razor.volume").unwrap().param("level").unwrap().clone();
+    let at = |t: f64| lvl.eval(Time::from_secs(t)).f();
+    assert_eq!(at(7.0), -12.0, "ducked through a pause: the mic is still live");
+    assert_eq!(at(30.0), -12.0);
+    assert!(e.host.undo());
+    assert_eq!(e.p().sequence(e.seq), before.sequence(e.seq), "one undo restores the sequence");
 }
 
 #[test]
