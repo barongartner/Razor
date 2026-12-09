@@ -1,6 +1,8 @@
 //! Effects browser: everything in the registry by category, with search. Double-click applies
 //! to the selection (effects onto the selected clips, transitions onto the nearest cut at the
 //! playhead, generators as a new item at the playhead). Entries drag out as `EffectDrag`.
+//! Shapes (rectangle, ellipse, line) sit with the generators; they aren't registry effects but
+//! `ItemKind::Shape` items, so they carry their own `razor.shape.*` ids here.
 
 use super::style::{self, Icon, ROW_H};
 use super::{DEFAULT_TRANSITION, EffectDrag};
@@ -42,6 +44,47 @@ fn in_group(d: &EffectDescriptor, kind: EffectKind, cat: Option<Category>) -> bo
         (EffectKind::Video, Some(c)) => d.category == c,
         (EffectKind::Video, None) => d.category != Category::Color,
         _ => true,
+    }
+}
+
+/// Shapes listed under Generators: (id, name, description).
+pub const SHAPES: [(&str, &str, &str); 3] = [
+    ("razor.shape.rect", "Rectangle", "A filled rectangle with optional stroke and rounded corners"),
+    ("razor.shape.ellipse", "Ellipse", "A filled ellipse or circle with optional stroke"),
+    ("razor.shape.line", "Line", "A straight line with a stroke color and width"),
+];
+
+/// The shape a `razor.shape.*` id makes, centered in the frame.
+pub fn shape_for(kind: &str) -> Option<Shape> {
+    let white = Rgba::WHITE;
+    Some(match kind {
+        "razor.shape.rect" => Shape { kind: ShapeKind::Rect { corner_radius: 0.0 }, rect: [0.35, 0.35, 0.3, 0.3], fill: Some(white), stroke: None },
+        "razor.shape.ellipse" => Shape { kind: ShapeKind::Ellipse, rect: [0.35, 0.35, 0.3, 0.3], fill: Some(white), stroke: None },
+        "razor.shape.line" => Shape { kind: ShapeKind::Line, rect: [0.3, 0.5, 0.4, 0.0], fill: None, stroke: Some((white, 8.0)) },
+        _ => return None,
+    })
+}
+
+/// One row in the browser: a registry entry or a shape.
+#[derive(Copy, Clone)]
+struct Entry {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    kind: EffectKind,
+    category: Category,
+    helper: bool,
+}
+
+impl Entry {
+    fn of(d: &'static EffectDescriptor) -> Entry {
+        Entry { id: d.id, name: d.name, description: d.description, kind: d.kind, category: d.category, helper: d.needs_analysis }
+    }
+    fn get(id: &str) -> Option<Entry> {
+        if let Some(d) = registry::get(id) {
+            return Some(Entry::of(d));
+        }
+        SHAPES.iter().find(|s| s.0 == id).map(|s| Entry { id: s.0, name: s.1, description: s.2, kind: EffectKind::Generator, category: Category::Intrinsic, helper: false })
     }
 }
 
@@ -93,6 +136,9 @@ fn free_video_track(p: &mut Project, seq: SequenceId, from_index: usize, range: 
 /// Apply a registry entry to a drop target. Returns false (and says why in the status bar)
 /// when it doesn't fit there.
 pub fn drop_effect(cx: &mut AppCtx, kind: &str, target: DropTarget) -> bool {
+    if let Some(shape) = shape_for(kind) {
+        return drop_shape(cx, shape, target);
+    }
     let Some(d) = registry::get(kind) else { return false };
     let seq = cx.seq;
     let playhead = cx.playhead;
@@ -137,8 +183,41 @@ pub fn drop_effect(cx: &mut AppCtx, kind: &str, target: DropTarget) -> bool {
     res.is_some()
 }
 
+/// A shape as a new item: on the dropped track (or the first above it with room) at the drop
+/// time, or above a clip it was dropped on at the playhead. Selected so the inspector shows it.
+fn drop_shape(cx: &mut AppCtx, shape: Shape, target: DropTarget) -> bool {
+    let seq = cx.seq;
+    let playhead = cx.playhead;
+    let Some(s) = cx.project.sequence(seq) else { return false };
+    let (from, at) = match target {
+        DropTarget::Track { track, at } => (s.video_tracks.iter().position(|t| t.id == track).unwrap_or(0), at),
+        DropTarget::Item(item) => (s.video_tracks.iter().position(|t| t.items.iter().any(|i| i.id == item)).map(|i| i + 1).unwrap_or(0), playhead),
+    };
+    let dur = cx.project.default_still_duration();
+    let label = match shape.kind {
+        ShapeKind::Rect { .. } => "Add Rectangle",
+        ShapeKind::Ellipse => "Add Ellipse",
+        ShapeKind::Line => "Add Line",
+    };
+    let made = cx.edit(label, |p| {
+        let tr = free_video_track(p, seq, from, TimeRange::at(at, dur))?;
+        p.add_shape(seq, tr, at, dur, shape)
+    });
+    if let Some(id) = made {
+        cx.selection.items = vec![id];
+        cx.selection.effect = None;
+    }
+    made.is_some()
+}
+
 /// Double-click in the browser: apply to whatever is selected.
-fn apply_to_selection(cx: &mut AppCtx, d: &'static EffectDescriptor) {
+fn apply_to_selection(cx: &mut AppCtx, d: Entry) {
+    if let Some(shape) = shape_for(d.id) {
+        let Some(s) = cx.project.sequence(cx.seq) else { return };
+        let track = s.video_tracks.first().map(|t| t.id).unwrap_or(TrackId(0));
+        drop_shape(cx, shape, DropTarget::Track { track, at: cx.playhead });
+        return;
+    }
     let seq = cx.seq;
     let Some(s) = cx.project.sequence(seq) else { return };
     let playhead = cx.playhead;
@@ -194,7 +273,10 @@ impl Panel for EffectsBrowser {
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut AppCtx) {
-        let mut apply: Option<&'static EffectDescriptor> = None;
+        let mut apply: Option<Entry> = None;
+        if let Some(s) = cx.panels.effects_search.take() {
+            self.search = s;
+        }
         style::toolbar(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(16.0, ROW_H), Sense::hover());
             style::paint_icon(ui.painter(), r, Icon::Search, style::dim(ui));
@@ -205,11 +287,11 @@ impl Panel for EffectsBrowser {
         egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (gi, (name, kind, cat)) in GROUPS.iter().enumerate() {
-                let entries: Vec<&'static EffectDescriptor> = registry::all()
-                    .iter()
-                    .filter(|d| in_group(d, *kind, *cat))
-                    .filter(|d| self.search.is_empty() || style::contains_ci(d.name, &self.search) || style::contains_ci(d.description, &self.search) || style::contains_ci(d.id, &self.search))
-                    .collect();
+                let mut entries: Vec<Entry> = registry::all().iter().filter(|d| in_group(d, *kind, *cat)).map(Entry::of).collect();
+                if *kind == EffectKind::Generator {
+                    entries.extend(SHAPES.iter().filter_map(|s| Entry::get(s.0)));
+                }
+                entries.retain(|d| self.search.is_empty() || style::contains_ci(d.name, &self.search) || style::contains_ci(d.description, &self.search) || style::contains_ci(d.id, &self.search) || (d.id.starts_with("razor.shape.") && style::contains_ci("shape", &self.search)));
                 if entries.is_empty() && !self.search.is_empty() {
                     continue;
                 }
@@ -254,7 +336,7 @@ impl Panel for EffectsBrowser {
                             };
                             style::paint_icon(p, egui::Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(14.0, 14.0)), icon, style::dim(ui));
                             p.text(pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, d.name, style::body(), style::text(ui));
-                            if d.needs_analysis {
+                            if d.helper {
                                 p.text(pos2(rect.right() - 4.0, rect.center().y), egui::Align2::RIGHT_CENTER, "helper", style::small(), style::dim(ui));
                             }
                             resp
@@ -273,7 +355,7 @@ impl Panel for EffectsBrowser {
         });
         // Footer: what the picked entry does.
         style::rule(ui);
-        if let Some(d) = self.picked.and_then(registry::get) {
+        if let Some(d) = self.picked.and_then(Entry::get) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(d.name).font(style::small()).strong());
                 ui.label(egui::RichText::new(d.description).font(style::small()).color(style::dim(ui)));
@@ -329,6 +411,24 @@ mod tests {
         let (at, align, d) = transition_spot(&t, Time::from_secs(4.7), Time::from_secs(3.0)).unwrap();
         assert_eq!((at, align, d), (Time::from_secs(4.6), TransitionAlign::EndAtCut, Time::from_secs(0.6)));
         assert!(transition_spot(&track_with(&[]), Time::ZERO, one).is_none());
+    }
+
+    #[test]
+    fn shapes_drop_as_selected_shape_items() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let v1 = cx.sequence().video_tracks[0].id;
+        for (id, want) in [("razor.shape.rect", "Rectangle"), ("razor.shape.ellipse", "Ellipse"), ("razor.shape.line", "Line")] {
+            assert!(drop_effect(&mut cx, id, DropTarget::Track { track: v1, at: Time::ZERO }), "{id}");
+            let it = cx.sequence().item(cx.selection.items[0]).unwrap();
+            assert_eq!(it.name, want);
+            assert!(matches!(it.kind, ItemKind::Shape(_)));
+            assert!(it.effects.iter().any(|e| e.kind == "razor.transform"), "shapes get the usual transform");
+            assert_eq!(cx.history.undo_label(), Some(format!("Add {want}").as_str()));
+        }
+        // Three shapes at the same time stack on three tracks.
+        assert_eq!(cx.sequence().video_tracks.iter().filter(|t| !t.items.is_empty()).count(), 3);
+        assert!(matches!(shape_for("razor.shape.line").unwrap().kind, ShapeKind::Line));
+        assert!(Entry::get("razor.shape.ellipse").is_some_and(|e| e.kind == EffectKind::Generator));
     }
 
     #[test]

@@ -28,7 +28,10 @@
 //!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
 //!   `save:<file>` (File > Save to that path)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
-//!   `<shot>.<name>.png` without closing).
+//!   `<shot>.<name>.png` without closing). Also `fx:<effects browser id>` (drop it on V1 at
+//!   the playhead; `razor.shape.rect|ellipse|line` for shapes), `shape:fill=#rrggbb,
+//!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
+//!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -498,6 +501,63 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        // `render:<out.mp4>`: RAZOR_SHOT_EXPORT at this point of the walk (after edits made
+        // by the steps before it). Preset from RAZOR_SHOT_PRESET.
+        "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),
+        "render" => return Some(Step::Export(PathBuf::from(arg), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into()))),
+        // `fx:<id>`: what dropping an effects browser entry on V1 at the playhead does
+        // (generators and shapes become items; `razor.shape.rect|ellipse|line`).
+        "fx" => {
+            let seq = app.cx.sequence();
+            let item = seq.video_tracks.first().and_then(|t| t.item_at(app.cx.playhead).map(|i| t.items[i].id));
+            let target = match (item, seq.video_tracks.first()) {
+                (Some(i), _) => crate::panels::DropTarget::Item(i),
+                (None, Some(t)) => crate::panels::DropTarget::Track { track: t.id, at: app.cx.playhead },
+                (None, None) => return Some(Step::Wait(2)),
+            };
+            let ok = crate::panels::drop_effect(&mut app.cx, arg, target);
+            eprintln!("script: fx {arg} -> {ok}");
+        }
+        // `shape:fill=#rrggbb|none,stroke=#rrggbb:<px>|none,radius=<px>,rect=x:y:w:h`: the
+        // Inspector's shape controls on the selected shape, as one undo step.
+        "shape" => {
+            let seq = app.cx.seq;
+            let Some(id) = app.cx.selection.items.first().copied() else {
+                eprintln!("script: no shape selected");
+                return Some(Step::Wait(2));
+            };
+            let Some(razor_core::ItemKind::Shape(mut sh)) = app.cx.sequence().item(id).map(|i| i.kind.clone()) else {
+                eprintln!("script: selection isn't a shape");
+                return Some(Step::Wait(2));
+            };
+            let color = |s: &str| -> Option<razor_core::Rgba> {
+                let h = u32::from_str_radix(s.trim_start_matches('#'), 16).ok()?;
+                Some(razor_core::Rgba::rgb(((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0))
+            };
+            for kv in arg.split(',') {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                match k {
+                    "fill" => sh.fill = color(v),
+                    "stroke" => {
+                        let (c, w) = v.split_once(':').unwrap_or((v, "4"));
+                        sh.stroke = color(c).map(|c| (c, w.parse().unwrap_or(4.0)));
+                    }
+                    "radius" => {
+                        if let razor_core::ShapeKind::Rect { corner_radius } = &mut sh.kind {
+                            *corner_radius = v.parse().unwrap_or(0.0);
+                        }
+                    }
+                    "rect" => {
+                        let n: Vec<f64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
+                        if n.len() == 4 {
+                            sh.rect = [n[0], n[1], n[2], n[3]];
+                        }
+                    }
+                    _ => eprintln!("script: unknown shape field {k}"),
+                }
+            }
+            app.cx.edit("Change shape", |p| p.update_item(seq, id, |it| it.kind = razor_core::ItemKind::Shape(sh)));
+        }
         "save" => {
             app.cx.project_path = Some(PathBuf::from(arg));
             app.save(false, ctx);

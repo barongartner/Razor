@@ -50,6 +50,7 @@ pub enum MenuCmd {
 pub enum ShapeChoice {
     Rectangle,
     Ellipse,
+    Line,
 }
 
 /// What the menus need to know about the app besides `AppCtx`.
@@ -329,6 +330,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sub("Shapes", |b| {
                 b.cmd("Rectangle", MenuCmd::AddShape(ShapeChoice::Rectangle), true);
                 b.cmd("Ellipse", MenuCmd::AddShape(ShapeChoice::Ellipse), true);
+                b.cmd("Line", MenuCmd::AddShape(ShapeChoice::Line), true);
             });
             b.sep();
             b.cmd("Color Matte", MenuCmd::AddColorMatte, true);
