@@ -1,0 +1,12 @@
+[package]
+name = "razor-search"
+edition.workspace = true
+version.workspace = true
+description = "Media intelligence: find footage by what's on screen (CLIP embeddings made on the helper) and by what's said (transcripts), from one search box and as an Ask AI tool."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+half = "2"
