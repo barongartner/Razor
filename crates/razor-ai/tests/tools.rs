@@ -444,3 +444,60 @@ fn summaries_read_well() {
     assert_eq!(tools::summarize_call("trim", &json!({"item": "c4", "edge": "tail", "to": 3.0})), "trim c4 tail to 3.00s");
     assert_eq!(tools::summarize_call("batch", &json!({"calls": [{"tool": "split"}, {"tool": "delete"}]})), "batch: split, delete");
 }
+
+#[test]
+fn track_folders_and_groups() {
+    let f = fixture("track-folders");
+    let c = ctx(&f);
+    let r = call(&c, "track_folder", json!({"action": "create", "name": "Dialogue", "tracks": ["A1", "A2"]}));
+    let id = r["folder"].as_str().unwrap().to_string();
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert_eq!(s.track_folders.len(), 1);
+    assert_eq!(s.track_folders[0].tracks.len(), 2);
+    call(&c, "track_folder", json!({"action": "collapse", "folder": "Dialogue"}));
+    call(&c, "track_folder", json!({"action": "mute", "folder": id}));
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert!(s.track_folders[0].collapsed);
+    assert!(s.audio_tracks[0].muted || s.track_folders[0].muted);
+    call(&c, "track_folder", json!({"action": "rename", "folder": "Dialogue", "name": "Voices"}));
+    let g = call(&c, "track_folder", json!({"action": "create", "kind": "group", "tracks": ["V1"]}));
+    let l = call(&c, "get_project", json!({}));
+    let names: Vec<&str> = l["track_folders"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Voices", "Group"]);
+    assert_eq!(l["track_folders"][1]["kind"], "group");
+    call(&c, "track_folder", json!({"action": "delete", "folder": g["folder"]}));
+    assert!(fails(&c, "track_folder", json!({"action": "rename", "folder": "Nope", "name": "x"})).contains("no track folder"));
+}
+
+#[test]
+fn adjustment_layers_from_the_bin() {
+    let f = fixture("adjustment-layers");
+    let c = ctx(&f);
+    let r = call(&c, "add_adjustment_layer", json!({"at": 1.0, "duration": 2.0, "name": "Grade"}));
+    let new: ItemId = r["new"].as_str().unwrap().parse().unwrap();
+    let it = item(&f, new);
+    assert!(close(it.start.secs(), 1.0) && close(it.duration.secs(), 2.0), "{:?}", (it.start, it.duration));
+    let p = f.host.snapshot();
+    assert_eq!(p.adjustment_layers.len(), 1);
+    assert!(p.sequence(f.seq).unwrap().video_tracks.iter().skip(1).any(|t| t.items.iter().any(|i| i.id == new)), "above V1");
+    // The same bin item again, by name, its own length.
+    let r2 = call(&c, "add_adjustment_layer", json!({"at": 4.0, "bin_item": "Grade"}));
+    let it2 = item(&f, r2["new"].as_str().unwrap().parse().unwrap());
+    assert!(close(it2.duration.secs(), 2.0));
+    assert_eq!(f.host.snapshot().adjustment_layers.len(), 1);
+    let l = call(&c, "list_media", json!({}));
+    assert_eq!(l["adjustment_layers"][0]["name"], "Grade");
+    assert!(fails(&c, "add_adjustment_layer", json!({"at": 0.0, "bin_item": "missing"})).contains("no adjustment layer"));
+}
+
+#[test]
+fn export_needs_a_host_queue() {
+    let f = fixture("export-queue");
+    let c = ctx(&f);
+    // The fake host has no export queue; the tool says so instead of pretending.
+    assert!(fails(&c, "export", json!({"preset": "youtube_1080p"})).contains("no export queue"));
+    assert!(fails(&c, "export_status", json!({})).contains("no export queue"));
+    assert!(fails(&c, "export", json!({"preset": "youtube_1080p", "start": 3.0, "end": 1.0})).contains("after start"));
+}

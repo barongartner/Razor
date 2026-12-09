@@ -492,9 +492,11 @@ fn tools_list_stays_compact() {
     for n in NEW_TOOLS {
         assert!(tools::find(n).is_some(), "{n} is missing");
     }
-    // Was 34,534 bytes for 39 tools before these (43,129 for 62 after). Keep it there.
+    // Was 34,534 bytes for 39 tools before these (43,129 for 62 after; 45,229 for 66 once
+    // export, export_status, track_folder and add_adjustment_layer came in at about 2.2 KB).
+    // Keep it there.
     assert!(new_bytes < 13_000, "new tools take {new_bytes} bytes");
-    assert!(bytes < 44_000, "tools/list is {bytes} bytes");
+    assert!(bytes < 46_000, "tools/list is {bytes} bytes");
 }
 
 #[test]

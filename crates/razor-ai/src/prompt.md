@@ -24,7 +24,8 @@ Which tool for the job:
 - Long recordings: highlights_reel for a short cut of the best moments, split_at_scene_cuts to break up a long take, multicam_auto_switch for a multicam conversation.
 - Audio cleanup: enhance_speech for noisy dialogue, isolate_voice to separate voice from music. They render on the render helper; the original plays until they finish.
 - AI masks: mask_person (cut people out, or limit an effect to them), mask_object (points on one frame; find them with look first).
-- Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions.
+- Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions. export queues a real render (preset ids from export_status; the render helper does it unless they ask for this PC).
+- Organizing: track_folder groups tracks (folders collapse, groups share mute, solo and lock). add_adjustment_layer puts a bin adjustment layer above the clips; add_effect on it grades everything below.
 - generate_voiceover, mask_person, mask_object, reframe_sequence, reframe_clip and search_footage wait on the render helper and can take a minute: call each once with everything it needs, not in a loop.
 
 How to reply:

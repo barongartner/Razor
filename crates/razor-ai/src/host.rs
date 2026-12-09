@@ -42,6 +42,20 @@ pub struct Applied {
     pub result: J,
 }
 
+/// An export Claude asked for (the `export` tool), for the editor's export queue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportCall {
+    pub sequence: SequenceId,
+    /// Preset id from `razor_export::preset::builtin()` (or the user's own).
+    pub preset: String,
+    /// Output file; None lets the editor pick (next to the project, named after the sequence).
+    pub output: Option<PathBuf>,
+    /// None: in to out marks, else the whole sequence.
+    pub range: Option<TimeRange>,
+    /// Render on this PC instead of the render helper.
+    pub local: bool,
+}
+
 /// An edit to run on the live project. It restores the project itself when it fails, so a
 /// host may simply call it.
 pub type EditFn = Box<dyn FnOnce(&mut Project) -> Result<Applied, String> + Send>;
@@ -79,6 +93,17 @@ pub trait EditorHost: Send + Sync + 'static {
     /// `project`. None means the host can't decode audio, and loudness tools say so.
     fn audio_provider(&self, _project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {
         None
+    }
+
+    /// Put an export in the editor's queue (the Export page's). Returns what was queued (job
+    /// id, output, settings). Default: this editor has no queue.
+    fn queue_export(&self, _call: ExportCall) -> Result<J, String> {
+        Err("this editor has no export queue".into())
+    }
+
+    /// The export queue: every job with its state and progress.
+    fn export_jobs(&self) -> Result<J, String> {
+        Err("this editor has no export queue".into())
     }
 }
 

@@ -244,6 +244,12 @@ pub fn tick(app: &mut RazorApp) {
                         app.cx.history.abort(&mut app.cx.project);
                     }
                 }
+                ai::UiOp::Export { call, reply } => {
+                    let _ = reply.send(ai::queue_export(&mut app.cx, call));
+                }
+                ai::UiOp::ExportJobs { reply } => {
+                    let _ = reply.send(ai::export_jobs(&mut app.cx));
+                }
             }
             app.cx.prune_selection();
         }

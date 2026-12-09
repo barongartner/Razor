@@ -15,6 +15,8 @@
 //! - `autocap-wait:<frames>`: wait up to that many frames for it to finish, then print the result
 //! - `transcript:<file.json>`: a finished transcript for the first media item (what the
 //!   helper's job leaves behind)
+//! - `aitool:<tool>:<json args>`: call an Ask AI tool through razor-ai's real tool server (as
+//!   Claude would) and print the reply; waits for it
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -150,6 +152,39 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
                 m.analysis.insert(razor_core::AnalysisKind::Transcript, razor_core::AnalysisEntry { path: arg.to_string(), status: razor_core::JobStatus::Done, error: None });
                 app.cx.project.revision += 1;
                 eprintln!("script: transcript {arg} on {}", m.name);
+            }
+        }
+        "aitool" => {
+            let Some(tools) = app.wire.as_ref().and_then(|w| w.tools.clone()) else {
+                eprintln!("script: Ask AI isn't connected");
+                return None;
+            };
+            let (name, json) = arg.split_once(':').unwrap_or((arg, "{}"));
+            let args: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| {
+                eprintln!("script: aitool args: {e}");
+                serde_json::json!({})
+            });
+            let name = name.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let r = match tools.call(&name, args) {
+                    Ok(r) => format!("{name} ok: {}", r.text_content()),
+                    Err(e) => format!("{name} failed: {e}"),
+                };
+                let _ = tx.send(r);
+            });
+            app.items.ai_call = Some(rx);
+            return Some("item:aitool-wait".into());
+        }
+        "aitool-wait" => {
+            let Some(rx) = &app.items.ai_call else { return None };
+            match rx.try_recv() {
+                Ok(r) => {
+                    eprintln!("script: {r}");
+                    app.items.ai_call = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Some("item:aitool-wait".into()),
+                Err(_) => app.items.ai_call = None,
             }
         }
         "rename-target" => {

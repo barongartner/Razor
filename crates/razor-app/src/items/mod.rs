@@ -45,6 +45,8 @@ pub struct Items {
     /// Render Previews was started and hasn't reported done yet.
     pub previews_started: bool,
     pub autocap: autocap::State,
+    /// Scripted Ask AI tool call in flight (`item:aitool:`).
+    pub ai_call: Option<std::sync::mpsc::Receiver<String>>,
 }
 
 pub fn menu(app: &mut RazorApp, _ctx: &egui::Context, c: Cmd) {

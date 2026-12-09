@@ -20,6 +20,7 @@ mod edit;
 mod fx;
 mod make;
 mod media;
+mod organize;
 mod read;
 mod smart;
 mod text;
@@ -268,6 +269,11 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
     tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
     tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence (fcpxml, edl, otio, xmeml) or its captions (srt, vtt) to a file."),
+    // Export, track folders, adjustment layers
+    tool!(read "export", organize::Export, organize::export, "Queue a real export in the Export queue. Renders on the render helper unless local. Range: start/end seconds, else in/out, else all. Returns job id and output."),
+    tool!(read "export_status", organize::ExportStatus, organize::export_status, "Export preset ids and every export job with its state and progress."),
+    tool!(edit "track_folder", organize::TrackFolderArgs, organize::track_folder, "Track folders (nest, collapse) and groups (shared mute/solo/lock): create, add/remove tracks, rename, collapse, expand, delete, mute, solo, lock. get_project lists them."),
+    tool!(edit "add_adjustment_layer", organize::AddAdjustmentLayer, organize::add_adjustment_layer, "Put a bin adjustment layer (list_media lists them; new if none given) on a video track; effects added to it change every track below."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];
