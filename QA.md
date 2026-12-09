@@ -10,7 +10,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 
 | Feature | Tier | Status | Evidence |
 |---|---|---|---|
-| Projects: new, open, save, autosave, version history | Core | partial: save/open works, version history missing | `save:` wrote proj1.razor; reopening it with RAZOR_SHOT_PROJECT restored cuts, marker and frame-exact times. Autosave writes 10 versions every 120 s but nothing in the UI lists or restores them. Save As / Open dialogs (rfd) can't open in this container. |
+| Projects: new, open, save, autosave, version history | Core | works (cloud/gap-misc) | `save:` wrote proj1.razor; reopening it with RAZOR_SHOT_PROJECT restored cuts, marker and frame-exact times. File > Revert To... lists autosaves and saved versions (every Save now also keeps a copy in Versions/) with time and a change summary ("1 clip changed", "First version"). Open Read-Only showed the ungraded first version with a Restore/Back banner and refused an edit; Back returned the project with its undo history; Restore was one undo step ("Restore Saved Version") and Undo took it back. Save As / Open dialogs (rfd) can't open in this container. |
 | Media bin: import by drag and drop, bins, list and thumbnail views, search | Core | works (fixed) | 5 files imported and placed; "ip" filters to 1 of 5; grid view shows thumbnails and durations; bin item dragged to V2 at 30 s made a linked V2/A2 clip. Fixed: grid view's size slider drew over the search box. Window drop not tested (no file manager in Xvfb). |
 | Labels, colors, ratings (favorite / reject), notes on clips | Core | works | Star in the bin footer made a "Rating" undo step; clip right-click has Label submenu; Notes field present. |
 | Formats through FFmpeg (H.264, HEVC, ProRes, ...) | Core | works for what was tried | H.264 MOV and MP4, HEVC 4K, MP3, PNG all probe, decode and draw on the program monitor. ProRes, DNxHR, AV1, VP9, MKV, WAV, FLAC not tried. |
@@ -72,7 +72,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | Curves | Core | works (present) | Window > Panels > Curves; not exercised. |
 | LUTs (.cube), creative looks | Core | works (fixed) | Looks row on the Color page. Fixed: the first click on a look added the looks effect set to None. LUT folder defaults to F:\Space\Razor\LUTs; not tried. |
 | Scopes: waveform, vectorscope, RGB parade, histogram | Core | works | Live waveform of the program frame on the Color page; all four tabs present. |
-| Before and after split view | Core | missing | No compare or split control found. |
+| Before and after split view | Core | works (cloud/gap-misc) | Color page program monitor: Compare menu (Wipe, Side by Side) and Ctrl+W. With Black & White on the clip, the wipe showed color left of the divider and gray right; side by side showed both halves labelled Before and After. The before frame is rendered with every razor.color effect off and holds while playing. |
 | Vignette | Core | works (present) | "+ Vignette" on the Color page. |
 | HSL qualifier, match color, auto color | Next | works (present) | Buttons on the Color page; not exercised. |
 | iPhone HDR tone mapping | Core | untested | No HDR clip made. |
@@ -82,13 +82,13 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | Feature | Tier | Status | Evidence |
 |---|---|---|---|
 | Waveforms on clips | Core | works | Talk shows bursts and gaps, music shows the beat. |
-| Clip volume with keyframes, pan, fades | Core | untested | Not looked at in the inspector for audio clips. |
-| Track mixer with meters, mute, solo, volume, pan, master | Core | partial | Mixer strips, pan knobs, M/S, faders, master and LUFS block render. Meters stayed empty during playback here: the audio clock never locked through ALSA-to-Pulse in this container (playback fell back to the wall clock), so meters can't be judged; check on the real PC. |
+| Clip volume with keyframes, pan, fades | Core | works (cloud/gap-misc) | Inspector on an audio clip: Fades (Fade In, Fade Out), Volume and Pan with stopwatches. Audio clips draw their volume as a line with keyframe dots (auto duck keys visible). xdotool drags on the top corner handles made a 2.07 s fade in and a 1.03 s fade out, one undo step each, without moving the clip. |
+| Track mixer with meters, mute, solo, volume, pan, master | Core | works (cloud/gap-misc) | Mixer strips, pan knobs, M/S, faders, master and LUFS block render. With PulseAudio running the meters read -24 dBFS for a -24 dBFS tone during playback; with no output device at all they stayed empty, so razor-audio now free-runs on the wall clock when the device callback stalls: meters, LUFS and the playhead move with no device (screenshot mid-play). |
 | Audio effects: EQ, compressor, limiter, gate | Core | works (present) | "+ Effect" on each strip; not applied. |
 | Noise removal | Core | untested | |
-| Loudness meter and normalize | Core | partial | LUFS panel with Target -14 and Reset; values didn't update here (see meters). |
-| Auto ducking | Core | missing | Only reachable by asking Claude; no button. |
-| Voiceover recording | Core | missing | No record control. |
+| Loudness meter and normalize | Core | works (cloud/gap-misc) | LUFS panel with Target -14 and Reset; integrated -25.0, momentary -25.0, true peak -23.7 during playback of the test tone, with or without an output device. Normalize menu item still disabled (Ask AI has it). |
+| Auto ducking | Core | works (cloud/gap-misc) | Audio > Auto Duck...: talk.wav on A1 (talking 1-4 s and 6-9 s), music on A2; Duck found 2 stretches and wrote keys on the music (down to -15 dB 1-4 s and 6-9 s, fades 250/600 ms) as one undo step "Auto Duck". |
+| Voiceover recording | Core | works (cloud/gap-misc) | Audio > Record Voiceover...: armed A2, system default input (PulseAudio null-sink monitor with a tone playing), playhead 4 s. Count-in 3, 2, 1 over playback, REC with a level meter, Stop: "Voiceover 1" (3.3 s, 48 kHz float WAV, peak -1.6 dB) landed on A2 at exactly 4.000 s as one undo step; Undo removed it. |
 | Beat detection, speech generator, enhance, reverb | Next | untested | Need helper. |
 
 ## Export
@@ -117,7 +117,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | Cut page | (asked) | missing | No Cut page in this branch. |
 | Menus | (asked) | works (fixed) | File, Edit, Clip, Sequence, Marker, Window, Help open and run. Fixed: every checkmark (Snap, Linked, current page, canvas) showed as an empty box. |
 | Help search | (asked) | missing | Help has only Keyboard Shortcuts and About. |
-| Dockable, resizable panels and saved workspaces | Core | partial | Dragging the Markers tab out made a floating panel; Reset Page Layout exists. No named saved workspaces. |
+| Dockable, resizable panels and saved workspaces | Core | works (cloud/gap-misc) | Dragging the Markers tab out made a floating panel; Reset Page Layout exists. Window > Workspaces: Default plus saved ones with a check, Save As Workspace... (name prompt), Reset Workspace, Delete Workspace. Saved "Plain", added Jobs and Audio Mixer and saved "Mixing"; switching between them swapped the layouts; Settings.json kept them. |
 | Flat dark theme | Core | works | Matches Design.md tokens by eye. |
 | Opens in under a second, 60 fps timeline | Core | untested | Software GPU here (UI 1 to 2 ms per frame reported). |
 
