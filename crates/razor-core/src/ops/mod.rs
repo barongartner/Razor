@@ -29,6 +29,7 @@
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
+//! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
 
 pub(crate) mod common;
 mod captions;
@@ -45,6 +46,7 @@ mod sync;
 mod textedit;
 pub mod smart;
 mod segment;
+mod reframe;
 mod timeline;
 
 pub use captions::*;

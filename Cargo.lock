@@ -3085,6 +3085,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-reframe"
+version = "0.1.0"
+dependencies = [
+ "razor-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "razor-render"
 version = "0.1.0"
 dependencies = [

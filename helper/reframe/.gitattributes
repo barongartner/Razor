@@ -1,0 +1,2 @@
+# These run on the Linux helper (and get embedded in razor-reframe): keep LF line endings.
+* text eol=lf
