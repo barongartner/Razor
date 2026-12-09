@@ -1,0 +1,17 @@
+[package]
+name = "razor-fx-extra"
+edition.workspace = true
+version.workspace = true
+description = "The reels pack: glitch, VHS, RGB split, shake, zoom punch, leaks, flares and punchy transitions as GPU passes."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+razor-gpu = { path = "../razor-gpu" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+anyhow = "1"
+
+[dev-dependencies]
+pollster = "1"
+png = "0.18"
+naga = { version = "30", features = ["wgsl-in"] }
