@@ -909,6 +909,7 @@ impl Timeline {
             sample_rate: tl.sample_rate,
             channels: tl.channels,
             background: Rgba::BLACK,
+            color: Default::default(),
         };
         let name = unique_sequence_name(project, &tl.name);
         let seq = project.add_sequence(name, settings);
