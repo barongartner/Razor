@@ -32,13 +32,22 @@ use snap::SnapSet;
 use std::collections::{HashMap, HashSet};
 use visuals::ClipVisuals;
 
-pub const TOOLBAR_W: f32 = 30.0;
+/// The tool column: 28 px buttons (Design.md) with 2 px clear on each side of them, plus its
+/// 1 px divider on the right.
+pub const TOOLBAR_W: f32 = 33.0;
+const TOOL_BTN: f32 = 28.0;
 pub const HEADER_W: f32 = 180.0;
 pub const RULER_H: f32 = 28.0;
 pub const NAV_H: f32 = 14.0;
 pub const VSCROLL_W: f32 = 10.0;
 const EDGE_PX: f32 = 6.0;
 const SNAP_PX: f32 = 9.0;
+/// Pointer travel that turns a press on a clip into a move or trim. egui's own click slop is
+/// 6 px, which made trims stick and then jump; two pixels still lets a shaky click be a click.
+const DRAG_PX: f32 = 2.0;
+/// Zoom glides toward its target with this time constant (seconds): about 90% there after
+/// 100 ms. The slider and wheel move in steps; the picture shouldn't.
+const ZOOM_TAU: f64 = 0.04;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tool {
@@ -139,7 +148,8 @@ enum Live {
 enum Drag {
     Scrub,
     Move {
-        origin_x: f32,
+        /// Sequence time under the press.
+        origin_t: Time,
         grab: (TrackKind, usize, Time, Time),
         items: Vec<Moving>,
         dtrack_range: (i32, i32),
@@ -151,7 +161,7 @@ enum Drag {
         kind: Live,
         items: Vec<ItemId>,
         edges: [Time; 2],
-        origin_x: f32,
+        origin_t: Time,
         last_raw: Option<Time>,
         applied: Time,
         base: Box<Sequence>,
@@ -160,7 +170,8 @@ enum Drag {
         gap_before: Time,
     },
     Marquee { start: Pos2, additive: bool },
-    Hand { start: Pos2, scroll: f64, scroll_y: f32 },
+    /// Middle-button drag anywhere on the tracks or ruler, or the Hand tool.
+    Hand { start: Pos2, scroll: f64, scroll_y: f32, button: PointerButton },
     ZoomBox { start: Pos2 },
     TrackHeight { track: TrackId, h0: f32, y0: f32 },
     Marker { id: MarkerId, t0: Time, origin_x: f32, now: Time },
@@ -174,6 +185,25 @@ enum Drag {
 pub struct Geometry {
     pub tracks: Rect,
     pub map: TimeMap,
+}
+
+/// A zoom on its way to `target` pixels per second. The time `anchor_t` (seconds) stays under
+/// screen x `anchor_x` the whole way, so the playhead or the mouse never slides.
+#[derive(Copy, Clone, Debug)]
+struct ZoomAnim {
+    target: f64,
+    anchor_x: f64,
+    anchor_t: f64,
+}
+
+/// Where a bin drop would land: tracks for picture and sound, the time, and the snap point it
+/// locked to.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DropAt {
+    pub video: Option<TrackId>,
+    pub audio: Option<TrackId>,
+    pub at: Time,
+    pub snapped: Option<Time>,
 }
 
 pub struct TimelineView {
@@ -209,6 +239,30 @@ pub struct TimelineView {
     hover: Option<(Hit, Pos2)>,
     last_pointer: Option<Pos2>,
     seq_seen: Option<SequenceId>,
+    /// Fit without gliding (first frame, another sequence).
+    fit_now: bool,
+    zoom_anim: Option<ZoomAnim>,
+    anim_at: Option<std::time::Instant>,
+    /// Length of what's being dragged in from the media bin, so its tail snaps too.
+    drop_len: Option<Time>,
+    /// A primary press on the tracks that becomes a drag once the pointer travels `DRAG_PX`.
+    press: Option<Pos2>,
+    /// The drag in progress came from the pointer (scripted drags drive themselves).
+    pointer_drag: bool,
+    /// A drag started since the last press, so its release isn't also a click.
+    press_dragged: bool,
+    /// Zoom slider drag: pointer x and slider position (0..1) when it started.
+    slider_drag: Option<(f32, f64)>,
+    /// Knob position (0..1) and whether it's hovered or held, for painting.
+    slider: (f32, bool),
+    /// Scripted pointer for the bin drop preview (screenshots), instead of the real one.
+    drop_probe: Option<Pos2>,
+    /// Clips drawn on the track being painted (item index, rect), reused between frames.
+    shown: Vec<(usize, Rect)>,
+    /// `RAZOR_TIMELINE_TRACE=1`: log each pan, zoom, scrub and playback frame (gap since the
+    /// last frame, playhead, cost) to stderr.
+    trace: bool,
+    trace_at: Option<std::time::Instant>,
 }
 
 impl Default for TimelineView {
@@ -243,6 +297,19 @@ impl Default for TimelineView {
             hover: None,
             last_pointer: None,
             seq_seen: None,
+            fit_now: true,
+            zoom_anim: None,
+            anim_at: None,
+            drop_len: None,
+            press: None,
+            pointer_drag: false,
+            press_dragged: false,
+            slider_drag: None,
+            slider: (0.0, false),
+            drop_probe: None,
+            shown: Vec::new(),
+            trace: std::env::var("RAZOR_TIMELINE_TRACE").map(|v| !v.is_empty() && v != "0").unwrap_or(false),
+            trace_at: None,
         }
     }
 }
@@ -288,6 +355,40 @@ fn frames(d: Time, rate: Rate) -> Time {
     d.round_frame(rate)
 }
 
+/// Tools after which the column draws a group separator.
+fn tool_group_ends(t: Tool) -> bool {
+    matches!(t, Tool::TrackSelect | Tool::RateStretch | Tool::Razor | Tool::Slide | Tool::Zoom)
+}
+
+/// Where each tool button sits in the tool column, and the y of each group separator. One
+/// layout for hit testing and painting. Buttons are 28 x 28 with 2 px between them and 9 px
+/// around a separator; a short timeline (the Color page) shrinks them to fit, down to 20.
+fn tool_layout(col: Rect) -> ([Rect; 11], [f32; 5]) {
+    const TOP: f32 = 4.0;
+    const GAP: f32 = 2.0;
+    const SEP: f32 = 9.0;
+    let fixed = TOP + 5.0 * GAP + 5.0 * SEP;
+    let side = ((col.height() - fixed) / 11.0).floor().clamp(20.0, TOOL_BTN);
+    // Centered in the column left of its divider, on whole pixels.
+    let x = (col.left() + ((col.width() - 1.0 - side) / 2.0).floor()).round();
+    let mut y = (col.top() + TOP).round();
+    let mut rects = [Rect::NOTHING; 11];
+    let mut seps = [0.0; 5];
+    let mut si = 0;
+    for (i, t) in Tool::ALL.into_iter().enumerate() {
+        rects[i] = Rect::from_min_size(pos2(x, y), vec2(side, side));
+        y += side;
+        if tool_group_ends(t) && si < seps.len() {
+            seps[si] = y + (SEP / 2.0).floor() + 0.5;
+            si += 1;
+            y += SEP;
+        } else {
+            y += GAP;
+        }
+    }
+    (rects, seps)
+}
+
 impl TimelineView {
     pub fn fit(&mut self) {
         self.fit_pending = true;
@@ -311,12 +412,32 @@ impl TimelineView {
 
     /// Track and time under a screen position (drag-and-drop from Explorer or the bin).
     pub fn drop_target(&self, cx: &AppCtx, pos: Pos2) -> Option<(Option<TrackId>, Option<TrackId>, Time)> {
+        self.drop_at(cx, pos).map(|d| (d.video, d.audio, d.at))
+    }
+
+    /// `drop_target` plus the snap point. With snapping on, the drop's head (or its tail, when
+    /// a bin drag is in flight and its length is known) locks to edges, markers, in/out and
+    /// the playhead within `SNAP_PX`, like a clip move.
+    pub fn drop_at(&self, cx: &AppCtx, pos: Pos2) -> Option<DropAt> {
         let g = self.last?;
         if !g.tracks.contains(pos) {
             return None;
         }
-        let t = g.map.time(pos.x).max(Time::ZERO).round_frame(cx.rate());
-        let cy = pos.y - g.tracks.top() + self.scroll_y;
+        let rate = cx.rate();
+        let mut t = g.map.time(pos.x).max(Time::ZERO).round_frame(rate);
+        let mut snapped = None;
+        if self.snapping {
+            if let Some((nt, at)) = drop_snap(cx, t, self.drop_len, g.map.dur(SNAP_PX)) {
+                t = nt.max(Time::ZERO);
+                snapped = Some(at);
+            }
+        }
+        let (v, a) = self.drop_tracks(cx, pos, g.tracks);
+        Some(DropAt { video: v, audio: a, at: t, snapped })
+    }
+
+    fn drop_tracks(&self, cx: &AppCtx, pos: Pos2, tracks: Rect) -> (Option<TrackId>, Option<TrackId>) {
+        let cy = pos.y - tracks.top() + self.scroll_y;
         let s = cx.sequence();
         let row = self.rows.at(cy);
         let v = match row {
@@ -330,7 +451,141 @@ impl TimelineView {
             Some(r) => s.audio_tracks.get(r.index).or(s.audio_tracks.first()).map(|t| t.id),
             None => s.audio_tracks.first().map(|t| t.id),
         };
-        Some((v, a, t))
+        (v, a)
+    }
+
+    /// The map the track area uses with the current zoom and scroll.
+    fn map(&self, reg: &Regions) -> TimeMap {
+        TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps }
+    }
+
+    /// Where the zoom is heading (the current zoom when it isn't moving).
+    fn zoom_target(&self) -> f64 {
+        self.zoom_anim.map(|z| z.target).unwrap_or(self.pps)
+    }
+
+    /// Glide to `pps`, keeping the time under screen x `anchor_x` where it is. A new target
+    /// while gliding takes over from wherever the zoom is now, so nothing jumps.
+    fn zoom_to(&mut self, x0: f32, anchor_x: f32, pps: f64) {
+        let target = pps.clamp(geom::MIN_PPS, geom::MAX_PPS);
+        let anchor_x = anchor_x as f64;
+        let anchor_t = self.scroll + (anchor_x - x0 as f64) / self.pps;
+        self.zoom_anim = Some(ZoomAnim { target, anchor_x, anchor_t });
+    }
+
+    /// Glide to showing `scroll` at the left edge at `pps` (fit, zoom box). The zoom turns
+    /// about the one screen x that shows the same time before and after.
+    fn zoom_window(&mut self, x0: f32, scroll: f64, pps: f64) {
+        let target = pps.clamp(geom::MIN_PPS, geom::MAX_PPS);
+        let k = 1.0 / self.pps - 1.0 / target;
+        if k.abs() < 1e-12 {
+            self.zoom_anim = None;
+            self.scroll = scroll.max(0.0);
+            return;
+        }
+        let dx = (scroll - self.scroll) / k;
+        self.zoom_anim = Some(ZoomAnim { target, anchor_x: x0 as f64 + dx, anchor_t: self.scroll + dx / self.pps });
+    }
+
+    /// Move the view by `ds` seconds. A glide in flight keeps going around the shifted anchor.
+    fn scroll_by(&mut self, ds: f64) {
+        let before = self.scroll;
+        self.scroll = (self.scroll + ds).max(0.0);
+        if let Some(z) = &mut self.zoom_anim {
+            z.anchor_t += self.scroll - before;
+        }
+    }
+
+    /// One frame of the zoom glide. Runs after every input this frame, right before painting.
+    fn step_zoom(&mut self, ui: &egui::Ui, x0: f32) {
+        if self.zoom_anim.is_none() {
+            self.anim_at = None;
+            return;
+        }
+        let now = std::time::Instant::now();
+        // The first frame of a glide has no previous one: count it as one 60 Hz frame.
+        let dt = self.anim_at.map(|a| (now - a).as_secs_f64()).unwrap_or(1.0 / 60.0).clamp(0.0, 0.05);
+        self.anim_at = Some(now);
+        if self.advance_zoom(x0, dt) {
+            ui.ctx().request_repaint();
+        } else {
+            self.anim_at = None;
+        }
+    }
+
+    /// Move the glide on by `dt` seconds. True while it still has somewhere to go.
+    fn advance_zoom(&mut self, x0: f32, dt: f64) -> bool {
+        let Some(z) = self.zoom_anim else { return false };
+        let (cur, tgt) = (self.pps.ln(), z.target.ln());
+        let next = cur + (tgt - cur) * (1.0 - (-dt / ZOOM_TAU).exp());
+        let done = (tgt - next).abs() < 0.002;
+        self.pps = if done { z.target } else { next.exp() };
+        self.scroll = (z.anchor_t - (z.anchor_x - x0 as f64) / self.pps).max(0.0);
+        if done {
+            self.zoom_anim = None;
+        }
+        !done
+    }
+
+    /// Middle-button drag on the tracks or ruler (or the Hand tool) pans. It starts on the
+    /// press, with no drag threshold, and the view follows the pointer 1:1 on every frame.
+    fn pan(&mut self, ui: &egui::Ui, reg: &Regions) {
+        let (mid_pressed, prim_pressed, mid_down, prim_down, origin, latest) = ui.input(|i| {
+            (
+                i.pointer.button_pressed(PointerButton::Middle),
+                i.pointer.primary_pressed(),
+                i.pointer.button_down(PointerButton::Middle),
+                i.pointer.primary_down(),
+                i.pointer.press_origin(),
+                i.pointer.latest_pos(),
+            )
+        });
+        if self.drag.is_none() {
+            let button = if mid_pressed {
+                Some(PointerButton::Middle)
+            } else if prim_pressed && self.tool == Tool::Hand {
+                Some(PointerButton::Primary)
+            } else {
+                None
+            };
+            if let (Some(button), Some(p)) = (button, origin.or(latest)) {
+                let area = if button == PointerButton::Middle { reg.tracks.union(reg.ruler) } else { reg.tracks };
+                if area.contains(p) && ui.rect_contains_pointer(area) {
+                    // A glide in flight stops where it is; the pan owns the view now.
+                    self.zoom_anim = None;
+                    self.drag = Some(Drag::Hand { start: p, scroll: self.scroll, scroll_y: self.scroll_y, button });
+                    self.pointer_drag = true;
+                }
+            }
+        }
+        let Some(Drag::Hand { button, .. }) = self.drag else { return };
+        if !self.pointer_drag {
+            // Scripted (benchmark) pans move themselves.
+            return;
+        }
+        if let Some(p) = latest {
+            self.pan_to(p, reg);
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        let down = if button == PointerButton::Middle { mid_down } else { prim_down };
+        if !down {
+            self.drag = None;
+            self.pointer_drag = false;
+        }
+    }
+
+    /// Put the view where a pan from the press to `p` puts it: the content under the press
+    /// point stays under the pointer.
+    fn pan_to(&mut self, p: Pos2, reg: &Regions) {
+        let Some(Drag::Hand { start, scroll, scroll_y, .. }) = self.drag else { return };
+        self.scroll = (scroll - (p.x - start.x) as f64 / self.pps).max(0.0);
+        let max_y = (self.rows.total - reg.tracks.height() + 40.0).max(0.0);
+        self.scroll_y = (scroll_y - (p.y - start.y)).clamp(0.0, max_y);
+        if self.trace {
+            // Content offset against pointer offset: equal means the view is glued to it.
+            let moved = ((scroll - self.scroll) * self.pps) as f32;
+            eprintln!("timeline trace: pan pointer dx {:.1} view dx {:.1}", p.x - start.x, moved);
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, keymap: &Keymap, vis: &mut dyn ClipVisuals) {
@@ -340,7 +595,12 @@ impl TimelineView {
         if self.seq_seen != Some(cx.seq) {
             self.seq_seen = Some(cx.seq);
             self.fit_pending = true;
+            self.fit_now = true;
             self.drag = None;
+            self.zoom_anim = None;
+        }
+        if self.drag.is_none() {
+            self.pointer_drag = false;
         }
         let rate = cx.rate();
         self.rows.build(cx.sequence(), &self.heights);
@@ -355,35 +615,42 @@ impl TimelineView {
         if self.fit_pending {
             self.fit_pending = false;
             let (pps, scroll) = geom::fit(cx.sequence().duration(), width);
-            self.pps = pps;
-            self.scroll = scroll;
+            if self.fit_now || self.last.is_none() {
+                self.zoom_anim = None;
+                self.pps = pps;
+                self.scroll = scroll;
+            } else {
+                // `\` glides to the whole sequence like any other zoom.
+                self.zoom_window(reg.tracks.left(), scroll, pps);
+            }
+            self.fit_now = false;
         }
         if let Some(f) = self.zoom_request.take() {
-            let m = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
-            let px = m.x(cx.playhead);
+            let px = self.map(&reg).x(cx.playhead);
             let anchor = if px >= reg.tracks.left() && px <= reg.tracks.right() { px } else { reg.tracks.center().x };
-            let (pps, scroll) = geom::zoom_about(m, anchor, self.pps * f);
-            self.pps = pps;
-            self.scroll = scroll;
+            let target = self.zoom_target() * f;
+            self.zoom_to(reg.tracks.left(), anchor, target);
         }
         let visible = width as f64 / self.pps;
         if let Some(t) = self.reveal.take() {
             let s = t.secs();
             if s < self.scroll || s > self.scroll + visible * 0.97 {
-                self.scroll = (s - visible * 0.1).max(0.0);
+                self.scroll_by((s - visible * 0.1).max(0.0) - self.scroll);
             }
         }
         if cx.playing && self.drag.is_none() {
             // Page-scroll to follow playback, like Premiere.
             let s = cx.playhead.secs();
             if s > self.scroll + visible * 0.98 || s < self.scroll {
-                self.scroll = (s - visible * 0.02).max(0.0);
+                self.scroll_by((s - visible * 0.02).max(0.0) - self.scroll);
             }
         }
 
+        self.pan(ui, &reg);
         self.wheel(ui, &reg);
         self.run_script(ui, cx, &reg, rate);
-        let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
+        self.drop_len = self.bin_drag_len(ui.ctx(), cx);
+        let map = self.map(&reg);
         self.last = Some(Geometry { tracks: reg.tracks, map });
 
         let id = ui.scope_id().with("timeline");
@@ -396,15 +663,52 @@ impl TimelineView {
         let tracks_resp = ui.interact(reg.tracks, id.with("tracks"), Sense::click_and_drag());
         self.tracks_ui(ui, cx, &reg, map, &tracks_resp, rate);
         self.nav_ui(ui, cx, &reg, id);
-        self.zoom_ui(ui, &reg, id);
+        self.zoom_ui(ui, cx, &reg, id);
         self.vscroll_ui(ui, &reg, id);
 
-        // The map may have changed (zoom box, hand tool): paint with the current one.
-        let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
+        // Zoom glides step once per frame, after every input, so this frame's wheel notch or
+        // slider move already shows in this frame's picture.
+        let gliding = self.zoom_anim.is_some();
+        self.step_zoom(ui, reg.tracks.left());
+        // The map may have changed (zoom, pan, zoom box): paint with the current one.
+        let map = self.map(&reg);
         self.last = Some(Geometry { tracks: reg.tracks, map });
         self.paint(ui, cx, &reg, map, rate, vis);
         self.popups(ui, cx);
         self.last_ms = started.elapsed().as_secs_f32() * 1000.0;
+        if self.trace {
+            let now = std::time::Instant::now();
+            let gap = self.trace_at.map(|t| (now - t).as_secs_f32() * 1000.0).unwrap_or(0.0);
+            self.trace_at = Some(now);
+            let what = if gliding {
+                "zoom"
+            } else if matches!(self.drag, Some(Drag::Hand { .. })) {
+                "pan"
+            } else if cx.playing {
+                "play"
+            } else if matches!(self.drag, Some(Drag::Scrub)) {
+                "scrub"
+            } else {
+                ""
+            };
+            if !what.is_empty() {
+                eprintln!("timeline trace: {what} frame {gap:.1} ms after the last, playhead {:.3} s, pps {:.3}, timeline {:.2} ms", cx.playhead.secs(), self.pps, self.last_ms);
+            }
+        }
+    }
+
+    /// Total length of what a media bin drag would place (stills at the default length).
+    fn bin_drag_len(&self, ctx: &egui::Context, cx: &AppCtx) -> Option<Time> {
+        let d = egui::DragAndDrop::payload::<crate::panels::MediaDrag>(ctx)?;
+        let mut len = Time::ZERO;
+        for m in &d.media {
+            let Some(info) = cx.project.media(*m).map(|x| &x.info) else { continue };
+            if info.video.is_none() && info.audio.is_empty() {
+                continue;
+            }
+            len += if info.duration >= Time::MAX { cx.project.default_still_duration() } else { info.duration };
+        }
+        (len > Time::ZERO).then_some(len)
     }
 
     fn wheel(&mut self, ui: &egui::Ui, reg: &Regions) {
@@ -430,35 +734,33 @@ impl TimelineView {
             };
             let d = delta * k;
             if m.ctrl || m.alt || m.command {
+                // Notches add up on the target and the zoom glides there around the mouse.
                 let anchor = pointer.map(|p| p.x).unwrap_or(reg.tracks.center().x).clamp(reg.tracks.left(), reg.tracks.right());
-                let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
                 let f = (1.0015f64).powf((d.y + d.x) as f64);
-                let (pps, scroll) = geom::zoom_about(map, anchor, self.pps * f);
-                self.pps = pps;
-                self.scroll = scroll;
+                let target = self.zoom_target() * f;
+                self.zoom_to(reg.tracks.left(), anchor, target);
             } else if m.shift {
                 self.scroll_y = (self.scroll_y - d.y - d.x).max(0.0);
             } else {
                 // Premiere: the wheel scrolls time.
                 let px = if d.x.abs() > d.y.abs() { d.x } else { d.y };
-                self.scroll = (self.scroll - px as f64 / self.pps).max(0.0);
+                self.scroll_by(-px as f64 / self.pps);
             }
         }
     }
 
     fn tools_ui(&mut self, ui: &mut egui::Ui, reg: &Regions, keymap: &Keymap, id: Id) {
-        let mut y = reg.tools.top() + 6.0;
-        for t in Tool::ALL {
-            let r = Rect::from_min_size(pos2(reg.tools.left() + 3.0, y), vec2(TOOLBAR_W - 6.0, 24.0));
-            let resp = ui.interact(r, id.with(("tool", t as u8)), Sense::click());
+        let (rects, _) = tool_layout(reg.tools);
+        for (t, r) in Tool::ALL.into_iter().zip(rects) {
+            if r.top() >= reg.tools.bottom() {
+                break;
+            }
+            let resp = ui.interact(r.intersect(reg.tools), id.with(("tool", t as u8)), Sense::click());
             let key = keymap.text(t.action());
             let resp = resp.on_hover_text(if key.is_empty() { t.action().label().to_string() } else { format!("{}  ({key})", t.action().label()) });
-            if resp.clicked() {
+            // Picks on the press, like Premiere's tool panel.
+            if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
                 self.tool = t;
-            }
-            y += 26.0;
-            if matches!(t, Tool::TrackSelect | Tool::RateStretch | Tool::Razor | Tool::Slide | Tool::Zoom) {
-                y += 5.0;
             }
         }
     }
@@ -625,7 +927,11 @@ impl TimelineView {
                     }
                 }
                 if t != cx.playhead {
+                    // The shell seeks the engine after the panels draw; move the playhead now
+                    // so this frame already paints it under the pointer, not one frame behind.
+                    cx.playhead = t;
                     cx.commands.push(Command::Seek(t));
+                    ui.ctx().request_repaint();
                 }
                 self.edge_scroll(ui, reg, p);
             }
@@ -818,7 +1124,7 @@ impl TimelineView {
     }
 
     fn tracks_ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, reg: &Regions, map: TimeMap, resp: &Response, rate: Rate) {
-        let (pressed, mods, ptr, press_origin) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.latest_pos(), i.pointer.press_origin()));
+        let (pressed, mods, ptr, press_origin, down) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.latest_pos(), i.pointer.press_origin(), i.pointer.primary_down()));
         // Hover feedback.
         self.hover = None;
         if resp.hovered() && self.drag.is_none() {
@@ -828,8 +1134,18 @@ impl TimelineView {
                 self.hover = Some((h, p));
             }
         }
+        // Keep the tool's cursor for the whole drag, even when the pointer leaves the clip.
+        match &self.drag {
+            Some(Drag::Live { kind: Live::Slip | Live::Slide, .. }) => ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal),
+            Some(Drag::Live { .. }) => ui.ctx().set_cursor_icon(CursorIcon::ResizeColumn),
+            _ => {}
+        }
         if pressed && resp.hovered() {
             if let Some(p) = press_origin.or(ptr) {
+                if self.drag.is_none() {
+                    self.press = Some(p);
+                }
+                self.press_dragged = false;
                 let h = self.hit(cx, &map, reg.tracks, p);
                 self.pending_click = None;
                 match (self.tool, h) {
@@ -880,26 +1196,35 @@ impl TimelineView {
             }
         }
 
-        // Drags.
-        if resp.drag_started_by(PointerButton::Middle) {
-            if let Some(p) = press_origin {
-                self.drag = Some(Drag::Hand { start: p, scroll: self.scroll, scroll_y: self.scroll_y });
-            }
-        } else if resp.drag_started_by(PointerButton::Primary) && self.drag.is_none() {
-            if let Some(p) = press_origin {
-                self.start_drag(cx, &map, reg, p, mods, rate);
+        // Drags: a press becomes a drag after `DRAG_PX` of travel (egui's own threshold is 6 px),
+        // then follows the pointer every frame until the button comes up. Middle-button and
+        // Hand tool pans are `pan`'s.
+        if self.drag.is_none() {
+            if let (Some(origin), Some(p)) = (self.press, ptr) {
+                if down && (p - origin).length() >= DRAG_PX {
+                    self.press = None;
+                    self.start_drag(cx, &map, reg, origin, mods, rate);
+                    if self.drag.is_some() {
+                        self.pointer_drag = true;
+                        self.press_dragged = true;
+                    }
+                }
             }
         }
-        if self.drag.is_some() && (resp.dragged() || resp.drag_stopped()) {
+        if !down {
+            self.press = None;
+        }
+        if self.pointer_drag && matches!(self.drag, Some(Drag::Move { .. } | Drag::Live { .. } | Drag::Marquee { .. } | Drag::ZoomBox { .. })) {
             if let Some(p) = ptr {
                 self.update_drag(ui, cx, reg, p, mods, rate);
             }
-        }
-        if resp.drag_stopped() {
-            self.finish_drag(cx, reg, mods, rate);
+            if !down {
+                self.pointer_drag = false;
+                self.finish_drag(cx, reg, mods, rate);
+            }
         }
 
-        if resp.clicked() {
+        if resp.clicked() && !self.press_dragged {
             if let Some(p) = ptr {
                 self.click(cx, &map, reg, p, mods, rate);
             }
@@ -941,15 +1266,16 @@ impl TimelineView {
         self.pending_click = None;
         let _ = rate;
         match (self.tool, h) {
-            (Tool::Hand, _) => self.drag = Some(Drag::Hand { start: p, scroll: self.scroll, scroll_y: self.scroll_y }),
+            // `pan` already took the press.
+            (Tool::Hand, _) => {}
             (Tool::Zoom, _) => self.drag = Some(Drag::ZoomBox { start: p }),
             (Tool::Razor | Tool::Text, _) => {}
             (Tool::Selection | Tool::TrackSelect, Hit::Item { zone: Zone::Body, item, .. }) | (Tool::TrackSelect, Hit::Item { item, .. }) => {
-                self.start_move(cx, item, p);
+                self.start_move(cx, item, map.time(p.x));
             }
             (Tool::Selection, Hit::Item { item, zone, .. }) => {
                 let edge = if zone == Zone::Head { Edge::Head } else { Edge::Tail };
-                self.start_live(cx, item, Live::Trim { edge, mode: TrimMode::Normal }, p, mods);
+                self.start_live(cx, item, Live::Trim { edge, mode: TrimMode::Normal }, map.time(p.x), mods);
             }
             (Tool::Ripple | Tool::Roll | Tool::RateStretch, Hit::Item { item, zone, .. }) => {
                 let edge = match zone {
@@ -966,10 +1292,10 @@ impl TimelineView {
                     Tool::Roll => Live::Trim { edge, mode: TrimMode::Roll },
                     _ => Live::Stretch { edge },
                 };
-                self.start_live(cx, item, kind, p, mods);
+                self.start_live(cx, item, kind, map.time(p.x), mods);
             }
-            (Tool::Slip, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slip, p, mods),
-            (Tool::Slide, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slide, p, mods),
+            (Tool::Slip, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slip, map.time(p.x), mods),
+            (Tool::Slide, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slide, map.time(p.x), mods),
             (_, Hit::Empty { .. }) | (_, Hit::Transition { .. }) => {
                 if matches!(self.tool, Tool::Selection | Tool::TrackSelect) {
                     self.drag = Some(Drag::Marquee { start: p, additive: mods.shift || mods.ctrl });
@@ -978,7 +1304,7 @@ impl TimelineView {
         }
     }
 
-    fn start_move(&mut self, cx: &mut AppCtx, grab: ItemId, p: Pos2) {
+    fn start_move(&mut self, cx: &mut AppCtx, grab: ItemId, origin_t: Time) {
         if !cx.selection.items.contains(&grab) {
             cx.selection.items = vec![grab];
         }
@@ -1009,10 +1335,10 @@ impl TimelineView {
         let Some(grab_info) = grab_info else { return };
         let skip: Vec<ItemId> = items.iter().map(|m| m.item).collect();
         self.build_snaps(cx, &skip, true);
-        self.drag = Some(Drag::Move { origin_x: p.x, grab: grab_info, items, dtrack_range: (lo, hi), earliest, delta: Time::ZERO, dtrack: 0 });
+        self.drag = Some(Drag::Move { origin_t, grab: grab_info, items, dtrack_range: (lo, hi), earliest, delta: Time::ZERO, dtrack: 0 });
     }
 
-    fn start_live(&mut self, cx: &mut AppCtx, item: ItemId, kind: Live, p: Pos2, mods: egui::Modifiers) {
+    fn start_live(&mut self, cx: &mut AppCtx, item: ItemId, kind: Live, origin_t: Time, mods: egui::Modifiers) {
         let s = cx.sequence();
         let Some(it) = s.item(item) else { return };
         if s.track_of(item).map(|t| t.locked).unwrap_or(true) {
@@ -1058,7 +1384,7 @@ impl TimelineView {
         };
         self.build_snaps(cx, &items, true);
         cx.history.begin(label, &cx.project);
-        self.drag = Some(Drag::Live { kind, items, edges, origin_x: p.x, last_raw: None, applied: Time::ZERO, base, start0, dur0, gap_before });
+        self.drag = Some(Drag::Live { kind, items, edges, origin_t, last_raw: None, applied: Time::ZERO, base, start0, dur0, gap_before });
     }
 
     fn edge_scroll(&mut self, ui: &egui::Ui, reg: &Regions, p: Pos2) {
@@ -1071,7 +1397,7 @@ impl TimelineView {
         }
         if v != 0.0 {
             let dt = ui.input(|i| i.stable_dt).min(0.05) as f64;
-            self.scroll = (self.scroll + v.clamp(-3.0, 3.0) as f64 * 900.0 * dt / self.pps).max(0.0);
+            self.scroll_by(v.clamp(-3.0, 3.0) as f64 * 900.0 * dt / self.pps);
             ui.ctx().request_repaint();
         }
     }
@@ -1082,9 +1408,12 @@ impl TimelineView {
         let snapping = self.snapping;
         self.last_pointer = Some(p);
         let mut auto_scroll = false;
+        // Offsets are measured in sequence time, so a drag held at the edge while the view
+        // scrolls keeps carrying the clip along.
+        let now = map.time(p.x);
         match &mut self.drag {
-            Some(Drag::Move { origin_x, grab, items: _, dtrack_range, earliest, delta, dtrack }) => {
-                let mut d = frames(map.dur(p.x - *origin_x), rate).max(-*earliest);
+            Some(Drag::Move { origin_t, grab, items: _, dtrack_range, earliest, delta, dtrack }) => {
+                let mut d = frames(now - *origin_t, rate).max(-*earliest);
                 self.snap_at = None;
                 if snapping {
                     if let Some((nd, at)) = self.snaps.snap_delta(&[grab.2, grab.3], d, tol) {
@@ -1105,8 +1434,8 @@ impl TimelineView {
                 }
                 auto_scroll = true;
             }
-            Some(Drag::Live { kind, items, edges, origin_x, last_raw, applied, base, start0, dur0, gap_before }) => {
-                let mut raw = frames(map.dur(p.x - *origin_x), rate);
+            Some(Drag::Live { kind, items, edges, origin_t, last_raw, applied, base, start0, dur0, gap_before }) => {
+                let mut raw = frames(now - *origin_t, rate);
                 self.snap_at = None;
                 if snapping && *kind != Live::Slip {
                     let e: &[Time] = if *kind == Live::Slide { &edges[..] } else { &edges[..1] };
@@ -1132,10 +1461,6 @@ impl TimelineView {
                 auto_scroll = true;
             }
             Some(Drag::Marquee { .. }) | Some(Drag::ZoomBox { .. }) => auto_scroll = true,
-            Some(Drag::Hand { start, scroll, scroll_y }) => {
-                self.scroll = (*scroll - (p.x - start.x) as f64 / self.pps).max(0.0);
-                self.scroll_y = (*scroll_y - (p.y - start.y)).max(0.0);
-            }
             _ => {}
         }
         if auto_scroll {
@@ -1217,8 +1542,8 @@ impl TimelineView {
                 let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
                 let (a, b) = (map.time(start.x.min(end.x)), map.time(start.x.max(end.x)));
                 if (end.x - start.x).abs() > 6.0 {
-                    self.pps = (reg.tracks.width() as f64 / (b - a).secs().max(rate.frame_duration().secs())).clamp(geom::MIN_PPS, geom::MAX_PPS);
-                    self.scroll = a.secs().max(0.0);
+                    let pps = reg.tracks.width() as f64 / (b - a).secs().max(rate.frame_duration().secs());
+                    self.zoom_window(reg.tracks.left(), a.secs().max(0.0), pps);
                 }
             }
             _ => {}
@@ -1260,9 +1585,8 @@ impl TimelineView {
             }
             Tool::Zoom => {
                 let f = if mods.alt { 0.5 } else { 2.0 };
-                let (pps, scroll) = geom::zoom_about(*map, p.x, self.pps * f);
-                self.pps = pps;
-                self.scroll = scroll;
+                let target = self.zoom_target() * f;
+                self.zoom_to(map.x0, p.x, target);
             }
             Tool::Text => {
                 let t = map.time(p.x).max(Time::ZERO).round_frame(rate);
@@ -1359,14 +1683,22 @@ impl TimelineView {
         let w = reg.nav.width();
         let xa = reg.nav.left() + (a / total) as f32 * w;
         let xb = reg.nav.left() + (b / total) as f32 * w;
-        if resp.drag_started() {
-            if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+        let (pressed, down, origin, latest) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.latest_pos()));
+        let near_edge = |x: f32| (x - xa).abs() < 6.0 || (x - xb).abs() < 6.0;
+        if (resp.hovered() && latest.map(|p| near_edge(p.x)).unwrap_or(false)) || matches!(self.drag, Some(Drag::NavEdge { .. })) {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        // The bar takes hold on the press, not after egui's 6 px drag threshold.
+        if pressed && resp.hovered() && self.drag.is_none() {
+            if let Some(p) = origin {
+                self.zoom_anim = None;
                 if (p.x - xa).abs() < 6.0 {
                     self.drag = Some(Drag::NavEdge { left: true });
                 } else if (p.x - xb).abs() < 6.0 {
                     self.drag = Some(Drag::NavEdge { left: false });
                 } else {
                     if p.x < xa || p.x > xb {
+                        // A press outside the thumb centers the view there.
                         let center = (p.x - reg.nav.left()) as f64 / w as f64 * total;
                         self.scroll = (center - (b - a) / 2.0).max(0.0);
                     }
@@ -1374,30 +1706,22 @@ impl TimelineView {
                 }
             }
         }
-        if resp.dragged() {
-            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
-                match self.drag {
-                    Some(Drag::NavThumb { x0, scroll0 }) => {
-                        self.scroll = (scroll0 + (p.x - x0) as f64 / w as f64 * total).max(0.0);
-                    }
-                    Some(Drag::NavEdge { left }) => {
-                        let t = ((p.x - reg.nav.left()) as f64 / w as f64 * total).max(0.0);
-                        let (na, nb) = if left { (t.min(b - 0.05), b) } else { (a, t.max(a + 0.05)) };
-                        self.pps = (reg.tracks.width() as f64 / (nb - na)).clamp(geom::MIN_PPS, geom::MAX_PPS);
-                        self.scroll = na;
-                    }
-                    _ => {}
+        if let Some(p) = latest {
+            match self.drag {
+                Some(Drag::NavThumb { x0, scroll0 }) => {
+                    self.scroll = (scroll0 + (p.x - x0) as f64 / w as f64 * total).max(0.0);
                 }
+                Some(Drag::NavEdge { left }) => {
+                    let t = ((p.x - reg.nav.left()) as f64 / w as f64 * total).max(0.0);
+                    let (na, nb) = if left { (t.min(b - 0.05), b) } else { (a, t.max(a + 0.05)) };
+                    self.pps = (reg.tracks.width() as f64 / (nb - na)).clamp(geom::MIN_PPS, geom::MAX_PPS);
+                    self.scroll = na;
+                }
+                _ => {}
             }
         }
-        if resp.drag_stopped() {
+        if !down && matches!(self.drag, Some(Drag::NavThumb { .. } | Drag::NavEdge { .. })) {
             self.drag = None;
-        }
-        if resp.clicked() {
-            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                let center = (p.x - reg.nav.left()) as f64 / w as f64 * total;
-                self.scroll = (center - (b - a) / 2.0).max(0.0);
-            }
         }
     }
 
@@ -1410,21 +1734,46 @@ impl TimelineView {
         (total, a, b)
     }
 
-    fn zoom_ui(&mut self, ui: &mut egui::Ui, reg: &Regions, id: Id) {
+    /// The zoom slider's range in ln(pixels per second): from a quarter of the whole sequence
+    /// to frame level. Zooming out past the whole sequence is wasted travel, and the shorter
+    /// span makes each pixel of the slider a finer step.
+    fn slider_range(&self, cx: &AppCtx, reg: &Regions) -> (f64, f64) {
+        let (fit, _) = geom::fit(cx.sequence().duration(), reg.tracks.width().max(1.0));
+        ((fit / 4.0).max(geom::MIN_PPS).ln(), geom::MAX_PPS.ln())
+    }
+
+    fn zoom_ui(&mut self, ui: &mut egui::Ui, cx: &AppCtx, reg: &Regions, id: Id) {
         let r = reg.zoom.shrink2(vec2(10.0, 3.0));
-        let resp = ui.interact(r, id.with("zoomslider"), Sense::click_and_drag()).on_hover_text("Zoom (Ctrl+wheel, = and -, \\ fits the sequence)");
-        if resp.dragged() || resp.clicked() {
-            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                let k = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
-                let (lo, hi) = (geom::MIN_PPS.ln(), geom::MAX_PPS.ln());
-                let pps = (lo + (hi - lo) * k).exp();
-                let center = reg.tracks.center().x;
-                let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
-                let (pps, scroll) = geom::zoom_about(map, center, pps);
-                self.pps = pps;
-                self.scroll = scroll;
+        let resp = ui.interact(r.expand2(vec2(6.0, 0.0)), id.with("zoomslider"), Sense::click_and_drag()).on_hover_text("Zoom (Ctrl+wheel, = and -, \\ fits the sequence)");
+        let (lo, hi) = self.slider_range(cx, reg);
+        let k_now = ((self.zoom_target().ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
+        let (pressed, down, origin, latest) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.latest_pos()));
+        if pressed && resp.hovered() {
+            if let Some(p) = origin {
+                // Grabbing the knob moves it from where it was; a press elsewhere on the bar
+                // jumps there first. Either way it answers on the press, with no threshold.
+                let knob = r.left() + k_now as f32 * r.width();
+                let k0 = if (p.x - knob).abs() <= 7.0 { k_now } else { ((p.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64 };
+                self.slider_drag = Some((p.x, k0));
             }
         }
+        let mut k_show = k_now;
+        if let Some((x0, k0)) = self.slider_drag {
+            if let Some(p) = latest {
+                let k = (k0 + ((p.x - x0) / r.width()) as f64).clamp(0.0, 1.0);
+                if (k - k_now).abs() > 1e-9 {
+                    // Around the playhead when it's on screen, like Premiere's zoom bar.
+                    let px = self.map(reg).x(cx.playhead);
+                    let anchor = if px >= reg.tracks.left() && px <= reg.tracks.right() { px } else { reg.tracks.center().x };
+                    self.zoom_to(reg.tracks.left(), anchor, (lo + (hi - lo) * k).exp());
+                }
+                k_show = k;
+            }
+            if !down {
+                self.slider_drag = None;
+            }
+        }
+        self.slider = (k_show as f32, resp.hovered() || self.slider_drag.is_some());
     }
 
     fn vscroll_ui(&mut self, ui: &mut egui::Ui, reg: &Regions, id: Id) {
@@ -1433,7 +1782,8 @@ impl TimelineView {
         if content <= view {
             return;
         }
-        let resp = ui.interact(reg.vscroll, id.with("vscroll"), Sense::click_and_drag());
+        // Drag-only, so egui hands it the pointer on the press instead of after 6 px.
+        let resp = ui.interact(reg.vscroll, id.with("vscroll"), Sense::drag());
         if resp.drag_started() {
             if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
                 self.drag = Some(Drag::VScroll { y0: p.y, scroll0: self.scroll_y });
@@ -1563,6 +1913,46 @@ fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], ra
             Some(d)
         }
     }
+}
+
+/// Snap a drop starting at `t` (and its tail at `t + len`, when the length is known) to the
+/// nearest edit point within `tol`: clip edges, markers, in and out, the playhead and zero.
+/// Returns the new start and the point it locked to. Looks only near the two edges (a binary
+/// search per track), so it's cheap enough to run every frame of a drag.
+fn drop_snap(cx: &AppCtx, t: Time, len: Option<Time>, tol: Time) -> Option<(Time, Time)> {
+    let s = cx.sequence();
+    let edges: [Option<Time>; 2] = [Some(t), len.map(|l| t + l)];
+    // (distance, new start, snap point)
+    let mut best: Option<(Time, Time, Time)> = None;
+    let mut consider = |p: Time| {
+        for (i, e) in edges.iter().enumerate() {
+            let Some(e) = *e else { continue };
+            let d = (p - e).abs();
+            if d <= tol && best.map(|b| d < b.0).unwrap_or(true) {
+                let start = if i == 0 { p } else { p - len.unwrap_or(Time::ZERO) };
+                best = Some((d, start, p));
+            }
+        }
+    };
+    consider(Time::ZERO);
+    consider(cx.playhead);
+    for m in &s.markers {
+        consider(m.time);
+    }
+    for t in [s.mark_in, s.mark_out].into_iter().flatten() {
+        consider(t);
+    }
+    for tr in s.tracks() {
+        for e in edges.iter().flatten() {
+            let (lo, hi) = (*e - tol, *e + tol);
+            let i = tr.items.partition_point(|it| it.end() < lo);
+            for it in tr.items[i..].iter().take_while(|it| it.start <= hi) {
+                consider(it.start);
+                consider(it.end());
+            }
+        }
+    }
+    best.map(|b| (b.1, b.2))
 }
 
 /// A header toggle: where it sits, what it flips.
@@ -1714,6 +2104,80 @@ mod tests {
         let (v, a, _) = tv.drop_target(&cx, pos2(10.0, arow.y + 5.0)).unwrap();
         assert_eq!((v, a), (None, Some(cx.sequence().audio_tracks[0].id)));
         assert!(tv.drop_target(&cx, pos2(-5.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn bin_drops_snap_head_or_tail() {
+        let (mut cx, _) = setup();
+        cx.playhead = s(30.0);
+        let (mut tv, map, tracks) = view(&cx);
+        tv.last = Some(Geometry { tracks, map });
+        let y = tv.rows.of_index(TrackKind::Video, 0).unwrap().y + 10.0;
+        // 3.95 s is within 9 px of the cut at 4 s: the head locks to it.
+        let d = tv.drop_at(&cx, pos2(395.0, y)).unwrap();
+        assert_eq!((d.at, d.snapped), (s(4.0), Some(s(4.0))));
+        // A 2 s drag at 8.05 s: its tail (10.05 s) locks to the end of the last clip.
+        tv.drop_len = Some(s(2.0));
+        let d = tv.drop_at(&cx, pos2(805.0, y)).unwrap();
+        assert_eq!((d.at, d.snapped), (s(8.0), Some(s(10.0))));
+        // Snapping off: frame-rounded where the pointer is.
+        tv.snapping = false;
+        let d = tv.drop_at(&cx, pos2(805.0, y)).unwrap();
+        assert_eq!(d.snapped, None);
+        assert!((d.at.secs() - 8.05).abs() < 0.04);
+        // The old drop_target answers the same place.
+        assert_eq!(tv.drop_target(&cx, pos2(805.0, y)).map(|t| t.2), Some(d.at));
+    }
+
+    #[test]
+    fn tool_column_is_even() {
+        let col = Rect::from_min_size(pos2(0.0, 100.0), vec2(TOOLBAR_W, 500.0));
+        let (rects, seps) = tool_layout(col);
+        for r in &rects {
+            // 28 x 28 on whole pixels, the same 2 px clear left and right of the divider.
+            assert_eq!(r.size(), vec2(TOOL_BTN, TOOL_BTN));
+            assert_eq!((r.left().fract(), r.top().fract()), (0.0, 0.0));
+            assert_eq!(r.left() - col.left(), col.right() - 1.0 - r.right());
+        }
+        for w in rects.windows(2) {
+            assert!(w[1].top() >= w[0].bottom() + 2.0);
+        }
+        // Each separator sits in the gap after its group's last tool, on a half pixel.
+        for (s, t) in seps.iter().zip(Tool::ALL.iter().enumerate().filter(|(_, t)| tool_group_ends(**t)).map(|(i, _)| i)) {
+            assert!(*s > rects[t].bottom() && *s < rects[t + 1].top());
+            assert_eq!(s.fract(), 0.5);
+        }
+        // A short timeline (the Color page) gets smaller buttons rather than lost tools.
+        let (small, _) = tool_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(TOOLBAR_W, 300.0)));
+        assert!(small[10].bottom() <= 300.0 && small[0].width() < TOOL_BTN);
+    }
+
+    #[test]
+    fn zoom_glides_around_its_anchor() {
+        let mut tv = TimelineView { pps: 100.0, scroll: 10.0, ..Default::default() };
+        // Time under x = 500 (track area starts at 0): 15 s.
+        tv.zoom_to(0.0, 500.0, 400.0);
+        let mut frames = 0;
+        while tv.advance_zoom(0.0, 1.0 / 60.0) {
+            frames += 1;
+            let t = tv.scroll + 500.0 / tv.pps;
+            assert!((t - 15.0).abs() < 1e-9, "anchor slid to {t}");
+            assert!(tv.pps > 100.0 && tv.pps < 400.0);
+        }
+        assert_eq!(tv.pps, 400.0);
+        assert!((tv.scroll + 500.0 / 400.0 - 15.0).abs() < 1e-9);
+        // About 90% of the way in 100 ms; finished within a few hundred.
+        assert!((4..=20).contains(&frames), "{frames} frames");
+        // A fit-style window glide ends exactly on the window it was asked for.
+        tv.zoom_window(0.0, 0.0, 20.0);
+        while tv.advance_zoom(0.0, 1.0 / 60.0) {}
+        assert_eq!(tv.pps, 20.0);
+        assert!(tv.scroll.abs() < 1e-6);
+        // Scrolling during a glide shifts the anchor with the view.
+        tv.zoom_to(0.0, 100.0, 40.0);
+        tv.scroll_by(2.0);
+        while tv.advance_zoom(0.0, 1.0 / 60.0) {}
+        assert!((tv.scroll + 100.0 / 40.0 - (0.0 + 100.0 / 20.0 + 2.0)).abs() < 1e-6);
     }
 
     #[test]

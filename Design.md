@@ -139,7 +139,7 @@ These match `razor_core::Label`. `Swatch` is for chips, bin dots, marker heads a
 |---|---|---|
 | Selected clip | 2 px `accent` border inside the clip, then a 1 px `#0E0F12` line inside that, body mixed 10% toward white | The dark line keeps the border readable on Yellow and Orange clips |
 | Marquee | fill `accent.wash`, 1 px `accent` border | |
-| Playhead | 1 px `accent` line through every track; head on the ruler is an 11 x 14 px pentagon pointing down, `accent` fill | Never animated or faded |
+| Playhead | 2 px `accent` line through every track, centered on a whole pixel, with a 1 px `#0E0F12` at 45% hairline on each side; head on the ruler is a 14 x 20 px pentagon pointing down (the last 7 px taper to the point), `accent` fill with a 1 px `#0E0F12` rim at 60% | Never animated or faded. The monitors' scrub bars and the timeline navigator use the same 2 px line |
 | Skimmer | 1 px `#FFFFFF` at 35% | Hover scrub line, if skimming is on |
 | Snap line | 1 px `#7CD8FF`, full height, with 5 px triangles at the ruler and the bottom | Only while dragging. Ice blue so it can't be mistaken for the playhead or skimmer |
 | In/out on the ruler | band between in and out: `accent` at 30%; in and out marks are 2 px `accent` brackets, 10 px tall | |
@@ -239,7 +239,8 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 ## Elevation and motion
 
 - Panels are flat. Only things that float over the window get a shadow: menus, popovers, tooltips, dialogs, toasts. Shadow: offset 0, 4; blur 16; `#000000` at 50%. Plus a 1 px `border.default` edge.
-- Hover fades 80 ms. Popovers and menus open in 120 ms. The playhead, scrubbing, trimming and dragging never animate; they follow the pointer on the same frame.
+- Hover fades 80 ms. Popovers and menus open in 120 ms. The playhead, scrubbing, trimming, panning and dragging never animate; they follow the pointer on the same frame, from the press (no drag threshold beyond 2 px).
+- Timeline zoom glides: the slider, Ctrl+wheel, = and -, `\` and the Zoom tool set a target and the view eases to it (time constant 40 ms, about 90% there in 100 ms), holding the playhead or the pointer still. The slider's knob jumps straight to the target.
 - The focused panel gets a 1 px `accent` outline at 55%.
 
 ## Icons
