@@ -21,7 +21,7 @@ The `razor-docs-gen` tests fail if you forget, so the page stays in sync.
 - **Range** is what the control accepts. Where it says "(slider)" and "typed", the slider covers the useful range and you can type a bigger value.
 - **Position** values are in frame units: 0, 0 is the top left, 1, 1 is the bottom right, and 0.5, 0.5 is the middle.
 - **Keyframes: yes** means you can animate it. Choices, toggles and files can't be keyframed.
-- **Helper pass** means the effect needs analysis on the render helper before it can draw. Stabilize is the one that does today. Until the analysis lands, the clip plays without the effect. See `The Render Helper.md`.
+- **Helper pass** means the effect needs work on the render helper before it can draw or play. Until that lands, the clip plays without the effect. See `The Render Helper.md`.
 
 ## Where things live
 
@@ -33,6 +33,22 @@ The `razor-docs-gen` tests fail if you forget, so the page stays in sync.
 
 Two names appear twice on purpose. The built-in **Transform** (`razor.transform`) moves the clip itself. The **Transform** effect (`razor.distort.transform`) does the same thing as a stackable effect, which is what you want on an adjustment layer for a zoom or a shake across several clips.
 
+## The packs
+
+- **Reels pack** (`razor.extra.*`): the effects, transitions and generators short-form video uses. Effects like RGB Split, Glitch, VHS, Camera Shake, Zoom Punch, Light Leak, Lens Flare, Duotone, Halftone, Speed Lines, Tilt-Shift, Flash and Strobe. Transitions like Whip Pan, Spin, Shape Wipe (circle, diamond, star, heart), Doors, Ink, Slide Bounce and 3D Flip. Generators like Animated Gradient, Film Grain Overlay, Bokeh and Grid. They all run live on your GPU. Outline Glow needs a clip with transparency, like a keyed shot or an AI cutout.
+- **Audio pack**: Pitch Shift, Multiband Compressor, Transient Shaper, Vocal Enhancer, Telephone / Radio, Loudness Match, Sidechain Ducker, Stereo Width, Mono Maker, Chorus, Flanger, Phaser, Saturation, Bitcrusher, Low and High Shelf, Notch and Room Tone Fill. They all run live on your PC.
+
+## AI audio: Enhance Speech and Isolate Voice
+
+- **Enhance Speech** makes dialogue sound clean and close-miked: noise, hum and room echo go. Use it on talking clips, not music. Strength is 80% to start.
+- **Isolate Voice** splits a clip into voice and everything else, then lets you set each level. Background at -30 dB is the start; -96 removes it. **Fast** quality (default) runs faster than real time. **Best** is slower but cleaner.
+
+Both run on the render helper, working on the clip's source sound before speed and other effects. Until the helper has rendered a section, that section plays the original audio and the clip shows as rendering, so playback never stops. Moving the sliders afterwards is instant: nothing renders again, except changing Isolate Voice's quality. Use one of the two per clip. If a clip has both, only the first one counts.
+
+## Color on a slow GPU
+
+When a clip has several color effects in a row (Basic Correction, Wheels, Curves, a LUT and so on), Razor draws them in one pass instead of one per effect, up to 16 at a time. On the R7 that's the difference between a grade that plays and one that stutters. It's automatic, and it looks the same either way. The first time you use a new combination it takes a moment to prepare in the background, and the effects draw one by one until it's ready.
+
 ## Things that aren't in the registry
 
 These are part of Razor but aren't effects, so they don't appear in the tables:
@@ -41,7 +57,8 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 - **Auto ducking** isn't an effect you add. You pick the music track and the voice track, and Razor writes volume keyframes on the music. You can then move or delete those keyframes like any others. The defaults: the music drops 12 dB, takes 250 ms to go down, 600 ms to come back up, and stays down through pauses shorter than 1.2 seconds so it doesn't bob. With no transcript, Razor finds the talking by listening for activity on the voice track. See `Ask AI.md` for "duck the music".
 - **Speed, reverse and freeze frames** are clip properties, not effects. See `Editing.md`.
 - **Scopes** (waveform, vectorscope, RGB parade, histogram) and the before and after split view are viewers on the Color page, not effects. They never change your picture.
-- **Loudness normalize** measures the clip or the mix and sets its gain to hit a target, -14 LUFS for social by default, without pushing the true peak over the ceiling.
+- **Loudness normalize** measures the clip or the mix and sets its gain to hit a target, -14 LUFS for social by default, without pushing the true peak over the ceiling. The export settings can normalize too: see `Exporting.md`.
+- **Title templates and the Speech Generator** are in `Editing.md`.
 
 ## The list
 
