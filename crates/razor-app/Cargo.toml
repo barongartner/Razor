@@ -27,6 +27,7 @@ razor-audio = { path = "../razor-audio" }
 razor-engine = { path = "../razor-engine" }
 razor-runtime = { path = "../razor-runtime", features = ["gpu"] }
 razor-export = { path = "../razor-export" }
+razor-interchange = { path = "../razor-interchange" }
 razor-analysis = { path = "../razor-analysis" }
 razor-ai = { path = "../razor-ai" }
 razor-templates = { path = "../razor-templates" }

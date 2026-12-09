@@ -12,6 +12,11 @@ pub struct Selection {
     pub marker: Option<MarkerId>,
     /// Effect shown in the inspector.
     pub effect: Option<(ItemId, EffectId)>,
+    /// Caption track picked on the timeline (its lane header or one of its cues): what
+    /// File > Export > Captions writes and what the Captions panel shows.
+    pub caption_track: Option<CaptionTrackId>,
+    /// Caption cue selected on the timeline.
+    pub cue: Option<(CaptionTrackId, CueId)>,
 }
 
 /// Requests panels make that the shell (or engine) carries out next frame.
@@ -145,7 +150,24 @@ impl AppCtx {
     }
     /// Drop selection entries that no longer exist (after undo, delete, AI edits).
     pub fn prune_selection(&mut self) {
+        if self.project.sequence(self.seq).is_none() {
+            // The sequence went away (undo of a timeline import): show the one that's left.
+            if let Some(s) = self.project.active_sequence.filter(|s| self.project.sequence(*s).is_some()).or(self.project.sequences.first().map(|s| s.id)) {
+                self.seq = s;
+                self.selection = Selection::default();
+            }
+        }
         let Some(s) = self.project.sequence(self.seq) else { return };
+        if let Some((t, q)) = self.selection.cue {
+            if !s.captions.iter().any(|c| c.id == t && c.cues.iter().any(|x| x.id == q)) {
+                self.selection.cue = None;
+            }
+        }
+        if let Some(t) = self.selection.caption_track {
+            if !s.captions.iter().any(|c| c.id == t) {
+                self.selection.caption_track = None;
+            }
+        }
         self.selection.items.retain(|id| s.item(*id).is_some());
         if let Some((i, _)) = self.selection.effect {
             if s.item(i).is_none() {

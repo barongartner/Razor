@@ -273,8 +273,9 @@ impl TimelineView {
             }
         }
         // Audio clips: volume line, keyframes, fade ramps and handles (gaps/audio_clip.rs).
-        if kind == TrackKind::Audio && tall && !offline {
-            if let Some(track) = cx.sequence().track_of(it.id) {
+        if tall && !offline {
+            if let Some(track) = cx.sequence().track_of(it.id).filter(|t| t.kind == TrackKind::Audio) {
+                let selected = self.sel.contains(&it.id);
                 let hovered = matches!(self.hover, Some((Hit::Item { item, .. }, _)) if item == it.id);
                 crate::gaps::audio_clip::paint(&p.with_clip_rect(content.intersect(reg.tracks)), track, it, content, |t| map.x(t), selected, hovered);
             }

@@ -32,7 +32,12 @@
 //!   (run a menu item), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
 //!   `select+:V1@<secs>` (add to the selection), `sleep:<secs>` (wait mid-walk for xdotool)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
-//!   `<shot>.<name>.png` without closing).
+//!   `<shot>.<name>.png` without closing). Also `fxdrop:<effects browser id>` (drop it on V1 at
+//!   the playhead; `razor.shape.rect|ellipse|line` for shapes), `shape:fill=#rrggbb,
+//!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
+//!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
+//!   or a timeline, as File > Import after its dialog) and `export:<srt|vtt|edl|fcpxml|xmeml|
+//!   otio>:<file>` (File > Export).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -455,6 +460,7 @@ pub fn dump_state(app: &RazorApp, label: &str) {
             out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
         }
     }
+    out += &format!("\n  sequence {:?} ({} in project), {} caption tracks", seq.name, app.cx.project.sequences.len(), seq.captions.len());
     if !seq.markers.is_empty() {
         out += &format!("\n  markers: {}", seq.markers.iter().map(|m| f(m.time)).collect::<Vec<_>>().join(" "));
     }
@@ -610,6 +616,90 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
             None => eprintln!("script: no effect {arg}"),
         },
+        // `import:<file>`: captions (.srt, .vtt) or a timeline (.edl, .fcpxml, .xml, .otio),
+        // the same as File > Import after the file dialog.
+        "import" | "export" => {
+            use crate::shell::interchange::{self as ix, CaptionFormat, Xfer};
+            let (x, path) = if verb == "import" {
+                let caps = arg.to_ascii_lowercase().ends_with(".srt") || arg.to_ascii_lowercase().ends_with(".vtt");
+                (if caps { Xfer::ImportCaptions } else { Xfer::ImportTimeline }, arg)
+            } else {
+                // `export:<srt|vtt|edl|fcpxml|xmeml|otio>:<file>`
+                let (f, path) = arg.split_once(':').unwrap_or((arg, ""));
+                let x = match f {
+                    "srt" => Xfer::ExportCaptions(CaptionFormat::Srt),
+                    "vtt" => Xfer::ExportCaptions(CaptionFormat::Vtt),
+                    "edl" => Xfer::ExportTimeline(razor_interchange::Format::Edl),
+                    "fcpxml" => Xfer::ExportTimeline(razor_interchange::Format::Fcpxml),
+                    "xmeml" => Xfer::ExportTimeline(razor_interchange::Format::Xmeml),
+                    _ => Xfer::ExportTimeline(razor_interchange::Format::Otio),
+                };
+                (x, path)
+            };
+            let t = ix::run(&mut app.cx, x, std::path::Path::new(path), app.prober.as_ref());
+            eprintln!("script: {} -> {}{}", verb, t.summary(), t.lines.iter().skip(1).map(|l| format!("\n    {l}")).collect::<String>());
+            app.interchange.show(&mut app.cx, t);
+            app.timeline.fit();
+        }
+        // `render:<out.mp4>`: RAZOR_SHOT_EXPORT at this point of the walk (after edits made
+        // by the steps before it). Preset from RAZOR_SHOT_PRESET.
+        "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),
+        "render" => return Some(Step::Export(PathBuf::from(arg), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into()))),
+        // `fx:<id>`: what dropping an effects browser entry on V1 at the playhead does
+        // (generators and shapes become items; `razor.shape.rect|ellipse|line`).
+        // `fxdrop:<effects browser id>`: drop it on V1 at the playhead (`fx:` applies to the
+        // selection instead).
+        "fxdrop" => {
+            let seq = app.cx.sequence();
+            let item = seq.video_tracks.first().and_then(|t| t.item_at(app.cx.playhead).map(|i| t.items[i].id));
+            let target = match (item, seq.video_tracks.first()) {
+                (Some(i), _) => crate::panels::DropTarget::Item(i),
+                (None, Some(t)) => crate::panels::DropTarget::Track { track: t.id, at: app.cx.playhead },
+                (None, None) => return Some(Step::Wait(2)),
+            };
+            let ok = crate::panels::drop_effect(&mut app.cx, arg, target);
+            eprintln!("script: fx {arg} -> {ok}");
+        }
+        // `shape:fill=#rrggbb|none,stroke=#rrggbb:<px>|none,radius=<px>,rect=x:y:w:h`: the
+        // Inspector's shape controls on the selected shape, as one undo step.
+        "shape" => {
+            let seq = app.cx.seq;
+            let Some(id) = app.cx.selection.items.first().copied() else {
+                eprintln!("script: no shape selected");
+                return Some(Step::Wait(2));
+            };
+            let Some(razor_core::ItemKind::Shape(mut sh)) = app.cx.sequence().item(id).map(|i| i.kind.clone()) else {
+                eprintln!("script: selection isn't a shape");
+                return Some(Step::Wait(2));
+            };
+            let color = |s: &str| -> Option<razor_core::Rgba> {
+                let h = u32::from_str_radix(s.trim_start_matches('#'), 16).ok()?;
+                Some(razor_core::Rgba::rgb(((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0))
+            };
+            for kv in arg.split(',') {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                match k {
+                    "fill" => sh.fill = color(v),
+                    "stroke" => {
+                        let (c, w) = v.split_once(':').unwrap_or((v, "4"));
+                        sh.stroke = color(c).map(|c| (c, w.parse().unwrap_or(4.0)));
+                    }
+                    "radius" => {
+                        if let razor_core::ShapeKind::Rect { corner_radius } = &mut sh.kind {
+                            *corner_radius = v.parse().unwrap_or(0.0);
+                        }
+                    }
+                    "rect" => {
+                        let n: Vec<f64> = v.split(':').filter_map(|x| x.parse().ok()).collect();
+                        if n.len() == 4 {
+                            sh.rect = [n[0], n[1], n[2], n[3]];
+                        }
+                    }
+                    _ => eprintln!("script: unknown shape field {k}"),
+                }
+            }
+            app.cx.edit("Change shape", |p| p.update_item(seq, id, |it| it.kind = razor_core::ItemKind::Shape(sh)));
+        }
         "save" => {
             app.cx.project_path = Some(PathBuf::from(arg));
             app.save(false, ctx);

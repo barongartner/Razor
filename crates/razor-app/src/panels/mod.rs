@@ -41,7 +41,7 @@ use razor_core::registry::EffectKind;
 use razor_core::{BinItemId, EffectId, ItemId, MediaId, SequenceId, Time};
 
 #[allow(unused_imports)]
-pub use effects_browser::{DropTarget, drop_effect};
+pub use effects_browser::{DropTarget, drop_effect, shape_for};
 
 /// State the panels share with each other and with the shell. Lives in `AppCtx::panels`.
 #[derive(Default)]
@@ -53,6 +53,8 @@ pub struct Shared {
     /// Creative tools' jobs and requests (templates, voiceover, smart edits, reframe, AI masks,
     /// enhance). See `crate::creative`.
     pub creative: crate::creative::Shared,
+    /// Text to put in the effects browser's search box next frame (shot scripts).
+    pub effects_search: Option<String>,
 }
 
 /// One parameter of one effect on one item.
