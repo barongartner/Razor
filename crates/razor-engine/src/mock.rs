@@ -495,6 +495,7 @@ pub fn add_test_media(p: &mut Project, name: &str, secs: f64, rate: Rate) -> Med
         analysis: Default::default(),
         offline: false,
         markers: Vec::new(),
+        audio_role: None,
     });
     id
 }

@@ -1,7 +1,7 @@
 //! Space: Freeverb-style reverb and a feedback delay with ping-pong.
 
 use super::{Ctx, Processor};
-use crate::dsp::{Planar, pb, pf, time_coef};
+use crate::dsp::{Planar, flush, pb, pf, time_coef};
 use razor_core::EffectInstance;
 
 const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
@@ -21,7 +21,7 @@ impl Comb {
     #[inline]
     fn tick(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
         let y = self.buf[self.pos];
-        self.store = y * (1.0 - damp) + self.store * damp;
+        self.store = flush(y * (1.0 - damp) + self.store * damp);
         self.buf[self.pos] = x + self.store * feedback;
         self.pos += 1;
         if self.pos == self.buf.len() {
@@ -48,7 +48,7 @@ impl Allpass {
     fn tick(&mut self, x: f32) -> f32 {
         let b = self.buf[self.pos];
         let y = b - x;
-        self.buf[self.pos] = x + b * 0.5;
+        self.buf[self.pos] = flush(x + b * 0.5);
         self.pos += 1;
         if self.pos == self.buf.len() {
             self.pos = 0;
@@ -183,8 +183,8 @@ impl Processor for Delay {
             let (xl, xr) = if stereo { (buf.ch(0)[i], buf.ch(1)[i]) } else { (buf.ch(0)[i], 0.0) };
             let dl = Self::read(&self.lines[0], self.pos, self.time);
             let dr = Self::read(&self.lines[1], self.pos, self.time);
-            self.lp[0] = dl + (self.lp[0] - dl) * tone;
-            self.lp[1] = dr + (self.lp[1] - dr) * tone;
+            self.lp[0] = flush(dl + (self.lp[0] - dl) * tone);
+            self.lp[1] = flush(dr + (self.lp[1] - dr) * tone);
             let (fl, fr) = (self.lp[0] * fb, self.lp[1] * fb);
             if ping && stereo {
                 self.lines[0][self.pos] = (xl + xr) * 0.5 + fr;
@@ -253,5 +253,37 @@ mod tests {
         }
         assert!(energy[1] > 1e-6, "tail present");
         assert!(energy[39] < energy[2] * 1e-3, "tail decays: {} vs {}", energy[39], energy[2]);
+    }
+
+    #[test]
+    fn reverb_tank_decays_to_exact_zero() {
+        let d = registry::get("razor.audio.reverb").unwrap();
+        let mut e = d.instantiate(EffectId(1));
+        e.params.get_mut("room_size").unwrap().value = Value::Float(100.0);
+        e.params.get_mut("damping").unwrap().value = Value::Float(0.0);
+        let mut p = Reverb::new(48000.0, 2);
+        let mut buf = Planar::new(2, 512);
+        for b in 0..(48000 * 150 / 512) {
+            buf.set_len(2, 512);
+            buf.clear();
+            if b < 10 {
+                for c in 0..2 {
+                    for (i, s) in buf.ch_mut(c).iter_mut().enumerate() {
+                        *s = 0.5 * (i as f32 * 0.1).sin();
+                    }
+                }
+            }
+            p.process(&e, &Ctx { rate: 48000.0, t: Time::ZERO }, &mut buf);
+        }
+        let mut sub = 0;
+        for side in 0..2 {
+            for c in &p.combs[side] {
+                sub += c.buf.iter().filter(|v| v.is_subnormal()).count() + c.store.is_subnormal() as usize;
+            }
+            for a in &p.allpasses[side] {
+                sub += a.buf.iter().filter(|v| v.is_subnormal()).count();
+            }
+        }
+        assert_eq!(sub, 0, "{sub} subnormal values left in the reverb tank");
     }
 }

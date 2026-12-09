@@ -29,6 +29,7 @@ fn add_media(p: &mut Project, path: &str, secs: f64, rate: Rate, video: bool, au
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     });
     id
 }

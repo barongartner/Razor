@@ -52,6 +52,7 @@ fn main() {
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     });
     let v1 = p.sequence(seq).unwrap().video_tracks[0].id;
     let range = TimeRange::new(Time::from_secs(start).round_frame(rate), Time::from_secs(end).floor_frame(rate));

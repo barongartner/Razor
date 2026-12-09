@@ -1,6 +1,6 @@
 <#
 Razor per-user uninstall. Removes exactly what install.ps1 recorded in
-install.json: the app files, the Start menu shortcut, the .razor association,
+install.json: the app files, the Start menu shortcut, the .razorproj association,
 App Paths and the Apps & features entry. Projects, media, proxies and
 settings are never touched.
 
@@ -34,7 +34,7 @@ if ($running) { throw "Razor is running from $InstallDir. Close it, then uninsta
 # nothing else is left in it.
 $hkcu = [Microsoft.Win32.Registry]::CurrentUser
 $root = $record.registryRoot
-$extName = if ($record.extension) { $record.extension } else { '.razor' }
+$extName = if ($record.extension) { $record.extension } else { '.razorproj' }
 $extKey = "$root\Classes\$extName"
 foreach ($path in $record.keys) {
     if ($path -eq $extKey -or $path.StartsWith("$extKey\")) { continue }
