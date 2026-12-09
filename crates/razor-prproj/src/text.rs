@@ -246,45 +246,45 @@ pub(crate) mod tests {
             b.push(0);
             at
         };
-        // Color table: three ubyte slots at offsets 4, 5, 6.
+        // Offsets point forward, so vtables go first and every object comes after whatever
+        // refers to it: root, document, run vector, run, style, color, text, font vector, font.
+        let vt_root = vt(&mut b, &[4], 8);
+        let vt_doc = vt(&mut b, &[4, 8], 12);
+        let vt_run = vt(&mut b, &[4, 8], 12);
+        let vt_style = vt(&mut b, &[0, 4, 8], 12);
         let vt_color = vt(&mut b, &[4, 5, 6], 8);
+        let vec1 = |b: &mut Vec<u8>| -> usize {
+            pad4(b);
+            let at = b.len();
+            b.extend_from_slice(&1u32.to_le_bytes());
+            b.extend_from_slice(&[0; 4]);
+            at
+        };
+        let root = table(&mut b, vt_root, 1);
+        let doc = table(&mut b, vt_doc, 2);
+        let runs = vec1(&mut b);
+        let run = table(&mut b, vt_run, 2);
+        // Style table: slot 1 size (f32 at +4), slot 2 color offset (at +8).
+        let style = table(&mut b, vt_style, 2);
+        b[style + 4..style + 8].copy_from_slice(&size.to_le_bytes());
+        // Color table: three ubyte slots at offsets 4, 5, 6.
         let color = table(&mut b, vt_color, 1);
         b[color + 4] = fill[0];
         b[color + 5] = fill[1];
         b[color + 6] = fill[2];
-        // Style table: slot 1 size (f32 at +4), slot 2 color offset (at +8).
-        let vt_style = vt(&mut b, &[0, 4, 8], 12);
-        let style = table(&mut b, vt_style, 2);
-        b[style + 4..style + 8].copy_from_slice(&size.to_le_bytes());
-        put_u32(&mut b, style + 8, (color - (style + 8)) as u32);
-        // Text string and run table: slot 0 text offset (+4), slot 1 style offset (+8).
         let s = string(&mut b, text);
-        let vt_run = vt(&mut b, &[4, 8], 12);
-        let run = table(&mut b, vt_run, 2);
-        put_u32(&mut b, run + 4, (s - (run + 4)) as u32);
-        put_u32(&mut b, run + 8, (style - (run + 8)) as u32);
-        // Vectors.
-        pad4(&mut b);
-        let runs = b.len();
-        b.extend_from_slice(&1u32.to_le_bytes());
-        b.extend_from_slice(&[0; 4]);
-        put_u32(&mut b, runs + 4, (run - (runs + 4)) as u32);
+        let fonts = vec1(&mut b);
         let f = string(&mut b, font);
-        pad4(&mut b);
-        let fonts = b.len();
-        b.extend_from_slice(&1u32.to_le_bytes());
-        b.extend_from_slice(&[0; 4]);
-        put_u32(&mut b, fonts + 4, (f - (fonts + 4)) as u32);
-        // Document table: slot 0 runs, slot 1 fonts.
-        let vt_doc = vt(&mut b, &[4, 8], 12);
-        let doc = table(&mut b, vt_doc, 2);
-        put_u32(&mut b, doc + 4, (runs - (doc + 4)) as u32);
-        put_u32(&mut b, doc + 8, (fonts - (doc + 8)) as u32);
-        // Root table: slot 0 document.
-        let vt_root = vt(&mut b, &[4], 8);
-        let root = table(&mut b, vt_root, 1);
-        put_u32(&mut b, root + 4, (doc - (root + 4)) as u32);
-        put_u32(&mut b, 12, (root - 12) as u32);
+        let link = |b: &mut Vec<u8>, field: usize, target: usize| put_u32(b, field, (target - field) as u32);
+        link(&mut b, 12, root);
+        link(&mut b, root + 4, doc);
+        link(&mut b, doc + 4, runs);
+        link(&mut b, doc + 8, fonts);
+        link(&mut b, runs + 4, run);
+        link(&mut b, run + 4, s);
+        link(&mut b, run + 8, style);
+        link(&mut b, style + 8, color);
+        link(&mut b, fonts + 4, f);
         let n = b.len() as u64;
         b[0..8].copy_from_slice(&n.to_le_bytes());
         b

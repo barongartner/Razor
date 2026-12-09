@@ -194,6 +194,9 @@ impl<'a> Ctx<'a> {
                     if !seq_done {
                         self.queue_sequence(s);
                         seq_done = true;
+                        if is_true(prop(master, "Source.Monitor.Multicam.Enabled")) {
+                            self.r.warn("multicam", here, format!("multicam clip '{name}' comes across as its source sequence (one angle per track), not as a Razor multicam clip"));
+                        }
                     }
                 }
                 Source::Media(m) => {
@@ -387,6 +390,14 @@ impl<'a> Ctx<'a> {
         }
         let vs = self.g.follow(media, "VideoStream");
         let aus: Vec<El<'a>> = media.children_named("AudioStream").filter_map(|a| self.g.deref(a)).collect();
+        if let Some(v) = vs {
+            if is_true(v.child_text("IsFrameRateOverridden")) {
+                self.r.warn("interpret", &title, "Premiere played this file at an overridden frame rate (Interpret Footage); Razor plays it at its own rate");
+            }
+            if is_true(v.child_text("IsPAROverridden")) {
+                self.r.warn("interpret", &title, "Premiere's pixel aspect override for this file isn't imported");
+            }
+        }
         let still = vs.map(|v| is_true(v.child_text("IsStill"))).unwrap_or(false) || is_true(media.child_text("Infinite")) && vs.is_some();
         let mut dur_ticks: i64 = 0;
         let video = vs.map(|v| {

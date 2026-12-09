@@ -349,6 +349,9 @@ fn build_item<'a>(c: &mut Ctx<'a>, sc: &SeqCtx, kind: TrackKind, track_ctx: &str
     if !clip_masks.is_empty() {
         c.r.warn("mask", &ctx, format!("{} mask(s) on the clip aren't imported", clip_masks.len()));
     }
+    if let Some(tag) = cti.child("TrackItem").and_then(|t| prop(t, "ESP.Tag")) {
+        c.r.info("audio", &ctx, format!("Essential Sound tag '{tag}' isn't imported (its effects come across if Premiere applied any)"));
+    }
     let in_t = ticks_of(core.child("InPoint")).unwrap_or(0);
     let out_t = ticks_of(core.child("OutPoint"));
     let raw_speed = core.child_text("PlaybackSpeed").and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0);
