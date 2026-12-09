@@ -10,7 +10,8 @@ use eframe::egui::{self, pos2, vec2, Align2, Rect, Sense, Stroke};
 use razor_core::*;
 use std::collections::HashMap;
 
-pub const TABS_H: f32 = 24.0;
+/// Design.md: a tab strip is 28 px.
+pub const TABS_H: f32 = 28.0;
 
 /// Where a background sequence was left: playhead, pixels per second, scroll, vertical scroll.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -58,11 +59,14 @@ impl SeqTabs {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, rect: Rect, actions: &mut Vec<Action>) {
         self.sync(&cx.project, cx.seq);
         let p = ui.painter().with_clip_rect(rect);
-        p.rect_filled(rect, 0.0, theme::BG0);
+        // Design.md tab strip: bg.raised, a border.subtle hairline along the bottom except under
+        // the active tab, tabs in body-size medium with 12 px padding, a 20 px close slot, 72 px
+        // minimum, 4 px top corners, 1 px apart.
+        p.rect_filled(rect, 0.0, theme::BG2);
         p.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::LINE_SOFT));
         let id = ui.scope_id().with("seq_tabs");
-        let font = theme::medium(11.5);
-        let mut x = rect.left() + 4.0;
+        let font = theme::medium(12.0);
+        let mut x = rect.left();
         let n = self.open.len();
         for k in 0..n {
             let seq = self.open[k];
@@ -70,22 +74,25 @@ impl SeqTabs {
             let name = s.name.clone();
             let active = seq == cx.seq;
             let g = ui.painter().layout_no_wrap(name.clone(), font.clone(), theme::TEXT);
-            let w = (g.size().x + 40.0).clamp(80.0, 240.0);
-            let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, rect.height() - 2.0));
-            x += w + 2.0;
+            let w = (g.size().x + 12.0 + 20.0 + 4.0).clamp(72.0, 240.0);
+            let r = Rect::from_min_size(pos2(x, rect.top() + 3.0), vec2(w, rect.height() - 3.0));
+            x += w + 1.0;
             let resp = ui.interact(r, id.with(("tab", seq.0)), Sense::click());
-            let close_r = Rect::from_center_size(pos2(r.right() - 11.0, r.center().y), vec2(14.0, 14.0));
+            let close_r = Rect::from_center_size(pos2(r.right() - 12.0, r.center().y), vec2(16.0, 16.0));
             let close = ui.interact(close_r, id.with(("close", seq.0)), Sense::click()).on_hover_text("Close (the sequence stays in the bin)");
+            let hovered = resp.hovered() || close.hovered();
             let fill = if active {
-                theme::BG2
-            } else if resp.hovered() {
                 theme::BG1
+            } else if hovered {
+                theme::BG3
             } else {
-                theme::BG0
+                theme::BG2
             };
-            p.rect_filled(r, egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, fill);
+            p.rect_filled(r, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, fill);
             if active {
-                p.hline(r.x_range(), r.top() + 0.5, Stroke::new(2.0, theme::ACCENT));
+                // The active tab runs into the timeline: no hairline under it, an accent cap on top.
+                p.hline(r.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::BG1));
+                p.hline(r.x_range(), r.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
             }
             let renaming = self.renaming.as_ref().map(|(s, _)| *s == seq).unwrap_or(false);
             if renaming {
@@ -103,13 +110,19 @@ impl SeqTabs {
                     }
                 }
             } else {
-                let col = if active { theme::TEXT } else { theme::TEXT_DIM };
-                p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.right() - 20.0, r.bottom()))).text(pos2(r.left() + 9.0, r.center().y), Align2::LEFT_CENTER, &name, font.clone(), col);
+                let col = if active || hovered { theme::TEXT } else { theme::TEXT_DIM };
+                p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.right() - 20.0, r.bottom()))).text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, &name, font.clone(), col);
             }
-            let xc = if close.hovered() { theme::TEXT } else { theme::TEXT_FAINT };
-            let c = close_r.center();
-            for (a, b) in [(vec2(-3.5, -3.5), vec2(3.5, 3.5)), (vec2(-3.5, 3.5), vec2(3.5, -3.5))] {
-                p.line_segment([c + a, c + b], Stroke::new(1.2, xc));
+            // The X shows on the active or hovered tab (its slot is always kept).
+            if active || hovered {
+                if close.hovered() {
+                    p.rect_filled(close_r, 3.0, theme::BG4);
+                }
+                let xc = if close.hovered() { theme::TEXT } else { theme::TEXT_FAINT };
+                let c = close_r.center();
+                for (a, b) in [(vec2(-3.5, -3.5), vec2(3.5, 3.5)), (vec2(-3.5, 3.5), vec2(3.5, -3.5))] {
+                    p.line_segment([c + a, c + b], Stroke::new(1.2, xc));
+                }
             }
             if close.clicked() || resp.middle_clicked() {
                 cx.commands.push(Command::CloseSequence(seq));
@@ -150,11 +163,11 @@ impl SeqTabs {
             });
         }
         // + New Sequence.
-        let pr = Rect::from_min_size(pos2(x + 2.0, rect.top() + 3.0), vec2(20.0, rect.height() - 6.0));
+        let pr = Rect::from_center_size(pos2(x + 14.0, rect.center().y + 1.0), vec2(20.0, 20.0));
         if pr.right() < rect.right() {
             let plus = ui.interact(pr, id.with("new"), Sense::click()).on_hover_text("New Sequence (Ctrl+N)");
             if plus.hovered() {
-                p.rect_filled(pr, 3.0, theme::BG2);
+                p.rect_filled(pr, 3.0, theme::BG4);
             }
             let c = pr.center();
             let col = if plus.hovered() { theme::TEXT } else { theme::TEXT_FAINT };
