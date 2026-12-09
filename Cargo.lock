@@ -2997,6 +2997,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-docs-gen"
+version = "0.1.0"
+dependencies = [
+ "razor-core",
+]
+
+[[package]]
 name = "razor-engine"
 version = "0.1.0"
 dependencies = [

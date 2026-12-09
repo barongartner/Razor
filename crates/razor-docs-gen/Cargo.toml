@@ -1,0 +1,9 @@
+[package]
+name = "razor-docs-gen"
+edition.workspace = true
+version.workspace = true
+description = "Dumps the razor-core effect registry to Markdown so docs/Effects, Color and Audio.md stays in sync with the code."
+publish = false
+
+[dependencies]
+razor-core = { path = "../razor-core" }
