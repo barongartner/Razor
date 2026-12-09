@@ -503,7 +503,7 @@ mod tests {
             while t < end {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let r = (seed >> 33) as usize;
-                let text = if r % 3 == 0 { vocab[r / 3 % vocab.len()] } else { common[r % common.len()] };
+                let text = if r.is_multiple_of(3) { vocab[r / 3 % vocab.len()] } else { common[r % common.len()] };
                 words.push(Word { start: s(t), end: s(t + 0.25), text: text.to_string() });
                 t += 0.33;
                 i += 1;

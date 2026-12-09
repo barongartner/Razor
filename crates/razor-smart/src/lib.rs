@@ -1,5 +1,6 @@
 //! Smart editing for Razor: the algorithms behind Remix, cut to the beat, silence and filler
-//! cutting, multicam SmartSwitch, cleanup and the highlights picker. The UI and the Ask AI
+//! cutting, multicam SmartSwitch, cleanup, the highlights picker, auto chapters, B-roll
+//! placement, J and L cuts, pacing, shot matching and the reel hook finder. The UI and the Ask AI
 //! tools call these.
 //!
 //! Every function here is pure and deterministic: plain inputs in (beat times, silence ranges,
@@ -16,6 +17,13 @@
 //! | `multicam` | Pick angles from who's talking: min shot length, reactions, wide shots. |
 //! | `cleanup` | Remove gaps, split at scene cuts, trim shots to their speech. |
 //! | `highlights` | Score moments and pick the best for a reel of a set length. |
+//! | `chapters` | Topic segmentation of a transcript into named chapter markers. |
+//! | `broll` | Cutaways on V2 when keywords are said, from search hits or picked ranges. |
+//! | `jl_cuts` | J and L cuts where speech crosses a dialogue cut, as sound-only roll edits. |
+//! | `pacing` | Shots per minute, section averages, long and static shots; tighten to a pace. |
+//! | `shot_match` | Group shots by camera and look, Match Color each group to a hero shot. |
+//! | `hook` | Find the strongest 1 to 3 s moment and open the reel on it. |
+//! | `text` | Word normalizing, stemming and stopwords shared by the transcript tools. |
 //!
 //! Auto ducking is razor-audio's; it isn't repeated here.
 //!
