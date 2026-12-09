@@ -369,6 +369,25 @@ impl TimelineView {
         match &self.drag {
             Some(Drag::Move { items, delta, dtrack, .. }) => {
                 let insert = mods.ctrl || mods.command;
+                // Swap moves: the clip it would trade places with lights up instead of a ghost.
+                let swap = if self.chrome.swap_moves && *dtrack == 0 && !mods.alt { self.swap_pair(cx, reg, items) } else { None };
+                if let Some((_, target)) = swap {
+                    let s = cx.sequence();
+                    let partners = cx.project.expand_linked(cx.seq, &[target]);
+                    for id in partners {
+                        let (Some(it), Some(tr)) = (s.item(id), s.track_of(id)) else { continue };
+                        let Some(row) = self.rows.of_track(tr.id) else { continue };
+                        let rr = row_rect(reg, row, self.scroll_y);
+                        let r = Rect::from_min_max(pos2(map.x(it.start), rr.top() + 1.0), pos2(map.x(it.end()), rr.bottom() - 2.0));
+                        p.rect_filled(r, CornerRadius::same(3), theme::alpha(theme::ACCENT, 0.18));
+                        p.rect_stroke(r, CornerRadius::same(3), Stroke::new(2.0, theme::ACCENT), StrokeKind::Inside);
+                    }
+                    if let Some(pt) = ptr {
+                        let name = s.item(target).map(|i| i.name.as_str()).unwrap_or("clip");
+                        drag_label(p, pt, &format!("Swap with {name}"));
+                    }
+                    return;
+                }
                 for m in items {
                     let idx = m.index as i32 + dtrack;
                     let Some(row) = self.rows.of_index(m.kind, idx.max(0) as usize) else { continue };

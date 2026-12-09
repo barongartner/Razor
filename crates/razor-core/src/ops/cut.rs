@@ -156,9 +156,9 @@ impl Project {
     }
 
     /// Swap two clips on the same track, with their linked sound: each takes the other's place
-    /// and whatever sits between them moves by the difference in length (on their tracks and
-    /// every sync-locked track), so the sequence keeps its length. Linked parts have to line up
-    /// with their clip. Returns the new ids of `a`'s and `b`'s copies.
+    /// and whatever sits between them on their tracks moves by the difference in length. The
+    /// pair covers the same span before and after, so other tracks don't change at all. Linked
+    /// parts have to line up with their clip. Returns the new ids of `a`'s and `b`'s copies.
     pub fn swap_items(&mut self, seq: SequenceId, a: ItemId, b: ItemId) -> EditResult<(Vec<ItemId>, Vec<ItemId>)> {
         if a == b {
             return Err(invalid("pick two different clips to swap"));
@@ -191,7 +191,13 @@ impl Project {
         let clip_b = self.copy_items(seq, &gb)?;
         let mut all = ga.clone();
         all.extend(gb.iter().copied());
-        let tracks = self.group_tracks(seq, &all)?;
+        let tracks: Vec<TrackId> = {
+            let s = self.seq(seq)?;
+            if s.tracks().any(|t| t.locked && t.items.iter().any(|i| all.contains(&i.id))) {
+                return Err(EditError::Locked);
+            }
+            s.tracks().filter(|t| t.items.iter().any(|i| all.contains(&i.id))).map(|t| t.id).collect()
+        };
         self.remove_items(seq, &all, false)?;
         let (la, lb) = (ra.duration(), rb.duration());
         let mid = rb.start - ra.end;
@@ -309,6 +315,10 @@ mod tests {
         }
         assert_valid(&p);
         (p, seq, m, b, ids)
+    }
+
+    fn ids_media(p: &Project, seq: SequenceId) -> MediaId {
+        p.sequence(seq).unwrap().video_tracks[0].items[0].media().unwrap()
     }
 
     fn src(m: MediaId, i: f64, o: f64) -> SourceMarks {
@@ -450,6 +460,15 @@ mod tests {
         assert_eq!(src_of(&p, 0.5), secs(12.0));
         assert_eq!(src_of(&p, 3.5), secs(0.0));
         assert_eq!(src_of(&p, 7.5), secs(5.0));
+        // Other tracks keep their clips exactly where they were.
+        let first = p.sequence(seq).unwrap().track(v[0]).unwrap().items[0].id;
+        let mid = p.sequence(seq).unwrap().track(v[0]).unwrap().items[1].id;
+        let broll = p.add_clip(seq, ids_media(&p, seq), Some(TimeRange::at(secs(0.0), secs(2.0))), secs(2.0), Some(v[1]), None, PlaceMode::Overwrite).unwrap();
+        p.swap_items(seq, first, mid).unwrap();
+        assert_valid(&p);
+        assert_eq!(layout(&p, seq, v[0]), vec![(0.0, 4.0), (4.0, 3.0), (7.0, 6.0)]);
+        assert_eq!(layout(&p, seq, v[1]), vec![(2.0, 2.0)]);
+        assert!(p.sequence(seq).unwrap().item(broll[0]).is_some());
         // Across tracks, or a clip with its own sound, isn't a swap.
         let snd = p.sequence(seq).unwrap().track(a[0]).unwrap().items[0].id;
         assert!(p.swap_items(seq, first, snd).is_err());
