@@ -189,6 +189,14 @@ impl Planar {
     }
     pub fn store_interleaved(&self, dst: &mut [f32]) {
         let ch = self.channels;
+        if ch == 2 {
+            let (l, r) = (self.ch(0), self.ch(1));
+            for ((d, a), b) in dst[..2 * self.frames].chunks_exact_mut(2).zip(l).zip(r) {
+                d[0] = *a;
+                d[1] = *b;
+            }
+            return;
+        }
         for c in 0..ch {
             for (i, s) in self.ch(c).iter().enumerate() {
                 dst[i * ch + c] = *s;
@@ -320,6 +328,19 @@ impl BiquadState {
         }
         self.flush();
     }
+}
+
+/// Run the same biquad over two channels at once (two independent recursions interleave,
+/// which keeps the FPU busy where one chain would wait on its own result).
+pub fn process_pair(c: &Coefs, sa: &mut BiquadState, sb: &mut BiquadState, a: &mut [f32], b: &mut [f32]) {
+    for (x, y) in a.iter_mut().zip(b.iter_mut()) {
+        let ya = sa.tick(c, *x as f64);
+        let yb = sb.tick(c, *y as f64);
+        *x = if ya.abs() < FLUSH as f64 { 0.0 } else { ya as f32 };
+        *y = if yb.abs() < FLUSH as f64 { 0.0 } else { yb as f32 };
+    }
+    sa.flush();
+    sb.flush();
 }
 
 /// Butterworth Q values for cascades of 2nd order sections giving 12/24/48 dB per octave.

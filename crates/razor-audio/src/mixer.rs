@@ -122,13 +122,28 @@ impl BlockLevel {
     fn measure(buf: &Planar) -> BlockLevel {
         let mut l = BlockLevel { frames: buf.frames, ..Default::default() };
         for c in 0..buf.channels.min(2) {
-            let (mut p, mut s) = (0.0f32, 0.0f32);
-            for v in buf.ch(c) {
-                p = p.max(v.abs());
-                s += v * v;
+            // Eight independent lanes so the loop vectorizes.
+            let (mut p, mut s) = ([0.0f32; 8], [0.0f32; 8]);
+            let x = buf.ch(c);
+            let mut chunks = x.chunks_exact(8);
+            for ch in &mut chunks {
+                for k in 0..8 {
+                    let a = ch[k].abs();
+                    p[k] = if a > p[k] { a } else { p[k] };
+                    s[k] += ch[k] * ch[k];
+                }
             }
-            l.peak[c] = p;
-            l.sum_sq[c] = s;
+            let (mut pm, mut ss) = (0.0f32, 0.0f32);
+            for k in 0..8 {
+                pm = pm.max(p[k]);
+                ss += s[k];
+            }
+            for v in chunks.remainder() {
+                pm = pm.max(v.abs());
+                ss += v * v;
+            }
+            l.peak[c] = pm;
+            l.sum_sq[c] = ss;
         }
         if buf.channels == 1 {
             l.peak[1] = l.peak[0];
@@ -932,6 +947,58 @@ pub(crate) mod tests {
             m.maintain();
             let got = render_all(&mut m, &prov, x, 9600, 256);
             assert!(got.iter().zip(&want).all(|(a, b)| a == b), "seek from {from}: state leaked across the seek");
+        }
+    }
+
+    /// CPU per track in three shapes: a plain clip, a clip with volume keyframes on a panned
+    /// track with its fader down, and a voice chain (volume keys, EQ with high-pass,
+    /// compressor). 16 stereo tracks, 10 s, 256-frame blocks; prints microseconds of mixing
+    /// per track per second of audio (best of 3).
+    /// `cargo test -p razor-audio --release -- --ignored per_track_cost --nocapture`
+    #[test]
+    #[ignore]
+    fn per_track_cost() {
+        let prov = VecProvider { data: sine(220.0, 12.0, 48000), channels: 1 };
+        for shape in ["plain", "volume keys + fader + pan", "voice chain"] {
+            let mut segs = Vec::new();
+            for t in 0..16u64 {
+                let mut s = seg(100 + t, t + 1, 0.0, 10.0, 0.0);
+                if shape != "plain" {
+                    let mut vol = registry::get("razor.volume").unwrap().instantiate(EffectId(1000 + t));
+                    let p = vol.params.get_mut("level").unwrap();
+                    p.set_key(Time::ZERO, Value::Float(-20.0), Interp::Linear);
+                    p.set_key(Time::from_secs(5.0), Value::Float(-6.0), Interp::EaseInOut);
+                    p.set_key(Time::from_secs(9.0), Value::Float(-12.0), Interp::Linear);
+                    s.effects.push(vol);
+                }
+                if shape == "voice chain" {
+                    let mut eq = registry::get("razor.audio.eq").unwrap().instantiate(EffectId(2000 + t));
+                    eq.params.get_mut("band3_gain").unwrap().value = Value::Float(3.0);
+                    eq.params.get_mut("hpf").unwrap().value = Value::Bool(true);
+                    s.effects.push(eq);
+                    let mut c = registry::get("razor.audio.compressor").unwrap().instantiate(EffectId(3000 + t));
+                    c.params.get_mut("threshold").unwrap().value = Value::Float(-30.0);
+                    s.effects.push(c);
+                }
+                segs.push(s);
+            }
+            let mut g = graph_with(segs, vec![]);
+            if shape != "plain" {
+                for tr in g.tracks.iter_mut() {
+                    tr.volume_db = -3.0;
+                    tr.pan = -0.4;
+                }
+            }
+            let mut best = f64::MAX;
+            for _ in 0..3 {
+                let mut m = Mixer::new(48000, 2);
+                m.set_graph(&g);
+                let t0 = std::time::Instant::now();
+                let out = render_all(&mut m, &prov, 0, 480000, 256);
+                best = best.min(t0.elapsed().as_secs_f64());
+                assert!(out.iter().any(|v| *v != 0.0));
+            }
+            println!("{shape:28} {:6.1} us per track per second ({:.3}% of a core per track)", best / 16.0 / 10.0 * 1e6, best / 16.0 / 10.0 * 100.0);
         }
     }
 }

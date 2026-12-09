@@ -135,6 +135,20 @@ impl GainRamp {
         }
         self.current = g;
     }
+    /// Slew-limit per-sample target gains in place (what `apply_curve` multiplies by).
+    fn slew_in_place(&mut self, targets: &mut [f32]) {
+        if self.fresh {
+            self.current = targets.first().copied().unwrap_or(1.0);
+            self.fresh = false;
+        }
+        let mut g = self.current;
+        let max = self.max_step;
+        for t in targets.iter_mut() {
+            g = step_toward(g, *t, max);
+            *t = g;
+        }
+        self.current = g;
+    }
     /// Apply per-sample target gains from `targets[..frames]`.
     pub fn apply_curve(&mut self, targets: &[f32], buf: &mut Planar) {
         if self.fresh {
@@ -199,6 +213,56 @@ pub fn param_curve_db(p: &razor_core::Param, ctx: &Ctx, out: &mut [f32]) {
     }
 }
 
+/// Like `param_curve_db`, but linear gains (`db_to_gain_f32` of each value). Within a stretch
+/// the dB value moves linearly, so the gain moves geometrically: one multiply per sample
+/// instead of an `exp`, identical up to float rounding.
+pub fn param_curve_gain(p: &razor_core::Param, ctx: &Ctx, out: &mut [f32]) {
+    let n = out.len();
+    if p.keys.is_empty() {
+        out.fill(crate::dsp::db_to_gain_f32(p.value.as_f64().unwrap_or(0.0) as f32));
+        return;
+    }
+    let rate = ctx.sample_rate();
+    let frame_of = |t: Time| -> i64 { (t - ctx.t).samples(rate) };
+    let mut i = 0usize;
+    let mut next_key = next_key_after(p, ctx.t);
+    let mut v0 = eval_param_f(p, ctx.t);
+    while i < n {
+        let mut j = (i + 16).min(n);
+        while let Some(k) = next_key {
+            let f = frame_of(k);
+            if f <= i as i64 {
+                next_key = next_key_after(p, k);
+                continue;
+            }
+            if (f as usize) < j {
+                j = f as usize;
+            }
+            break;
+        }
+        let v1 = eval_param_f(p, ctx.at(j) - Time(1));
+        let len = (j - i) as f64;
+        let stretch = &mut out[i..j];
+        // Same dB values param_curve_db produces (rounded to f32 as it does).
+        let db_at = |k: usize| (v0 + (v1 - v0) * (k as f64 / len)) as f32;
+        if v0.min(v1) <= -150.0 {
+            // Hard floor at -150 dB: keep the exact per-sample form.
+            for (k, o) in stretch.iter_mut().enumerate() {
+                *o = crate::dsp::db_to_gain_f32(db_at(k));
+            }
+        } else {
+            let mut g = db_to_gain(v0 as f32 as f64);
+            let r = db_to_gain((v1 - v0) / len);
+            for o in stretch.iter_mut() {
+                *o = g as f32;
+                g *= r;
+            }
+        }
+        v0 = eval_param_f(p, ctx.at(j));
+        i = j;
+    }
+}
+
 /// Clip volume (`razor.volume`, param `level`) and plain gain (`razor.audio.gain`, `gain`).
 /// Keyframes apply sample-accurately.
 pub struct Volume {
@@ -227,11 +291,13 @@ impl Processor for Volume {
             self.curve.resize(n, 0.0);
         }
         let curve = &mut self.curve[..n];
-        param_curve_db(p, ctx, curve);
-        for v in curve.iter_mut() {
-            *v = crate::dsp::db_to_gain_f32(*v);
+        param_curve_gain(p, ctx, curve);
+        self.ramp.slew_in_place(curve);
+        for c in 0..buf.channels {
+            for (s, g) in buf.ch_mut(c).iter_mut().zip(curve.iter()) {
+                *s *= *g;
+            }
         }
-        self.ramp.apply_curve(curve, buf);
     }
     fn reset(&mut self) {
         self.ramp.reset();
@@ -300,7 +366,7 @@ impl Processor for Pan {
 mod tests {
     use super::*;
     use razor_core::registry::{self, EffectKind};
-    use razor_core::{Interp, Value};
+    use razor_core::{Interp, Param, Value};
 
     #[test]
     fn every_registered_audio_effect_is_implemented() {
@@ -472,5 +538,29 @@ mod tests {
             }
             assert_eq!(subnormal, 0, "{id} put out {subnormal} subnormal samples in its tail");
         }
+    }
+
+    #[test]
+    fn gain_curve_matches_db_curve() {
+        // The geometric gain curve is the dB curve through db_to_gain, up to float rounding,
+        // through linear, eased and hold keys and blocks that start between keys.
+        let mut p = Param::new(Value::Float(0.0));
+        p.set_key(Time::ZERO, Value::Float(-60.0), Interp::Linear);
+        p.set_key(Time::from_secs(0.4), Value::Float(-3.0), Interp::EaseInOut);
+        p.set_key(Time::from_secs(1.1), Value::Float(-18.0), Interp::Hold);
+        p.set_key(Time::from_secs(1.5), Value::Float(6.0), Interp::Linear);
+        p.set_key(Time::from_secs(1.9), Value::Float(-200.0), Interp::Linear);
+        let (mut db, mut g) = (vec![0.0f32; 333], vec![0.0f32; 333]);
+        let mut worst = 0.0f32;
+        for b in 0..330 {
+            let ctx = Ctx { rate: 48000.0, t: Time::from_samples(b * 333, 48000) };
+            param_curve_db(&p, &ctx, &mut db);
+            param_curve_gain(&p, &ctx, &mut g);
+            for (d, x) in db.iter().zip(&g) {
+                let want = crate::dsp::db_to_gain_f32(*d);
+                worst = worst.max((x - want).abs() / want.max(1e-9));
+            }
+        }
+        assert!(worst < 5e-6, "relative error {worst}");
     }
 }
