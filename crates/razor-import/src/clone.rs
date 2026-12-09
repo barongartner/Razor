@@ -10,6 +10,8 @@
 //!   destination (path, size, source time, checksum). The next run skips files whose line
 //!   matches the source and whose copy is still there at that size; `reverify_existing` re-hashes
 //!   them instead of trusting the line.
+//! - A copy never replaces a different file already at its name (another card cloned into the
+//!   same folder, or an older version): it lands beside it as `NAME 2.EXT` and the report says so.
 //! - Every run writes `Razor Clone Report <date> <time>.txt` in each destination. The source is
 //!   only read.
 
@@ -58,6 +60,28 @@ struct Record {
     /// Source modified time, nanoseconds since 1970.
     mtime: i64,
     hash: String,
+    /// Where the copy went, relative to the destination, when that isn't `rel`: a different
+    /// file already had the name, so this one was kept beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stored: Option<String>,
+}
+
+impl Record {
+    fn path(&self, target: &Path) -> PathBuf {
+        target.join(self.stored.as_deref().unwrap_or(&self.rel))
+    }
+}
+
+/// A file that landed under a new name because a different file already had its name there
+/// (another card cloned into the same folder, or the source file changed since the last clone).
+/// Neither file is overwritten.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CloneKeptBoth {
+    /// Path inside the source.
+    pub rel: String,
+    pub target: PathBuf,
+    /// Where the new copy went.
+    pub kept_as: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,6 +106,9 @@ pub struct CloneReport {
     /// Copies that matched only on the second try.
     pub retried: usize,
     pub failed: Vec<CloneFailure>,
+    /// Copies written under a new name so a different existing file wasn't overwritten.
+    #[serde(default)]
+    pub kept_both: Vec<CloneKeptBoth>,
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub cancelled: bool,
@@ -189,6 +216,14 @@ fn append_state(target: &Path, r: &Record) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `IMG_0001 2.MP4`, `IMG_0001 3.MP4`, ...: the first name next to `p` that's free.
+fn free_path(p: &Path) -> PathBuf {
+    let dir = p.parent().unwrap_or(Path::new(""));
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|n| dir.join(format!("{stem} {n}{ext}"))).find(|c| !c.exists() && !part_of(c).exists()).unwrap()
+}
+
 fn part_of(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(PART_SUFFIX);
@@ -254,8 +289,8 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
         // Which destinations still need this file.
         let mut need = Vec::new();
         for (ti, t) in targets.iter().enumerate() {
-            let dst = t.join(rel);
             let have = states[ti].get(&rel.to_lowercase()).filter(|r| r.size == *size && r.mtime == *mtime).cloned();
+            let dst = have.as_ref().map(|r| r.path(t)).unwrap_or_else(|| t.join(rel));
             let ok = match have {
                 Some(r) => {
                     let len_ok = std::fs::metadata(&dst).map(|m| m.len() == *size).unwrap_or(false);
@@ -318,14 +353,27 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
             }
             match res {
                 Ok(()) => {
-                    let dst = targets[ti].join(rel);
+                    let t = &targets[ti];
+                    // Our own earlier copy of this same source file (maybe damaged since) is
+                    // replaced. Any other file already at the name is never overwritten: it may
+                    // be another card's clip with the same name. Identical bytes are fine.
+                    let ours = states[ti].get(&rel.to_lowercase()).filter(|r| r.size == *size && r.mtime == *mtime).map(|r| r.path(t));
+                    let want = ours.clone().unwrap_or_else(|| t.join(rel));
+                    let taken = ours.is_none()
+                        && want.exists()
+                        && !hash_file(&want, &mut |_| {}, cancel).is_ok_and(|c| c.hash == copied.hash && c.bytes == copied.bytes);
+                    let dst = if taken { free_path(&want) } else { want };
                     std::fs::rename(part, &dst).with_context(|| format!("finishing {}", dst.display()))?;
+                    let stored = dst.strip_prefix(t).ok().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != rel);
+                    if taken {
+                        rep.kept_both.push(CloneKeptBoth { rel: rel.clone(), target: t.clone(), kept_as: dst.clone() });
+                    }
                     if let Ok(md) = std::fs::metadata(src) {
                         if let (Ok(t), Ok(f)) = (md.modified(), std::fs::File::options().write(true).open(&dst)) {
                             let _ = f.set_modified(t);
                         }
                     }
-                    let r = Record { rel: rel.clone(), size: *size, mtime: *mtime, hash: copied.hash.clone() };
+                    let r = Record { rel: rel.clone(), size: *size, mtime: *mtime, hash: copied.hash.clone(), stored };
                     append_state(&targets[ti], &r)?;
                     states[ti].insert(rel.to_lowercase(), r);
                 }
@@ -399,6 +447,9 @@ fn report_text(r: &CloneReport, target: &Path, started: &str) -> String {
     }
     for f in mine {
         l.push(format!("FAILED {}: {}", f.rel, f.error));
+    }
+    for k in r.kept_both.iter().filter(|k| k.target == target) {
+        l.push(format!("KEPT BOTH {}: a different file already had that name here; this copy is {}", k.rel, disp(&k.kept_as)));
     }
     l.push(String::new());
     l.push(format!("Checksums for every file: {CLONE_STATE}"));
@@ -481,11 +532,14 @@ mod tests {
         assert_eq!((r4.already, r4.copied), (4, 1));
         same_tree(&src, &targets[1]);
 
-        // A changed source file is copied again.
+        // A changed source file is copied again, beside the old copy (never over it).
         put(&src.join("empty.txt"), b"not empty now", Some("2026-12-06T12:00:00"));
         let r5 = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
-        assert_eq!(r5.copied, 1);
-        same_tree(&src, &targets[0]);
+        assert_eq!((r5.copied, r5.kept_both.len()), (1, 2));
+        for t in &targets {
+            assert_eq!(std::fs::read(t.join("empty.txt")).unwrap(), b"");
+            assert_eq!(std::fs::read(t.join("empty 2.txt")).unwrap(), b"not empty now");
+        }
     }
 
     #[test]
@@ -527,7 +581,7 @@ mod tests {
         let opts = CloneOptions::new(&src, vec![dir.join("A")]);
         let state = opts.targets()[0].join(CLONE_STATE);
         let tear = |cut: &dyn Fn(&str) -> usize| {
-            let line = serde_json::to_string(&Record { rel: "Caf\u{e9} C.MP4".into(), size: 1, mtime: 1, hash: "x".into() }).unwrap();
+            let line = serde_json::to_string(&Record { rel: "Caf\u{e9} C.MP4".into(), size: 1, mtime: 1, hash: "x".into(), stored: None }).unwrap();
             let mut f = std::fs::OpenOptions::new().append(true).open(&state).unwrap();
             f.write_all(&line.as_bytes()[..cut(&line)]).unwrap();
         };
@@ -546,6 +600,38 @@ mod tests {
         assert_eq!((r.already, r.copied), (2, 1));
         let r = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
         assert_eq!((r.already, r.copied), (3, 0), "the new file's record survived");
+    }
+
+    /// Two cards cloned into the same folder (a card at E: always gets "Drive E") both have a
+    /// DSC0001.MP4. The second clone used to replace the first card's clip with its own.
+    #[test]
+    fn a_second_card_with_the_same_names_never_overwrites_the_first() {
+        let dir = scratch("clone-two-cards");
+        let (a, b) = (dir.join("one").join("Card"), dir.join("two").join("Card"));
+        let first = pseudo_random(300_000, 21);
+        let second = pseudo_random(200_000, 22);
+        put(&a.join("DSC0001.MP4"), &first, Some("2026-12-01T10:00:00"));
+        put(&a.join("same.txt"), b"same", Some("2026-12-01T10:00:00"));
+        put(&b.join("DSC0001.MP4"), &second, Some("2026-12-02T10:00:00"));
+        put(&b.join("same.txt"), b"same", Some("2026-12-02T10:00:00"));
+        let dest = dir.join("Dest");
+        let r1 = clone_folder(&CloneOptions::new(&a, vec![dest.clone()]), &mut |_| {}, &CancelToken::new()).unwrap();
+        assert!(r1.ok());
+        let r2 = clone_folder(&CloneOptions::new(&b, vec![dest.clone()]), &mut |_| {}, &CancelToken::new()).unwrap();
+        assert!(r2.ok(), "{:?}", r2.failed);
+        let t = &r2.targets[0];
+        assert_eq!(std::fs::read(t.join("DSC0001.MP4")).unwrap(), first, "first card's clip was overwritten");
+        assert_eq!(std::fs::read(t.join("DSC0001 2.MP4")).unwrap(), second);
+        // Identical bytes under the same name are just recorded, not duplicated.
+        assert!(!t.join("same 2.txt").exists());
+        assert_eq!(r2.kept_both.len(), 1);
+        assert_eq!(r2.kept_both[0].kept_as, t.join("DSC0001 2.MP4"));
+        let report = std::fs::read_to_string(&r2.report_files[0]).unwrap();
+        assert!(report.contains("KEPT BOTH DSC0001.MP4"), "{report}");
+        // Running the second clone again copies nothing more.
+        let r3 = clone_folder(&CloneOptions::new(&b, vec![dest.clone()]), &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!((r3.copied, r3.already, r3.kept_both.len()), (0, 2, 0));
+        assert!(!t.join("DSC0001 3.MP4").exists());
     }
 
     #[test]
