@@ -454,7 +454,10 @@ impl Project {
         let s = self.seq(seq)?;
         let it = s.item(item).ok_or_else(|| not_found(item))?;
         let audio = s.track_of(item).map(|t| t.kind == TrackKind::Audio).unwrap_or(false);
-        let time = it.source_time(local).ok_or_else(|| invalid("titles, shapes and generators have no source"))?;
+        // Picture clips match the frame the viewer draws there (a reversed clip shows the low
+        // end of each frame, see `Item::frame_source_time`); sound matches the instant.
+        let frame = if audio { Time::ZERO } else { s.settings.rate.frame_duration() };
+        let time = it.frame_source_time(local, frame).ok_or_else(|| invalid("titles, shapes and generators have no source"))?;
         Ok(match &it.kind {
             ItemKind::Media { media, .. } => MatchFrame::Media { media: *media, time },
             ItemKind::Nested { sequence, .. } => MatchFrame::Sequence { sequence: *sequence, time },

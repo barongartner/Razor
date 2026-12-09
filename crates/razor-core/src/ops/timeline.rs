@@ -82,7 +82,10 @@ pub(crate) fn move_head(item: &mut Item, d: Time) {
                     k.t -= d;
                 }
             } else if !speed.reverse {
-                *source_in += d.scale(speed.rate);
+                // Never before the start of the source. Real media is stopped by its handles
+                // before this; a still has no handles to stop at (any frame of it is the same
+                // picture), so growing one earlier used to push its in point below zero.
+                *source_in = (*source_in + d.scale(speed.rate)).max(Time::ZERO);
             }
         }
         ItemKind::Multicam { source_in, .. } => *source_in += d,
@@ -97,7 +100,7 @@ pub(crate) fn move_tail(item: &mut Item, d: Time) {
     item.duration += d;
     if let ItemKind::Media { source_in, speed, .. } | ItemKind::Nested { source_in, speed, .. } = &mut item.kind {
         if speed.reverse && speed.remap.is_empty() {
-            *source_in -= d.scale(speed.rate.abs());
+            *source_in = (*source_in - d.scale(speed.rate.abs())).max(Time::ZERO);
         }
     }
 }
@@ -199,6 +202,13 @@ impl Project {
     pub fn place_item(&mut self, seq: SequenceId, track: TrackId, mut item: Item, mode: PlaceMode) -> EditResult<ItemId> {
         if item.duration < MIN_DURATION {
             return Err(EditError::Invalid("item too short".into()));
+        }
+        // A sequence can't hold itself, however it gets there (pasting a nested clip of this
+        // sequence copied from another one, a plan, a tool call).
+        if let ItemKind::Nested { sequence, .. } = &item.kind {
+            if *sequence == seq || self.contains_sequence(*sequence, seq) {
+                return Err(EditError::Invalid("a sequence can't be put inside itself".into()));
+            }
         }
         let ids = &self.next_id;
         let s = self.sequences.iter_mut().find(|s| s.id == seq).ok_or_else(|| not_found(seq))?;
@@ -600,7 +610,24 @@ impl Project {
         let span = it.source_span();
         let old_end = it.end();
         let old_dur = it.duration;
-        let mut nd = span.scale(1.0 / rate).max(MIN_DURATION);
+        let sp = it.speed().unwrap();
+        // Where the source range it shows starts. A time remapped clip can start anywhere
+        // from its in point, so the plain speed has to pick up from there, not from source_in.
+        let mut new_in = it.source_in().unwrap();
+        if !sp.remap.is_empty() {
+            let (o0, o1) = (sp.map(Time::ZERO, Time::ZERO, old_dur), sp.map(Time::ZERO, old_dur, old_dur));
+            new_in = (new_in + o0.min(o1)).max(Time::ZERO);
+        }
+        let full = if span > Time::ZERO {
+            span.scale(1.0 / rate).max(MIN_DURATION)
+        } else {
+            // A freeze frame (or a remap that holds one frame) shows no span of source: it
+            // keeps its length and plays on from the held frame, as far as the media goes.
+            let len = self.source_len(&it.kind);
+            let room = if len < Time::MAX { (len - new_in).max(Time::ZERO).scale(1.0 / rate) } else { Time::MAX };
+            old_dur.min(room).max(MIN_DURATION)
+        };
+        let mut nd = full;
         let t = if v { &s.video_tracks[ti] } else { &s.audio_tracks[ti] };
         if t.locked {
             return Err(EditError::Locked);
@@ -610,13 +637,19 @@ impl Project {
                 nd = nd.min(n.start - it.start);
             }
         }
+        if reverse && nd < full {
+            // Cut short by the next clip: a reversed clip still opens on the end of its range
+            // and loses the part it would have played last (the start of the range).
+            new_in += (full - nd).scale(rate);
+        }
         let s = self.seq_mut(seq)?;
         let t = track_at(s, v, ti);
         let it = &mut t.items[ii];
-        if let ItemKind::Media { speed, .. } | ItemKind::Nested { speed, .. } = &mut it.kind {
+        if let ItemKind::Media { speed, source_in, .. } | ItemKind::Nested { speed, source_in, .. } = &mut it.kind {
             speed.rate = rate;
             speed.reverse = reverse;
             speed.remap.clear();
+            *source_in = new_in;
         }
         // Keyframes stay on the same content, like a rate stretch.
         scale_item_keys(it, nd.0 as f64 / old_dur.0 as f64);
@@ -644,7 +677,12 @@ impl Project {
         if duration < MIN_DURATION {
             return Err(invalid("freeze too short"));
         }
-        let src = it.source_time(at - it.start).ok_or_else(|| EditError::Invalid("nothing to freeze".into()))?;
+        if s.track(track).map(|t| t.locked).unwrap_or(false) {
+            return Err(EditError::Locked);
+        }
+        // The frame on screen at `at` (a reversed clip shows the low end of each frame).
+        let frame = s.settings.rate.frame_duration();
+        let src = it.frame_source_time(at - it.start, frame).ok_or_else(|| EditError::Invalid("nothing to freeze".into()))?.max(Time::ZERO);
         let mut frozen = it.clone();
         frozen.id = self.alloc();
         frozen.start = at;
@@ -666,7 +704,9 @@ impl Project {
             *source_in = src;
             *speed = Speed { rate: 0.0, ..Speed::default() };
         }
-        self.split_track_at(seq, track, at)?;
+        // The insert cuts this track and every sync-locked track at `at` in one go, so the
+        // pieces after the freeze (picture and its sound) stay linked to each other. Cutting
+        // this track on its own first gave its right half a link nothing else shared.
         self.place_item(seq, track, frozen, PlaceMode::Insert)
     }
 
@@ -820,6 +860,8 @@ fn head_room_of(p: &Project, it: &Item) -> Time {
                 sin.scale(1.0 / rate)
             }
         }
+        // Multicam clips have no speed but do have a start and an end.
+        (Some(sin), None) if len < Time::MAX => sin.max(Time::ZERO),
         _ => Time::MAX,
     }
 }
@@ -835,6 +877,7 @@ fn tail_room_of(p: &Project, it: &Item) -> Time {
                 (len - sin - it.source_span()).max(Time::ZERO).scale(1.0 / rate)
             }
         }
+        (Some(sin), None) if len < Time::MAX => (len - sin - it.duration).max(Time::ZERO),
         _ => Time::MAX,
     }
 }

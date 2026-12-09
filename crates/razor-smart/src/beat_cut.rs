@@ -339,8 +339,16 @@ pub fn assemble_montage(clips: &[MontageClip], grid: &BeatGrid, energy: Option<&
                 end = d;
             }
         }
-        while end + 1 < n_points && points[end] - points[k] < opts.min_shot {
+        // Never under the shortest clip the project takes, whatever the options say (a
+        // minimum of 0 with two beats a millisecond apart used to plan a shot the project
+        // refuses, which threw the whole montage away).
+        let min_shot = opts.min_shot.max(razor_core::ops::MIN_DURATION);
+        while end + 1 < n_points && points[end] - points[k] < min_shot {
             end += 1;
+        }
+        if points[end] - points[k] < razor_core::ops::MIN_DURATION {
+            // Only a sliver of time is left: the montage ends here.
+            break;
         }
         // Next clip in the rotation with material left, trying fewer beats when it's short.
         // A clip that can't fill even the shortest allowed shot is done.
@@ -356,7 +364,7 @@ pub fn assemble_montage(clips: &[MontageClip], grid: &BeatGrid, energy: Option<&
                 e2 -= 1;
             }
             let len = points[e2] - points[k];
-            if len > room || len < opts.min_shot.min(points[end] - points[k]) {
+            if len > room || len < min_shot.min(points[end] - points[k]) {
                 cursor[this] = None;
                 continue;
             }
@@ -371,7 +379,7 @@ pub fn assemble_montage(clips: &[MontageClip], grid: &BeatGrid, energy: Option<&
             plan.from_clip.push(this);
             used[this] = true;
             let next = s0 + len;
-            cursor[this] = (opts.reuse_long_clips && c.source.end - next >= opts.min_shot).then_some(next);
+            cursor[this] = (opts.reuse_long_clips && c.source.end - next >= min_shot).then_some(next);
             k = e2;
             placed = true;
             break;
