@@ -15,6 +15,7 @@
 
 mod app;
 mod ctx;
+mod dialogs;
 mod monitors;
 mod panel;
 mod panels;

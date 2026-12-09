@@ -15,6 +15,9 @@
 //!   through the real tool server and `EditorHost`, in one History transaction like a chat
 //!   message: `get_project`, `split` at that time, then `look` there (the JPEG is written next
 //!   to the screenshot as `<shot>.look.jpg`).
+//! - Media dialogs: `RAZOR_SHOT_PHONE`, `RAZOR_SHOT_OFFLOAD`, `RAZOR_SHOT_PRPROJ`,
+//!   `RAZOR_SHOT_MANAGER`, `RAZOR_SHOT_SEARCH`, `RAZOR_SHOT_JOBS`, `RAZOR_SHOT_DIALOG` (see
+//!   `dialogs/shot.rs`).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 
 use crate::app::RazorApp;
@@ -42,6 +45,8 @@ enum Step {
     Holding(Instant),
     Ai(f64),
     AiWait(std::sync::mpsc::Receiver<String>),
+    /// Media dialogs (dialogs/shot.rs).
+    Media(crate::dialogs::shot::Step),
 }
 
 pub struct Script {
@@ -83,6 +88,7 @@ impl Script {
         if let Some(out) = env("RAZOR_SHOT_EXPORT") {
             steps.push_back(Step::Export(PathBuf::from(out), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into())));
         }
+        steps.extend(crate::dialogs::shot::from_env().into_iter().map(Step::Media));
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
         }
@@ -256,6 +262,12 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 }
                 Err(e) => eprintln!("script: Ask AI self-test died: {e}"),
             },
+            Step::Media(mut st) => {
+                if !crate::dialogs::shot::run(app, ctx, &mut st) {
+                    s.steps.push_front(Step::Media(st));
+                    return false;
+                }
+            }
             Step::Hold(t) => {
                 s.steps.push_front(Step::Holding(Instant::now() + Duration::from_secs_f64(t)));
                 return false;

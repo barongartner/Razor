@@ -96,6 +96,7 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             m.item(ui, Action::SaveAs, true);
             ui.separator();
             m.item(ui, Action::Import, true);
+            crate::dialogs::menu_entries(ui);
             m.item_label(ui, Action::PageExport, "Export...", true);
             ui.separator();
             m.cmd(ui, "Exit", MenuCmd::Quit);

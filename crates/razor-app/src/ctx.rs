@@ -72,6 +72,9 @@ pub struct AppCtx {
     /// panels: hooks the shell connects (frames, scopes, meters, export queue, Claude runner,
     /// transcripts, analysis, fonts) and state the panels share. See `panels/hooks.rs`.
     pub panels: crate::panels::Shared,
+
+    // Media dialogs (dialogs/): jobs, the render helper, analysis queue, footage search.
+    pub media: crate::dialogs::Shared,
 }
 
 impl AppCtx {
@@ -96,6 +99,7 @@ impl AppCtx {
             attributes_from: None,
             highlight: Vec::new(),
             panels: Default::default(),
+            media: Default::default(),
         }
     }
     /// Run an edit as one undo step. Errors go to the status bar.

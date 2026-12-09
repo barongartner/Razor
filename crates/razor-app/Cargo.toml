@@ -30,6 +30,10 @@ razor-export = { path = "../razor-export" }
 razor-analysis = { path = "../razor-analysis" }
 razor-ai = { path = "../razor-ai" }
 razor-templates = { path = "../razor-templates" }
+razor-import = { path = "../razor-import" }
+razor-prproj = { path = "../razor-prproj" }
+razor-manage = { path = "../razor-manage" }
+razor-search = { path = "../razor-search" }
 parking_lot = "0.13"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
