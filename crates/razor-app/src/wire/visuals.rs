@@ -5,8 +5,9 @@
 //! `sheet_thumbnail` hands out tiles as cells of whole sheet textures (a texture per sheet, cut
 //! to the rows it uses), so a screen of thumbnails is a handful of textures and draw calls
 //! rather than one of each per tile. `thumbnail` and the bin get single-tile textures. Sheets
-//! are decoded and turned into egui images on the worker; the UI thread starts at most one
-//! new texture (sheet or tile) per frame and asks for another frame for the rest.
+//! are decoded and turned into egui images on the worker; the UI thread starts at most about
+//! 2 MB of new textures per frame (dozens of tiles, or one sheet) and asks for another frame
+//! for the rest.
 
 use crate::panels::hooks::{FrameSource, Picture};
 use crate::timeline::visuals::{ClipVisuals, Thumb};
@@ -26,8 +27,9 @@ enum ThumbState {
     Failed,
 }
 
-/// New textures started this UI pass (sheet uploads, bin tiles).
-const UPLOADS_PER_FRAME: u32 = 1;
+/// Pixels of new textures started per UI pass (about 2 MB): dozens of single tiles or one
+/// sheet. The first upload of a pass always goes, whatever its size.
+const UPLOAD_PIXELS_PER_FRAME: usize = 512 * 1024;
 
 enum WaveState {
     Pending,
@@ -43,20 +45,20 @@ struct Inner {
     sheet_tex: HashMap<(MediaId, usize), egui::TextureHandle>,
     /// Media already queued, by the path it was queued for.
     known: HashMap<MediaId, String>,
-    /// (egui pass, uploads started in it).
-    budget: (u64, u32),
+    /// (egui pass, pixels of new textures started in it).
+    budget: (u64, usize),
 }
 
 impl Inner {
-    /// True if another texture upload fits in this frame.
-    fn take_upload(&mut self, pass: u64) -> bool {
+    /// True if a new texture of `pixels` fits in this frame's upload budget (and counts it).
+    fn take_upload(&mut self, pass: u64, pixels: usize) -> bool {
         if self.budget.0 != pass {
             self.budget = (pass, 0);
         }
-        if self.budget.1 >= UPLOADS_PER_FRAME {
+        if self.budget.1 > 0 && self.budget.1 + pixels > UPLOAD_PIXELS_PER_FRAME {
             return false;
         }
-        self.budget.1 += 1;
+        self.budget.1 += pixels;
         true
     }
 }
@@ -183,7 +185,7 @@ impl Visuals {
                     return Some((h.id(), [tr.width, tr.height]));
                 }
                 let sheet = sheets.get(tr.sheet)?.clone()?;
-                if !g.take_upload(pass) {
+                if !g.take_upload(pass, (tr.width * tr.height) as usize) {
                     self.ctx.request_repaint();
                     return None;
                 }
@@ -223,7 +225,7 @@ impl Visuals {
         let id = match g.sheet_tex.get(&(media, tr.sheet)) {
             Some(h) => h.id(),
             None => {
-                if !g.take_upload(pass) {
+                if !g.take_upload(pass, img.size()[0] * img.size()[1]) {
                     self.ctx.request_repaint();
                     return None;
                 }
@@ -274,5 +276,25 @@ impl FrameSource for Visuals {
             // This frame's upload is spent; the next frame gets it.
             None => Picture::Pending,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_budget_per_frame() {
+        let mut g = Inner::default();
+        // Many small tiles fit in one frame, then the budget is spent.
+        let tile = 128 * 72;
+        let fit = UPLOAD_PIXELS_PER_FRAME / tile;
+        for _ in 0..fit {
+            assert!(g.take_upload(1, tile));
+        }
+        assert!(!g.take_upload(1, tile));
+        // A new frame starts over, and its first upload goes even when it's bigger than the budget.
+        assert!(g.take_upload(2, UPLOAD_PIXELS_PER_FRAME * 2));
+        assert!(!g.take_upload(2, 1));
     }
 }
