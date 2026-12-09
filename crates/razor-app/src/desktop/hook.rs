@@ -82,8 +82,11 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     }
     let launches: Vec<Launch> = app.desktop.instance.as_ref().map(|i| i.rx.try_iter().collect()).unwrap_or_default();
     for l in launches {
+        // A bare `Razor.exe` launch just brings this window forward.
         to_front(ctx);
-        handle(app, l, ctx);
+        if !l.is_empty() {
+            handle(app, l, ctx);
+        }
     }
     if cfg!(windows) && app.shooter.is_none() && app.desktop.jump.stale(&app.settings.recent) {
         let recent = app.settings.recent.clone();

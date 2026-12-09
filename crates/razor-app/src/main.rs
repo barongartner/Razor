@@ -214,7 +214,10 @@ fn main() {
     // One Razor at a time: a second launch gives its files to the one that's open and exits.
     let instance = if single_instance(shot.is_some(), flags.new_instance) {
         match desktop::instance::claim(&desktop::instance::dir(), &launch) {
-            desktop::instance::Claim::Primary(i) => Some(Arc::new(i)),
+            desktop::instance::Claim::Primary(i) => {
+                eprintln!("Razor: later launches hand their files over on 127.0.0.1:{}", i.info.port);
+                Some(Arc::new(i))
+            }
             desktop::instance::Claim::Forwarded { pid } => {
                 desktop::bring_to_front(pid);
                 eprintln!("Razor: handed the files to the Razor that's open (process {pid})");

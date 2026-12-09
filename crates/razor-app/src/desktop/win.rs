@@ -91,7 +91,7 @@ pub fn unregister(exe: &Path) -> Result<bool, String> {
         }
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &full_key(&format!("{ext}\\OpenWithProgids")), &HSTRING::from(assoc::PROG_ID));
         if read(&ext, "").as_deref() == Some(assoc::PROG_ID) {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &full_key(&ext), PCWSTR::null());
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &full_key(&ext), &HSTRING::new());
         }
     }
     notify();
