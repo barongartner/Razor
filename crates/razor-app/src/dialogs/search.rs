@@ -49,8 +49,27 @@ struct Batch {
 type QueryResult = Result<(Vec<Hit>, String), String>;
 
 /// The project's search index and the work around it. Lives in `AppCtx::media`.
+/// Index changes waiting to be applied (by whichever worker takes the index lock next).
+#[derive(Default)]
+struct Pending {
+    add: Vec<MediaItem>,
+    gone: Vec<MediaId>,
+}
+
+/// Apply waiting changes. Call with the index locked, before using it.
+fn apply_pending(ix: &mut Index, pending: &Mutex<Pending>) {
+    let p = std::mem::take(&mut *pending.lock());
+    for g in p.gone {
+        ix.remove_media(g);
+    }
+    for m in &p.add {
+        ix.add_media(m);
+    }
+}
+
 pub struct FootageSearch {
     index: Arc<Mutex<Index>>,
+    pending: Arc<Mutex<Pending>>,
     cache: PathBuf,
     known: HashMap<MediaId, (String, Option<String>)>,
     rev: u64,
@@ -72,6 +91,7 @@ impl Default for FootageSearch {
     fn default() -> Self {
         FootageSearch {
             index: Arc::new(Mutex::new(Index::new(std::env::temp_dir().join("razor-vsearch-none"), MODEL))),
+            pending: Default::default(),
             cache: PathBuf::new(),
             known: HashMap::new(),
             rev: u64::MAX,
@@ -111,11 +131,18 @@ impl FootageSearch {
                 self.query = None;
             }
         }
+        self.sync(p);
+    }
+
+    /// Follow the project: a new cache folder starts a new index; new and changed media (a
+    /// transcript finished) and freshly indexed media are queued for the index.
+    pub fn sync(&mut self, p: &Project) {
         let cache = crate::wire::cache_dir(p);
         if cache != self.cache {
             // Another project (or its cache moved): start a new index.
             self.cache = cache.clone();
             self.index = Arc::new(Mutex::new(Index::new(&cache, MODEL)));
+            *self.pending.lock() = Pending::default();
             self.known.clear();
             self.hits.clear();
             self.rev = u64::MAX;
@@ -139,17 +166,16 @@ impl FootageSearch {
         for g in &gone {
             self.known.remove(g);
         }
-        // Loading embeddings reads files: off the UI thread.
+        // Loading embeddings reads files: off the UI thread. A query that starts first applies
+        // them itself, so it never misses a change made before it.
+        {
+            let mut p = self.pending.lock();
+            p.gone.extend(gone);
+            p.add.extend(items);
+        }
         let ix = self.index.clone();
-        let _ = std::thread::Builder::new().name("razor-search-refresh".into()).spawn(move || {
-            let mut ix = ix.lock();
-            for g in gone {
-                ix.remove_media(g);
-            }
-            for m in &items {
-                ix.add_media(m);
-            }
-        });
+        let pending = self.pending.clone();
+        let _ = std::thread::Builder::new().name("razor-search-refresh".into()).spawn(move || apply_pending(&mut ix.lock(), &pending));
     }
 
     pub fn busy(&self) -> bool {
@@ -178,12 +204,14 @@ impl FootageSearch {
         }
         self.searched = text.clone();
         let ix = self.index.clone();
+        let pending = self.pending.clone();
         let enc = self.encoder.clone();
         let helper_up = helper.up() == Some(true);
         let host = helper.host.clone();
         self.query = Some(Task::spawn("footage-search", Some(ctx.clone()), move |r| {
             let opts = SearchOpts::default();
             let mut ix = ix.lock();
+            apply_pending(&mut ix, &pending);
             if r.cancelled() {
                 return Err("cancelled".into());
             }
@@ -354,6 +382,7 @@ impl BinSearch {
         if enter && !q.is_empty() {
             self.last = q.to_string();
             self.selected = None;
+            cx.media.search.sync(&cx.project);
             let helper = cx.media.helper.clone();
             cx.media.search.run(q, &helper, &ctx);
         }
@@ -366,7 +395,7 @@ impl BinSearch {
             } else if let Some(e) = &s.error {
                 (format!("Search failed: {e}"), super::jobs::STATUS_ERR_TEXT)
             } else if !s.searched.is_empty() {
-                (format!("{} results for \"{}\"", s.hits.len(), s.searched), theme::TEXT_DIM)
+                (format!("{} for \"{}\"", super::phone::plural(s.hits.len(), "result"), s.searched), theme::TEXT_DIM)
             } else {
                 ("Type what you're looking for and press Enter".into(), theme::TEXT_FAINT)
             };

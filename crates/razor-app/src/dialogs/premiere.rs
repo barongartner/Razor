@@ -27,6 +27,44 @@ pub struct Relinked {
     pub unreadable: Vec<String>,
     /// Not on disk (offline).
     pub missing: usize,
+    /// Of those, found by name next to the project (its folder and the one above) and relinked.
+    pub found_nearby: usize,
+}
+
+/// Media moved with the project (a copied folder, another PC, another drive letter): look for
+/// missing files by name in the project's folder and its parent, a few levels down, and relink
+/// the clear matches. Returns (old path, new path) for each that came back.
+pub fn find_nearby(p: &mut Project, dir: &Path) -> Vec<(String, String)> {
+    let mut folders = vec![dir.to_path_buf()];
+    if let Some(up) = dir.parent().filter(|u| u.parent().is_some()) {
+        folders.push(up.to_path_buf());
+    }
+    let mut o = razor_manage::relink::SearchOptions::new(folders);
+    o.max_depth = 3;
+    o.max_files = 20_000;
+    let Ok(found) = razor_manage::relink::search(p, None, &o, &mut razor_manage::Ctl::quiet()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for f in found {
+        let Some(pick) = f.pick else { continue };
+        let info = razor_media::probe(Path::new(&pick)).ok();
+        if p.relink_media(f.media, &pick, info).is_ok() {
+            out.push((f.old_path, pick));
+        }
+    }
+    razor_manage::relink::refresh_offline(p);
+    out
+}
+
+/// The report's "file is missing" lines for files found after all become notes saying where.
+pub fn mark_found(r: &mut ImportReport, moved: &[(String, String)]) {
+    for w in r.warnings.iter_mut().filter(|w| w.code == "media_offline") {
+        if let Some((_, new)) = moved.iter().find(|(old, _)| w.message.contains(old.as_str())) {
+            w.severity = Severity::Info;
+            w.code = "media_relinked".into();
+            w.message = format!("found next to the project and relinked: {new}");
+        }
+    }
+    r.counts.media_offline = r.counts.media_offline.saturating_sub(moved.len());
 }
 
 pub struct Imported {
@@ -39,6 +77,7 @@ pub struct Imported {
 #[derive(Clone, Debug)]
 pub enum Step {
     Reading,
+    Searching,
     Probing { done: usize, total: usize, name: String },
 }
 
@@ -48,8 +87,18 @@ pub fn import(path: &Path, first_id: u64, step: &mut dyn FnMut(Step), cancelled:
     step(Step::Reading);
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let text = razor_prproj::xml::read_maybe_gzip(&path).map_err(|e| format!("{e:#}"))?;
-    let (mut project, report) = razor_prproj::import_xml_ids(&text, Some(&path), true, first_id).map_err(|e| format!("{e:#}"))?;
-    let relinked = reprobe(&mut project, step, cancelled)?;
+    let (mut project, mut report) = razor_prproj::import_xml_ids(&text, Some(&path), true, first_id).map_err(|e| format!("{e:#}"))?;
+    let mut relinked = reprobe(&mut project, step, cancelled)?;
+    if relinked.missing > 0 {
+        if let Some(dir) = path.parent() {
+            step(Step::Searching);
+            let moved = find_nearby(&mut project, dir);
+            let n = moved.len();
+            relinked.found_nearby = n;
+            relinked.missing -= n.min(relinked.missing);
+            mark_found(&mut report, &moved);
+        }
+    }
     Ok(Imported { project, report, relinked, path })
 }
 
@@ -114,7 +163,7 @@ impl PremiereImport {
             return format!("error: {e}");
         }
         match &self.shown {
-            Some((r, rel, what)) => format!("{what} {} warnings, {} notes; re-probed {}, missing {}, unreadable {}", r.warning_count(), r.warnings.len() - r.warning_count(), rel.probed, rel.missing, rel.unreadable.len()),
+            Some((r, rel, what)) => format!("{what} {} warnings, {} notes; re-probed {}, found nearby {}, missing {}, unreadable {}", r.warning_count(), r.warnings.len() - r.warning_count(), rel.probed, rel.found_nearby, rel.missing, rel.unreadable.len()),
             None if self.ready.is_some() => "waiting: unsaved changes".into(),
             None => "nothing imported".into(),
         }
@@ -146,6 +195,8 @@ impl PremiereImport {
                 app.pause();
                 let mut p = imp.project;
                 p.name = name.clone();
+                // A revision past the old project's, so every cache keyed by it refreshes.
+                p.revision = p.revision.max(app.cx.project.revision + 1);
                 app.cx.replace_project(p, None);
                 app.timeline.fit();
                 app.status.set(format!("Opened Premiere project {name} (not saved yet)"));
@@ -222,6 +273,7 @@ impl PremiereImport {
                 ui.add_space(6.0);
                 let (f, line) = match &t.progress {
                     Some(Step::Probing { done, total, name }) => (*done as f32 / (*total).max(1) as f32, format!("Checking media: {name} ({} of {total})", done + 1)),
+                    Some(Step::Searching) => (1.0, "Looking for missing media next to the project...".into()),
                     _ => (0.0, "Reading the project...".into()),
                 };
                 super::progress(ui, f, &line);
@@ -299,7 +351,8 @@ fn report_ui(ui: &mut egui::Ui, r: &ImportReport, rel: &Relinked, what: &str) {
             c.sequences, c.tracks, c.items, c.transitions, c.markers, c.captions, c.media, c.media_offline, c.bins
         ),
     );
-    hint(ui, format!("Media re-probed and relinked: {}; not on disk: {}; couldn't be read: {}", rel.probed, rel.missing, rel.unreadable.len()));
+    let nearby = if rel.found_nearby > 0 { format!(" ({} found next to the project)", rel.found_nearby) } else { String::new() };
+    hint(ui, format!("Media re-probed and relinked: {}{nearby}; still offline: {}; couldn't be read: {}", rel.probed + rel.found_nearby, rel.missing, rel.unreadable.len()));
     let groups = r.grouped();
     let warns = r.warning_count();
     ui.add_space(4.0);
@@ -363,6 +416,18 @@ mod tests {
         cur.validate().unwrap();
         assert!(import(&dir.join("nope.prproj"), 0, &mut |_| {}, &|| false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn found_media_turn_into_notes() {
+        let mut r = ImportReport::default();
+        r.warn("media_offline", "bin / a.mov", r"file is missing: C:\x\a.mov (marked offline, relink it)");
+        r.warn("media_offline", "bin / b.mov", r"file is missing: C:\x\b.mov (marked offline, relink it)");
+        r.counts.media_offline = 2;
+        mark_found(&mut r, &[(r"C:\x\a.mov".to_string(), "/new/a.mov".to_string())]);
+        assert_eq!(r.warning_count(), 1);
+        assert_eq!(r.counts.media_offline, 1);
+        assert!(r.warnings.iter().any(|w| w.code == "media_relinked" && w.message.contains("/new/a.mov")));
     }
 
     #[test]

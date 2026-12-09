@@ -126,7 +126,8 @@ pub fn after_ingest(app: &mut RazorApp, added: &[razor_core::MediaId], proxies: 
     if let Some(a) = app.cx.media.analysis.clone() {
         let n = jobs::queue_helper_work(&a, &app.cx.project, proxies, transcripts);
         if n > 0 && app.cx.media.helper.up() == Some(false) {
-            app.status.set(format!("{n} proxy and transcript jobs wait for the render helper (Window > Jobs)"));
+            let what = if n == 1 { "1 proxy or transcript job waits".to_string() } else { format!("{n} proxy and transcript jobs wait") };
+            app.status.set(format!("{what} for the render helper (Window > Jobs)"));
         }
     }
     let p = app.cx.project.clone();
@@ -169,8 +170,27 @@ pub fn error(ui: &mut Ui, text: impl Into<String>) {
     ui.label(RichText::new(text.into()).size(12.0).color(jobs::STATUS_ERR_TEXT));
 }
 
+/// A form label in a fixed-width column, left aligned.
 pub fn label_w(ui: &mut Ui, text: &str, w: f32) {
-    ui.add_sized(vec2(w, 22.0), egui::Label::new(RichText::new(text).size(11.0).color(theme::TEXT_DIM)).wrap_mode(egui::TextWrapMode::Truncate));
+    cell(ui, text, w, 11.0, theme::TEXT_DIM);
+}
+
+/// Text in a fixed-width cell, left aligned and cut short with "..." when it doesn't fit.
+pub fn cell(ui: &mut Ui, text: &str, w: f32, size: f32, color: egui::Color32) {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), egui::Sense::hover());
+    let font = egui::FontId::proportional(size);
+    let mut t = text.to_string();
+    let mut g = ui.painter().layout_no_wrap(t.clone(), font.clone(), color);
+    let cut = g.size().x > w - 4.0;
+    while g.size().x > w - 4.0 && t.chars().count() > 4 {
+        let keep = t.trim_end_matches("...").chars().count().saturating_sub(2);
+        t = t.chars().take(keep).collect::<String>() + "...";
+        g = ui.painter().layout_no_wrap(t.clone(), font.clone(), color);
+    }
+    ui.painter().galley(egui::pos2(r.left(), r.center().y - g.size().y / 2.0), g, color);
+    if cut {
+        resp.on_hover_text(text);
+    }
 }
 
 /// A path text field with a Browse button that opens a folder picker on a worker thread.

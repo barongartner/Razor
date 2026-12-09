@@ -110,6 +110,10 @@ pub struct DayGroup {
     pub paths: Vec<String>,
 }
 
+pub fn plural(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// Media items the kind switches allow, grouped newest first; undated last.
@@ -384,6 +388,8 @@ impl PhoneImport {
                         }
                         self.ingest(app, &rep);
                         self.report = Some(rep);
+                        // What's imported now changed: read the manifests again.
+                        self.index = None;
                     }
                     Some(Err(e)) => {
                         job.fail(e.clone());
@@ -593,7 +599,7 @@ impl PhoneImport {
                 hint(ui, "No photos or videos on this device match the switches above.");
             } else {
                 ui.horizontal(|ui| {
-                    hint(ui, format!("{} files on {} days", groups.iter().map(|g| g.paths.len()).sum::<usize>(), groups.iter().filter(|g| !g.key.is_empty()).count()));
+                    hint(ui, format!("{} on {}", plural(groups.iter().map(|g| g.paths.len()).sum::<usize>(), "file"), plural(groups.iter().filter(|g| !g.key.is_empty()).count(), "day")));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Select None").clicked() {
                             self.checked.clear();
@@ -626,16 +632,17 @@ impl PhoneImport {
                                     self.checked.remove(&g.key);
                                 }
                             }
-                            ui.add_sized(vec2(200.0, 18.0), egui::Label::new(RichText::new(&g.label).size(12.0).color(theme::TEXT)));
+                            let (r, _) = ui.allocate_exact_size(vec2(200.0, 18.0), egui::Sense::hover());
+                            ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, &g.label, egui::FontId::proportional(12.0), theme::TEXT);
                             let mut parts = Vec::new();
                             if g.videos > 0 {
-                                parts.push(format!("{} videos", g.videos));
+                                parts.push(plural(g.videos, "video"));
                             }
                             if g.photos > 0 {
-                                parts.push(format!("{} photos", g.photos));
+                                parts.push(plural(g.photos, "photo"));
                             }
                             if g.audio > 0 {
-                                parts.push(format!("{} audio", g.audio));
+                                parts.push(plural(g.audio, "sound file"));
                             }
                             ui.label(RichText::new(parts.join(", ")).size(11.0).color(theme::TEXT_DIM));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -705,7 +712,8 @@ impl PhoneImport {
                 let p = plan(l, &o, ix);
                 let size = p.bytes.map(bytes).unwrap_or_else(|| "size unknown until copied".into());
                 let skipped_dup = p.skipped.iter().filter(|s| matches!(s.reason, SkipReason::AlreadyImported { .. })).count();
-                Some((p.copy.len(), format!("{} files to copy ({size}); {} already imported are skipped", p.copy.len(), skipped_dup)))
+                let skip = if skipped_dup == 0 { "none imported before".to_string() } else { format!("{} already imported, skipped", skipped_dup) };
+                Some((p.copy.len(), format!("{} to copy ({size}); {skip}", plural(p.copy.len(), "file"))))
             }
             (Some(_), _, Err(e)) => Some((0, e)),
             (Some(_), None, _) => Some((0, "Checking what's already imported...".into())),

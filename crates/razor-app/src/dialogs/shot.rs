@@ -7,8 +7,12 @@
 //! - `RAZOR_SHOT_PRPROJ=<file.prproj>`: import a Premiere project (`RAZOR_SHOT_PRPROJ_INTO=current`
 //!   merges into the open project, else it opens as a new one) and wait for the report.
 //! - `RAZOR_SHOT_MANAGER=copy|archive|missing|unused|space`: open the Project Manager on a tab
-//!   (`RAZOR_SHOT_MANAGER_ESTIMATE=1` runs the copy estimate).
-//! - `RAZOR_SHOT_SEARCH=<query>`: footage search in the media bin.
+//!   (`RAZOR_SHOT_MANAGER_PRESS=estimate,collect` presses those buttons in order; also `clean`,
+//!   `preview`, `remove-unused`).
+//! - `RAZOR_SHOT_WORDS=<words.json>`: give the first media item that transcript (as if
+//!   razor-analysis made it), so transcript search can be checked without the helper.
+//! - `RAZOR_SHOT_SEARCH=<query>`: footage search in the media bin (`RAZOR_SHOT_SEARCH_OPEN=1`
+//!   then opens the first hit in the source monitor, like a double-click).
 //! - `RAZOR_SHOT_JOBS=1`: show the Jobs panel.
 //! - `RAZOR_SHOT_DIALOG=phone|offload|premiere|manager`: just open that dialog.
 
@@ -29,9 +33,11 @@ pub enum Step {
     WaitOffload(Instant),
     Prproj(PathBuf, Into),
     WaitPrproj(Instant),
-    Manager(Tab, bool),
+    Manager(Tab, Vec<String>),
     WaitManager(Instant),
+    Words(PathBuf),
     Search(String),
+    OpenHit,
     WaitSearch(Instant),
     Jobs,
     Dialog(String),
@@ -67,10 +73,18 @@ pub fn from_env() -> Vec<Step> {
             "space" => Tab::Space,
             _ => Tab::Copy,
         };
-        v.push(Step::Manager(tab, env("RAZOR_SHOT_MANAGER_ESTIMATE").is_some()));
+        // RAZOR_SHOT_MANAGER_PRESS=estimate,collect presses those buttons in order.
+        let press = env("RAZOR_SHOT_MANAGER_PRESS").map(|s| s.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
+        v.push(Step::Manager(tab, press));
+    }
+    if let Some(w) = env("RAZOR_SHOT_WORDS") {
+        v.push(Step::Words(PathBuf::from(w)));
     }
     if let Some(q) = env("RAZOR_SHOT_SEARCH") {
         v.push(Step::Search(q));
+        if env("RAZOR_SHOT_SEARCH_OPEN").is_some() {
+            v.push(Step::OpenHit);
+        }
     }
     if env("RAZOR_SHOT_JOBS").is_some() {
         v.push(Step::Jobs);
@@ -172,11 +186,11 @@ pub fn run(app: &mut RazorApp, ctx: &egui::Context, step: &mut Step) -> bool {
             eprintln!("script: project now has {} media, {} sequences, {} bins; undo top {:?}", app.cx.project.media.len(), app.cx.project.sequences.len(), app.cx.project.bins.len(), app.cx.history.undo_label());
             true
         }
-        Step::Manager(tab, estimate) => {
+        Step::Manager(tab, press) => {
             app.dialogs.manager.open(&app.cx);
             app.dialogs.manager.tab = *tab;
-            if *estimate {
-                app.dialogs.manager.estimate_next();
+            for p in press.iter() {
+                app.dialogs.manager.press(p);
             }
             eprintln!("script: Project Manager on {tab:?}");
             *step = Step::WaitManager(Instant::now());
@@ -190,6 +204,7 @@ pub fn run(app: &mut RazorApp, ctx: &egui::Context, step: &mut Step) -> bool {
             if t.elapsed() < Duration::from_millis(400) {
                 return false;
             }
+            eprintln!("script: Project Manager: {}", app.dialogs.manager.describe());
             true
         }
         Step::Search(q) => {
@@ -208,6 +223,23 @@ pub fn run(app: &mut RazorApp, ctx: &egui::Context, step: &mut Step) -> bool {
             for h in s.hits.iter().take(5) {
                 eprintln!("script:   {} {:.2}-{:.2} s {:?} {:.2}", h.name, h.range.start.secs(), h.range.end.secs(), h.why, h.score);
             }
+            true
+        }
+        Step::Words(path) => {
+            // A finished transcript for the first media item, as analysis cache (not an edit).
+            let Some(m) = app.cx.project.media.first_mut() else { return true };
+            m.analysis.insert(razor_core::AnalysisKind::Transcript, razor_core::AnalysisEntry { path: path.display().to_string(), status: razor_core::JobStatus::Done, error: None });
+            app.cx.project.revision += 1;
+            eprintln!("script: transcript {} on {}", path.display(), m.name);
+            true
+        }
+        Step::OpenHit => {
+            let Some(h) = app.cx.media.search.hits.first().cloned() else {
+                eprintln!("script: no hit to open");
+                return true;
+            };
+            super::search::open_source_at(&mut app.cx, h.media, h.best);
+            eprintln!("script: opened {} in the source monitor at {:.2} s", h.name, h.best.secs());
             true
         }
         Step::Jobs => {

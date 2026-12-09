@@ -174,7 +174,8 @@ pub struct ProjectManager {
     clean: CleanOptions,
     cleaned: Option<Box<CleanReport>>,
     error: Option<String>,
-    estimate: bool,
+    /// Buttons the screenshot script pressed, run one at a time when nothing is busy.
+    pending: Vec<Act>,
 }
 
 impl Default for ProjectManager {
@@ -211,7 +212,7 @@ impl Default for ProjectManager {
             clean: CleanOptions::default(),
             cleaned: None,
             error: None,
-            estimate: false,
+            pending: Vec::new(),
         }
     }
 }
@@ -236,15 +237,48 @@ impl ProjectManager {
         self.missing = None;
     }
 
+    /// One line on the last results (the screenshot script logs it).
+    pub fn describe(&self) -> String {
+        let mut v = Vec::new();
+        if let Some(p) = &self.plan {
+            v.push(format!("estimate {} from {}", bytes(p.estimated_bytes), bytes(p.source_bytes)));
+        }
+        if let Some(r) = &self.copied {
+            v.push(format!("copied to {} ({} written, frame checks {})", r.project_file.display(), bytes(r.bytes_written), if r.checks_ok() { "ok" } else { "FAILED" }));
+        }
+        if let Some(m) = &self.missing {
+            v.push(format!("{} missing", m.len()));
+        }
+        if let Some(s) = &self.space {
+            v.push(format!("media {}, regenerable {}", bytes(s.media.bytes), bytes(s.regenerable())));
+        }
+        if let Some(c) = &self.cleaned {
+            v.push(format!("{} {} in {} files", if c.dry_run { "would free" } else { "freed" }, bytes(c.freed), c.deleted.len()));
+        }
+        if let Some(e) = &self.error {
+            v.push(format!("error: {e}"));
+        }
+        v.join("; ")
+    }
+
     fn busy(&self) -> bool {
         self.run.is_some()
     }
     pub fn working(&self) -> bool {
-        self.busy() || self.estimate
+        self.busy() || !self.pending.is_empty()
     }
-    /// Run the copy estimate on the next frame (screenshot script).
-    pub fn estimate_next(&mut self) {
-        self.estimate = true;
+    /// Press a button on the next frames (screenshot script): "estimate", "collect" (or
+    /// "consolidate"), "clean", "preview", "remove-unused".
+    pub fn press(&mut self, what: &str) {
+        let a = match what {
+            "estimate" => Act::Plan,
+            "collect" | "consolidate" => Act::Copy,
+            "clean" => Act::Clean(false),
+            "preview" => Act::Clean(true),
+            "remove-unused" => Act::RemoveUnused,
+            _ => return,
+        };
+        self.pending.push(a);
     }
 
     /// Start a job. `what` names it in the dialog; `group` puts it in the Jobs panel.
@@ -387,7 +421,7 @@ impl ProjectManager {
             self.spawn(app, ctx, "Find missing media", false, move |_| Ok(Outcome::Missing(razor_manage::relink::missing(&p))));
         }
         if self.tab == Tab::Space && self.space.is_none() && !self.busy() {
-            let p = app.cx.project.clone();
+            let p = with_real_cache(&app.cx.project);
             self.spawn(app, ctx, "Space report", false, move |_| Ok(Outcome::Space(Box::new(razor_manage::space::report(&p)))));
         }
         if self.tab == Tab::Copy && self.helper_up.is_none() && !self.busy() {
@@ -398,9 +432,8 @@ impl ProjectManager {
         }
         let mut open = true;
         let mut acts: Vec<Act> = Vec::new();
-        if self.estimate && !self.busy() {
-            self.estimate = false;
-            acts.push(Act::Plan);
+        if !self.pending.is_empty() && !self.busy() {
+            acts.push(self.pending.remove(0));
         }
         window("Project Manager", 680.0).open(&mut open).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -539,7 +572,7 @@ impl ProjectManager {
                     egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
                         for m in &p.media {
                             ui.horizontal(|ui| {
-                                ui.add_sized([220.0, 16.0], egui::Label::new(RichText::new(&m.name).size(11.0)).truncate());
+                                super::cell(ui, &m.name, 220.0, 11.0, theme::TEXT);
                                 ui.label(RichText::new(format!("{:?}", m.action)).size(11.0).color(theme::TEXT_DIM));
                                 ui.label(RichText::new(bytes(m.est_bytes)).size(11.0).color(theme::TEXT_FAINT));
                             });
@@ -690,7 +723,7 @@ impl ProjectManager {
                 let name = app.cx.project.media(m.media).map(|x| x.name.clone()).unwrap_or_default();
                 let found = self.found.iter().find(|f| f.media == m.media);
                 ui.horizontal(|ui| {
-                    ui.add_sized([180.0, 18.0], egui::Label::new(RichText::new(&name).size(12.0)).truncate());
+                    super::cell(ui, &name, 180.0, 12.0, theme::TEXT);
                     let why = match m.why {
                         razor_manage::relink::MissingWhy::NotFound => "not found",
                         razor_manage::relink::MissingWhy::SizeChanged => "size changed",
@@ -790,7 +823,7 @@ impl ProjectManager {
         let rowf = |ui: &mut Ui, label: &str, b: &razor_manage::space::Bucket, note: &str| {
             ui.horizontal(|ui| {
                 super::label_w(ui, label, 140.0);
-                ui.add_sized([90.0, 18.0], egui::Label::new(RichText::new(bytes(b.bytes)).size(12.0).color(theme::TEXT)));
+                super::cell(ui, &bytes(b.bytes), 90.0, 12.0, theme::TEXT);
                 ui.label(RichText::new(format!("{} files{note}", b.files)).size(11.0).color(theme::TEXT_FAINT));
             });
         };
@@ -918,7 +951,7 @@ impl ProjectManager {
             Act::Clean(dry) => {
                 let mut o = self.clean.clone();
                 o.dry_run = dry;
-                let p = app.cx.project.clone();
+                let p = with_real_cache(&app.cx.project);
                 self.spawn(app, ctx, "Clean caches", !dry, move |ctl| razor_manage::space::clean(&p, &o, ctl).map(|r| Outcome::Clean(Box::new(r))).map_err(manage_err));
             }
         }
@@ -938,6 +971,14 @@ enum Act {
     Merge,
     Measure,
     Clean(bool),
+}
+
+/// The project as razor-manage should see it for space and cleaning: with the cache folder the
+/// app really uses (the project's when its drive is there, else Razor's own).
+fn with_real_cache(p: &Project) -> Project {
+    let mut c = p.clone();
+    c.settings.cache_dir = crate::wire::cache_dir(p).display().to_string();
+    c
 }
 
 /// For tests and the screenshot script: a project's missing media without the dialog.

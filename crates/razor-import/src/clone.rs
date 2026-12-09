@@ -119,6 +119,12 @@ fn skip(name: &str) -> bool {
 }
 
 /// Every file under `dir`: (path inside it with backslashes, full path, size, mtime).
+/// `rel` (backslash separated, as the state file keeps it) under `root`, one folder per part,
+/// so the tree comes out the same on any OS.
+fn under(root: &Path, rel: &str) -> PathBuf {
+    rel.split('\\').filter(|c| !c.is_empty()).fold(root.to_path_buf(), |p, c| p.join(c))
+}
+
 fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf, u64, i64)>) -> anyhow::Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?.flatten().collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
@@ -249,7 +255,7 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
         // Which destinations still need this file.
         let mut need = Vec::new();
         for (ti, t) in targets.iter().enumerate() {
-            let dst = t.join(rel);
+            let dst = under(t, rel);
             let have = states[ti].get(&rel.to_lowercase()).filter(|r| r.size == *size && r.mtime == *mtime).cloned();
             let ok = match have {
                 Some(r) => {
@@ -267,7 +273,7 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
             done += size;
             continue;
         }
-        let parts: Vec<PathBuf> = need.iter().map(|&ti| part_of(&targets[ti].join(rel))).collect();
+        let parts: Vec<PathBuf> = need.iter().map(|&ti| part_of(&under(&targets[ti], rel))).collect();
         let mut on_bytes = |n: u64| progress(&Progress { item_bytes: n, done_bytes: done + n, ..base.clone() });
         let copied = match copy_to_parts(src, &parts, &mut on_bytes, cancel) {
             Ok(c) => c,
@@ -313,7 +319,7 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
             }
             match res {
                 Ok(()) => {
-                    let dst = targets[ti].join(rel);
+                    let dst = under(&targets[ti], rel);
                     std::fs::rename(part, &dst).with_context(|| format!("finishing {}", dst.display()))?;
                     if let Ok(md) = std::fs::metadata(src) {
                         if let (Ok(t), Ok(f)) = (md.modified(), std::fs::File::options().write(true).open(&dst)) {
@@ -502,8 +508,8 @@ mod tests {
         assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
         assert!(r.failed[0].error.contains("doesn't match"), "{}", r.failed[0].error);
         let t = &opts2.targets()[0];
-        assert!(!t.join(&r.failed[0].rel).exists());
-        assert!(!part_of(&t.join(&r.failed[0].rel)).exists());
+        assert!(!under(&t, &r.failed[0].rel).exists());
+        assert!(!part_of(&under(&t, &r.failed[0].rel)).exists());
         let text = std::fs::read_to_string(&r.report_files[0]).unwrap();
         assert!(text.contains("FAILED"), "{text}");
         // And the next run fixes it.

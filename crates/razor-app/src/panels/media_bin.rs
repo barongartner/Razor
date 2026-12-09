@@ -417,11 +417,11 @@ impl MediaBin {
             ui.add_space(4.0);
             let (r, _) = ui.allocate_exact_size(vec2(14.0, ROW_H), Sense::hover());
             style::paint_icon(ui.painter(), r, Icon::Search, style::dim(ui));
-            let w = (ui.available_width() - 120.0).max(80.0);
-            self.footage.toggle_ui(ui);
-            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(self.footage.hint()).font(style::small()).desired_width(w - 60.0));
+            let w = (ui.available_width() - 184.0).max(80.0);
+            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(self.footage.hint()).font(style::small()).desired_width(w));
             self.footage.enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.footage.toggle_ui(ui);
                 if style::icon_button(ui, Icon::Grid, self.view == View::Grid, "Thumbnail view").clicked() {
                     self.view = View::Grid;
                 }
@@ -431,7 +431,9 @@ impl MediaBin {
                 if self.view == View::Grid {
                     ui.add(egui::Slider::new(&mut self.thumb, 84.0..=260.0).show_value(false)).on_hover_text("Thumbnail size");
                 }
-                ui.label(egui::RichText::new(format!("{} of {}", self.rows.len(), cx.project.media.len())).font(style::small()).color(style::dim(ui)));
+                if ui.available_width() > 48.0 {
+                    ui.label(egui::RichText::new(format!("{} of {}", self.rows.len(), cx.project.media.len())).font(style::small()).color(style::dim(ui)));
+                }
             });
         });
     }
@@ -573,7 +575,7 @@ impl MediaBin {
                     }
                 });
             }
-            if !self.search.trim().is_empty() && style::button(ui, "Save search as smart bin").clicked() {
+            if !self.footage.on && !self.search.trim().is_empty() && style::button(ui, "Save search as smart bin").clicked() {
                 self.acts.push(Act::SaveSearch(self.search.trim().to_string()));
             }
         });

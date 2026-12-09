@@ -8,7 +8,7 @@
 //!   Razor.exe demo <out.razor> [cuts]     write the demo edit used for screenshots
 //!   Razor.exe gpus                        list GPUs and the one Razor would pick
 //!
-//! Env: RAZOR_GPU=dx12|vulkan|amd|intel picks the GPU; RAZOR_SHOT / RAZOR_BENCH (see
+//! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
 //! shell/shot.rs) render screenshots and benchmarks.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -33,7 +33,8 @@ use std::sync::Arc;
 /// Score an adapter: the R7 (AMD) on DX12 first, Vulkan next, then the Intel HD 4600. The GT
 /// 730 is never used.
 fn adapter_score(info: &wgpu::AdapterInfo, prefer: &str) -> Option<i32> {
-    if info.name.contains("GT 730") || info.device_type == wgpu::DeviceType::Cpu {
+    // RAZOR_GPU=cpu allows a software adapter (llvmpipe), for screenshots on machines with no GPU.
+    if info.name.contains("GT 730") || (info.device_type == wgpu::DeviceType::Cpu && prefer != "cpu") {
         return None;
     }
     let mut s = match info.vendor {
