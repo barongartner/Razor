@@ -53,6 +53,12 @@ pub struct Wire {
     pub shown: Arc<Mutex<Option<Presented<GpuFrame>>>>,
     pub analysis: Option<Arc<hooks::Analysis>>,
     analysis_events: Option<crossbeam_channel::Receiver<razor_analysis::jobs::JobEvent>>,
+    /// The project's analysis queue being opened on a worker (one queue per cache folder).
+    analysis_open: Option<crate::dialogs::jobs::AnalysisOpen>,
+    /// Folder of the queue that's open or opening, and the project setting it came from.
+    analysis_dir: PathBuf,
+    analysis_setting: String,
+    ctx: eframe::egui::Context,
     pub ai: Option<Arc<ai::AiShared>>,
     /// razor-ai's tool server (what Claude calls), for the scripted self-test.
     pub tools: Option<Arc<razor_ai::ToolServer>>,
@@ -97,26 +103,12 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     vis.sync(&app.cx.project, &cache);
     app.visuals = Box::new(vis.clone());
 
-    // Analysis: local jobs here, helper jobs only when the helper answers.
-    let helper_cfg = razor_analysis::HelperConfig::detect();
-    let (analysis, analysis_events) = match razor_analysis::jobs::JobQueue::open(cache.join("Analysis"), Some(helper_cfg.clone())) {
-        Ok(q) => {
-            let ev = q.events();
-            let a = Arc::new(hooks::Analysis { queue: Arc::new(q), helper: Default::default(), snapshot: snapshot.clone() });
-            let a2 = a.clone();
-            let _ = std::thread::Builder::new().name("razor-helper-check".into()).spawn(move || {
-                let addr = format!("{}:22", helper_cfg.host);
-                let up = addr.parse().ok().map(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(1500)).is_ok()).unwrap_or(false);
-                a2.helper.store(up, Ordering::Relaxed);
-                eprintln!("Razor: render helper {} {}", helper_cfg.host, if up { "is up" } else { "isn't reachable; helper jobs are skipped" });
-            });
-            (Some(a), Some(ev))
-        }
-        Err(e) => {
-            eprintln!("Razor: analysis queue didn't open: {e}");
-            (None, None)
-        }
-    };
+    // Analysis: the project's queue opens on a worker (`tick` installs it); local jobs run here,
+    // helper jobs only when the helper answers.
+    let analysis_dir = crate::dialogs::jobs::analysis_dir(&app.cx.project);
+    let analysis_open = Some(crate::dialogs::jobs::AnalysisOpen::start(analysis_dir.clone(), &ctx));
+    app.cx.media.helper.check(Some(&ctx), true);
+    let (analysis, analysis_events): (Option<Arc<hooks::Analysis>>, _) = (None, None);
 
     // Ask AI.
     let ai_shared = ai::AiShared::new(snapshot.clone(), ctx.clone(), gpu.clone());
@@ -145,10 +137,6 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone())));
     h.meters = Some(Box::new(hooks::Meters::new(rt.clone())));
     h.export = Some(Box::new(hooks::Export::new(&gpu, ctx.clone())));
-    if let Some(a) = &analysis {
-        h.analysis = Some(Box::new(hooks::AnalysisHook(a.clone())));
-        h.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone())));
-    }
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
 
     app.wire = Some(Wire {
@@ -158,6 +146,10 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         shown,
         analysis,
         analysis_events,
+        analysis_open,
+        analysis_dir,
+        analysis_setting: app.cx.project.settings.cache_dir.clone(),
+        ctx: ctx.clone(),
         ai: Some(ai_shared),
         tools,
         fonts: Some(frx),
@@ -229,9 +221,48 @@ pub fn tick(app: &mut RazorApp) {
         *ai.editor_state.lock() = state;
     }
 
-    // Analysis results land in the project as cache, not as an edit (undo must not lose them).
+    // The project's analysis queue: reopen when the project's cache folder changes, install it
+    // once it's open.
+    // (`analysis_dir` looks at the disk: only when the project's cache setting changed.)
+    let setting_changed = app.cx.project.settings.cache_dir != w.analysis_setting;
+    let dir = if setting_changed { crate::dialogs::jobs::analysis_dir(&app.cx.project) } else { w.analysis_dir.clone() };
+    if setting_changed {
+        w.analysis_setting = app.cx.project.settings.cache_dir.clone();
+    }
+    if dir != w.analysis_dir {
+        w.analysis_dir = dir.clone();
+        if let Some(old) = w.analysis.take() {
+            let _ = std::thread::Builder::new().name("razor-analysis-close".into()).spawn(move || old.queue.shutdown());
+        }
+        w.analysis_events = None;
+        app.cx.media.analysis = None;
+        app.cx.panels.hooks.analysis = None;
+        app.cx.panels.hooks.transcripts = None;
+        w.analysis_open = Some(crate::dialogs::jobs::AnalysisOpen::start(dir, &w.ctx));
+    }
+    if let Some(r) = w.analysis_open.as_ref().and_then(|o| o.poll()) {
+        w.analysis_open = None;
+        match r {
+            Ok(q) => {
+                let ev = q.events();
+                let a = Arc::new(hooks::Analysis { queue: Arc::new(q), helper: Default::default(), snapshot: w.snapshot.clone() });
+                a.helper.store(app.cx.media.helper.up() == Some(true), Ordering::Relaxed);
+                a.queue.sync_project(&mut app.cx.project);
+                app.cx.panels.hooks.analysis = Some(Box::new(hooks::AnalysisHook(a.clone())));
+                app.cx.panels.hooks.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone())));
+                app.cx.media.analysis = Some(a.clone());
+                w.analysis = Some(a);
+                w.analysis_events = Some(ev);
+                eprintln!("Razor: analysis queue open at {}", w.analysis_dir.display());
+            }
+            Err(e) => eprintln!("Razor: analysis queue didn't open: {e}"),
+        }
+    }
+    // Analysis results land in the project as cache, not as an edit (undo must not lose them):
+    // after new results, and after load, undo and redo (any new revision).
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
-        if ev.try_iter().count() > 0 {
+        a.helper.store(app.cx.media.helper.up() == Some(true), Ordering::Relaxed);
+        if ev.try_iter().count() > 0 || app.cx.project.revision != w.rev {
             a.queue.sync_project(&mut app.cx.project);
         }
     }

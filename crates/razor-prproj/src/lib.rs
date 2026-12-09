@@ -64,6 +64,12 @@ pub fn import_shortcuts(path: impl AsRef<Path>) -> Result<Vec<(String, String)>>
 /// Import from XML text. `path` is where the project lives (for relative media paths and the
 /// project name). With `check_files` off, media paths aren't checked on disk (tests).
 pub fn import_xml(text: &str, path: Option<&Path>, check_files: bool) -> Result<(Project, ImportReport)> {
+    import_xml_ids(text, path, check_files, 0)
+}
+
+/// `import_xml` with every id at `first_id` or above (0: from the start). Pass another
+/// project's `ids().peek()` to build something `Project::absorb_project` can merge into it.
+pub fn import_xml_ids(text: &str, path: Option<&Path>, check_files: bool, first_id: u64) -> Result<(Project, ImportReport)> {
     let doc = xml::Doc::parse(text)?;
     if doc.root().name() != "PremiereData" {
         bail!("not a Premiere project (root element is <{}>)", doc.root().name());
@@ -72,6 +78,7 @@ pub fn import_xml(text: &str, path: Option<&Path>, check_files: bool) -> Result<
     let dir = path.and_then(|p| p.parent()).map(|p| p.to_path_buf());
     let source = path.map(|p| p.display().to_string()).unwrap_or_default();
     let mut c = project::Ctx::new(g, dir, source, check_files);
+    c.p.start_ids_at(first_id);
     let pel = c.project_el();
     c.r.project_version = pel.and_then(|p| p.attr("Version")).and_then(|v| v.parse().ok());
     c.p.name = path.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Imported".into());

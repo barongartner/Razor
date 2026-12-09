@@ -37,6 +37,8 @@ pub enum MenuCmd {
     AddColorMatte,
     AddAdjustmentLayer,
     ToggleFrameTimes,
+    /// Open one of the dialogs in `crate::dialogs` (phone import, card offload, ...).
+    Dialog(crate::dialogs::Open),
     UserGuide,
     About,
     Quit,
@@ -171,7 +173,8 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.sub("Import", |b| {
                 b.act_l(Action::Import, "Media...", true);
-                b.todo("From iPhone or Camera...");
+                b.cmd("From iPhone or Camera...", MenuCmd::Dialog(crate::dialogs::Open::PhoneImport), true);
+                b.cmd("Premiere Pro Project...", MenuCmd::Dialog(crate::dialogs::Open::Premiere), true);
                 b.sep();
                 b.todo("Captions (SRT, VTT)...");
                 b.todo("Timeline (EDL, FCPXML, OTIO)...");
@@ -183,6 +186,8 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                 b.todo("Timeline (EDL, FCPXML, OTIO)...");
                 b.todo("Frame as Image...");
             });
+            b.cmd("Offload Card...", MenuCmd::Dialog(crate::dialogs::Open::OffloadCard), true);
+            b.cmd("Project Manager...", MenuCmd::Dialog(crate::dialogs::Open::ProjectManager), true);
             b.sep();
             b.sub("Project Settings", |b| {
                 b.head("Canvas");

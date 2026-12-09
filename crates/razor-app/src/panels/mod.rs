@@ -19,7 +19,7 @@ pub mod hooks;
 mod ask_ai;
 mod captions;
 mod color;
-mod dialogs;
+pub(crate) mod dialogs;
 mod edit;
 mod effects_browser;
 mod export;

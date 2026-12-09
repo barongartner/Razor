@@ -8,7 +8,7 @@
 //!   Razor.exe demo <out.razor> [cuts]     write the demo edit used for screenshots
 //!   Razor.exe gpus                        list GPUs and the one Razor would pick
 //!
-//! Env: RAZOR_GPU=dx12|vulkan|amd|intel picks the GPU; RAZOR_SHOT / RAZOR_BENCH (see
+//! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
 //! shell/shot.rs) render screenshots and benchmarks.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -16,6 +16,7 @@
 mod app;
 mod cut;
 mod ctx;
+mod dialogs;
 mod monitors;
 mod panel;
 mod panels;
@@ -34,10 +35,11 @@ use std::sync::Arc;
 /// 730 is never used. Software adapters only with `RAZOR_GPU=llvmpipe` (headless tests).
 fn adapter_score(info: &wgpu::AdapterInfo, prefer: &str) -> Option<i32> {
     // RAZOR_GPU naming an adapter picks it, software ones included (`llvmpipe` for tests).
-    if prefer.len() > 2 && !matches!(prefer, "dx12" | "vulkan" | "amd" | "intel") && info.name.to_ascii_lowercase().contains(prefer) {
+    if prefer.len() > 2 && !matches!(prefer, "dx12" | "vulkan" | "amd" | "intel" | "cpu") && info.name.to_ascii_lowercase().contains(prefer) {
         return Some(1000);
     }
-    if info.name.contains("GT 730") || info.device_type == wgpu::DeviceType::Cpu {
+    // RAZOR_GPU=cpu allows any software adapter (llvmpipe), for screenshots on machines with no GPU.
+    if info.name.contains("GT 730") || (info.device_type == wgpu::DeviceType::Cpu && prefer != "cpu") {
         return None;
     }
     let mut s = match info.vendor {

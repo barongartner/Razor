@@ -88,6 +88,8 @@ pub struct RazorApp {
     pub script: Option<crate::wire::script::Script>,
     /// Files dropped on the window this frame.
     dropped: Vec<PathBuf>,
+    /// Import from phone, Premiere import, Project Manager (dialogs/).
+    pub dialogs: crate::dialogs::Dialogs,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -169,7 +171,9 @@ impl RazorApp {
             wire: None,
             script: None,
             dropped: Vec::new(),
+            dialogs: Default::default(),
         };
+        app.panels.extend(crate::dialogs::panels());
         crate::wire::install(&mut app, cc, gpu_ctx);
         std::mem::swap(&mut app.timeline, &mut timeline);
         if let Some(p) = path {
@@ -1086,6 +1090,7 @@ impl eframe::App for RazorApp {
             self.menu_cmd(&ctx, c);
         }
         self.dialogs(&ctx);
+        crate::dialogs::frame(self, &ctx);
         self.run_commands(&ctx);
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();

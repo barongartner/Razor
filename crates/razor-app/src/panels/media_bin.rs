@@ -108,6 +108,8 @@ pub struct MediaBin {
     collapsed: HashSet<BinId>,
     import: Option<Pending<Vec<PathBuf>>>,
     acts: Vec<Act>,
+    /// Footage search mode (dialogs/search.rs): what's on screen or said.
+    footage: crate::dialogs::search::BinSearch,
 }
 
 impl Default for MediaBin {
@@ -127,6 +129,7 @@ impl Default for MediaBin {
             collapsed: HashSet::new(),
             import: None,
             acts: Vec::new(),
+            footage: Default::default(),
         }
     }
 }
@@ -340,6 +343,7 @@ impl Panel for MediaBin {
                 }
             }
         }
+        self.footage.take_request(cx, &mut self.search);
         // Refresh the cached rows when anything they depend on changed.
         let key = RowsKey { revision: cx.project.revision, folder: self.folder, search: self.search.clone(), sort: self.sort, asc: self.asc };
         if self.key.as_ref() != Some(&key) {
@@ -358,6 +362,10 @@ impl Panel for MediaBin {
         self.tree(&mut tree_ui, cx);
         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_list"));
         match self.view {
+            _ if self.footage.on => {
+                let q = self.search.clone();
+                self.footage.results_ui(&mut list_ui, cx, &q);
+            }
             View::List => self.list(&mut list_ui, cx),
             View::Grid => self.grid(&mut list_ui, cx),
         }
@@ -409,9 +417,11 @@ impl MediaBin {
             ui.add_space(4.0);
             let (r, _) = ui.allocate_exact_size(vec2(14.0, ROW_H), Sense::hover());
             style::paint_icon(ui.painter(), r, Icon::Search, style::dim(ui));
-            let w = (ui.available_width() - 120.0).max(80.0);
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search name, notes, path").font(style::small()).desired_width(w));
+            let w = (ui.available_width() - 184.0).max(80.0);
+            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(self.footage.hint()).font(style::small()).desired_width(w));
+            self.footage.enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.footage.toggle_ui(ui);
                 if style::icon_button(ui, Icon::Grid, self.view == View::Grid, "Thumbnail view").clicked() {
                     self.view = View::Grid;
                 }
@@ -421,7 +431,9 @@ impl MediaBin {
                 if self.view == View::Grid {
                     ui.add(egui::Slider::new(&mut self.thumb, 84.0..=260.0).show_value(false)).on_hover_text("Thumbnail size");
                 }
-                ui.label(egui::RichText::new(format!("{} of {}", self.rows.len(), cx.project.media.len())).font(style::small()).color(style::dim(ui)));
+                if ui.available_width() > 48.0 {
+                    ui.label(egui::RichText::new(format!("{} of {}", self.rows.len(), cx.project.media.len())).font(style::small()).color(style::dim(ui)));
+                }
             });
         });
     }
@@ -563,7 +575,7 @@ impl MediaBin {
                     }
                 });
             }
-            if !self.search.trim().is_empty() && style::button(ui, "Save search as smart bin").clicked() {
+            if !self.footage.on && !self.search.trim().is_empty() && style::button(ui, "Save search as smart bin").clicked() {
                 self.acts.push(Act::SaveSearch(self.search.trim().to_string()));
             }
         });

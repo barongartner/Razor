@@ -53,6 +53,7 @@
 //!   an "Original" marker holding the device path; says which need proxies and transcripts
 //! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
 //!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
+//! - `merge.rs`: bring a whole project (a Premiere import) into this one under one bin
 //! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
@@ -77,6 +78,7 @@ mod ai_audio;
 mod effects;
 mod items;
 mod manage;
+mod merge;
 mod media;
 mod multicam;
 mod nest;
@@ -111,6 +113,7 @@ pub use manage::*;
 pub use keywords::*;
 pub use presets::*;
 pub use roles::*;
+pub use merge::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;

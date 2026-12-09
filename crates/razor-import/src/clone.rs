@@ -68,7 +68,7 @@ struct Record {
 
 impl Record {
     fn path(&self, target: &Path) -> PathBuf {
-        target.join(self.stored.as_deref().unwrap_or(&self.rel))
+        under(target, self.stored.as_deref().unwrap_or(&self.rel))
     }
 }
 
@@ -146,6 +146,12 @@ fn skip(name: &str) -> bool {
 }
 
 /// Every file under `dir`: (path inside it with backslashes, full path, size, mtime).
+/// `rel` (backslash separated, as the state file keeps it) under `root`, one folder per part,
+/// so the tree comes out the same on any OS.
+fn under(root: &Path, rel: &str) -> PathBuf {
+    rel.split('\\').filter(|c| !c.is_empty()).fold(root.to_path_buf(), |p, c| p.join(c))
+}
+
 fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf, u64, i64)>) -> anyhow::Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?.flatten().collect();
     entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
@@ -290,7 +296,7 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
         let mut need = Vec::new();
         for (ti, t) in targets.iter().enumerate() {
             let have = states[ti].get(&rel.to_lowercase()).filter(|r| r.size == *size && r.mtime == *mtime).cloned();
-            let dst = have.as_ref().map(|r| r.path(t)).unwrap_or_else(|| t.join(rel));
+            let dst = have.as_ref().map(|r| r.path(t)).unwrap_or_else(|| under(t, rel));
             let ok = match have {
                 Some(r) => {
                     let len_ok = std::fs::metadata(&dst).map(|m| m.len() == *size).unwrap_or(false);
@@ -307,7 +313,7 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
             done += size;
             continue;
         }
-        let parts: Vec<PathBuf> = need.iter().map(|&ti| part_of(&targets[ti].join(rel))).collect();
+        let parts: Vec<PathBuf> = need.iter().map(|&ti| part_of(&under(&targets[ti], rel))).collect();
         let mut on_bytes = |n: u64| progress(&Progress { item_bytes: n, done_bytes: done + n, ..base.clone() });
         let copied = match copy_to_parts(src, &parts, &mut on_bytes, cancel) {
             Ok(c) => c,
@@ -358,13 +364,14 @@ pub fn clone_folder(opts: &CloneOptions, progress: &mut dyn FnMut(&Progress), ca
                     // replaced. Any other file already at the name is never overwritten: it may
                     // be another card's clip with the same name. Identical bytes are fine.
                     let ours = states[ti].get(&rel.to_lowercase()).filter(|r| r.size == *size && r.mtime == *mtime).map(|r| r.path(t));
-                    let want = ours.clone().unwrap_or_else(|| t.join(rel));
+                    let want = ours.clone().unwrap_or_else(|| under(t, rel));
                     let taken = ours.is_none()
                         && want.exists()
                         && !hash_file(&want, &mut |_| {}, cancel).is_ok_and(|c| c.hash == copied.hash && c.bytes == copied.bytes);
                     let dst = if taken { free_path(&want) } else { want };
                     std::fs::rename(part, &dst).with_context(|| format!("finishing {}", dst.display()))?;
-                    let stored = dst.strip_prefix(t).ok().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != rel);
+                    // Backslash separated like `rel`, on any OS.
+                    let stored = dst.strip_prefix(t).ok().map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("\\")).filter(|p| p != rel);
                     if taken {
                         rep.kept_both.push(CloneKeptBoth { rel: rel.clone(), target: t.clone(), kept_as: dst.clone() });
                     }
@@ -561,8 +568,8 @@ mod tests {
         assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
         assert!(r.failed[0].error.contains("doesn't match"), "{}", r.failed[0].error);
         let t = &opts2.targets()[0];
-        assert!(!t.join(&r.failed[0].rel).exists());
-        assert!(!part_of(&t.join(&r.failed[0].rel)).exists());
+        assert!(!under(&t, &r.failed[0].rel).exists());
+        assert!(!part_of(&under(&t, &r.failed[0].rel)).exists());
         let text = std::fs::read_to_string(&r.report_files[0]).unwrap();
         assert!(text.contains("FAILED"), "{text}");
         // And the next run fixes it.

@@ -61,6 +61,7 @@ impl RazorApp {
             MenuCmd::AddColorMatte => self.add_generated("New Color Matte", move |p, track, at, d| p.add_color_matte(seq, track, at, d, Rgba::BLACK)),
             MenuCmd::AddAdjustmentLayer => self.add_generated("New Adjustment Layer", move |p, track, at, d| p.add_adjustment_layer(seq, track, at, d)),
             MenuCmd::ToggleFrameTimes => self.show_frame_times = !self.show_frame_times,
+            MenuCmd::Dialog(o) => crate::dialogs::request(ctx, o),
             MenuCmd::UserGuide => match user_guide() {
                 Some(p) => {
                     if let Err(e) = open_file(&p) {
