@@ -43,9 +43,12 @@
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
+//! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
+//!   place on top, close up (punch-in copy on the track above), swap two clips
 
 pub(crate) mod common;
 mod captions;
+mod cut;
 mod edit3pt;
 mod audio;
 mod ai_audio;
@@ -71,6 +74,7 @@ mod timeline;
 mod voiceover;
 
 pub use captions::*;
+pub use cut::*;
 pub use edit3pt::*;
 pub use ingest::*;
 pub use items::*;
