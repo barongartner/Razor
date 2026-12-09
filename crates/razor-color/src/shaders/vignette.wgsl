@@ -1,17 +1,15 @@
 // razor.color.vignette: darken or lighten toward the frame edges.
 
-struct P {
+struct PVignette {
     // amount (-1..1), midpoint (0..1), roundness (-1..1), feather (0..1)
     a: vec4<f32>,
     // width, height
     b: vec4<f32>,
 };
-@group(0) @binding(2) var<uniform> u: P;
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let c = load_src(in.pos);
-    let uv = in.pos.xy / u.b.xy;
+// Depends on the pixel position but on no other pixel, so it fuses anywhere in a run.
+fn vignette_grade(u: PVignette, c: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
+    let uv = pos / u.b.xy;
     let q = abs(uv - vec2<f32>(0.5)) * 2.0;
     let ar = u.b.x / u.b.y;
     let r = u.a.z;
@@ -34,5 +32,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     } else {
         l = mix(l, vec3<f32>(1.0), u.a.x * v);
     }
-    return finish(to_disp(l), c.a);
+    return vec4<f32>(to_disp(l), c.a);
+}
+
+// @entry
+@group(0) @binding(2) var<uniform> u: PVignette;
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let g = vignette_grade(u, load_src(in.pos), in.pos.xy);
+    return finish(g.rgb, g.a);
 }

@@ -1,6 +1,6 @@
 // razor.color.creative: sharpen, faded film, look LUT, split toning, vibrance, saturation.
 
-struct P {
+struct PCreative {
     // look intensity, faded film, sharpen, vibrance
     a: vec4<f32>,
     // saturation, tint balance (-1..1), sharpen radius in px, look LUT size (0 = no look)
@@ -11,21 +11,19 @@ struct P {
     // 1 / width, 1 / height
     px: vec4<f32>,
 };
-@group(0) @binding(2) var<uniform> u: P;
-@group(0) @binding(3) var look: texture_3d<f32>;
 
-fn tap(uv: vec2<f32>) -> vec3<f32> {
+fn creative_tap(uv: vec2<f32>) -> vec3<f32> {
     return unpremul(textureSampleLevel(src, samp, uv, 0.0)).rgb;
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let c = load_src(in.pos);
+// Sharpen reads neighbors of `src`, so a fused grade only runs a sharpening creative stage
+// first, where `src` is still its input.
+fn creative_grade(u: PCreative, c: vec4<f32>, pos: vec2<f32>, look: texture_3d<f32>) -> vec4<f32> {
     var d = c.rgb;
     if (u.a.z > 0.0) {
-        let uv = in.pos.xy * u.px.xy;
+        let uv = pos * u.px.xy;
         let o = u.px.xy * u.b.z;
-        let blur = (tap(uv + vec2<f32>(o.x, 0.0)) + tap(uv - vec2<f32>(o.x, 0.0)) + tap(uv + vec2<f32>(0.0, o.y)) + tap(uv - vec2<f32>(0.0, o.y))) * 0.25;
+        let blur = (creative_tap(uv + vec2<f32>(o.x, 0.0)) + creative_tap(uv - vec2<f32>(o.x, 0.0)) + creative_tap(uv + vec2<f32>(0.0, o.y)) + creative_tap(uv - vec2<f32>(0.0, o.y))) * 0.25;
         d = d + vec3<f32>(dot(d - blur, LUMA) * u.a.z * 2.0);
     }
     if (u.a.y > 0.0) {
@@ -47,5 +45,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         y = y + u.st.xyz * (1.0 - wh) + u.ht.xyz * wh;
         l = from_log(y);
     }
-    return finish(saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.b.x), c.a);
+    return vec4<f32>(saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.b.x), c.a);
+}
+
+// @entry
+@group(0) @binding(2) var<uniform> u: PCreative;
+@group(0) @binding(3) var look: texture_3d<f32>;
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let g = creative_grade(u, load_src(in.pos), in.pos.xy, look);
+    return finish(g.rgb, g.a);
 }

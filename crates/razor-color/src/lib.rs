@@ -38,7 +38,7 @@ pub fn passes(gpu: &Gpu) -> Vec<Box<dyn VideoPass>> {
     let shared = Arc::new(shared::Shared::new(gpu));
     let warm = shared.clone();
     let _ = std::thread::Builder::new().name("razor-color pipelines".into()).spawn(move || warm.warm());
-    passes::build(&shared)
+    passes::build(&Arc::new(passes::Kit::new(shared)))
 }
 
 #[cfg(test)]
