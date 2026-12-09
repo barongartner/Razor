@@ -164,7 +164,9 @@ impl MonitorView {
         let pp = p.with_clip_rect(area);
         pp.rect_filled(area, CornerRadius::ZERO, theme::VIEWER);
         let max_size = [(canvas.width() * ppp).round().max(1.0) as u32, (canvas.height() * ppp).round().max(1.0) as u32];
-        let image = engine.and_then(|e| {
+        // An empty source monitor has nothing to ask for (media None means the program).
+        let empty_source = self.kind == MonitorKind::Source && media.is_none();
+        let image = engine.filter(|_| !empty_source).and_then(|e| {
             let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
             e.frame(&req)
         });

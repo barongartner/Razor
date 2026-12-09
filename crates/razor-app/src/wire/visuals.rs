@@ -132,7 +132,7 @@ impl Visuals {
         if g.tiles.len() > 4000 {
             g.tiles.clear();
         }
-        let size = [img.size()[0] as u32, img.size()[1] as u32];
+        let size = [img.resolution()[0] as u32, img.resolution()[1] as u32];
         let h = self.ctx.load_texture(format!("thumb-{media}-{i}"), img, egui::TextureOptions::LINEAR);
         let id = h.id();
         g.tiles.insert((media, i), h);
