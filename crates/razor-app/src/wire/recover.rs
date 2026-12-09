@@ -826,7 +826,7 @@ mod tests {
 
     /// What eframe's painter does with a frame: upload textures and meshes, draw into a target,
     /// submit. Returns the index count and whether the renderer gave up on the frame.
-    fn paint(rs: &eframe::egui_wgpu::RenderState, target: &wgpu::TextureView, prims: &[egui::ClippedPrimitive], delta: &egui::TexturesDelta) -> (usize, bool) {
+    fn paint(rs: &eframe::egui_wgpu::RenderState, target: &wgpu::TextureView, prims: &[egui::ClippedPrimitive], delta: &mut egui::TexturesDelta) -> (usize, bool) {
         use eframe::egui_wgpu::ScreenDescriptor;
         let indices = prims
             .iter()
@@ -843,6 +843,8 @@ mod tests {
                 r.update_texture(&rs.device, &rs.queue, *id, d);
             }
         }
+        // Applied: epaint asserts (debug builds) that a dropped delta is empty.
+        delta.clear();
         let bufs = r.update_buffers(&rs.device, &rs.queue, &mut enc, prims, &screen);
         {
             let mut pass = enc
@@ -901,8 +903,8 @@ mod tests {
 
         // A healthy device draws.
         for _ in 0..3 {
-            let (prims, delta) = egui_frame(&ctx, 400);
-            let (indices, lost) = paint(&rs, &view, &prims, &delta);
+            let (prims, mut delta) = egui_frame(&ctx, 400);
+            let (indices, lost) = paint(&rs, &view, &prims, &mut delta);
             assert!(indices > 26_028, "{indices} indices: as much as the crash had");
             assert!(!lost);
         }
@@ -915,8 +917,8 @@ mod tests {
         // eframe keeps painting until the window closes: frames with as many indices, then
         // more than the buffers hold (they grow on the dead device), then a new font texture.
         for n in [400, 400, 1600, 3200, 400] {
-            let (prims, delta) = egui_frame(&ctx, n);
-            let (indices, lost) = paint(&rs, &view, &prims, &delta);
+            let (prims, mut delta) = egui_frame(&ctx, n);
+            let (indices, lost) = paint(&rs, &view, &prims, &mut delta);
             assert!(indices > 26_028);
             assert!(lost, "a frame on the destroyed device should be skipped");
         }
