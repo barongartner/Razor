@@ -255,7 +255,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "fade", fx::Fade, fx::fade, "Fade items in and/or out over the given seconds: opacity for picture, volume for sound (linked items included)."),
     tool!(edit "audio_fade", keys::AudioFade, keys::audio_fade, "Audio clip fade in/out (the timeline's fade handles); 0 removes a fade. For crossfades between clips use add_transition."),
     tool!(edit "volume_keyframes", keys::VolumeKeys, keys::volume_keyframes, "Volume automation on an audio clip: keys [[seconds, dB], ...], replacing keys in that span."),
-    tool!(edit "duck_music", fx::DuckMusic, fx::duck_music, "Lower music under speech with volume keyframes. `music`: item ids or a track name (e.g. [\"A2\"]). Speech comes from transcripts of `speech` items/tracks (default: every other audio item with a transcript). Ramps take `attack`/`release` seconds; pauses shorter than `min_gap` stay ducked."),
+    tool!(edit "duck_music", fx::DuckMusic, fx::duck_music, "Auto duck: lower music under speech with volume keyframes. `music`: item ids or tracks (e.g. [\"A2\"]). Speech from transcripts, or the speech tracks' level (detect). attack/release ramps; pauses under min_gap stay ducked."),
     // Graphics and captions
     tool!(edit "add_title", text::AddTitle, text::add_title, "Add a text title. Placed on the lowest free video track above V1 (a new track if none is free) unless track is given. Sizes are pixels at 1080 px frame height; position is the text center in 0..1 frame coordinates."),
     tool!(edit "edit_title", text::EditTitle, text::edit_title, "Change a title's text, style, position or animation. Only the fields you pass change."),

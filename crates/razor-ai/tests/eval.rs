@@ -988,6 +988,25 @@ fn panel_summaries() {
 }
 
 #[test]
+fn auto_duck_by_speech_level() {
+    // The tone provider makes the interview audible from 0 to 45 s, pauses included, so level
+    // detection ducks straight through the pauses that transcript ducking leaves alone.
+    let e = build("ducklevel");
+    let before = e.p();
+    e.host.begin("Ask AI: duck");
+    let r = e.call("duck_music", json!({"music": [id(e.music)], "detect": "level", "threshold_db": -40}));
+    assert!(e.host.commit());
+    e.valid();
+    assert!(r["did"].as_str().unwrap().contains("speech level"), "{r}");
+    let lvl = e.s().item(e.music).unwrap().effect("razor.volume").unwrap().param("level").unwrap().clone();
+    let at = |t: f64| lvl.eval(Time::from_secs(t)).f();
+    assert_eq!(at(7.0), -12.0, "ducked through a pause: the mic is still live");
+    assert_eq!(at(30.0), -12.0);
+    assert!(e.host.undo());
+    assert_eq!(e.p().sequence(e.seq), before.sequence(e.seq), "one undo restores the sequence");
+}
+
+#[test]
 fn one_message_is_one_undo_step() {
     // A whole "make me a reel" message: tighten, caption, name plate, remix, normalize.
     let e = build("message");

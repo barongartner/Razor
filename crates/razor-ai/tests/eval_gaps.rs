@@ -453,7 +453,7 @@ const GAP_TOOLS: &[&str] = &[
     "list_sequences", "sequence", "nest", "unnest", "add_sequence_clip", "add_adjustment_layer", "frame_hold", "group", "edit_marker",
     "source_edit", "close_up", "swap_clips",
     "get_captions", "caption_track", "edit_cues", "import_captions",
-    "edit_shape", "edit_keyframes", "audio_fade", "volume_keyframes",
+    "edit_shape", "edit_keyframes", "audio_fade", "volume_keyframes", "duck_music",
 ];
 
 #[test]
@@ -590,4 +590,25 @@ fn audio_fades_and_volume_keyframes() {
     assert!(e.fails("volume_keyframes", json!({"item": s(a), "keys": [[21.0, 30.0]]})).contains("-96 to 15"));
     assert!(e.fails("volume_keyframes", json!({"item": s(a), "keys": [[50.0, -3.0]]})).contains("outside"));
     assert!(e.fails("volume_keyframes", json!({"item": s(e.broll), "keys": [[3.0, -3.0]]})).contains("no sound"));
+}
+
+// ---------------------------------------------------------------- auto ducking ----
+
+#[test]
+fn auto_duck_on_razor_audio() {
+    let e = setup("duck");
+    let music: ItemId = id_of(&e.keep("add_clip", json!({"media": s(e.f.song), "at": 0.0, "source_end": 32.0, "audio_track": "A2"}))["new"][0]);
+    e.case("duck_music", json!({"music": ["A2"], "amount_db": -10, "attack": 0.25, "release": 0.5}), |p, r| {
+        let lvl = p.sequence(e.f.seq).unwrap().item(music).unwrap().effect("razor.volume").unwrap().param("level").unwrap().clone();
+        let at = |t: f64| lvl.eval(Time::from_secs(t)).f();
+        assert_eq!(at(3.0), -10.0, "ducked under talk 1");
+        assert_eq!(at(28.0), -10.0, "ducked under talk 2");
+        assert!(at(6.0) > -10.0, "up in the 2 s pause");
+        assert!(r["did"].as_str().unwrap().contains("transcripts"));
+    });
+    // The fake host can't decode audio: level detection says so instead of guessing.
+    assert!(e.fails("duck_music", json!({"music": ["A2"], "detect": "level"})).contains("can't decode"));
+    assert!(e.fails("duck_music", json!({"music": ["A2"], "amount_db": 6})).contains("-60 to 0"));
+    assert!(e.fails("duck_music", json!({"music": ["A2"], "attack": 20})).contains("0 to 10"));
+    assert!(e.fails("duck_music", json!({"music": ["V2"]})).contains("no music"));
 }

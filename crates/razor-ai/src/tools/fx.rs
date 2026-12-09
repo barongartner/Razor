@@ -124,26 +124,40 @@ pub(crate) struct Fade {
     linked: bool,
 }
 
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DetectArg {
+    Auto,
+    Transcript,
+    Level,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DuckMusic {
     /// Music: item ids and/or track names, e.g. ["A2"].
     music: Vec<String>,
-    /// Speech: item ids and/or track names. Default: every other audible item with a transcript.
+    /// Speech: item ids and/or track names. Default: every other audio item.
     #[serde(default)]
     speech: Option<Vec<String>>,
     /// How far to lower the music under speech, dB. Default -12.
     #[serde(default)]
     amount_db: Option<f64>,
-    /// Seconds to ramp down before speech starts. Default 0.3.
+    /// Seconds to ramp down before speech starts. Default 0.25.
     #[serde(default)]
     attack: Option<f64>,
     /// Seconds to ramp back up after speech ends. Default 0.6.
     #[serde(default)]
     release: Option<f64>,
-    /// Pauses in speech shorter than this stay ducked, seconds. Default 1.0.
+    /// Pauses in speech shorter than this stay ducked, seconds. Default 1.2.
     #[serde(default)]
     min_gap: Option<f64>,
+    /// Where the talking is: transcript words, level (the speech mixed alone, louder than threshold_db), or auto (transcripts, else level).
+    #[serde(default)]
+    detect: Option<DetectArg>,
+    /// Level detection threshold, dBFS. Default -40.
+    #[serde(default)]
+    threshold_db: Option<f64>,
     #[serde(default)]
     sequence: Option<String>,
 }
@@ -447,15 +461,59 @@ fn items_or_tracks(s: &Sequence, refs: &[String]) -> Result<Vec<ItemId>, String>
     Ok(out)
 }
 
+/// Talking regions on the timeline from the speech items' level: the sequence mixed with only
+/// those items audible (what Audio > Auto Duck renders), then razor-audio's activity detector.
+fn speech_by_level(ctx: &Ctx, p: &Arc<Project>, seq: SequenceId, speech: &[ItemId], threshold_db: f64) -> Result<Vec<TimeRange>, String> {
+    let mut only = (**p).clone();
+    let s = only.seq_mut(seq).map_err(e2s)?;
+    let mut end = Time::ZERO;
+    for t in s.audio_tracks.iter_mut() {
+        t.solo = false;
+        for it in t.items.iter_mut() {
+            if speech.contains(&it.id) {
+                end = end.max(it.end());
+            } else {
+                it.enabled = false;
+            }
+        }
+    }
+    s.master_effects.clear();
+    s.master_volume_db = 0.0;
+    if end <= Time::ZERO {
+        return Err("no speech items to listen to".into());
+    }
+    let only = Arc::new(only);
+    let range = TimeRange::new(Time::ZERO, end);
+    let graph = razor_core::resolve_audio(&only, seq, range).ok_or("nothing in the speech items sounds")?;
+    let provider = ctx.host.audio_provider(only.clone()).ok_or("this editor can't decode audio here, so speech can only come from transcripts")?;
+    let samples = razor_audio::offline::render_offline(&graph, range, &*provider);
+    Ok(razor_audio::duck::detect_activity(&samples, graph.sample_rate, graph.channels as usize, threshold_db, Time::from_millis(300), Time::from_millis(250)))
+}
+
 pub(crate) fn duck_music(ctx: &Ctx, args: J) -> Result<Op, String> {
     let a: DuckMusic = parse("duck_music", args)?;
     let amount = a.amount_db.unwrap_or(-12.0);
     if !(-60.0..=0.0).contains(&amount) {
         return Err("amount_db must be -60 to 0".into());
     }
-    let attack = a.attack.unwrap_or(0.3).clamp(0.0, 5.0);
-    let release = a.release.unwrap_or(0.6).clamp(0.0, 5.0);
-    let min_gap = a.min_gap.unwrap_or(1.0).max(0.0);
+    let threshold = a.threshold_db.unwrap_or(-40.0);
+    if !(-90.0..=0.0).contains(&threshold) {
+        return Err("threshold_db must be -90 to 0".into());
+    }
+    let defaults = razor_audio::DuckParams::default();
+    let secs_or = |x: Option<f64>, d: Time, what: &str| -> Result<Time, String> {
+        match x {
+            Some(v) if !(0.0..=10.0).contains(&v) => Err(format!("{what} must be 0 to 10 seconds")),
+            Some(v) => Ok(Time::from_secs(v)),
+            None => Ok(d),
+        }
+    };
+    let params = razor_audio::DuckParams {
+        amount_db: amount,
+        fade_down: secs_or(a.attack, defaults.fade_down, "attack")?,
+        fade_up: secs_or(a.release, defaults.fade_up, "release")?,
+        min_gap: secs_or(a.min_gap, defaults.min_gap, "min_gap")?,
+    };
     // Work out the speech regions from a snapshot, outside the project lock.
     let p = ctx.host.project();
     let seq = seq_of(&p, a.sequence.as_deref())?;
@@ -465,87 +523,65 @@ pub(crate) fn duck_music(ctx: &Ctx, args: J) -> Result<Op, String> {
     if music.is_empty() {
         return Err("no music items with sound found in music".into());
     }
+    let music_links: Vec<LinkId> = music.iter().filter_map(|m| s.item(*m).and_then(|i| i.link)).collect();
+    let not_music = |id: ItemId| !music.contains(&id) && !s.item(id).and_then(|i| i.link).map(|l| music_links.contains(&l)).unwrap_or(false);
     let only = match &a.speech {
         Some(refs) => Some(items_or_tracks(s, refs)?),
         None => None,
     };
-    let (words, notes) = timeline_words(ctx, &p, s, only.as_deref())?;
-    let music_links: Vec<LinkId> = music.iter().filter_map(|m| s.item(*m).and_then(|i| i.link)).collect();
-    let speech: Vec<(f64, f64)> = words
-        .iter()
-        .filter(|w| !music.contains(&w.item) && !s.item(w.item).and_then(|i| i.link).map(|l| music_links.contains(&l)).unwrap_or(false))
-        .map(|w| (w.start, w.end))
+    let detect = a.detect.unwrap_or(DetectArg::Auto);
+    let mut regions: Vec<TimeRange> = Vec::new();
+    let mut how = "transcripts";
+    let mut notes = Vec::new();
+    if detect != DetectArg::Level {
+        let (words, n) = timeline_words(ctx, &p, s, only.as_deref())?;
+        notes = n;
+        regions = words.iter().filter(|w| not_music(w.item)).map(|w| TimeRange::new(Time::from_secs(w.start.max(0.0)), Time::from_secs(w.end.max(w.start)))).collect();
+    }
+    if regions.is_empty() && detect != DetectArg::Transcript {
+        let speech: Vec<ItemId> = match &only {
+            Some(ids) => sound_items(&p, seq, ids),
+            None => s.audio_tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.id).collect(),
+        }
+        .into_iter()
+        .filter(|i| not_music(*i))
         .collect();
-    let regions = crate::analysis::merge_ranges(speech, min_gap);
+        match speech_by_level(ctx, &p, seq, &speech, threshold) {
+            Ok(r) => {
+                regions = r;
+                how = "speech level";
+            }
+            Err(e) if detect == DetectArg::Level => return Err(e),
+            Err(e) => notes.push(e),
+        }
+    }
     if regions.is_empty() {
-        let mut m = "no speech found to duck under (needs transcripts on the speech items)".to_string();
+        let mut m = "no speech found to duck under (needs transcripts, or speech louder than threshold_db)".to_string();
         if !notes.is_empty() {
             m.push_str(&format!(": {}", notes.join("; ")));
         }
         return Err(m);
     }
-    let n_regions = regions.len();
+    let n_regions = razor_audio::duck::merge_regions(&regions, params.min_gap.max(params.fade_down + params.fade_up)).len();
     Ok(Box::new(move |p: &mut Project| {
-        let mut touched = Vec::new();
-        for id in &music {
-            let Some(it) = p.seq(seq).map_err(e2s)?.item(*id).cloned() else { continue };
-            let Some(e) = it.effect("razor.volume") else { continue };
-            let pr = e.param("level").cloned().unwrap_or_else(|| Param::new(Value::Float(0.0)));
-            let base = if pr.animated() { pr.keys.iter().map(|k| k.v.f()).fold(f64::MIN, f64::max) } else { pr.value.f() };
-            let low = (base + amount).max(-96.0);
-            let (start, dur) = (it.start.secs(), it.duration.secs());
-            // Keys as (local seconds, level). Ramps that would overlap stay ducked.
-            let mut keys: Vec<(f64, f64)> = Vec::new();
-            for &(a0, b0) in &regions {
-                let (a1, b1) = (a0 - start, b0 - start);
-                if b1 + release <= 0.0 || a1 - attack >= dur {
-                    continue;
-                }
-                let ramp_down = a1 - attack;
-                if let Some(last) = keys.last() {
-                    if ramp_down <= last.0 {
-                        // Join with the previous duck: drop its release key.
-                        keys.pop();
-                        keys.push((b1, low));
-                        keys.push((b1 + release, base));
-                        continue;
-                    }
-                }
-                if ramp_down > 0.0 {
-                    keys.push((ramp_down, base));
-                    keys.push((a1, low));
-                } else {
-                    keys.push((0.0, low));
-                }
-                keys.push((b1, low));
-                keys.push((b1 + release, base));
-            }
-            if keys.is_empty() {
-                continue;
-            }
-            let rate = rate_of(p, seq);
-            let mut out: Vec<Keyframe> = Vec::with_capacity(keys.len());
-            for (t, v) in keys {
-                let t = Time::from_secs(t.clamp(0.0, dur)).round_frame(rate);
-                match out.last_mut() {
-                    Some(k) if k.t >= t => k.v = Value::Float(v),
-                    _ => out.push(Keyframe { t, v: Value::Float(v), interp: Interp::Linear }),
-                }
-            }
-            let eid = e.id;
-            p.update_item(seq, *id, |it| {
-                if let Some(e) = it.effect_by_id_mut(eid) {
-                    let pr = e.params.entry("level".into()).or_insert_with(|| Param::new(Value::Float(base)));
-                    pr.value = Value::Float(base);
-                    pr.keys = out;
-                }
+        let s = p.seq(seq).map_err(e2s)?;
+        let targets: Vec<razor_audio::DuckTarget> = music
+            .iter()
+            .filter_map(|id| s.item(*id))
+            .map(|i| {
+                let base = i.effect("razor.volume").and_then(|e| e.param("level")).map(|p| if p.animated() { p.keys.iter().map(|k| k.v.f()).fold(f64::MIN, f64::max) } else { p.value.f() }).unwrap_or(0.0);
+                razor_audio::DuckTarget { item: i.id, start: i.start, duration: i.duration, base_db: base }
             })
-            .map_err(e2s)?;
-            touched.push(*id);
-        }
-        if touched.is_empty() {
+            .collect();
+        let ducks = razor_audio::auto_duck(&regions, &targets, &params);
+        if ducks.is_empty() {
             return Err("the music items don't overlap any speech".into());
         }
-        Ok(Done::new(seq, format!("ducked {} music item(s) by {} dB under {n_regions} speech stretch(es)", touched.len(), r3(amount))).touch(touched).with("speech_regions", json!(n_regions)))
+        let mut touched = Vec::new();
+        for d in &ducks {
+            p.apply_volume_keys(seq, d.item, &d.keys, Some(d.span)).map_err(e2s)?;
+            touched.push(d.item);
+        }
+        Ok(Done::new(seq, format!("ducked {} music item(s) by {} dB under {n_regions} speech stretch(es) found by {how}", touched.len(), r3(amount))).touch(touched).with("speech_regions", json!(n_regions)))
     }))
 }
