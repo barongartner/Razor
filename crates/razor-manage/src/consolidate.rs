@@ -322,6 +322,7 @@ pub fn plan(p: &Project, tools: &Tools, o: &Options, ctl: &mut Ctl) -> Result<Pl
     let mut names = Names::with_dir(&media_dir);
     let mut warnings = Vec::new();
     let mut plans = Vec::new();
+    let (mut lost_proxies, mut lost_analysis) = (0, 0);
     let n_media = keep.len();
     for (k, m) in p.media.iter().filter(|m| keep.contains(&m.id)).enumerate() {
         ctl.check()?;
@@ -417,6 +418,8 @@ pub fn plan(p: &Project, tools: &Tools, o: &Options, ctl: &mut Ctl) -> Result<Pl
                 }
                 mp.est_bytes = mp.pieces.iter().map(|p| p.est_bytes).sum();
                 mp.action = action;
+                lost_proxies += m.proxy.is_some() as usize;
+                lost_analysis += (!m.analysis.is_empty()) as usize;
                 mp.why = format!("keeps {:.1} of {:.1} s", kept.secs(), len.secs());
             }
         }
@@ -431,6 +434,13 @@ pub fn plan(p: &Project, tools: &Tools, o: &Options, ctl: &mut Ctl) -> Result<Pl
             }
         }
         plans.push(mp);
+    }
+
+    if lost_proxies > 0 {
+        warnings.push(format!("{lost_proxies} trimmed files get new proxies on the helper when they're needed"));
+    }
+    if lost_analysis > 0 {
+        warnings.push(format!("{lost_analysis} trimmed files get analysed again (transcripts, silences, beats)"));
     }
 
     // Proxies, analysis and effect files.
@@ -1223,8 +1233,10 @@ pub fn check_frames(tools: &Tools, old: &Project, new: &Project, seqs: &BTreeSet
         ctl.report(Progress { stage: Stage::Verify, done: n as u64, total: total as u64, files_done: n, files_total: total, file: String::new() }, false);
         let (Some(oi), Some(ni)) = (old.sequence(sid).and_then(|s| s.item(iid)), new.sequence(sid).and_then(|s| s.item(iid))) else { continue };
         let (Some(om), Some(nm)) = (oi.media().and_then(|m| old.media(m)), ni.media().and_then(|m| new.media(m))) else { continue };
-        let before = oi.source_time(local).unwrap_or(Time::ZERO).max(Time::ZERO);
-        let after = ni.source_time(local).unwrap_or(Time::ZERO).max(Time::ZERO);
+        // A still shows its one frame whatever the time.
+        let still = |m: &MediaItem| m.info.kind == MediaKind::Image;
+        let before = if still(om) { Time::ZERO } else { oi.source_time(local).unwrap_or(Time::ZERO).max(Time::ZERO) };
+        let after = if still(nm) { Time::ZERO } else { ni.source_time(local).unwrap_or(Time::ZERO).max(Time::ZERO) };
         let mut fc = FrameCheck { sequence: sid, item: iid, local, before, after, diff: f64::NAN, ok: false, note: String::new() };
         if nm.offline || !Path::new(&nm.path).exists() || !Path::new(&om.path).exists() {
             fc.note = "file missing".into();
@@ -1258,4 +1270,157 @@ pub fn check_frames(tools: &Tools, old: &Project, new: &Project, seqs: &BTreeSet
         out.push(fc);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn secs(s: f64) -> Time {
+        Time::from_secs(s)
+    }
+
+    fn info(len: f64, audio: &[u32]) -> MediaInfo {
+        MediaInfo {
+            kind: MediaKind::Video,
+            duration: secs(len),
+            video: Some(VideoInfo { width: 640, height: 360, rate: Rate::FPS_30, codec: "h264".into(), ..VideoInfo::default() }),
+            audio: audio.iter().map(|i| AudioInfo { stream_index: *i, sample_rate: 48000, channels: 2, codec: "aac".into() }).collect(),
+            container: "mov".into(),
+            creation_time: None,
+            timecode: None,
+            file_size: 1000,
+        }
+    }
+
+    fn item(p: &Project, media: MediaId, at: f64, len: f64, source_in: f64, stream: Stream) -> Item {
+        Item {
+            id: p.alloc(),
+            name: "c".into(),
+            start: secs(at),
+            duration: secs(len),
+            kind: ItemKind::Media { media, source_in: secs(source_in), speed: Speed::default(), stream },
+            effects: p.intrinsic_effects(stream == Stream::Video, stream != Stream::Video),
+            enabled: true,
+            link: None,
+            group: None,
+            label: Label::None,
+            markers: vec![],
+        }
+    }
+
+    #[test]
+    fn split_points_everything_at_the_right_piece() {
+        let mut p = Project::new("t");
+        let seq = p.active_sequence.unwrap();
+        let m = p.import_media(r"D:\Footage\Game.mov", info(20.0, &[1, 2]), None).unwrap();
+        let (v1, a1) = (p.sequence(seq).unwrap().video_tracks[0].id, p.sequence(seq).unwrap().audio_tracks[0].id);
+        let a = item(&p, m, 0.0, 2.0, 2.0, Stream::Video);
+        let a_snd = item(&p, m, 0.0, 2.0, 2.0, Stream::Audio { index: 2 });
+        let mut b = item(&p, m, 3.0, 1.0, 12.0, Stream::Video);
+        if let ItemKind::Media { speed, .. } = &mut b.kind {
+            speed.rate = 2.0;
+        }
+        let prompt = MattePrompt::object(m, TimeRange::new(secs(12.0), secs(13.0)), secs(12.5), vec![MattePoint { x: 0.5, y: 0.5, include: true }], None);
+        b.effects[0].mask = Some(Mask { shapes: vec![MaskShape::matte(r"F:\Cache\Mattes\k1", prompt, MatteRefine::default())] });
+        let mut c = item(&p, m, 5.0, 1.0, 10.0, Stream::Video);
+        if let ItemKind::Media { speed, .. } = &mut c.kind {
+            speed.remap = vec![RemapKey { t: Time::ZERO, source: secs(1.0), interp: Interp::Linear }, RemapKey { t: secs(1.0), source: secs(2.0), interp: Interp::Linear }];
+        }
+        let (ia, ib, ic) = (a.id, b.id, c.id);
+        for (t, it) in [(v1, a), (a1, a_snd), (v1, b), (v1, c)] {
+            p.place_item(seq, t, it, razor_core::ops::PlaceMode::Overwrite).unwrap();
+        }
+        p.create_subclip(m, TimeRange::new(secs(13.0), secs(13.5)), "Kept", None).unwrap();
+        p.create_subclip(m, TimeRange::new(secs(18.5), secs(19.0)), "Gone", None).unwrap();
+        for t in [2.5, 12.2, 17.0] {
+            p.add_media_marker(m, secs(t), "k", MarkerKind::Standard, Label::None).unwrap();
+        }
+        let old = p.clone();
+        let pieces = vec![
+            PieceOut { need: TimeRange::new(secs(1.0), secs(5.0)), offset: secs(1.0), path: r"E:\New\Media\Game 1.mov".into(), info: info(4.0, &[1, 2]), name: "Game 1".into() },
+            PieceOut { need: TimeRange::new(secs(10.5), secs(16.0)), offset: secs(10.5), path: r"E:\New\Media\Game 2.mov".into(), info: info(5.5, &[3, 4]), name: "Game 2".into() },
+        ];
+        let mut offsets = HashMap::new();
+        split_media(&mut p, m, &pieces, &mut offsets);
+        p.validate().unwrap();
+        let s = p.sequence(seq).unwrap();
+        let get = |id| s.item(id).unwrap();
+        let m2 = p.media.iter().find(|x| x.name == "Game 2").unwrap().id;
+        assert_eq!((get(ia).media(), get(ia).source_in()), (Some(m), Some(secs(1.0))));
+        assert_eq!((get(ib).media(), get(ib).source_in()), (Some(m2), Some(secs(1.5))));
+        // The remap clip's source in was before its piece: the difference moves into the keys.
+        let ci = get(ic);
+        assert_eq!(ci.source_in(), Some(Time::ZERO));
+        assert_eq!(ci.speed().unwrap().remap.iter().map(|k| k.source).collect::<Vec<_>>(), vec![secs(0.5), secs(1.5)]);
+        // Every clip still shows the same source moment, moved by its piece's start.
+        for (id, off) in [(ia, 1.0), (ib, 10.5), (ic, 10.5)] {
+            let (o, n) = (old.sequence(seq).unwrap().item(id).unwrap(), get(id));
+            for l in [0.0, 0.3, 0.9] {
+                assert_eq!(n.source_time(secs(l)).unwrap(), o.source_time(secs(l)).unwrap() - secs(off), "item {id} at {l}");
+            }
+        }
+        let snd = s.audio_tracks[0].items[0].clone();
+        assert!(matches!(snd.kind, ItemKind::Media { stream: Stream::Audio { index: 2 }, .. }));
+        let pr = get(ib).effects[0].mask.as_ref().unwrap().shapes[0].matte_prompt.clone().unwrap();
+        assert_eq!((pr.media, pr.source, pr.frame), (m2, TimeRange::new(secs(1.5), secs(2.5)), secs(2.0)));
+        assert_eq!(p.subclips.len(), 1);
+        assert_eq!((p.subclips[0].media, p.subclips[0].range), (m2, TimeRange::new(secs(2.5), secs(3.0))));
+        assert_eq!(p.media(m).unwrap().markers.iter().map(|k| k.time).collect::<Vec<_>>(), vec![secs(1.5)]);
+        assert_eq!(p.media(m2).unwrap().markers.iter().map(|k| k.time).collect::<Vec<_>>(), vec![secs(12.2) - secs(10.5)]);
+        assert_eq!(offsets[&(seq, ib)], (m2, secs(10.5)));
+        assert_eq!(p.media(m).unwrap().path, r"E:\New\Media\Game 1.mov");
+    }
+
+    #[test]
+    fn sound_streams_follow_their_position() {
+        let mut p = Project::new("t");
+        let seq = p.active_sequence.unwrap();
+        let m = p.import_media(r"D:\Footage\Two.mov", info(10.0, &[1, 2]), None).unwrap();
+        let a2 = p.sequence(seq).unwrap().audio_tracks[1].id;
+        let it = item(&p, m, 0.0, 2.0, 4.0, Stream::Audio { index: 2 });
+        let id = p.place_item(seq, a2, it, razor_core::ops::PlaceMode::Overwrite).unwrap();
+        let pieces = vec![PieceOut { need: TimeRange::new(secs(3.0), secs(7.0)), offset: secs(3.0), path: "x.mov".into(), info: info(4.0, &[5, 6]), name: "Two".into() }];
+        split_media(&mut p, m, &pieces, &mut HashMap::new());
+        assert!(matches!(p.sequence(seq).unwrap().item(id).unwrap().kind, ItemKind::Media { stream: Stream::Audio { index: 6 }, .. }));
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn matte_manifest_shifts() {
+        let d = crate::fsops::tests::scratch("manifest");
+        let f = d.join("manifest.json");
+        std::fs::write(&f, r#"{"format":"razor-matte","version":1,"start":7056000000,"end":8467200000,"frame_times":[7056000000,7079520000],"media_path":"D:\\a.mov","rate":{"num":30,"den":1},"extra":5}"#).unwrap();
+        patch_manifest(&f, secs(10.0), r"E:\New\Media\a 2.mov").unwrap();
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(j["start"].as_i64(), Some(0));
+        assert_eq!(j["end"].as_i64(), Some(secs(2.0).0));
+        assert_eq!(j["frame_times"][1].as_i64(), Some(23_520_000));
+        assert_eq!((j["media_path"].as_str(), j["extra"].as_i64()), (Some(r"E:\New\Media\a 2.mov"), Some(5)));
+    }
+
+    #[test]
+    fn trim_arguments_are_exact() {
+        let m = MediaItem {
+            id: MediaId(1),
+            path: "a.mp4".into(),
+            name: "a".into(),
+            bin: None,
+            info: info(20.0, &[1]),
+            proxy: None,
+            label: Label::None,
+            rating: Rating::None,
+            notes: String::new(),
+            analysis: Default::default(),
+            offline: false,
+            markers: vec![],
+        };
+        let piece = Probe { info: info(6.0, &[1]), format_start: Time::ZERO, format_name: "mov".into(), streams: vec![] };
+        let a = trim_args(&m, &piece, TimeRange::new(secs(5.0), secs(7.0)), secs(4.0), Intermediate::ProRes422Hq, "in.mp4", Some("01:00:05:00"));
+        let s = a.join(" ");
+        // 1 s into the piece; video a quarter frame early so the frame at 1.0 is kept.
+        assert!(s.contains("[0:0]trim=start=0.991667:end=2.991667"), "{s}");
+        assert!(s.contains("[0:1]atrim=start=1.000000:end=3.000000"), "{s}");
+        assert!(s.contains("prores_ks") && s.contains("-timecode 01:00:05:00") && s.ends_with("out.mov"), "{s}");
+    }
 }

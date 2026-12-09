@@ -482,9 +482,25 @@ impl Thumb {
     }
 }
 
-/// Decode `count` frames of the video stream starting a little before source time `from`.
-/// Frames come out upright (rotation applied) and in display order.
+/// Decode `count` frames of the video stream from source time `from`. Frames come out upright
+/// (rotation applied) and in display order.
+///
+/// FFmpeg seeks by decode time, so with B-frames and open GOPs it can land on the keyframe
+/// whose leading frames (shown just before it) can't be decoded, and the first frames asked for
+/// never come out. When that happens this seeks two seconds earlier and decodes through.
 pub fn thumbs(tools: &Tools, path: &Path, pr: &Probe, from: Time, count: usize) -> Result<Vec<Thumb>> {
+    let frame = pr.info.video.as_ref().map(|v| v.rate.frame_duration()).unwrap_or(Time::from_millis(33));
+    let first = thumbs_once(tools, path, pr, from, count)?;
+    let late = first.first().map(|f| f.t > from + frame).unwrap_or(true);
+    if !late || from <= Time::ZERO {
+        return Ok(first);
+    }
+    let back = Time::from_secs(2.0).min(from);
+    let extra = (back.secs() / frame.secs().max(1e-6)).ceil() as usize + 1;
+    thumbs_once(tools, path, pr, from - back, count + extra)
+}
+
+fn thumbs_once(tools: &Tools, path: &Path, pr: &Probe, from: Time, count: usize) -> Result<Vec<Thumb>> {
     let v = pr.video().ok_or_else(|| ManageError::Tool(format!("{} has no picture", path.display())))?;
     let args: Vec<String> = vec![
         "-hide_banner".into(),

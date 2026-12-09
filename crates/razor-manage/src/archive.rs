@@ -257,9 +257,9 @@ pub fn restore(src: &Path, dest: &Path, ctl: &mut Ctl) -> Result<RestoreReport> 
             }
             fsops::copy_file(&from, &dest.join(&rel), ctl, &mut meter)?;
         }
-        let mut mf = m.clone();
-        mf.root = src.to_string_lossy().into_owned();
-        write_manifest(&dest, &mf)?;
+        // The project's paths still name the folder the manifest records (wherever the bundle
+        // sits now), so rebasing goes from there.
+        write_manifest(&dest, &m)?;
         return rebase_bundle(&dest, m.files.len());
     }
     let total: u64 = zip::entries(&src)?.iter().map(|e| e.size).sum();

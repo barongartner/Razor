@@ -20,6 +20,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | iPhone rotation read from metadata on import | Core | |
 | Proxies made on the helper for HEVC and 4K, with an on/off toggle | Core | |
 | Relink missing media | Core | |
+| Project manager: collect files and copy, consolidate and trim with handles, remove unused, find duplicates, archive and restore, clean caches | Next | |
 | Background analysis on the helper: transcript, silences, scene cuts, beats, loudness | Core | |
 | Smart bins (auto-filled by type, rating, label or search) | Next | |
 | Search footage by what's said in it (transcript search) | Next | |

@@ -34,6 +34,7 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 | razor-interchange | EDL, FCPXML, OTIO, SRT, VTT. |
 | razor-ai | MCP tools for Claude and the claude runner. |
 | razor-app | The `Razor.exe` UI. |
+| razor-manage | Project manager: collect and copy, consolidate and trim with handles (stream copy, or exact to ProRes/DNxHR/H.264 on the helper), unused, duplicate and missing media, batch relink, archive and restore, space report, safe cache cleaning. |
 
 ## Shared contracts
 
