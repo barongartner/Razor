@@ -228,12 +228,19 @@ impl Panel for EffectsBrowser {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(format!("   {:?}", d.category)).font(egui::FontId::proportional(10.0)).color(style::dim(ui)));
                     }
-                    let drag_id = Id::unique(("fx_entry", d.id));
                     let picked = self.picked == Some(d.id);
-                    let resp = ui
-                        .dnd_drag_source(drag_id, EffectDrag { kind: d.id, effect_kind: d.kind }, |ui| {
+                    // One click-and-drag response (like the media bin): egui's dnd_drag_source
+                    // lays a drag-only area over the row that ate every click and double-click.
+                    let resp = {
+                        {
                             let w = ui.available_width();
-                            let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click_and_drag());
+                            if resp.drag_started() {
+                                resp.dnd_set_drag_payload(EffectDrag { kind: d.id, effect_kind: d.kind });
+                            }
+                            if resp.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            }
                             let p = ui.painter();
                             if picked {
                                 p.rect_filled(rect, 2.0, style::selected_fill(ui).gamma_multiply(0.5));
@@ -251,8 +258,8 @@ impl Panel for EffectsBrowser {
                                 p.text(pos2(rect.right() - 4.0, rect.center().y), egui::Align2::RIGHT_CENTER, "helper", style::small(), style::dim(ui));
                             }
                             resp
-                        })
-                        .inner;
+                        }
+                    };
                     let resp = resp.on_hover_text(d.description);
                     if resp.clicked() {
                         self.picked = Some(d.id);
