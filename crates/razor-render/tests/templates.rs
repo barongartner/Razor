@@ -78,8 +78,7 @@ fn measured(fs: &mut glyphon::cosmic_text::FontSystem, t: &Title, width: u32) ->
 #[test]
 fn templates_match_their_thumbnails() {
     let out_dir = common::dir("templates");
-    let gpu = razor_gpu::open(None).expect("gpu");
-    eprintln!("GPU: {}", gpu.describe());
+    let gpu = common::gpu();
     let mut r = Renderer::new(&gpu);
     r.wait_fonts();
     let mut up = Uploader::new(&gpu);

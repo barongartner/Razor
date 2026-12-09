@@ -120,3 +120,16 @@ fn make_raw_frames(d: &Path) {
         .concat(),
     );
 }
+
+/// The GPU for a test: the normal choice (the R7 on Baron's PC, `RAZOR_GPU` to pick another),
+/// else Mesa's lavapipe over Vulkan, which Razor never picks on its own but which is all a
+/// Linux CI box has.
+pub fn gpu() -> razor_gpu::Gpu {
+    let gpu = razor_gpu::open(None).or_else(|e| {
+        eprintln!("no usable GPU ({e}), trying lavapipe");
+        razor_gpu::open_with(&razor_gpu::OpenOptions { backend: Some("vulkan".into()), adapter: Some("llvmpipe".into()) })
+    });
+    let gpu = gpu.expect("gpu");
+    eprintln!("GPU: {}", gpu.describe());
+    gpu
+}

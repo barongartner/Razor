@@ -24,8 +24,7 @@ struct Env {
 fn env() -> MutexGuard<'static, Env> {
     static E: OnceLock<Mutex<Env>> = OnceLock::new();
     E.get_or_init(|| {
-        let gpu = razor_gpu::open(None).expect("gpu");
-        eprintln!("GPU: {}", gpu.describe());
+        let gpu = common::gpu();
         let mut r = Renderer::new(&gpu);
         r.add_video_passes(vec![Box::new(Invert::new(&gpu)), Box::new(FillRed)]);
         r.wait_fonts();

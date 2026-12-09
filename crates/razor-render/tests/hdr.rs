@@ -186,8 +186,7 @@ fn iphone_hlg_through_the_upload_path() {
         return;
     }
     let out_dir = common::dir("hdr");
-    let gpu = razor_gpu::open(None).expect("gpu");
-    eprintln!("GPU: {}", gpu.describe());
+    let gpu = common::gpu();
     let mut r = Renderer::new(&gpu);
     let mut up = Uploader::new(&gpu);
 
@@ -357,8 +356,7 @@ fn to8(c: [f32; 3]) -> [u8; 3] {
 #[test]
 fn synthetic_hlg_through_the_upload_path() {
     let out_dir = common::dir("hdr");
-    let gpu = razor_gpu::open(None).expect("gpu");
-    eprintln!("GPU: {}", gpu.describe());
+    let gpu = common::gpu();
     let mut r = Renderer::new(&gpu);
     let mut up = Uploader::new(&gpu);
     let raw = synthetic_hlg_frame();
