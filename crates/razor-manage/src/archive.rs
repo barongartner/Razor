@@ -1,7 +1,7 @@
 //! Archive a project for backup, and restore it.
 //!
 //! An archive is a collected or consolidated project (see `consolidate`) in one folder:
-//! `<Name>.razor`, `Media\`, `Proxies\`, `Assets\`, `Cache\`, plus `Razor Bundle.json`, which
+//! `<Name>.razorproj`, `Media\`, `Proxies\`, `Assets\`, `Cache\`, plus `Razor Bundle.json`, which
 //! names the project file, the folder the project's paths were written for, and every file
 //! with its size. As a .zip, that folder is packed (stored, not compressed) and the staging
 //! copy removed.

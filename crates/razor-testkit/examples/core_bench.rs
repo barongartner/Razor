@@ -216,7 +216,7 @@ fn main() {
 
     let dir = std::env::temp_dir().join("razor-core-bench");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("long.razor");
+    let path = dir.join("long.razorproj");
     let (mut ser, mut save, mut load, mut parse) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..(n_edits / 8).max(10) {
         let s = Instant::now();

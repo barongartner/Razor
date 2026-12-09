@@ -1,4 +1,4 @@
-//! `razor-cli demo <out.razor>`: a small vertical project the fallback renderer can draw
+//! `razor-cli demo <out.razorproj>`: a small vertical project the fallback renderer can draw
 //! completely, for smoke tests on the helper (deploy.sh renders it after every install).
 //!
 //! 1080x1920 at 30 fps, background #14213d.

@@ -294,11 +294,11 @@ mod tests {
         let f = d.join("Settings.json");
         let mut s = Settings::default();
         for i in 0..20 {
-            s.add_recent(Path::new(&format!(r"C:\p{i}.razor")));
+            s.add_recent(Path::new(&format!(r"C:\p{i}.razorproj")));
         }
-        s.add_recent(Path::new(r"C:\p5.razor"));
+        s.add_recent(Path::new(r"C:\p5.razorproj"));
         assert_eq!(s.recent.len(), RECENT_KEEP);
-        assert_eq!(s.recent[0], PathBuf::from(r"C:\p5.razor"));
+        assert_eq!(s.recent[0], PathBuf::from(r"C:\p5.razorproj"));
         s.save_to(&f).unwrap();
         let back = Settings::load_from(&f);
         assert_eq!(back.recent, s.recent);
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn save_and_open_round_trip() {
         let d = scratch("io");
-        let path = d.join("Round Trip.razor");
+        let path = d.join("Round Trip.razorproj");
         let mut p = Project::new("Round Trip");
         p.revision = 7;
         p.save(&path).unwrap();

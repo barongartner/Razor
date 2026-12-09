@@ -235,7 +235,7 @@ impl Project {
 /// The job file for `razor-cli export <job.json>`:
 ///
 /// ```json
-/// {"project": "/home/baron/razor/jobs/x/Reel.razor",
+/// {"project": "/home/baron/razor/jobs/x/Reel.razorproj",
 ///  "remap": [["C:\\Users\\Baron\\Videos", "/home/baron/razor/media/x"]],
 ///  "preset": {"...": "razor-export's preset, passed through untouched"},
 ///  "range": [0.0, 30.0],
@@ -451,11 +451,11 @@ mod tests {
     #[test]
     fn job_and_events_round_trip() {
         let j: HelperExportJob = serde_json::from_str(
-            r#"{"project":"C:\\p\\a.razor","remap":[["C:\\p","/h/p"]],"preset":{"codec":"h264"},"range":[1.5,3],"output":"C:\\p\\out.mp4"}"#,
+            r#"{"project":"C:\\p\\a.razorproj","remap":[["C:\\p","/h/p"]],"preset":{"codec":"h264"},"range":[1.5,3],"output":"C:\\p\\out.mp4"}"#,
         )
         .unwrap();
         assert_eq!(j.range, Some([1.5, 3.0]));
-        assert_eq!(j.remap.apply(&j.project), "/h/p/a.razor");
+        assert_eq!(j.remap.apply(&j.project), "/h/p/a.razorproj");
         assert_eq!(j.sequence, None);
         let j2: HelperExportJob = serde_json::from_str(r#"{"project":"a","preset":null,"range":null,"output":"b"}"#).unwrap();
         assert!(j2.remap.is_empty() && j2.range.is_none());

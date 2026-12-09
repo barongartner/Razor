@@ -20,7 +20,7 @@ struct Session {
 impl Session {
     fn new(dir: &std::path::Path) -> Session {
         let p = rich();
-        let j = Journal::start_with(dir.join("Reel.razor.journal"), &p, false).unwrap();
+        let j = Journal::start_with(dir.join("Reel.razorproj.journal"), &p, false).unwrap();
         Session { states: vec![p.clone()], p, h: History::default(), j }
     }
     fn edit(&mut self, label: &str, f: impl FnOnce(&mut Project) -> EditResult<()>) {
@@ -167,9 +167,9 @@ fn damage_stops_replay_at_the_damaged_record() {
 #[test]
 fn save_flow_and_launch_check() {
     let dir = scratch("journal-flow");
-    let file = dir.join("Reel.razor");
+    let file = dir.join("Reel.razorproj");
     let jpath = Journal::path_for(&file);
-    assert_eq!(jpath.file_name().unwrap(), "Reel.razor.journal");
+    assert_eq!(jpath.file_name().unwrap(), "Reel.razorproj.journal");
 
     // Open (here: create and save), start the journal.
     let mut p = rich();

@@ -1,5 +1,5 @@
-//! Version history: the newest N autosaves of a project, each a timestamped `.razor` file in one
-//! folder ("Mustangs Reel 2026-12-08 21-14-03-120.razor", UTC). Writes are atomic (`atomic`: a
+//! Version history: the newest N autosaves of a project, each a timestamped `.razorproj` file in one
+//! folder ("Mustangs Reel 2026-12-08 21-14-03-120.razorproj", UTC). Writes are atomic (`atomic`: a
 //! temp file flushed and renamed over, retried while the folder is briefly locked), so a crash
 //! mid-save never leaves a broken version, and a save identical to the newest version writes
 //! nothing. Plain filesystem; no clock other than `save`'s now.

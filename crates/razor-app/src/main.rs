@@ -3,9 +3,9 @@
 //! automatically: build.rs sets `razor_panels` when `src/panels/mod.rs` exists).
 //!
 //! Usage:
-//!   Razor.exe [project.razor]
+//!   Razor.exe [project.razorproj]
 //!   Razor.exe mcp --port P --token T      the MCP bridge Claude talks to (razor-ai)
-//!   Razor.exe demo <out.razor> [cuts]     write the demo edit used for screenshots
+//!   Razor.exe demo <out.razorproj> [cuts]     write the demo edit used for screenshots
 //!   Razor.exe gpus                        list GPUs and the one Razor would pick
 //!
 //! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
@@ -164,7 +164,7 @@ fn main() {
     match args.get(1).map(|s| s.as_str()) {
         Some("demo") => {
             let Some(out) = args.get(2) else {
-                eprintln!("usage: Razor demo <out.razor> [cuts]");
+                eprintln!("usage: Razor demo <out.razorproj> [cuts]");
                 std::process::exit(2);
             };
             let cuts = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(120);

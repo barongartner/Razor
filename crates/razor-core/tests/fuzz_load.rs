@@ -59,7 +59,7 @@ fn check(bytes: &[u8], what: &str) -> bool {
 }
 
 fn base() -> String {
-    fixture("project-v1-full.razor")
+    fixture("project-v1-full.razorproj")
 }
 
 #[test]

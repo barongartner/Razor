@@ -29,9 +29,9 @@ $exe = Join-Path $InstallDir 'Razor.exe'
 $running = Get-Process -Name Razor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) { throw "Razor is running from $InstallDir. Close it, then uninstall." }
 
-# Registry. Only keys install.ps1 made. The extension key is shared (Blazor and PowerToys
-# use .razor too), so only Razor's own values come out of it, and the key itself only if
-# nothing else is left in it.
+# Registry. Only keys install.ps1 made. The extension key may be shared with other apps,
+# so only Razor's own values come out of it, and the key itself only if nothing else is
+# left in it.
 $hkcu = [Microsoft.Win32.Registry]::CurrentUser
 $root = $record.registryRoot
 $extName = if ($record.extension) { $record.extension } else { '.razorproj' }

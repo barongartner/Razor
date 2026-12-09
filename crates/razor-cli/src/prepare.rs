@@ -7,7 +7,7 @@ use razor_core::{FrameGraph, LayerSource, MediaId, Project, Rate, Sequence, Sequ
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Load a `.razor` file and remap its paths for this machine.
+/// Load a `.razorproj` file and remap its paths for this machine.
 pub fn load_project(path: &Path, remap: &PathRemap) -> CliResult<(Project, RemapReport)> {
     let text = std::fs::read_to_string(path).map_err(|e| CliError::io(path.display(), e))?;
     let mut p = Project::from_json(&text).map_err(|e| CliError::Project(format!("{}: {e}", path.display())))?;
@@ -177,14 +177,14 @@ mod tests {
     fn load_and_remap_from_disk() {
         let dir = std::env::temp_dir().join("razor-cli-test-load");
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("demo.razor");
+        let f = dir.join("demo.razorproj");
         demo_project().save(&f).unwrap();
         let mut r = PathRemap::new();
         r.push(r"F:\Space\Razor\Cache", "/home/baron/razor/cache");
         let (p, rep) = load_project(&f, &r).unwrap();
         assert_eq!(p.settings.cache_dir, "/home/baron/razor/cache");
         assert_eq!(rep.mapped, 1);
-        assert!(matches!(load_project(&dir.join("nope.razor"), &r), Err(CliError::Io(_))));
+        assert!(matches!(load_project(&dir.join("nope.razorproj"), &r), Err(CliError::Io(_))));
         std::fs::write(&f, "{not json").unwrap();
         assert!(matches!(load_project(&f, &r), Err(CliError::Project(_))));
     }

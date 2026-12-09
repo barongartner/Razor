@@ -1,6 +1,6 @@
 //! A demo edit built from the generated test media (F:\Space\Razor\TestMedia\shell): cuts with
 //! linked audio, B-roll, titles, music, transitions, markers, labels, speed changes and effects.
-//! Used for screenshots and the timeline benchmark (`Razor.exe demo <out.razor> [clips]`).
+//! Used for screenshots and the timeline benchmark (`Razor.exe demo <out.razorproj> [clips]`).
 
 use super::import::MediaProber;
 use razor_core::ops::PlaceMode;

@@ -42,7 +42,7 @@ fn keeps_the_newest_n_and_skips_repeats() {
     assert_eq!(v.saved_ms, base + 240_001);
     assert_eq!(vs.latest().unwrap().unwrap(), v);
     // No temp files left behind; files from other projects are left alone.
-    std::fs::write(vs.dir().join("Other Project 2026-12-08 21-14-03-120.razor"), "{}").unwrap();
+    std::fs::write(vs.dir().join("Other Project 2026-12-08 21-14-03-120.razorproj"), "{}").unwrap();
     let names: Vec<String> = std::fs::read_dir(vs.dir()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
     assert_eq!(vs.list().unwrap().len(), 3);

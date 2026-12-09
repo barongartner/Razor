@@ -2,7 +2,7 @@
 //! keyboard.
 //!
 //! - `RAZOR_SHOT=<png>` opens, renders a few frames, saves a screenshot and exits.
-//!   `RAZOR_SHOT_PAGE=media|cut|edit|color|audio|export`, `RAZOR_SHOT_PROJECT=<file.razor>` or
+//!   `RAZOR_SHOT_PAGE=media|cut|edit|color|audio|export`, `RAZOR_SHOT_PROJECT=<file.razorproj>` or
 //!   `RAZOR_SHOT_DEMO=<cuts>` (build the demo edit), `RAZOR_SHOT_PLAYHEAD=<secs>`,
 //!   `RAZOR_SHOT_PPS=<pixels per second>`, `RAZOR_SHOT_SELECT=1` (select the clip under the
 //!   playhead), `RAZOR_SHOT_SAFE=1`, `RAZOR_SHOT_DRAG=move|trim|drop` (freeze a drag mid-way;

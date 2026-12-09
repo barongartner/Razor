@@ -1302,13 +1302,13 @@ mod tests {
     #[test]
     fn exports_default_next_to_the_project_or_in_videos_never_relative() {
         let root = std::env::temp_dir();
-        let proj = root.join("Shoot").join("Edit.razor");
+        let proj = root.join("Shoot").join("Edit.razorproj");
         assert_eq!(default_folder(Some(&proj), Some(root.join("Videos")), None), root.join("Shoot"));
         assert_eq!(default_folder(None, Some(root.join("Vids")), Some(root.join("home"))), root.join("Vids"));
         assert_eq!(default_folder(None, None, Some(root.join("home"))), root.join("home").join("Videos"));
         // A bare file name (no folder) or a relative one never leaves a relative path.
-        assert!(default_folder(Some(Path::new("Edit.razor")), None, None).is_absolute());
-        assert!(default_folder(Some(Path::new("rel/Edit.razor")), None, None).is_absolute());
+        assert!(default_folder(Some(Path::new("Edit.razorproj")), None, None).is_absolute());
+        assert!(default_folder(Some(Path::new("rel/Edit.razorproj")), None, None).is_absolute());
     }
 
     #[test]

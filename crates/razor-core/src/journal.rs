@@ -54,7 +54,7 @@ pub struct Recovered {
 }
 
 impl Journal {
-    /// `Reel.razor` -> `Reel.razor.journal`.
+    /// `Reel.razorproj` -> `Reel.razorproj.journal`.
     pub fn path_for(project_file: &Path) -> PathBuf {
         let mut s = project_file.as_os_str().to_owned();
         s.push(".journal");

@@ -82,7 +82,7 @@ fn append_ext(path: &Path, ext: &str) -> PathBuf {
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A temp name next to `path` no other save (this process or another) is using:
-/// `Reel.razor.<pid>-<n>.tmp`.
+/// `Reel.razorproj.<pid>-<n>.tmp`.
 pub fn temp_path(path: &Path) -> PathBuf {
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     append_ext(path, &format!("{}-{n}.tmp", std::process::id()))
