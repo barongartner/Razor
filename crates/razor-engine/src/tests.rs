@@ -351,6 +351,62 @@ fn slow_decode_drops_frames_but_never_drifts() {
 }
 
 #[test]
+fn dropping_playback_lowers_the_preview_resolution() {
+    let (p, _, seq) = test_project(12);
+    // Decode keeps up but compositing doesn't: 45 ms a frame for a 30 fps sequence.
+    let cfg = SimCfg { render: 45 * MS, ..Default::default() };
+    let mut s = Sim::with_project(cfg, &p, seq);
+    s.run(300 * MS);
+    s.cmd(Cmd::Play);
+    s.run(Duration::from_secs(4));
+    let st = s.stats();
+    assert!(st.scale_steps >= 1 && st.preview_scale < 1.0, "{st:?}");
+    let late = s.latest().unwrap();
+    assert!(late.frame.scale < 1.0, "playing frames come out smaller: {}", late.frame.scale);
+    // Compositing gets cheap again: after a few seconds without a drop it steps back up.
+    s.render_latency = 3 * MS;
+    s.run(Duration::from_secs(12));
+    let up = s.stats();
+    assert!(up.preview_scale > st.preview_scale, "{up:?}");
+    // Paused frames are full size.
+    s.cmd(Cmd::Pause);
+    s.run(200 * MS);
+    assert_eq!(s.latest().unwrap().frame.scale, 1.0);
+    // A new scale setting starts over from it.
+    s.cmd(Cmd::SetScale { playing: 1.0, paused: 1.0 });
+    s.cmd(Cmd::Seek(Time::ZERO));
+    s.cmd(Cmd::Play);
+    s.run(100 * MS);
+    assert_eq!(s.stats().preview_scale, 1.0);
+}
+
+#[test]
+fn decode_bound_drops_keep_the_preview_resolution() {
+    let (p, _, seq) = test_project(3);
+    // Two workers at 100 ms a frame: decoding is late, compositing isn't. A smaller picture
+    // wouldn't decode any faster, so the resolution stays.
+    let cfg = SimCfg { accurate: 100 * MS, ..Default::default() };
+    let mut s = Sim::with_project(cfg, &p, seq);
+    s.run(300 * MS);
+    s.cmd(Cmd::Play);
+    s.run(Duration::from_secs(4));
+    let st = s.stats();
+    assert!(st.dropped >= 20, "{st:?}");
+    assert_eq!((st.scale_steps, st.preview_scale), (0, 1.0), "{st:?}");
+}
+
+#[test]
+fn smooth_playback_keeps_the_preview_resolution() {
+    let (p, _, seq) = test_project(3);
+    let mut s = Sim::with_project(SimCfg::default(), &p, seq);
+    s.run(30 * MS);
+    s.cmd(Cmd::Play);
+    s.run(Duration::from_secs(3));
+    let st = s.stats();
+    assert_eq!((st.scale_steps, st.preview_scale, st.dropped), (0, 1.0, 0), "{st:?}");
+}
+
+#[test]
 fn seek_cancels_stale_work() {
     let (p, _, seq) = test_project(4);
     let cfg = SimCfg { workers: 1, accurate: 200 * MS, ..Default::default() };

@@ -134,6 +134,7 @@ struct Shared {
     cfg: PoolConfig,
     next_id: AtomicU64,
     decoded: AtomicU64,
+    seeks: AtomicU64,
     hw_open: Arc<AtomicUsize>,
 }
 
@@ -160,6 +161,7 @@ impl DecodePool {
             cfg,
             next_id: AtomicU64::new(1),
             decoded: AtomicU64::new(0),
+            seeks: AtomicU64::new(0),
             hw_open: Arc::new(AtomicUsize::new(0)),
         });
         let threads = (0..workers)
@@ -226,6 +228,11 @@ impl DecodePool {
     /// Frames decoded by the pool so far (not cache hits).
     pub fn decoded(&self) -> u64 {
         self.shared.decoded.load(Ordering::Relaxed)
+    }
+
+    /// Container seeks the pool's decoders made so far (playback in order makes none).
+    pub fn seeks(&self) -> u64 {
+        self.shared.seeks.load(Ordering::Relaxed)
     }
 
     /// Open decoders (busy and idle).
@@ -399,13 +406,14 @@ fn run_job(s: &Shared, job: &Job, dec: Option<Pooled>) -> Option<Pooled> {
 /// Run the decode on `dec`. False when the decoder broke and should be closed.
 fn decode_with(s: &Shared, job: &Job, dec: &mut VideoDecoder) -> bool {
     let req = &job.req;
-    let before = dec.stats().frames_decoded;
+    let (before, seeks) = (dec.stats().frames_decoded, dec.stats().seeks);
     let cancel = || job.cancel.load(Ordering::Relaxed);
     let result = match req.accuracy {
         Accuracy::Exact => dec.seek_to_cancellable(req.time, &cancel),
         Accuracy::Fast => dec.seek_fast(req.time).map(Some),
     };
     s.decoded.fetch_add(dec.stats().frames_decoded - before, Ordering::Relaxed);
+    s.seeks.fetch_add(dec.stats().seeks - seeks, Ordering::Relaxed);
     match result {
         Ok(Some(f)) => {
             s.cache.insert(req.media, f.clone());

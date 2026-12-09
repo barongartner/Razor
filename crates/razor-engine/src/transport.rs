@@ -68,6 +68,8 @@ pub struct Transport {
     rate: Rate,
     mark_in: Option<Time>,
     mark_out: Option<Time>,
+    /// Source monitor: play stops at the out mark (see `set_stop_at_out`).
+    stop_at_out: bool,
     epoch: u64,
 }
 
@@ -89,6 +91,7 @@ impl Transport {
             rate,
             mark_in: None,
             mark_out: None,
+            stop_at_out: false,
             epoch: 0,
         }
     }
@@ -143,9 +146,37 @@ impl Transport {
                 self.epoch += 1;
             }
         }
+        // Source monitor: an out mark set ahead of the playhead while it plays is where it stops.
+        if self.playing() && self.stop_at_out && self.speed > 0.0 && self.around.is_none() {
+            self.stop_at = self.mark_out.filter(|o| *o > Time::ZERO && *o <= self.duration && self.pos < *o);
+        }
         if self.playing() {
             self.active_loop = self.compute_loop();
         }
+    }
+
+    /// Source monitor behaviour: Play from before the out mark stops at it, and Play at the
+    /// out mark (or at the end) starts over from the in mark. The program monitor plays
+    /// through its marks and starts over from the beginning.
+    pub fn set_stop_at_out(&mut self, on: bool) {
+        self.stop_at_out = on;
+    }
+
+    /// Where Play at the end starts over.
+    fn restart_point(&self) -> Time {
+        if self.stop_at_out {
+            self.mark_in.filter(|i| *i < self.last_frame()).unwrap_or(Time::ZERO)
+        } else {
+            Time::ZERO
+        }
+    }
+
+    /// Start of the last frame before `t`.
+    fn frame_before(&self, t: Time) -> Time {
+        if t <= Time::ZERO {
+            return Time::ZERO;
+        }
+        Time::from_frames((t - Time(1)).frame(self.rate), self.rate)
     }
 
     /// Record where the clock is (engine, while playing). Doesn't restart anything.
@@ -203,15 +234,30 @@ impl Transport {
         t.clamp(Time::ZERO, self.duration)
     }
 
-    /// Space bar play: 1x forward. At the end it starts over from the beginning.
+    /// Space bar play: 1x forward. At the end it starts over from the beginning (the source
+    /// monitor: from its in mark, and it stops at its out mark).
     pub fn play(&mut self) {
         self.around = None;
         self.stop_at = None;
+        let out = self.mark_out.filter(|o| self.stop_at_out && *o > Time::ZERO && *o <= self.duration);
         if self.mode == Mode::Playing && self.speed == 1.0 {
+            self.stop_at = out.filter(|o| self.pos < *o);
+            self.active_loop = self.compute_loop();
             return;
         }
-        if self.duration > Time::ZERO && self.pos >= self.last_frame() {
-            self.pos = if self.looping { self.loop_range_now().start } else { Time::ZERO };
+        match out {
+            Some(o) if self.pos < o => {
+                if self.pos >= self.frame_before(o) {
+                    self.pos = self.restart_point();
+                }
+                self.stop_at = (self.pos < o).then_some(o);
+            }
+            _ => {
+                if self.duration > Time::ZERO && self.pos >= self.last_frame() {
+                    self.pos = if self.looping { self.loop_range_now().start } else { self.restart_point() };
+                    self.stop_at = out.filter(|o| self.pos < *o);
+                }
+            }
         }
         self.start(1.0, 1);
     }
@@ -555,6 +601,51 @@ mod tests {
         x.seek(t(0.5));
         x.press(ShuttleKey::J, Duration::ZERO);
         assert_eq!(x.advance(t(-0.1)), Advance::Stopped { at: Time::ZERO });
+    }
+
+    #[test]
+    fn source_play_stops_at_out_and_starts_over_from_in() {
+        let mut x = tr();
+        x.set_stop_at_out(true);
+        x.set_bounds(t(10.0), Rate::FPS_30, Some(t(2.0)), Some(t(4.0)));
+        x.seek(t(3.0));
+        x.play();
+        let last_in = Time::from_frames(119, Rate::FPS_30);
+        assert_eq!(x.advance(t(4.01)), Advance::Stopped { at: last_in });
+        // Play again at the out mark: back to the in mark, stopping at the out again.
+        x.play();
+        assert_eq!(x.pos(), t(2.0));
+        assert!(x.playing());
+        assert_eq!(x.advance(t(4.0)), Advance::Stopped { at: last_in });
+        // Past the out mark it plays to the end, and at the end it starts over from the in.
+        x.seek(t(6.0));
+        x.play();
+        assert_eq!(x.advance(t(10.0)), Advance::Stopped { at: x.last_frame() });
+        x.play();
+        assert_eq!(x.pos(), t(2.0));
+        // Without marks the end starts over from zero.
+        x.pause();
+        x.set_bounds(t(10.0), Rate::FPS_30, None, None);
+        x.seek(t(10.0));
+        x.play();
+        assert_eq!(x.pos(), Time::ZERO);
+        // An out mark set ahead of the playhead while it plays is where it stops.
+        x.seek(t(1.0));
+        x.set_bounds(t(10.0), Rate::FPS_30, None, Some(t(3.0)));
+        assert_eq!(x.advance(t(3.0)), Advance::Stopped { at: Time::from_frames(89, Rate::FPS_30) });
+    }
+
+    #[test]
+    fn program_play_at_end_starts_over_from_zero_through_marks() {
+        let mut x = tr();
+        x.set_bounds(t(10.0), Rate::FPS_30, Some(t(2.0)), Some(t(4.0)));
+        x.seek(t(3.0));
+        x.play();
+        assert_eq!(x.advance(t(4.5)), Advance::Continue);
+        assert_eq!(x.advance(t(10.0)), Advance::Stopped { at: x.last_frame() });
+        x.play();
+        assert_eq!(x.pos(), Time::ZERO);
+        assert!(x.playing());
     }
 
     #[test]

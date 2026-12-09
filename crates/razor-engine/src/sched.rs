@@ -39,6 +39,18 @@ const BAR_CHECK_PER_TICK: usize = 48;
 /// Scale flag for keyframe-fast composites (scrub and fast shuttle), cached apart from exact
 /// frames so they never stand in for one outside scrubbing and fast shuttle.
 const INEXACT: u16 = 0x8000;
+/// Auto preview resolution: display ticks per verdict, the share of them dropped that steps the
+/// playing scale down (half, then quarter), and the lowest it goes. It only steps down while
+/// compositing takes at least `ADAPT_RENDER_SHARE` of a frame's time: decoders always decode
+/// whole frames, so when decoding is what's late a smaller picture wouldn't help. After
+/// `ADAPT_UP_AFTER` verdicts in a row without a drop it steps back up.
+const ADAPT_TICKS: u32 = 30;
+const ADAPT_DROP_SHARE: f64 = 0.2;
+const ADAPT_RENDER_SHARE: f64 = 0.4;
+const ADAPT_UP_AFTER: u32 = 5;
+const MIN_AUTO_SCALE: u16 = 250;
+/// Playback start-up (first decodes, pipelines warming) doesn't count against the scale.
+const ADAPT_WARMUP: Duration = Duration::from_millis(1000);
 
 pub(crate) enum Cmd {
     SetProject(Arc<Project>),
@@ -261,6 +273,13 @@ pub(crate) struct Core<D: DecodeService, O: FrameHandle> {
     grid_origin: i64,
     play_scale: u16,
     paused_scale: u16,
+    /// The playing scale in use: `play_scale`, or lower after playback kept dropping frames.
+    auto_scale: u16,
+    /// Display ticks and dropped ones since the last auto-scale verdict, clean verdicts in a
+    /// row, and when play began.
+    adapt: (u32, u32),
+    adapt_clean: u32,
+    play_began: Duration,
     around: (Time, Time),
 
     cache: FrameCache<O>,
@@ -351,6 +370,10 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             grid_origin: 0,
             play_scale: scale_of(p.play_scale),
             paused_scale: scale_of(p.paused_scale),
+            auto_scale: scale_of(p.play_scale),
+            adapt: (0, 0),
+            adapt_clean: 0,
+            play_began: Duration::ZERO,
             around: p.around,
             cache: FrameCache::new(p.cache_bytes),
             jobs: HashMap::with_capacity(128),
@@ -429,6 +452,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             Cmd::SetScale { playing, paused } => {
                 self.play_scale = scale_of(playing);
                 self.paused_scale = scale_of(paused);
+                self.auto_scale = self.play_scale;
             }
             Cmd::SetCacheBudget(b) => self.cache.set_budget(b),
             Cmd::RenderPreviews(r) => self.queue_previews(r),
@@ -606,13 +630,15 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             let tf = self.target_frame();
             if self.last_target != Some(tf) {
                 if let Some(prev) = self.last_target {
-                    if !self.last_target_shown {
+                    let dropped = !self.last_target_shown;
+                    if dropped {
                         self.stats.s.dropped += 1;
                         if self.transport.speed().abs() <= 1.0 && matches!(self.target, Some(Target::Sequence(_))) {
                             self.heavy.insert(prev);
                             self.heavy_dirty = true;
                         }
                     }
+                    self.adapt_scale(now, dropped);
                 }
                 self.last_target = Some(tf);
                 self.last_target_shown = self.shown.as_ref().is_some_and(|s| Some(s.target) == self.target && s.frame == tf);
@@ -698,11 +724,13 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
                         let rate = item.info.video.as_ref().map(|v| v.rate).unwrap_or_default();
                         let duration =
                             if item.info.duration >= Time::MAX { p.default_still_duration() } else { item.info.duration };
-                        bounds = Some((Info { rate, duration }, None, None));
+                        let (a, b) = p.source_marks(m);
+                        bounds = Some((Info { rate, duration }, a, b));
                     }
                 }
             }
         }
+        self.transport.set_stop_at_out(matches!(self.target, Some(Target::Source(_))));
         match bounds {
             Some((info, a, b)) => {
                 self.info = Some(info);
@@ -735,6 +763,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         }
         self.target = t;
         self.shown = None;
+        self.auto_scale = self.play_scale;
         self.heavy.clear();
         self.heavy_dirty = true;
         self.rendered_dirty = true;
@@ -788,6 +817,9 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
                 None => false,
             };
             self.clock.start(now, pos, speed, audio_ok);
+            self.play_began = now;
+            self.adapt = (0, 0);
+            self.adapt_clean = 0;
             self.grid_origin = self.info.map(|i| pos.frame(i.rate)).unwrap_or(0);
         } else {
             self.clock.stop(pos);
@@ -833,7 +865,67 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
     }
 
     fn cur_scale(&self) -> u16 {
-        if self.transport.mode() == Mode::Paused { self.paused_scale } else { self.play_scale }
+        match self.transport.mode() {
+            Mode::Paused => self.paused_scale,
+            Mode::Playing => self.auto_scale,
+            Mode::Scrubbing => self.play_scale,
+        }
+    }
+
+    /// A scale auto preview resolution used before stepping down to the current one.
+    fn above_on_ladder(&self, s: u16) -> bool {
+        let mut x = self.play_scale;
+        while x > self.auto_scale {
+            if x == s {
+                return true;
+            }
+            x = (x / 2).max(MIN_AUTO_SCALE);
+        }
+        false
+    }
+
+    /// A job for this frame is already running at a higher rung of the ladder.
+    fn ladder_job(&self, target: Target, frame: i64, kind: Kind) -> bool {
+        let mut x = self.play_scale;
+        while x > self.auto_scale {
+            if self.job_index.contains_key(&(FrameKey { target, frame, scale: x }, kind)) {
+                return true;
+            }
+            x = (x / 2).max(MIN_AUTO_SCALE);
+        }
+        false
+    }
+
+    /// Auto preview resolution: while 1x playback keeps dropping frames because compositing
+    /// can't keep up, draw it smaller (half, then quarter of the playing scale); back up a step
+    /// after a few seconds without a drop. Paused frames are always full quality.
+    fn adapt_scale(&mut self, now: Duration, dropped: bool) {
+        if self.transport.speed().abs() > 1.0 + 1e-9 || now.saturating_sub(self.play_began) < ADAPT_WARMUP {
+            return;
+        }
+        self.adapt.0 += 1;
+        if dropped {
+            self.adapt.1 += 1;
+        }
+        if self.adapt.0 < ADAPT_TICKS {
+            return;
+        }
+        let share = self.adapt.1 as f64 / self.adapt.0 as f64;
+        let clean = self.adapt.1 == 0;
+        self.adapt = (0, 0);
+        let frame_ms = self.info.map(|i| i.rate.frame_duration().secs() * 1000.0).unwrap_or(33.3);
+        let render_bound = self.stats.s.render_ms as f64 >= ADAPT_RENDER_SHARE * frame_ms;
+        if share > ADAPT_DROP_SHARE && render_bound && self.auto_scale > MIN_AUTO_SCALE {
+            self.auto_scale = (self.auto_scale / 2).max(MIN_AUTO_SCALE);
+            self.stats.s.scale_steps += 1;
+            self.adapt_clean = 0;
+            return;
+        }
+        self.adapt_clean = if clean { self.adapt_clean + 1 } else { 0 };
+        if self.adapt_clean >= ADAPT_UP_AFTER && self.auto_scale < self.play_scale {
+            self.auto_scale = (self.auto_scale * 2).min(self.play_scale);
+            self.adapt_clean = 0;
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1242,7 +1334,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         let depth = (k_min + LOOKAHEAD_MARGIN).clamp(MIN_DEPTH, MAX_DEPTH);
         self.stats.s.lookahead = depth;
         let kind = if s >= FAST_SHUTTLE { Kind::Fast } else { Kind::Exact };
-        let scale = self.play_scale;
+        let scale = self.auto_scale;
 
         // The frames to show next, in display order, each with the last tick that shows it.
         let mut frames = std::mem::take(&mut self.plan_frames);
@@ -1270,6 +1362,12 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             if ours && frames.iter().any(|&(_, f)| f == j.key.frame) {
                 continue;
             }
+            // Started before the auto preview resolution stepped down: let it finish (its
+            // decode is most of the work) instead of starting the frame over.
+            if j.key.target == target && self.above_on_ladder(j.key.scale) && frames.iter().any(|&(_, f)| f == j.key.frame) {
+                self.wanted.push((j.key, j.kind));
+                continue;
+            }
             let ahead = (j.key.frame - tf) * dir;
             let t = Time::from_frames(j.key.frame, info.rate);
             if ours && ahead > 0 && ahead <= reach && self.transport.map_ahead(t) == Some(t) {
@@ -1286,7 +1384,10 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         self.flush_cancels();
         let has_job = |c: &Self, f: i64| {
             let key = FrameKey { target, frame: f, scale };
-            c.job_index.contains_key(&(key, kind)) || (kind == Kind::Fast && c.job_index.contains_key(&(key, Kind::Exact)))
+            c.job_index.contains_key(&(key, kind))
+                || (kind == Kind::Fast && c.job_index.contains_key(&(key, Kind::Exact)))
+                // Started at a scale auto preview resolution has left since: still on its way.
+                || c.ladder_job(target, f, kind)
         };
         // Decoders finish in request order, so a new request goes after the furthest frame
         // already on its way; a nearer one would come back after it, too late.
@@ -1311,6 +1412,9 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
                 if self.predicted(self.reqs.len() + orphans) > window_end {
                     continue;
                 }
+            }
+            if self.ladder_job(target, f, kind) {
+                continue;
             }
             let prio = if k == 0 { Priority::Now } else { Priority::Soon };
             if self.ensure(target, f, kind, prio, scale) == State::Started {
@@ -1430,8 +1534,9 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         let tf = self.target_frame();
         let mode = self.transport.mode();
         let (s1, s2) = match mode {
-            Mode::Paused => (self.paused_scale, self.play_scale),
-            _ => (self.play_scale, self.paused_scale),
+            Mode::Paused => (self.paused_scale, self.auto_scale),
+            Mode::Playing => (self.auto_scale, self.paused_scale),
+            Mode::Scrubbing => (self.play_scale, self.paused_scale),
         };
         let speed = self.transport.speed().abs();
         let fast = mode == Mode::Scrubbing || (mode == Mode::Playing && speed >= FAST_SHUTTLE);
@@ -1657,6 +1762,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             s.renders_in_flight = self.renders_display + self.renders_preview;
             s.clock = self.clock.source();
             s.speed = self.transport.speed();
+            s.preview_scale = self.auto_scale as f32 / 1000.0;
             s.preview_progress = self
                 .preview_run
                 .as_ref()

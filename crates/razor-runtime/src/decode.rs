@@ -223,6 +223,10 @@ fn forward(inner: Arc<HubInner>, rx: Receiver<FrameReply>) {
         };
         let Some(p) = p else { continue };
         inner.delivered.fetch_add(1, Ordering::Relaxed);
+        if decode_log() {
+            let how = if r.result.is_err() { "failed" } else if r.from_cache { "from the cache" } else { "decoded" };
+            eprintln!("decode: engine {} gets {} at {:.3} s, {how}", p.owner, p.id, p.time.secs());
+        }
         let result = r.result.map(|video| {
             let exact = match p.mode {
                 DecodeMode::Accurate => true,
@@ -233,6 +237,12 @@ fn forward(inner: Arc<HubInner>, rx: Receiver<FrameReply>) {
         });
         let _ = p.reply.send(DecodeResult { id: p.id, result });
     }
+}
+
+/// `RAZOR_DECODE_LOG=1`: print every request and result (diagnosing playback).
+fn decode_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RAZOR_DECODE_LOG").is_some())
 }
 
 /// True when `f` is the frame on screen at `t` (stills show at every time).
@@ -286,6 +296,9 @@ impl DecodeService for MediaDecoder {
             b.lanes.insert((self.owner, req.id), lane);
         }
         inner.submitted.fetch_add(1, Ordering::Relaxed);
+        if decode_log() {
+            eprintln!("decode: engine {} asks {} at {:.3} s {:?} {:?} (lane {lane})", self.owner, req.id, req.time.secs(), req.mode, req.priority);
+        }
         let accuracy = match req.mode {
             DecodeMode::Accurate => Accuracy::Exact,
             DecodeMode::Fast => Accuracy::Fast,

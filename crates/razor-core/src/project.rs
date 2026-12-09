@@ -112,6 +112,19 @@ pub struct Project {
     /// so they keep working when the template library changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<crate::template::Template>,
+    /// Source monitor in and out marks per media item (`Project::set_source_marks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_marks: Vec<SourceMarks>,
+}
+
+/// A media item's source monitor marks. The out mark is exclusive (after the last frame in).
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceMarks {
+    pub media: MediaId,
+    #[serde(default)]
+    pub mark_in: Option<Time>,
+    #[serde(default)]
+    pub mark_out: Option<Time>,
 }
 
 impl Project {
@@ -131,6 +144,7 @@ impl Project {
             title_styles: Vec::new(),
             subclips: Vec::new(),
             templates: Vec::new(),
+            source_marks: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);

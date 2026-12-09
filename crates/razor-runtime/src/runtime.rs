@@ -1,7 +1,11 @@
-//! `Runtime`: what the app creates. It owns the decode pool, the audio outputs, the render
+//! `Runtime`: what the app creates. It owns the decode pool, the audio output, the render
 //! thread with its compositor slot, and the program and source monitor engines.
+//!
+//! One audio output serves both engines (`AudioPort`): only one monitor plays at a time, and
+//! the one that starts playing takes the device over. `play_source` and `play` pause the other
+//! engine first, so the picture that isn't heard doesn't keep running either.
 
-use crate::audio::ProgramAudio;
+use crate::audio::{AudioPort, ProgramAudio};
 use crate::cpu::CpuCompositor;
 use crate::decode::{DecodeHub, MediaDecoder, MediaFrame};
 #[cfg(feature = "gpu")]
@@ -26,11 +30,12 @@ pub struct RuntimeConfig {
     pub frame_cache_bytes: usize,
     /// Both engines use it (composited-frame cache, preview scales, play-around).
     pub engine: EngineConfig,
-    /// Sound output. None: no audio at all, the engines run on the wall clock.
+    /// Sound output (one, shared by both engines). None: no audio at all, the engines run on
+    /// the wall clock.
     pub audio: Option<OutputConfig>,
     /// Decode and mix as usual but send silence to the device (tests on a PC with speakers).
     pub mute: bool,
-    /// Make the source monitor engine (with its own audio output).
+    /// Make the source monitor engine (it shares the audio output with the program).
     pub source_monitor: bool,
     /// Ask Windows for 1 ms timer resolution while the runtime lives, so the engine wakes on
     /// frame boundaries instead of the default 15.6 ms ticks.
@@ -105,8 +110,8 @@ pub struct Runtime<O: FrameHandle> {
     source: Option<Engine<MediaDecoder, O>>,
     render: RenderThread<MediaFrame, O>,
     slot: CompositorSlot<O>,
-    program_audio: Option<Arc<ProgramAudio>>,
-    source_audio: Option<Arc<ProgramAudio>>,
+    audio: Option<Arc<ProgramAudio>>,
+    ports: Vec<Arc<AudioPort>>,
     hub: Arc<DecodeHub>,
     project: Mutex<Option<Arc<Project>>>,
     engine_cache_bytes: usize,
@@ -127,24 +132,18 @@ impl<O: FrameHandle> Runtime<O> {
         let hub = DecodeHub::new(cfg.pool.clone(), cfg.frame_cache_bytes);
         let slot = CompositorSlot::empty();
         let render = RenderThread::spawn(slot.clone());
-        let audio = |on: bool| -> Option<Arc<ProgramAudio>> {
-            if !on {
-                return None;
-            }
-            cfg.audio.clone().map(|c| Arc::new(ProgramAudio::start(c, cfg.mute)))
-        };
-        let program_audio = audio(true);
-        let source_audio = audio(cfg.source_monitor);
-        let as_out = |a: &Option<Arc<ProgramAudio>>| a.clone().map(|a| a as Arc<dyn AudioOut>);
-        let program = Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), as_out(&program_audio), encoders);
-        let source = cfg.source_monitor.then(|| Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), as_out(&source_audio), None));
+        let audio = cfg.audio.clone().map(|c| Arc::new(ProgramAudio::start(c, cfg.mute)));
+        let ports = audio.as_ref().map(|a| AudioPort::split(a.clone(), 2)).unwrap_or_default();
+        let port = |i: usize| ports.get(i).map(|p| p.clone() as Arc<dyn AudioOut>);
+        let program = Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), port(0), encoders);
+        let source = cfg.source_monitor.then(|| Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), port(1), None));
         Runtime {
             program,
             source,
             render,
             slot,
-            program_audio,
-            source_audio,
+            audio,
+            ports,
             hub,
             project: Mutex::new(None),
             engine_cache_bytes: cfg.engine.cache_bytes,
@@ -216,11 +215,17 @@ impl<O: FrameHandle> Runtime<O> {
     pub fn source(&self) -> Option<&Engine<MediaDecoder, O>> {
         self.source.as_ref()
     }
+    /// The audio output (both engines play through it; the meters show whichever plays).
     pub fn program_audio(&self) -> Option<&Arc<ProgramAudio>> {
-        self.program_audio.as_ref()
+        self.audio.as_ref()
     }
+    /// The same output as `program_audio` (there's one), while the source monitor exists.
     pub fn source_audio(&self) -> Option<&Arc<ProgramAudio>> {
-        self.source_audio.as_ref()
+        self.source.as_ref().and(self.audio.as_ref())
+    }
+    /// True while the source monitor's engine has the audio output.
+    pub fn source_has_audio(&self) -> bool {
+        self.ports.get(1).is_some_and(|p| p.owns())
     }
     pub fn decode(&self) -> &Arc<DecodeHub> {
         &self.hub
@@ -231,8 +236,32 @@ impl<O: FrameHandle> Runtime<O> {
 
     // --- program transport ---
 
+    /// Play the program (pauses the source monitor: one engine plays at a time).
     pub fn play(&self) {
+        // Unconditionally: a play command still on its way wouldn't show in `is_playing` yet.
+        if let Some(s) = &self.source {
+            s.pause();
+        }
         self.program.play();
+    }
+
+    // --- source transport ---
+
+    /// Play the source monitor (pauses the program). It takes the audio output over.
+    pub fn play_source(&self) {
+        let Some(s) = &self.source else { return };
+        self.program.pause();
+        s.play();
+    }
+    pub fn pause_source(&self) {
+        if let Some(s) = &self.source {
+            s.pause();
+        }
+    }
+    pub fn seek_source(&self, t: Time) {
+        if let Some(s) = &self.source {
+            s.seek(t);
+        }
     }
     pub fn pause(&self) {
         self.program.pause();

@@ -43,6 +43,7 @@
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
+//! - `source_marks.rs`: source monitor in and out marks per media item (undoable)
 
 pub(crate) mod common;
 mod captions;
@@ -67,6 +68,7 @@ mod reframe;
 mod ingest;
 mod templates;
 mod hdr;
+mod source_marks;
 mod timeline;
 mod voiceover;
 
