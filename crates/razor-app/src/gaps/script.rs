@@ -3,7 +3,7 @@
 //!
 //! - `revert` (open File > Revert To...), `revert-pick:<row>`, `revert-view`, `revert-restore`,
 //!   `revert-back`
-//! - `ws-save:<name>`, `ws:<name>`, `ws-delete:<name>`, `ws-reset`
+//! - `ws-save:<name>`, `ws:<name>`, `ws-delete:<name>`, `ws-reset`, `ws-prompt` (Save As)
 //! - `compare:off|wipe|side`, `wipe:<0..1>`, `grade:<V1@secs>` (adds Black & White)
 //! - `duck`, `duck-music:<A2,...>`, `duck-dialogue:<A1,...>`, `duck-amount:<dB>`, `duck-run`
 //!   (waits until done)
@@ -47,6 +47,7 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
         "ws" => workspaces::switch(app, arg),
         "ws-delete" => workspaces::delete(app, arg),
         "ws-reset" => workspaces::reset(app),
+        "ws-prompt" => menu(app, ctx, Cmd::WorkspaceSaveAs),
         "compare" => {
             app.set_page(crate::shell::pages::Page::Color);
             app.cx.compare.mode = match arg {
