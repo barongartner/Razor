@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 124" width="168" height="124">
-  <!-- The split edit without its tile, for dark UI (welcome screen, empty states).
-       Steel = outgoing shot, amber = incoming shot, picture over sound, J-cut. -->
-  <rect x="0" y="0" width="98" height="54" rx="4" fill="#E6E8EC"/>
-  <rect x="112" y="0" width="56" height="54" rx="4" fill="#F2A93B"/>
-  <rect x="0" y="70" width="46" height="54" rx="4" fill="#E6E8EC"/>
-  <rect x="60" y="70" width="108" height="54" rx="4" fill="#F2A93B"/>
+  <!-- The split edit without its tile, for dark UI (welcome screen, empty timeline).
+       Steel = outgoing shot, amber = incoming shot, picture over sound, J-cut.
+       Square ends: the tracks are cut off by the frame, same as in the icon. -->
+  <rect x="0" y="0" width="98" height="54" fill="#E6E8EC"/>
+  <rect x="112" y="0" width="56" height="54" fill="#F2A93B"/>
+  <rect x="0" y="70" width="46" height="54" fill="#E6E8EC"/>
+  <rect x="60" y="70" width="108" height="54" fill="#F2A93B"/>
 </svg>

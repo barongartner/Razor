@@ -29,6 +29,8 @@ Files:
 | `assets/brand/mark.svg` / `mark.png` | The mark alone on transparent, for placing on dark UI (welcome screen, empty timeline) |
 | `assets/brand/wordmark.svg` | "razor" drawn as paths (no font needed); the z's diagonal is the amber cut |
 | `assets/brand/logo-lockup.svg` / `.png` / `@2x.png` | Icon plus wordmark, for dark backgrounds |
+| `assets/brand/logo-lockup-light.svg` / `.png` / `@2x.png` | The same with dark letters, for light backgrounds (a README in light mode) |
+| `assets/brand/directions/*.svg`, `directions.png` | The three directions the mark was picked from, next to the final |
 | `assets/brand/doc-icon.svg`, `-32`, `-24`, `-16` | The .razor project file icon, same four masters |
 | `assets/brand/about.svg` / `.png` / `@2x.png` | About dialog art, 640x360. The app draws version and credits in the empty block at x 48 to 280, y 240 to 330 |
 | `assets/brand/ui-reference.svg` / `.png` | Every token below drawn as an editor window, for checking colors together |
@@ -259,6 +261,19 @@ Rules for drawing new ones:
 - One color per glyph. State comes from the tint and the button background, never from a second color baked into the SVG.
 - Tints: `text.secondary` at rest, `text.primary` on hover, `accent` when the tool is active or the toggle is on (snap, link, loop, solo), `meter.red` for an active mute. Toggles that are on also get `bg.active` behind them.
 - Check every new icon at 1x on `bg.panel` by reading the contact sheet before committing it.
+
+Drawing one in egui: load `atlas@2x.png` once as a texture (it stays sharp at 100% and 200% scaling; pick `atlas@1x.png` instead if the UI never scales), then draw a 16 x 16 point rect with the icon's UV and a tint:
+
+```rust
+// rect = atlas.json "icons"[name] = [x, y, w, h] in 1x pixels; the atlas is atlas_w x atlas_h in 1x pixels.
+let uv = egui::Rect::from_min_size(
+    egui::pos2(x / atlas_w, y / atlas_h),
+    egui::vec2(16.0 / atlas_w, 16.0 / atlas_h),
+);
+painter.image(texture.id(), icon_rect, uv, theme::TEXT_2); // tint = Icons rules above
+```
+
+Snap `icon_rect.min` to whole physical pixels (multiply by `pixels_per_point`, round, divide back) or the 1 px lines go soft.
 
 ## egui mapping
 

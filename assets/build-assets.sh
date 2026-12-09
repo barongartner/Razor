@@ -84,7 +84,7 @@ write_ico(doc, P("app", "razor-project.ico"))
 doc[256].save(P("app", "razor-project-256.png"))
 
 # ---------------------------------------------------------------- brand art
-for name, w, h in [("logo-lockup", 704, 256), ("about", 640, 360)]:
+for name, w, h in [("logo-lockup", 704, 256), ("logo-lockup-light", 704, 256), ("about", 640, 360)]:
     svg = P("brand", name + ".svg")
     render(svg, P("brand", f"{name}.png"), w, h)
     render(svg, P("brand", f"{name}@2x.png"), w * 2, h * 2)
@@ -92,10 +92,39 @@ render(P("brand", "mark.svg"), P("brand", "mark.png"), 168 * 2, 124 * 2)
 # Uses the system's Segoe UI and Cascadia Mono for its labels.
 render(P("brand", "ui-reference.svg"), P("brand", "ui-reference.png"), 960, 540)
 
+# The three directions the mark was picked from, next to the final icon, each at
+# 256, 32 and 16 px on dark and light. Record of the decision in Design.md.
+label_font = ImageFont.truetype("C:/Windows/Fonts/segoeuisl.ttf", 15)
+cols = [
+    ("A. Split edit, first draft", lambda s: P("brand", "directions", "a-split-edit-first-draft.svg")),
+    ("B. Sliced R", lambda s: P("brand", "directions", "b-sliced-r.svg")),
+    ("C. Seam", lambda s: P("brand", "directions", "c-seam.svg")),
+    ("Final: A, tracks run off the tile", lambda s: master_for("app-icon", s)),
+]
+CW = 296
+sheet = Image.new("RGBA", (CW * len(cols) + 24, 420), (0x0E, 0x0F, 0x12, 255))
+d = ImageDraw.Draw(sheet)
+for i, (label, src) in enumerate(cols):
+    x0 = 24 + i * CW
+    sheet.alpha_composite(render(src(256), os.path.join(WORK, f"dir-{i}-256.png"), 256), (x0, 24))
+    d.text((x0, 292), label, fill=(0xE8, 0xE9, 0xEC, 255), font=label_font)
+    d.rectangle((x0 + 96, 328, x0 + 256, 396), fill=(0xE9, 0xEA, 0xEE, 255))
+    for j, (s, dx) in enumerate([(32, 0), (16, 48)]):
+        im = render(src(s), os.path.join(WORK, f"dir-{i}-{s}.png"), s)
+        sheet.alpha_composite(im, (x0 + dx, 340))
+        sheet.alpha_composite(im, (x0 + 112 + dx, 340))
+    small = render(src(16), os.path.join(WORK, f"dir-{i}-16b.png"), 16).resize((48, 48), Image.NEAREST)
+    sheet.alpha_composite(small, (x0 + 196, 334))
+sheet.save(P("brand", "directions.png"), optimize=True)
+
 # ---------------------------------------------------------------- UI icon atlas
 SVG_DIR = P("icons", "svg")
 names = sorted(n[:-4] for n in os.listdir(SVG_DIR) if n.endswith(".svg"))
-tools = [n for n in names if n.startswith("tool-")]
+# Tools first, in toolbar order (Premiere's), then the rest alphabetically.
+TOOL_ORDER = ["selection", "track-select", "ripple", "roll", "rate-stretch", "razor",
+              "slip", "slide", "hand", "zoom", "text"]
+tools = ["tool-" + t for t in TOOL_ORDER if "tool-" + t in names]
+tools += [n for n in names if n.startswith("tool-") and n not in tools]
 names = tools + [n for n in names if not n.startswith("tool-")]
 COLS, CELL, PAD = 8, 16, 2
 STRIDE = CELL + 2 * PAD

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 704 256" width="704" height="256">
+  <!-- App icon plus wordmark, for light backgrounds (README in light mode, print). -->
+  <defs>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="54"/></clipPath>
+  </defs>
+  <g transform="translate(24,24) scale(0.8125)">
+    <rect x="8" y="8" width="240" height="240" rx="54" fill="#16181D"/>
+    <g clip-path="url(#tile)">
+      <rect x="0" y="66" width="146" height="54" fill="#E6E8EC"/>
+      <rect x="160" y="66" width="96" height="54" fill="#F2A93B"/>
+      <rect x="0" y="136" width="94" height="54" fill="#E6E8EC"/>
+      <rect x="108" y="136" width="148" height="54" fill="#F2A93B"/>
+    </g>
+  </g>
+  <g transform="translate(264,34.5) scale(1.375)">
+    <g fill="none" stroke="#16181D" stroke-width="15">
+      <path d="M7.5,36 V100 M7.5,67.5 A24,24 0 0 1 31.5,43.5 H36"/>
+      <circle cx="76" cy="68" r="24.5"/>
+      <path d="M100.5,36 V100"/>
+      <circle cx="208" cy="68" r="24.5"/>
+      <path d="M257.5,36 V100 M257.5,67.5 A24,24 0 0 1 281.5,43.5 H286"/>
+    </g>
+    <path fill="#16181D" d="M118,36 H168 V50 H118 Z M118,86 H168 V100 H118 Z"/>
+    <path fill="#F2A93B" d="M145.5,53 H165.5 L140.5,83 H120.5 Z"/>
+  </g>
+</svg>
