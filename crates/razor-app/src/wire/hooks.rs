@@ -37,15 +37,28 @@ struct Holds {
 pub struct Meters {
     rt: Arc<Runtime<GpuFrame>>,
     holds: Mutex<Holds>,
+    /// One snapshot serves every meter drawn in a frame (the mixer asks once per track).
+    last: Mutex<Option<(Instant, Arc<razor_audio::MeterSnapshot>)>>,
 }
+
+/// A snapshot younger than this is reused.
+const SNAPSHOT_REUSE: Duration = Duration::from_millis(8);
 
 impl Meters {
     pub fn new(rt: Arc<Runtime<GpuFrame>>) -> Meters {
-        Meters { rt, holds: Mutex::new(Holds::default()) }
+        Meters { rt, holds: Mutex::new(Holds::default()), last: Mutex::new(None) }
     }
 
-    fn snapshot(&self) -> Option<razor_audio::MeterSnapshot> {
-        self.rt.program_audio().map(|a| a.output().meters())
+    fn snapshot(&self) -> Option<Arc<razor_audio::MeterSnapshot>> {
+        let mut g = self.last.lock();
+        if let Some((at, s)) = g.as_ref() {
+            if at.elapsed() < SNAPSHOT_REUSE {
+                return Some(s.clone());
+            }
+        }
+        let s = Arc::new(self.rt.program_audio().map(|a| a.output().meters())?);
+        *g = Some((Instant::now(), s.clone()));
+        Some(s)
     }
 
     fn meter(&self, key: Option<TrackId>, peak: [f32; 2]) -> Meter {
