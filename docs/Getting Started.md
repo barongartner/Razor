@@ -11,7 +11,11 @@ Razor is still being built. The edit engine, effects, audio, import and the rend
 | Page | Read it for |
 |---|---|
 | Getting Started.md | This page. Install, import, first edit, first export. |
-| Editing.md | Every tool and edit, with diagrams. |
+| The Interface.md | Pages, menus, Help search, and moving panels around. |
+| The Cut Page.md | The fast way to cut a sequence together. |
+| Editing.md | Every tool and edit, with diagrams, plus templates, voiceover and smart edits. |
+| Media and Projects.md | Bins, keywords, search, auditions, keeping projects safe, the project manager, Premiere import. |
+| Exporting.md | Presets, custom settings, the queue and how exports are checked. |
 | Effects, Color and Audio.md | Every effect, transition, generator, color tool and audio effect, with every setting. |
 | Ask AI.md | What Claude can do on your timeline, and prompts that work. |
 | The Render Helper.md | What runs on the laundry-room box and what to do when it's off. |
@@ -143,6 +147,8 @@ Until a clip's proxy is ready, Razor plays the original and drops frames if it h
 
 ## Your first edit
 
+The quickest start is the Cut page (Shift+2): play through every clip as one strip with Source Tape, mark in and out, and press F9 to drop each bit in. See `The Cut Page.md`. The steps below are the classic way, on the Edit page (Shift+3).
+
 1. **Look at a clip.** Double-click it in the bin to open it in the source monitor. Press Space to play, or use J, K and L (L plays forward, press it again for faster; J goes backward; K stops).
 2. **Mark the part you want.** Press I at the start and O at the end.
 3. **Put it on the timeline.** Press `.` (period) to overwrite at the playhead, or `,` (comma) to insert and push everything after it to the right.
@@ -155,17 +161,18 @@ That's most of editing. `Editing.md` covers the rest. Or type "cut the dead air"
 
 ## Export to an Instagram Reel
 
-1. Check the sequence is Vertical (1080x1920).
-2. Set in and out marks if you want only part of it. With no marks, the whole sequence exports.
-3. Export and pick the **Instagram Reel** preset: 1080x1920 MP4, H.264 with x264.
-4. By default the export runs on the render helper, which renders with the same code as your preview and copies the MP4 back. Your PC stays usable while it works.
+1. Check the sequence is Vertical (File > Project Settings > 9:16 Vertical).
+2. Set in and out marks if you want only part of it, and set Range to In to Out.
+3. Go to the Export page (Ctrl+M) and pick **Instagram Reel 1080x1920**: MP4, H.264, 1080x1920, high quality capped at 20 Mbps.
+4. Check the file name and folder at the bottom. By default it's named after the sequence and goes in your Videos folder's NEW folder.
+5. Press **Queue on Helper**.
 
-Other presets: YouTube 1080p and 4K, TikTok, square, a ProRes master, and audio only. You can also export captions (SRT), stills (PNG), and the timeline as EDL, FCPXML or OpenTimelineIO for another editor.
+The render helper renders with the same code as your preview and copies the MP4 back. Your PC stays usable while it works. When the queue says **Done, checked**, Razor has opened the file and compared frames with the preview, because a broken file can still "finish" without an error.
 
-**Export here (full power)** renders on this PC instead, using the R7's hardware encoder. If FreeCast is running and already holds that encoder, Razor uses x264 instead, since two sessions on it stall each other.
+Pick **This PC (full power)** under Render on to export here instead, for example when the helper is off.
 
-Every export is checked: Razor pulls frames from the finished MP4 and compares them to the preview, because a broken file can still "finish" without an error.
+`Exporting.md` covers every preset and setting.
 
 ### Loudness
 
-Social apps play everything at about -14 LUFS. Normalize the mix to -14 LUFS before you export, or the app turns you down (or your quiet video sounds weak next to everything else). Razor's loudness normalize stops short of the target rather than clip the peaks over -1 dB. Put a limiter on the master if you need the last bit.
+Social apps play everything at about -14 LUFS. Turn on **Normalize to -14 LUFS** in the export's audio settings, or the app turns you down (or your quiet video sounds weak next to everything else). The peak limit keeps the loudest moments under -1 dB.
