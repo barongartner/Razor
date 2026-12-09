@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- .razor project file icon, 256 master (used for 48 px and up): a page with the split edit across it. -->
+  <defs>
+    <clipPath id="page"><path d="M60,12 H168 L220,64 V232 A12,12 0 0 1 208,244 H60 A12,12 0 0 1 48,232 V24 A12,12 0 0 1 60,12 Z"/></clipPath>
+  </defs>
+  <path d="M60,12 H168 L220,64 V232 A12,12 0 0 1 208,244 H60 A12,12 0 0 1 48,232 V24 A12,12 0 0 1 60,12 Z" fill="#1D1F24"/>
+  <g clip-path="url(#page)">
+    <rect x="40" y="122" width="114" height="44" fill="#E6E8EC"/>
+    <rect x="166" y="122" width="60" height="44" fill="#F2A93B"/>
+    <rect x="40" y="178" width="72" height="44" fill="#E6E8EC"/>
+    <rect x="124" y="178" width="102" height="44" fill="#F2A93B"/>
+  </g>
+  <path d="M60,14 H167 L218,65 V232 A10,10 0 0 1 208,242 H60 A10,10 0 0 1 50,232 V24 A10,10 0 0 1 60,14 Z" fill="none" stroke="#3A3D45" stroke-width="4"/>
+  <path d="M168,12 V52 A12,12 0 0 0 180,64 H220 Z" fill="#3A3D45"/>
+</svg>

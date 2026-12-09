@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- .razor project file icon, pixel-fitted on a 16 grid (used for 16, 20 and 24 px). -->
+  <path d="M2,0 H10 L14,4 V16 H2 Z" fill="#3A3D45"/>
+  <path d="M3,1 H10 V5 H13 V15 H3 Z" fill="#1D1F24"/>
+  <rect x="3" y="7" width="6" height="3" fill="#E6E8EC"/>
+  <rect x="10" y="7" width="3" height="3" fill="#F2A93B"/>
+  <rect x="3" y="11" width="3" height="3" fill="#E6E8EC"/>
+  <rect x="7" y="11" width="6" height="3" fill="#F2A93B"/>
+</svg>

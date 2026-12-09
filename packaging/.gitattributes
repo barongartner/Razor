@@ -1,0 +1,2 @@
+# Bash chokes on CRLF, and this machine has core.autocrlf on.
+*.sh text eol=lf

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- Razor app icon, pixel-fitted on a 16 grid (used for 16, 20 and 24 px). Same drawing as app-icon.svg. -->
+  <defs>
+    <clipPath id="tile"><rect x="0" y="0" width="16" height="16" rx="3"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="16" height="16" rx="3" fill="#16181D"/>
+  <g clip-path="url(#tile)">
+    <rect x="0" y="3" width="9" height="4" fill="#E6E8EC"/>
+    <rect x="10" y="3" width="6" height="4" fill="#F2A93B"/>
+    <rect x="0" y="9" width="6" height="4" fill="#E6E8EC"/>
+    <rect x="7" y="9" width="9" height="4" fill="#F2A93B"/>
+  </g>
+</svg>
