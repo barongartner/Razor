@@ -3,3 +3,6 @@ target/
 *.log
 *.razorproj.tmp
 .claude/
+
+# What tests write under F:\ paths when they run on Linux
+/crates/*/F:*
