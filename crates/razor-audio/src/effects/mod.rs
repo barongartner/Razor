@@ -427,4 +427,47 @@ mod tests {
         let (l, r) = pan_gains(1.0);
         assert!(l.abs() < 1e-6 && (r - 1.0).abs() < 1e-6);
     }
+
+    /// Feed a short burst, then minutes of silence: whatever rings on (reverb tanks, delay
+    /// feedback, filter states, envelopes) must reach exact zero instead of decaying into
+    /// subnormal floats, which x86 processes up to 100x slower (a reverb tail cost 27x the
+    /// CPU two minutes after its clip ended).
+    #[test]
+    fn silent_tails_never_go_subnormal() {
+        for id in IMPLEMENTED {
+            let d = registry::get(id).unwrap();
+            let mut e = d.instantiate(razor_core::EffectId(1));
+            let mut set = |k: &str, v: f64| {
+                if let Some(p) = e.params.get_mut(k) {
+                    p.value = Value::Float(v);
+                }
+            };
+            set("room_size", 100.0);
+            set("damping", 0.0);
+            set("feedback", 95.0);
+            set("band1_gain", 6.0);
+            set("band3_gain", -9.0);
+            set("bass", 6.0);
+            set("treble", 4.0);
+            set("threshold", -60.0);
+            if let Some(p) = e.params.get_mut("hpf") {
+                p.value = Value::Bool(true);
+            }
+            let mut p = make(id, 48000.0, 2, 512).unwrap();
+            p.configure(&e);
+            let mut buf = Planar::new(2, 512);
+            let mut subnormal = 0usize;
+            for b in 0..(48000 * 150 / 512) {
+                buf.set_len(2, 512);
+                for c in 0..2 {
+                    for (i, s) in buf.ch_mut(c).iter_mut().enumerate() {
+                        *s = if b < 20 { 0.5 * ((b * 512 + i) as f32 * 0.07).sin() } else { 0.0 };
+                    }
+                }
+                p.process(&e, &Ctx { rate: 48000.0, t: Time::from_samples(b as i64 * 512, 48000) }, &mut buf);
+                subnormal += (0..2).map(|c| buf.ch(c).iter().filter(|v| v.is_subnormal()).count()).sum::<usize>();
+            }
+            assert_eq!(subnormal, 0, "{id} put out {subnormal} subnormal samples in its tail");
+        }
+    }
 }

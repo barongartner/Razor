@@ -2,7 +2,7 @@
 //! master safety limiter.
 
 use super::{Ctx, Processor};
-use crate::dsp::{BiquadState, Coefs, FilterKind, MAX_CHANNELS, Planar, db_to_gain, gain_to_db, pf, time_coef};
+use crate::dsp::{BiquadState, Coefs, FilterKind, MAX_CHANNELS, Planar, db_to_gain, flush, gain_to_db, pf, time_coef};
 use razor_core::EffectInstance;
 
 /// Static gain computer with a soft knee (Giannoulis, Massberg and Reiss). Returns the gain
@@ -316,7 +316,7 @@ impl Processor for Gate {
             for c in 0..ch {
                 peak = peak.max(buf.ch(c)[i].abs());
             }
-            self.env = if peak > self.env { peak } else { self.env * env_rel };
+            self.env = if peak > self.env { peak } else { flush(self.env * env_rel) };
             if self.env >= open_at {
                 self.open = true;
                 self.hold_left = hold;
@@ -398,7 +398,7 @@ impl Processor for DeEsser {
                     peak = peak.max(h.abs());
                 }
                 let a = if peak > self.env { att } else { rel };
-                self.env = peak + (self.env - peak) * a;
+                self.env = flush(peak + (self.env - peak) * a);
             }
             let lvl = gain_to_db(self.env as f64);
             let red = if lvl > thr { ((lvl - thr) * 0.75).min(max_red) } else { 0.0 };
@@ -412,10 +412,13 @@ impl Processor for DeEsser {
                 let st = &mut self.shelf[c];
                 let co = &self.shelf_coefs;
                 for s in &mut buf.ch_mut(c)[i..j] {
-                    *s = st.tick(co, *s as f64) as f32;
+                    *s = flush(st.tick(co, *s as f64) as f32);
                 }
             }
             i = j;
+        }
+        for h in self.side.iter_mut().chain(self.shelf.iter_mut()) {
+            h.flush();
         }
     }
     fn reset(&mut self) {

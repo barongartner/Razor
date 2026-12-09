@@ -8,7 +8,7 @@
 //! and sequences default to 48 kHz, so that's the path that matters.
 
 use super::{Ctx, Processor};
-use crate::dsp::{MAX_CHANNELS, Planar, pf};
+use crate::dsp::{MAX_CHANNELS, Planar, flush, pf};
 use nnnoiseless::DenoiseState;
 use razor_core::EffectInstance;
 
@@ -59,7 +59,7 @@ impl Processor for Denoise {
             for c in 0..ch {
                 let x = buf.ch(c)[i];
                 let d = self.dry[c][self.pos];
-                let w = self.wet[c][self.pos] * (1.0 / 32768.0);
+                let w = flush(self.wet[c][self.pos] * (1.0 / 32768.0));
                 self.input[c][self.pos] = x * 32768.0;
                 buf.ch_mut(c)[i] = d + (w - d) * amount;
             }
