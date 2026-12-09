@@ -6,10 +6,12 @@ use crate::error::{CliError, CliResult};
 use crate::frame::{write_png, FrameTex, Readback, ReadbackMode};
 use crate::gpu::{self, AdapterReport, AdapterSpec};
 use crate::integrate::{self, AnalyzeRequest, ExportRequest};
+use crate::cpu_compositor;
 use crate::prepare;
 use crate::progress::Progress;
 use crate::{demo, pattern};
-use razor_core::helper::{HelperEvent, HelperExportJob};
+use razor_core::helper::HelperEvent;
+use razor_export::job::ExportJob;
 use razor_core::{resolve_frame, AnalysisKind};
 use serde_json::json;
 use std::io::Write;
@@ -21,8 +23,9 @@ razor-cli: headless Razor for the render helper
 
   razor-cli info [--backend vulkan|gl|all] [--adapter SPEC]
   razor-cli test-frame <out.png> [--adapter SPEC] [--size WxH]
-  razor-cli render-frame <project.razor> <seconds> <out.png>
-                         [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
+  razor-cli render-frame <project.razor> <seconds>[,<seconds>...] <out.png>
+                         [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W]
+                         [--renderer cpu|fallback] [--adapter SPEC]
   razor-cli export <job.json> [--adapter SPEC] [--dry-run]
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
   razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
@@ -177,15 +180,42 @@ fn test_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()>
     Ok(())
 }
 
+/// `<seconds>` of render-frame: one time or a comma-separated list.
+fn parse_times(s: &str, usage: &str) -> CliResult<Vec<f64>> {
+    let v: Vec<f64> = s
+        .split(',')
+        .map(|t| t.trim().parse::<f64>().map_err(|_| CliError::Usage(format!("bad seconds {t}\nusage: {usage}"))))
+        .collect::<CliResult<_>>()?;
+    if v.is_empty() || v.len() > 64 {
+        return Err(CliError::Usage(format!("render-frame takes 1 to 64 times\nusage: {usage}")));
+    }
+    Ok(v)
+}
+
+/// Output path for frame `n` (1-based): `{n}` in the path becomes the number.
+fn numbered(path: &str, n: usize, count: usize) -> CliResult<PathBuf> {
+    if path.contains("{n}") {
+        return Ok(PathBuf::from(path.replace("{n}", &n.to_string())));
+    }
+    if count > 1 {
+        return Err(CliError::Usage(format!("several times need {{n}} in the output path (got {path})")));
+    }
+    Ok(PathBuf::from(path))
+}
+
 fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let usage = "razor-cli render-frame <project.razor> <seconds> <out.png> [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]";
-    let a = args::parse(argv, &Spec { values: &["adapter", "sequence", "remap", "size"], flags: &[] })?;
+    let usage = "razor-cli render-frame <project.razor> <seconds>[,<seconds>...] <out.png> [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W] [--renderer cpu|fallback] [--adapter SPEC]";
+    let a = args::parse(argv, &Spec { values: &["adapter", "sequence", "remap", "size", "width", "renderer"], flags: &[] })?;
     let pos = a.positionals(3, usage)?;
-    let secs: f64 = pos[1].parse().map_err(|_| CliError::Usage(format!("bad seconds {}\nusage: {usage}", pos[1])))?;
+    let secs = parse_times(&pos[1], usage)?;
     let remap = prepare::remap_from_args(&a.values("remap"))?;
     let project_path = PathBuf::from(remap.apply(&pos[0]));
-    let out_path = PathBuf::from(remap.apply(&pos[2]));
-    out.start("render-frame", json!({"project": project_path, "seconds": secs, "output": out_path}));
+    let out_pattern = remap.apply(&pos[2]);
+    let renderer = a.value("renderer").unwrap_or("cpu");
+    if !["cpu", "fallback"].contains(&renderer) {
+        return Err(CliError::Usage(format!("unknown renderer {renderer} (cpu or fallback)")));
+    }
+    out.start("render-frame", json!({"project": project_path, "seconds": secs, "output": out_pattern, "renderer": renderer}));
 
     let (project, rep) = prepare::load_project(&project_path, &remap)?;
     for u in &rep.unmapped {
@@ -193,43 +223,104 @@ fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<(
     }
     let sid = prepare::pick_sequence(&project, a.value("sequence"))?;
     let settings = project.seq(sid).map_err(|e| CliError::Project(e.to_string()))?.settings.clone();
-    let t = prepare::frame_time(secs, settings.rate)?;
-    let graph = resolve_frame(&project, sid, t).ok_or_else(|| CliError::Project(format!("sequence {sid} didn't resolve at {t}")))?;
-    let missing = prepare::missing_media(&project, &prepare::graph_media(&graph));
-    if !missing.is_empty() {
-        return Err(CliError::MissingMedia(missing));
+    let (w, h) = match (a.value("size"), a.value("width")) {
+        (Some(_), Some(_)) => return Err(CliError::Usage("--size and --width don't go together".into())),
+        (Some(sz), None) => parse_size(sz)?,
+        (None, Some(wv)) => {
+            let w: u32 = wv.parse().ok().filter(|w| (1..=16384).contains(w)).ok_or_else(|| CliError::Usage(format!("bad --width {wv}")))?;
+            (w, ((w as f64 * settings.height as f64 / settings.width.max(1) as f64).round() as u32).max(1))
+        }
+        (None, None) => (settings.width, settings.height),
+    };
+    // Resolve every frame and check its media before drawing any.
+    let mut frames = Vec::with_capacity(secs.len());
+    for (i, s) in secs.iter().enumerate() {
+        let t = prepare::frame_time(*s, settings.rate)?;
+        let graph = resolve_frame(&project, sid, t).ok_or_else(|| CliError::Project(format!("sequence {sid} didn't resolve at {t}")))?;
+        let missing = prepare::missing_media(&project, &prepare::graph_media(&graph));
+        if !missing.is_empty() {
+            return Err(CliError::MissingMedia(missing));
+        }
+        if renderer == "cpu" {
+            let why = cpu_compositor::unsupported(&graph);
+            if !why.is_empty() {
+                return Err(CliError::Unsupported(why));
+            }
+        }
+        frames.push((t, graph, numbered(&out_pattern, i + 1, secs.len())?));
     }
-    let (w, h) = a.value("size").map(parse_size).transpose()?.unwrap_or((settings.width, settings.height));
 
-    let (gpu, adapter, _) = gpu::open(&AdapterSpec::from_option(a.value("adapter")))?;
-    out.emit(&gpu.event());
-    let max = gpu.limits.max_texture_dimension_2d;
-    if w > max || h > max {
-        return Err(CliError::Gpu(format!("{w}x{h} is bigger than {} allows ({max})", adapter.name)));
-    }
     let t0 = Instant::now();
-    let frame = FrameTex::new(&gpu, w, h, "frame");
-    let mut renderer = integrate::renderer(&gpu);
-    renderer.render(&gpu, &graph, &frame)?;
-    let mut rb = Readback::new(&gpu, w, h);
-    let rgba = rb.read(&gpu, &frame)?;
-    let gpu_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    mkparent(&out_path)?;
-    write_png(&out_path, w, h, rgba)?;
-    let center = crate::frame::pixel(rgba, w, w / 2, h / 2);
+    let mut done = Vec::with_capacity(frames.len());
+    let mut adapter_name = None;
+    let used_renderer;
+    if renderer == "cpu" {
+        let mut r = integrate::still_frames(&project, sid);
+        for (t, graph, path) in &frames {
+            let f0 = Instant::now();
+            let canvas = r.draw(*t, w, h).map_err(|e| match e.downcast_ref::<cpu_compositor::Unsupported>() {
+                Some(u) => CliError::Unsupported(u.0.clone()),
+                None => CliError::Internal(format!("{e:#}")),
+            })?;
+            let rgba = canvas.to_rgba8();
+            mkparent(path)?;
+            write_png(path, w, h, &rgba)?;
+            let center = crate::frame::pixel(&rgba, w, w / 2, h / 2);
+            done.push((*t, graph.layers.len(), path.clone(), center, f0.elapsed().as_secs_f64()));
+        }
+        used_renderer = "cpu";
+    } else {
+        let (gpu, adapter, _) = gpu::open(&AdapterSpec::from_option(a.value("adapter")))?;
+        out.emit(&gpu.event());
+        let max = gpu.limits.max_texture_dimension_2d;
+        if w > max || h > max {
+            return Err(CliError::Gpu(format!("{w}x{h} is bigger than {} allows ({max})", adapter.name)));
+        }
+        let frame = FrameTex::new(&gpu, w, h, "frame");
+        let mut r = integrate::renderer(&gpu);
+        let mut rb = Readback::new(&gpu, w, h);
+        for (t, graph, path) in &frames {
+            let f0 = Instant::now();
+            r.render(&gpu, graph, &frame)?;
+            let rgba = rb.read(&gpu, &frame)?;
+            mkparent(path)?;
+            write_png(path, w, h, rgba)?;
+            let center = crate::frame::pixel(rgba, w, w / 2, h / 2);
+            done.push((*t, graph.layers.len(), path.clone(), center, f0.elapsed().as_secs_f64()));
+        }
+        used_renderer = r.name();
+        adapter_name = Some(adapter.name);
+    }
+    let ms = |s: f64| (s * 10000.0).round() / 10.0;
+    let list: Vec<serde_json::Value> = done
+        .iter()
+        .map(|(t, layers, path, center, secs)| {
+            json!({
+                "time": t.secs(),
+                "frame": t.frame(settings.rate),
+                "timecode": t.timecode(settings.rate),
+                "output": path,
+                "layers": layers,
+                "center_rgba": center,
+                "ms": ms(*secs),
+            })
+        })
+        .collect();
+    let (t, layers, path, center, _) = &done[0];
     out.done(
-        Some(out_path.display().to_string()),
+        Some(path.display().to_string()),
         json!({
             "sequence": sid.to_string(),
             "time": t.secs(),
             "frame": t.frame(settings.rate),
             "timecode": t.timecode(settings.rate),
             "size": [w, h],
-            "layers": graph.layers.len(),
-            "renderer": renderer.name(),
-            "adapter": adapter.name,
-            "gpu_ms": (gpu_ms * 10.0).round() / 10.0,
+            "layers": layers,
+            "renderer": used_renderer,
+            "adapter": adapter_name,
+            "ms": ms(t0.elapsed().as_secs_f64()),
             "center_rgba": center,
+            "frames": list,
         }),
     );
     Ok(())
@@ -240,7 +331,11 @@ fn export<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
     let pos = a.positionals(1, "razor-cli export <job.json> [--adapter SPEC] [--dry-run]")?;
     let job_path = Path::new(&pos[0]);
     let text = std::fs::read_to_string(job_path).map_err(|e| CliError::io(job_path.display(), e))?;
-    let job: HelperExportJob = serde_json::from_str(&text).map_err(|e| CliError::Project(format!("{}: {e}", job_path.display())))?;
+    let full: ExportJob = serde_json::from_str(&text).map_err(|e| CliError::Project(format!("{}: {e}", job_path.display())))?;
+    if full.version > razor_export::job::JOB_VERSION {
+        return Err(CliError::Project(format!("{}: job version {} is newer than this razor-cli understands", job_path.display(), full.version)));
+    }
+    let job = &full.job;
     out.start("export", json!({"job": job_path, "dry_run": a.flag("dry-run")}));
 
     let project_path = PathBuf::from(job.remap.apply(&job.project));
@@ -274,10 +369,8 @@ fn export<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
         return Ok(());
     }
 
-    let (gpu, _, _) = gpu::open(&AdapterSpec::from_option(a.value("adapter")))?;
-    out.emit(&gpu.event());
-    let req = ExportRequest { job: &job, project: &project, sequence: sid, range, frames, output: &output };
-    let detail = integrate::export(&gpu, &req, out)?;
+    let req = ExportRequest { job: &full, project: &project, sequence: sid, range, frames, output: &output };
+    let detail = integrate::export(&AdapterSpec::from_option(a.value("adapter")), &req, out)?;
     // Encoders exit fine on broken output; at least make sure something real landed.
     let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
     if size == 0 {
@@ -500,6 +593,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: Vec::new(),
+            audio_role: None,
         };
         item_media.info.video.as_mut().unwrap().rate = razor_core::Rate::FPS_30;
         p.media.push(item_media);
@@ -525,5 +619,69 @@ mod tests {
         assert!(matches!(r, Err(CliError::NotLinked { krate: "razor-analysis", .. })), "{r:?}");
         assert_eq!(r.unwrap_err().exit_code(), 3);
         assert!(l[0]["detail"]["output"].as_str().unwrap().ends_with("tone.wav.silences.json"));
+    }
+
+    #[test]
+    fn render_frame_cpu_draws_the_demo_without_a_gpu() {
+        let proj = tmp("demo-cpu.razor");
+        run_cmd(&["demo", proj.to_str().unwrap()]).0.unwrap();
+        let out = tmp("demo-cpu {n}.png");
+        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1,3,7", out.to_str().unwrap(), "--width", "108"]);
+        r.unwrap();
+        let done = l.last().unwrap();
+        assert_eq!(done["detail"]["renderer"], "cpu");
+        assert_eq!(done["detail"]["size"], json!([108, 192]));
+        let frames = done["detail"]["frames"].as_array().unwrap();
+        let centers: Vec<_> = frames.iter().map(|f| f["center_rgba"].clone()).collect();
+        assert_eq!(centers, vec![json!([214, 40, 40, 255]), json!([233, 115, 56, 255]), json!([20, 33, 61, 255])]);
+        for n in 1..=3 {
+            assert!(tmp(&format!("demo-cpu {n}.png")).is_file());
+        }
+        // Several times need {n}.
+        let (r, _) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1,3", tmp("x.png").to_str().unwrap()]);
+        assert!(matches!(r, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn render_frame_cpu_refuses_what_it_cannot_draw() {
+        let mut p = crate::demo::demo_project();
+        let s = p.active_sequence.unwrap();
+        let item = p.seq(s).unwrap().video_tracks[0].items[0].id;
+        let blur = p.add_effect(s, item, "razor.blur.gaussian", None).unwrap();
+        let _ = blur;
+        let proj = tmp("blur.razor");
+        p.save(&proj).unwrap();
+        let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1", tmp("blur.png").to_str().unwrap(), "--size", "54x96"]);
+        assert!(matches!(&r, Err(CliError::Unsupported(w)) if w[0].contains("razor.blur.gaussian")), "{r:?}");
+        assert_eq!(l.last().unwrap()["kind"], "unsupported");
+    }
+
+    /// A real export of the matte demo at a small size: encode, mux, verify, report. Encodes,
+    /// so it only runs on the helper (`helper/deploy.sh --test`), never on Baron's PC.
+    #[test]
+    #[cfg_attr(windows, ignore)]
+    fn export_encodes_and_verifies_the_demo() {
+        let proj = tmp("export-demo.razor");
+        run_cmd(&["demo", proj.to_str().unwrap()]).0.unwrap();
+        let mut preset = razor_export::preset::find(&razor_export::preset::builtin(), "instagram_reel").unwrap().clone();
+        preset.video.as_mut().unwrap().size = razor_export::preset::OutputSize::Exact { width: 270, height: 480 };
+        preset.video.as_mut().unwrap().speed = Some("ultrafast".into());
+        let out = tmp("export-demo.mp4");
+        let _ = std::fs::remove_file(&out);
+        let job = tmp("export-demo.json");
+        std::fs::write(&job, serde_json::to_string(&json!({"project": proj, "preset": preset, "range": [1.0, 3.5], "output": out})).unwrap()).unwrap();
+        let (r, l) = run_cmd(&["export", job.to_str().unwrap()]);
+        r.unwrap();
+        let done = l.last().unwrap();
+        assert_eq!(done["event"], "done");
+        let d = &done["detail"];
+        assert_eq!(d["frames"], 75);
+        assert_eq!(d["width"], 270);
+        assert_eq!(d["verify"]["ok"], true, "{d}");
+        assert_eq!(d["renderer"], "cpu");
+        assert!(d["times"]["pipeline"].as_f64().unwrap() > 0.0);
+        assert!(d["samples"].as_u64().unwrap() > 0);
+        assert!(l.iter().any(|e| e["event"] == "progress" && e["stage"] == "render"));
+        assert!(std::fs::metadata(&out).unwrap().len() > 0);
     }
 }

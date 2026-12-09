@@ -13,6 +13,11 @@ path = "src/main.rs"
 
 [dependencies]
 razor-core = { path = "../razor-core" }
+razor-export = { path = "../razor-export" }
+razor-media = { path = "../razor-media" }
+razor-audio = { path = "../razor-audio" }
+anyhow = "1"
+image = { version = "0.25", default-features = false }
 wgpu = "30"
 pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
@@ -20,3 +25,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 png = "0.18"
 ffmpeg-next = "9.1"
+
+[dev-dependencies]
+razor-testkit = { path = "../razor-testkit" }

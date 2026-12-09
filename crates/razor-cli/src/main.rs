@@ -14,12 +14,18 @@
 //!     Clear plus a shader test pattern (color bars, ramp, ellipse), read back, checked pixel
 //!     by pixel against the same pattern computed on the CPU, saved as PNG. Default 1280x720.
 //!
-//! razor-cli render-frame <project.razor> <seconds> <out.png>
-//!                        [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
-//!     One frame of a sequence (the active one unless --sequence s3) at the frame containing
-//!     <seconds>, at the sequence size unless --size. Until razor-render is linked only the
-//!     background and full-frame Color Mattes draw; anything else is refused (kind
-//!     "unsupported") with a list of what couldn't be drawn.
+//! razor-cli render-frame <project.razor> <seconds>[,<seconds>...] <out.png>
+//!                        [--sequence ID] [--remap FROM=TO]... [--size WxH | --width W]
+//!                        [--renderer cpu|fallback] [--adapter SPEC]
+//!     Frames of a sequence (the active one unless --sequence s3) at the frames containing
+//!     each time, as PNGs, at the sequence size unless --size (or --width, height following
+//!     the canvas). Several times (up to 64, comma-separated) need `{n}` in the output path:
+//!     it becomes 1, 2, 3... For the AI `look` tool and thumbnails.
+//!     --renderer cpu (default): the CPU compositor (cpu_compositor.rs): media, nested
+//!     sequences, Color Mattes, transform, opacity, dissolves; no GPU needed. Anything it
+//!     can't draw (titles, effects, masks...) is refused (kind "unsupported") with a list.
+//!     --renderer fallback: the GPU matte-only renderer (background and full-frame Color
+//!     Mattes), to check the bare GPU path on its own.
 //!
 //! razor-cli export <job.json> [--adapter SPEC] [--dry-run]
 //!     Render and encode a sequence. Job file (razor_core::helper::HelperExportJob):
@@ -32,9 +38,18 @@
 //!     project and output may be Windows paths; the remap applies to them too. range null
 //!     means the sequence's in/out marks, else the whole sequence. Every media file the
 //!     sequence uses (nested sequences and multicam angles included) must exist after
-//!     remapping, or it stops with "missing_media" before touching the GPU. --dry-run stops
-//!     after those checks and reports the plan (frames, size, fps, media list). Until
-//!     razor-export is linked a real run ends with "not_linked" (exit 3).
+//!     remapping, or it stops with "missing_media" before rendering. --dry-run stops after
+//!     those checks and reports the plan (frames, size, fps, media list). The job may carry
+//!     razor-export's extras (razor_export::job::ExportJob: "verify", "captions", "version").
+//!     Frames come from the CPU compositor and sound from razor-audio's mixer (see
+//!     integrate.rs), encoded and verified by razor-export. Every frame of the range is
+//!     checked first, so a timeline the compositor can't draw stops with "unsupported"
+//!     before encoding. Progress stages: "preparing", "render" (render and encode run
+//!     together), "mux", "verify". The done detail is razor-export's ExportReport (with
+//!     `times`: render_video, render_audio, encode, pipeline, verify seconds) plus
+//!     "renderer" and "cpu" (decode, convert and composite seconds). A file that fails
+//!     verification ends with a "verify" error. --adapter is accepted for when razor-render
+//!     lands; the CPU compositor doesn't open the GPU.
 //!
 //! razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
 //!     kind: transcript, silences, scenes, beats, loudness, waveform, thumbnails, stabilize,
@@ -91,7 +106,8 @@
 //! Progress events come at most about 4 times a second per stage, plus one when done equals
 //! total. The last line is always `done` or `error` (a panic also prints an `error` line with
 //! kind "internal"). Error kinds: usage, io, project, gpu, unsupported, missing_media,
-//! not_linked, internal.
+//! not_linked, export (render, mix or encode failed), verify (written but failed
+//! verification), internal.
 //!
 //! Exit codes: 0 done, 1 error, 2 usage, 3 not linked yet, 101 panic.
 

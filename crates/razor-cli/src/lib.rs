@@ -2,7 +2,9 @@
 //! documented there). Split out so tests and the helper's GPU checks can drive it directly.
 
 pub mod args;
+pub mod audio_mix;
 pub mod commands;
+pub mod cpu_compositor;
 pub mod demo;
 pub mod error;
 pub mod fallback;

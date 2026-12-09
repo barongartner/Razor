@@ -144,6 +144,35 @@ pub struct ExportReport {
     /// Ran on the render helper.
     #[serde(default)]
     pub helper: bool,
+    /// Where the time went.
+    #[serde(default)]
+    pub times: StageTimes,
+}
+
+/// Where an export's time went, in seconds (0 for a stage that didn't run). Rendering and
+/// encoding run on two threads at once, so `render_video + render_audio` and `encode` can each
+/// come close to `pipeline`; whichever is close to it is the bottleneck.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageTimes {
+    /// Sending media to the helper.
+    pub upload: f64,
+    /// Waiting for the helper's lock (other jobs) and razor-cli starting up.
+    pub wait: f64,
+    /// Inside the frame renderer (decode and composite).
+    pub render_video: f64,
+    /// Inside the audio renderer (decode and mix).
+    pub render_audio: f64,
+    /// Inside the encoders and the muxer, on the encode thread.
+    pub encode: f64,
+    /// Wall time of the render and encode loop.
+    pub pipeline: f64,
+    /// Decoding and comparing frames of the written file.
+    pub verify: f64,
+    /// Copying the result back from the helper.
+    pub download: f64,
+    /// Probing the copy that came back (helper exports).
+    pub local_verify: f64,
 }
 
 /// Pick the pixel layout to ask the renderer for: NV12 for 8-bit 4:2:0 outputs when the
@@ -346,8 +375,8 @@ pub fn export(
 
     let color = p.video.as_ref().map(|v| v.color).unwrap_or_default();
     let result = run_pipeline(encoder, &timing, geom, layout, color, video.as_deref_mut(), if audio_in.is_some() { audio.as_deref_mut() } else { None }, cancel, progress);
-    let info = match result {
-        Ok(info) => info,
+    let (info, times) = match result {
+        Ok(r) => r,
         Err(e) => {
             let _ = std::fs::remove_file(&req.output);
             return Err(e);
@@ -362,14 +391,17 @@ pub fn export(
         width: setup.width,
         height: setup.height,
         encoders: info,
+        times,
         ..Default::default()
     };
     if let Some(opts) = &req.verify {
+        let t0 = Instant::now();
         let mut meter = ProgressMeter::new(Stage::Verifying, opts.frames as u64);
         meter.tick(0, true, progress);
         let exp = expected_for(req, geom, out_rate, &timing, audio_in.map(|a| a.1));
         let v = verify::verify(&req.output, &exp, video.as_deref_mut(), opts)?;
         report.verify = Some(v);
+        report.times.verify = t0.elapsed().as_secs_f64();
     }
     report.elapsed_secs = start.elapsed().as_secs_f64();
     progress(&ProgressMeter::new(Stage::Done, 1).at(1));
@@ -392,7 +424,8 @@ fn run_pipeline(
     mut audio: Option<&mut (dyn AudioRenderer + '_)>,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(&Progress),
-) -> Result<EncoderInfo> {
+) -> Result<(EncoderInfo, StageTimes)> {
+    let started = Instant::now();
     let has_video = encoder.has_video();
     let a_rate = audio.as_deref().map(|a| a.sample_rate()).unwrap_or(48000);
     let a_ch = audio.as_deref().map(|a| a.channels() as usize).unwrap_or(0);
@@ -405,26 +438,32 @@ fn run_pipeline(
         to_render.send(Work { frame, audio: vec![0.0; block * a_ch.max(1)], audio_len: 0 }).unwrap();
     }
     let worker_cancel = cancel.clone();
-    let worker = std::thread::Builder::new().name("razor-export-encode".into()).spawn(move || -> Result<EncoderInfo> {
+    let worker = std::thread::Builder::new().name("razor-export-encode".into()).spawn(move || -> Result<(EncoderInfo, f64)> {
+        let mut busy = 0.0;
         while let Ok(w) = enc_rx.recv() {
+            let t0 = Instant::now();
             if let Some(f) = &w.frame {
                 encoder.push_video(&f.buf, f.enc_offsets(), f.stride)?;
             }
             if w.audio_len > 0 {
                 encoder.push_audio(&w.audio[..w.audio_len])?;
             }
+            busy += t0.elapsed().as_secs_f64();
             // The render side may have finished and dropped its end; keep draining queued work.
             let _ = to_render.send(w);
         }
         if worker_cancel.is_cancelled() {
             bail!("cancelled");
         }
-        encoder.finish()
+        let t0 = Instant::now();
+        let info = encoder.finish()?;
+        Ok((info, busy + t0.elapsed().as_secs_f64()))
     })?;
 
     let total = if has_video { timing.frames } else { timing.samples };
     let mut meter = ProgressMeter::new(Stage::Rendering, total);
     let mut render_err: Option<anyhow::Error> = None;
+    let mut times = StageTimes::default();
     let steps = if has_video { timing.frames } else { 0 };
     // Audio-only: walk the range in blocks.
     let a0 = timing.range.start.samples(a_rate);
@@ -443,7 +482,10 @@ fn run_pipeline(
         }
         let Ok(mut w) = free_rx.recv() else { break };
         if let (Some(f), Some(r)) = (w.frame.as_mut(), video.as_deref_mut()) {
-            if let Err(e) = r.render(timing.frame_time(k), &mut f.target()) {
+            let t0 = Instant::now();
+            let res = r.render(timing.frame_time(k), &mut f.target());
+            times.render_video += t0.elapsed().as_secs_f64();
+            if let Err(e) = res {
                 render_err = Some(e.context(format!("rendering frame {k} at {}", timing.frame_time(k))));
                 break;
             }
@@ -460,7 +502,10 @@ fn run_pipeline(
             if len > w.audio.len() {
                 w.audio.resize(len, 0.0);
             }
-            if let Err(err) = a.render(s, &mut w.audio[..len]) {
+            let t0 = Instant::now();
+            let res = a.render(s, &mut w.audio[..len]);
+            times.render_audio += t0.elapsed().as_secs_f64();
+            if let Err(err) = res {
                 render_err = Some(err.context(format!("mixing audio at sample {s}")));
                 break;
             }
@@ -484,10 +529,12 @@ fn run_pipeline(
     if cancel.is_cancelled() {
         bail!("cancelled");
     }
-    let info = res?;
+    let (info, encode) = res?;
+    times.encode = encode;
+    times.pipeline = started.elapsed().as_secs_f64();
     let mut fin = ProgressMeter::new(Stage::Finishing, total);
     fin.tick(total, true, progress);
-    Ok(info)
+    Ok((info, times))
 }
 
 /// Default range for a sequence: its in/out marks, else the whole thing.

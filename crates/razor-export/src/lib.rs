@@ -37,7 +37,7 @@ pub mod verify;
 
 pub use captions::CaptionExport;
 pub use encode::EncoderInfo;
-pub use export::{CancelToken, ExportReport, ExportRequest, Progress, SmartStats, Stage, export};
+pub use export::{CancelToken, ExportReport, ExportRequest, Progress, SmartStats, Stage, StageTimes, export};
 pub use job::ExportJob;
 pub use preset::Preset;
 pub use queue::ExportQueue;
