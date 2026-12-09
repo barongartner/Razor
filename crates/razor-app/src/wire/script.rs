@@ -158,10 +158,13 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 }
             }
             Step::WaitFrame => {
-                if !frame_ready(app) {
+                // Give up after ~5 s (the end of the sequence has no frame to show).
+                s.frame_wait += 1;
+                if !frame_ready(app) && s.frame_wait < 300 {
                     s.steps.push_front(Step::WaitFrame);
                     return false;
                 }
+                s.frame_wait = 0;
                 eprintln!("script: monitor shows {:.3} s", app.cx.playhead.secs());
             }
             Step::Cut(t) => {
@@ -349,7 +352,7 @@ pub fn dump_state(app: &RazorApp, label: &str) {
         app.cx.selection.items.len()
     );
     if let Some((m, i, o)) = app.cx.source {
-        out += &format!("\n  source {m} at {} in {:?} out {:?}", f(app.cx.source_time), i.map(f), o.map(f));
+        out += &format!("\n  source {m} at {} in {:?} out {:?} playing {}", f(app.cx.source_time), i.map(f), o.map(f), app.source.playing);
     }
     for (k, tracks) in [("V", &seq.video_tracks), ("A", &seq.audio_tracks)] {
         for (n, tr) in tracks.iter().enumerate() {
