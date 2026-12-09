@@ -1552,6 +1552,9 @@ impl TimelineView {
                 }
                 let Some(o) = s.item(id) else { continue };
                 let same_edge = match kind {
+                    // A ripple moves everything after the edit, so the partner follows whatever its
+                    // own edge (an L or J cut): left behind, its track would slip out of sync.
+                    Live::Trim { mode: TrimMode::Ripple, .. } => true,
                     Live::Trim { edge: Edge::Head, .. } | Live::Stretch { edge: Edge::Head } => o.start == it.start,
                     Live::Trim { edge: Edge::Tail, .. } | Live::Stretch { edge: Edge::Tail } => o.end() == it.end(),
                     _ => o.start == it.start && o.end() == it.end(),
@@ -2158,6 +2161,9 @@ fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], ra
     let main = *items.first()?;
     match kind {
         Live::Trim { edge, mode } => {
+            if mode == TrimMode::Ripple {
+                return p.ripple_trim_linked(seq, items, edge, raw).ok();
+            }
             let d = p.trim(seq, main, edge, raw, mode).ok()?;
             for id in &items[1..] {
                 let _ = p.trim(seq, *id, edge, d, mode);

@@ -103,6 +103,7 @@ mod ingest;
 mod templates;
 mod hdr;
 mod repair;
+mod ripple;
 mod timeline;
 mod voiceover;
 
