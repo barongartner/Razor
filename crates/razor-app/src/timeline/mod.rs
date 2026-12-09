@@ -494,6 +494,7 @@ impl TimelineView {
                 continue;
             }
             let Some((buttons, name)) = cx.sequence().track(row.track).map(|t| (header_buttons(t, rect), t.name.clone())) else { continue };
+            let name_right = name_area_right(&buttons, rect);
             for (bi, b) in buttons.into_iter().enumerate() {
                 if b.rect.bottom() > reg.headers.bottom() || b.rect.top() < reg.headers.top() {
                     continue;
@@ -506,7 +507,9 @@ impl TimelineView {
                 }
             }
             // Name: double-click renames.
-            let name_rect = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 4.0, (rect.top() + 22.0).min(rect.bottom())));
+            // It stops short of the buttons: egui gives a click to the last widget under the
+            // pointer, so a name area over them took every lock, mute, solo and eye click.
+            let name_rect = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(name_right, (rect.top() + 22.0).min(rect.bottom())));
             let name_resp = ui.interact(name_rect, id.with(("name", row.track)), Sense::click());
             if name_resp.double_clicked() {
                 self.renaming = Some((row.track, name.clone()));
@@ -1600,6 +1603,11 @@ pub(crate) enum HeaderButtonKind {
     Sync,
 }
 
+/// Right edge of a track header's name area: just left of the buttons on the right.
+pub(crate) fn name_area_right(buttons: &[HeaderButton], rect: Rect) -> f32 {
+    buttons.iter().filter(|b| b.kind != HeaderButtonKind::Target).map(|b| b.rect.left() - 2.0).fold(rect.right() - 4.0, f32::min)
+}
+
 pub(crate) fn header_buttons(track: &Track, rect: Rect) -> Vec<HeaderButton> {
     let h = 18.0f32.min(rect.height() - 4.0).max(10.0);
     let y = rect.top() + ((rect.height().min(26.0) - h) / 2.0).max(2.0);
@@ -1714,6 +1722,20 @@ mod tests {
         let it = cx.sequence().item(ids[2]).unwrap();
         assert_eq!(it.duration, s(12.0));
         assert!((it.speed().unwrap().rate - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn track_name_area_leaves_the_buttons_clickable() {
+        let (cx, _) = setup();
+        for t in cx.sequence().tracks() {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(HEADER_W, 60.0));
+            let buttons = header_buttons(t, rect);
+            let right = name_area_right(&buttons, rect);
+            let name = Rect::from_min_max(pos2(rect.left() + 34.0, 0.0), pos2(right, 22.0));
+            for b in &buttons {
+                assert!(!name.intersects(b.rect), "the name area covers a header button");
+            }
+        }
     }
 
     #[test]
