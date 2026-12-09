@@ -114,11 +114,37 @@ pub struct Display {
     tex: Option<(wgpu::Texture, wgpu::TextureView, [u32; 2])>,
     id: Option<egui::TextureId>,
     last: usize,
+    /// For `RAZOR_DEBUG_FRAMES` file names.
+    pub label: String,
+    dumped: u32,
+}
+
+/// Debug: read a display texture back and save it (`RAZOR_DEBUG_FRAMES=<dir>`). Blocks.
+fn dump(rs: &RenderState, tex: &wgpu::Texture, size: [u32; 2], path: &std::path::Path) {
+    let bpr = (size[0] * 4).div_ceil(256) * 256;
+    let buf = rs.device.create_buffer(&wgpu::BufferDescriptor { label: Some("razor debug dump"), size: (bpr * size[1]) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    let mut enc = rs.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: None } },
+        wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+    );
+    rs.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+    let Ok(data) = buf.slice(..).get_mapped_range() else { return };
+    let mut px = Vec::with_capacity((size[0] * size[1] * 4) as usize);
+    for y in 0..size[1] as usize {
+        px.extend_from_slice(&data[y * bpr as usize..y * bpr as usize + size[0] as usize * 4]);
+    }
+    if let Some(img) = image::RgbaImage::from_raw(size[0], size[1], px) {
+        let _ = img.save(path);
+    }
 }
 
 impl Display {
     pub fn new() -> Display {
-        Display { tex: None, id: None, last: 0 }
+        Display { tex: None, id: None, last: 0, label: String::new(), dumped: 0 }
     }
 
     /// Show `frame` (a texture view of `size`); `key` identifies it so an unchanged frame isn't
@@ -140,10 +166,15 @@ impl Display {
             self.tex = Some((t, v, size));
             self.last = 0;
         }
-        let (_, dst, _) = self.tex.as_ref().unwrap();
+        let (dtex, dst, _) = self.tex.as_ref().unwrap();
         if key != self.last || !same_size {
             blit.draw(&rs.device, &rs.queue, view, dst);
             self.last = key;
+            if let Some(dir) = std::env::var_os("RAZOR_DEBUG_FRAMES") {
+                self.dumped += 1;
+                let path = std::path::Path::new(&dir).join(format!("{:04}_{}.png", self.dumped, self.label));
+                dump(rs, dtex, size, &path);
+            }
         }
         if !same_size || self.id.is_none() {
             let mut r = rs.renderer.write();
@@ -176,6 +207,7 @@ pub struct EngineMonitor {
     program_asked: Option<Time>,
     source_asked: Option<Time>,
     playing: bool,
+    engine_started: bool,
     gpu_name: String,
     /// Gets the program frame on screen, for scopes and stills.
     pub shown_out: Option<Arc<parking_lot::Mutex<Option<Presented<GpuFrame>>>>>,
@@ -196,6 +228,7 @@ impl EngineMonitor {
             program_asked: None,
             source_asked: None,
             playing: false,
+            engine_started: false,
             gpu_name,
             shown_out: None,
         }
@@ -235,6 +268,7 @@ impl MonitorSource for EngineMonitor {
                     self.ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
                 let size = [p.frame.width, p.frame.height];
+                self.program.label = format!("t{:.3}_r{}_{}x{}", p.time.secs(), p.revision, size[0], size[1]);
                 let img = self.program.show(&self.rs, &self.blit, key_of(&p), &p.frame.view, size);
                 if let Some(o) = &self.shown_out {
                     *o.lock() = Some(p);
@@ -267,13 +301,24 @@ impl MonitorSource for EngineMonitor {
     }
 
     fn clock(&mut self) -> Option<Time> {
-        if self.playing && self.rt.is_playing() { Some(self.rt.playhead()) } else { None }
+        if !self.playing {
+            return None;
+        }
+        if self.rt.is_playing() {
+            self.engine_started = true;
+            return Some(self.rt.playhead());
+        }
+        // The engine stopped on its own (end of the sequence): hold its playhead instead of
+        // running on the shell's wall clock past the picture. Before it has started (the play
+        // command is still on its way) the shell keeps time.
+        self.engine_started.then(|| self.rt.playhead())
     }
 
     fn transport(&mut self, cmd: Transport) {
         match cmd {
             Transport::Play { speed } => {
                 self.playing = true;
+                self.engine_started = false;
                 if (speed - 1.0).abs() < 1e-6 {
                     self.rt.play();
                     return;
