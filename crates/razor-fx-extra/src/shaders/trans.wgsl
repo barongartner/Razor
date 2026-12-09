@@ -144,7 +144,7 @@ fn fs_spin(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 fn fs_tleak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
     let p = P(0).x;
-    let env = pow(sin(PI * p), 0.8);
+    let env = pow(sin(PI * p), 1.5);
     let k = smoothstep(0.3, 0.7, p);
     let base = mix(lin_pm(sa(uv)), lin_pm(sb(uv)), k);
     let pp = pos.xy / out_size().y;

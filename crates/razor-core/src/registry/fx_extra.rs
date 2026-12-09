@@ -189,7 +189,7 @@ fn effects() -> Vec<EffectDescriptor> {
         .param(ParamDescriptor::position("center", "Center", [0.5, 0.5]).help("Radial: the clear focus point."))
         .param(ParamDescriptor::percent("clear", "Clear Center", 35.0, 0.0, 100.0).help("Radial: size of the line-free middle, percent of the half diagonal."))
         .param(ParamDescriptor::float("density", "Density", 70.0, 1.0, 400.0).soft(10.0, 200.0).help("Number of lines (radial) or lanes (linear)."))
-        .param(px("thickness", "Thickness", 6.0, 100.0, 30.0))
+        .param(px("thickness", "Thickness", 8.0, 100.0, 30.0))
         .param(ParamDescriptor::color("color", "Color", Rgba::WHITE))
         .param(ParamDescriptor::percent("opacity", "Opacity", 85.0, 0.0, 100.0))
         .param(ParamDescriptor::angle("angle", "Direction", 0.0).help("Linear: direction the streaks travel."))

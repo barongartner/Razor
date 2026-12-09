@@ -126,7 +126,9 @@ pub(crate) fn kit(gpu: &Gpu) -> Arc<Kit> {
     static KITS: Mutex<Vec<Weak<Kit>>> = Mutex::new(Vec::new());
     let mut kits = KITS.lock().unwrap_or_else(|e| e.into_inner());
     kits.retain(|k| k.strong_count() > 0);
-    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| k.gpu.device == gpu.device) {
+    // Device ids repeat across wgpu instances (each test opens its own), so also require the
+    // same `open()` call: clones of one Gpu share their adapter info Arc.
+    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| k.gpu.device == gpu.device && Arc::ptr_eq(&k.gpu.adapter_info, &gpu.adapter_info)) {
         return k;
     }
     let k = Arc::new(Kit::new(gpu));

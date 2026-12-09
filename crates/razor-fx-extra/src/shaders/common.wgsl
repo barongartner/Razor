@@ -207,21 +207,34 @@ fn oklab_inv(c: vec3<f32>) -> vec3<f32> {
 }
 
 // Procedural film light leak in linear light (can exceed 1 in the hot cores). `p` is in
-// frame-height units, `t` in seconds of drift, `k` scales the shapes.
+// frame-height units (x in 0..aspect), `t` in seconds of drift, `k` scales the shapes.
+// Three tall soft blooms enter from the left and right edges, slide slowly along them and
+// breathe; noise streaks them like light fogging film. Hot cores take color B, then white.
 fn light_leak(p: vec2<f32>, aspect: f32, t: f32, seed: u32, k: f32, ca: vec3<f32>, cb: vec3<f32>) -> vec3<f32> {
-    let q0 = p / k;
-    let warp = vec2<f32>(fbm(q0 * 1.1 + vec2<f32>(t * 0.07, 3.1), seed, 3), fbm(q0 * 1.1 + vec2<f32>(5.2, 1.3 - t * 0.05), seed + 11u, 3));
-    let q = q0 + (warp - 0.5) * 1.4;
-    let n = fbm(q * 0.8 + vec2<f32>(t * 0.12, -t * 0.04), seed + 23u, 3);
-    // Leaks come in from the edges: strongest near the left and right sides and the corners,
-    // which side wanders slowly with time.
-    let cx = clamp(p.x / max(aspect, 0.001), 0.0, 1.0);
-    let side = 0.5 + 0.5 * sin(t * 0.21 + f32(seed % 97u));
-    let edge = max(pow(1.0 - cx, 2.0) * (0.35 + side), pow(cx, 2.0) * (1.35 - side)) + 0.25 * pow(abs(p.y - 0.5) * 2.0, 3.0);
-    let m = smoothstep(0.38, 0.78, n + edge * 0.55 - 0.18);
-    let hot = smoothstep(0.62, 0.95, n + edge * 0.5 - 0.1);
-    let tint = mix(ca, cb, hot);
-    return tint * m * 1.6 + vec3<f32>(1.0, 0.95, 0.85) * hot * hot * 1.2;
+    let w = vec2<f32>(fbm(p * 1.4 / k + vec2<f32>(t * 0.05, 1.7), seed, 3), fbm(p * 1.4 / k + vec2<f32>(4.1, -t * 0.04), seed + 5u, 3)) - 0.5;
+    let q = p + w * 0.35 * k;
+    let streak = 0.7 + 0.6 * fbm(vec2<f32>(q.x * 1.2, q.y * 5.0) / k + vec2<f32>(0.0, t * 0.08), seed + 9u, 3);
+    var acc = vec3<f32>(0.0);
+    var hot = 0.0;
+    for (var i = 0u; i < 3u; i++) {
+        let fi = f32(i);
+        let h1 = hash3(i, seed, 101u);
+        let h2 = hash3(i, seed, 102u);
+        let h3 = hash3(i, seed, 103u);
+        let h4 = hash3(i, seed, 104u);
+        let right = (i == 1u) != (h1 > 0.75);
+        let ay = 0.15 + 0.7 * fract(h2 + t * (0.02 + 0.015 * fi)) + 0.08 * sin(t * 0.35 + fi * 2.1);
+        let ax = select(-0.08, aspect + 0.08, right);
+        var d = q - vec2<f32>(ax, ay);
+        d.y *= 0.42;
+        let rad = 0.42 * k * (0.75 + 0.5 * h3);
+        let r2 = dot(d, d) / (rad * rad);
+        let amp = (0.55 + 0.45 * sin(t * (0.4 + 0.5 * h4) + h1 * TAU)) * select(1.0, 0.6, i == 2u);
+        let fall = exp(-r2 * 1.6) * amp;
+        acc += mix(ca, cb, exp(-r2 * 5.0)) * fall;
+        hot += exp(-r2 * 9.0) * amp;
+    }
+    return acc * streak * 1.7 + vec3<f32>(1.0, 0.95, 0.85) * hot * hot * 0.9;
 }
 
 // Signed distances in pixels for the shape wipe. `r` is the shape's size.

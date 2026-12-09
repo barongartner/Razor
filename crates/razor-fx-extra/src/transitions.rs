@@ -235,7 +235,7 @@ impl TransitionPass for ExtraTransitions {
                 let res = if half { arc * 0.5 } else { arc };
                 let taps = if res < 1.0 { 1.0 } else { (res / 3.0).ceil().clamp(2.0, 16.0) };
                 let c = p.v2("center");
-                let zoom = 1.0 + 0.35 * (PI * pr).sin();
+                let zoom = 1.0 + 0.35 * (PI * pr).sin().powi(2);
                 let cx = if half { [c[0] * w * 0.5, c[1] * h * 0.5] } else { [c[0] * w, c[1] * h] };
                 buf[0] = [to_b as u32 as f32, sign * ang, sign * span, taps];
                 buf[1] = [cx[0], cx[1], zoom, 0.0];
@@ -310,7 +310,7 @@ impl TransitionPass for ExtraTransitions {
                 let (hx, hy) = if vertical { (1.0, asp) } else { (asp, 1.0) };
                 let cube = p.s("style") != "flip";
                 let e = ease_in_out(pr);
-                let (theta, dz) = if cube { (e * PI * 0.5, 0.9 * hx * (PI * pr).sin()) } else { (e * PI, 0.6 * hx.max(hy) * (PI * pr).sin()) };
+                let (theta, dz) = if cube { (e * PI * 0.5, 0.9 * hx * (PI * pr).sin().powi(2)) } else { (e * PI, 0.6 * hx.max(hy) * (PI * pr).sin().powi(2)) };
                 buf[0] = [theta, (!cube) as u32 as f32, dz, mirror as u32 as f32];
                 buf[1] = [hx, hy, 2.5 * hx.max(hy), vertical as u32 as f32];
                 buf[2] = [h * 0.5, 0.0, 0.0, 0.0];

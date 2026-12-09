@@ -123,8 +123,10 @@ fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let x = px.x - shift;
     let c0 = sa(vec2<f32>(x, px.y) * ts);
     let c1 = sa(vec2<f32>(x - 1.5 * sc, px.y) * ts);
-    // Soft luma, chroma smeared to the right.
+    // Soft luma with the ringing of a VHS deck's sharpening, chroma smeared to the right.
+    let c2 = sa(vec2<f32>(x - 6.0 * sc, px.y) * ts);
     var y = mix(yiq(c0.rgb).x, yiq(c1.rgb).x, 0.5);
+    y += (y - yiq(c2.rgb).x) * 0.18;
     let bl = P(0).w;
     var iq = vec2<f32>(0.0);
     var ws = 0.0;
@@ -134,7 +136,7 @@ fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         iq += yiq(sa(vec2<f32>(x - bl * (0.25 + f), px.y) * ts).rgb).yz * w;
         ws += w;
     }
-    iq = iq / ws * 0.85;
+    iq = iq / ws * 0.9 + vec2<f32>(0.012, -0.01);
     // Tape noise, dropouts and lifted blacks.
     let g = hash3(u32(px.x * 0.5) ^ (line * 4099u), fr, seed + 3u) - 0.5;
     y += g * 0.14 * P(1).x;
@@ -148,7 +150,8 @@ fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     y = 0.055 * c0.a + y * 0.9;
     y *= 1.0 - 0.07 * f32(line & 1u);
-    let vhs = max(yiq_inv(vec3<f32>(y, iq)), vec3<f32>(0.0));
+    // Slightly warm, slightly crushed highlights.
+    let vhs = max(yiq_inv(vec3<f32>(y, iq)) * vec3<f32>(1.03, 1.0, 0.94), vec3<f32>(0.0));
     let orig = sa(uv);
     return vec4<f32>(mix(orig.rgb, vhs, amt), mix(orig.a, c0.a, amt));
 }
@@ -197,11 +200,11 @@ fn fs_flare(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let r = length(d);
     let gr = max(P(2).w, 1.0);
     let warm = vec3<f32>(1.0, 0.93, 0.82);
-    var l = warm * (exp(-r / (gr * 0.05)) * 2.5 + exp(-r / (gr * 0.22)) * 0.9 + exp(-r / gr) * 0.25);
+    var l = warm * (exp(-r / (gr * 0.05)) * 3.0 + exp(-r / (gr * 0.2)) * 1.1 + exp(-r / gr) * 0.4 + exp(-r / (gr * 3.0)) * 0.12);
     // Anamorphic streak: a wide soft band and a thin hot line.
     let sl = max(P(0).w, 1.0);
-    let th = gr * 0.04;
-    let streak = exp(-abs(d.x) / (sl * 0.3)) * exp(-abs(d.y) / th) * 1.4 + exp(-abs(d.x) / sl) * exp(-abs(d.y) / (th * 0.25)) * 0.8;
+    let th = gr * 0.05;
+    let streak = exp(-abs(d.x) / (sl * 0.3)) * exp(-abs(d.y) / th) * 1.6 + exp(-abs(d.x) / sl) * exp(-abs(d.y) / (th * 0.22)) * 1.4 + exp(-abs(d.x) / (sl * 1.8)) * exp(-abs(d.y) / (th * 3.0)) * 0.12;
     l += P(1).rgb * streak + warm * streak * streak * 0.4;
     if (P(2).z > 0.5) {
         let ctr = P(2).xy;
@@ -391,8 +394,8 @@ fn fs_speed_lines(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             da = da - TAU * round(da / TAU);
             let dist = abs(da) * r;
             let rin = P(2).x * (0.7 + 0.7 * hash3(idw, st, seed + 2u));
-            let taper = clamp((r - rin) / (hd * 0.45), 0.0, 1.0);
-            let w = thick * (0.35 + 1.3 * hash3(idw, st, seed + 3u)) * taper;
+            let taper = clamp((r - rin) / (hd * 0.3), 0.0, 1.0);
+            let w = thick * (0.5 + 1.8 * hash3(idw, st, seed + 3u)) * taper * (0.6 + 0.4 * r / hd);
             cov = max(cov, clamp(w * 0.5 - dist + 0.5, 0.0, 1.0) * step(rin, r));
         }
     } else {
@@ -409,7 +412,7 @@ fn fs_speed_lines(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             let len = hd * (0.25 + 0.6 * hash3(iu, st, seed + 2u));
             let xc = (hash3(iu, st, seed + 3u) * 2.0 - 1.0) * hd;
             let along = clamp((v.x - (xc - len * 0.5)) / len, 0.0, 1.0);
-            let w = thick * (0.4 + 0.9 * hash3(iu, st, seed + 4u)) * (0.15 + 0.85 * along);
+            let w = thick * (0.5 + 1.2 * hash3(iu, st, seed + 4u)) * (0.1 + 0.9 * along);
             let dx = max(abs(v.x - xc) - len * 0.5, 0.0);
             let dist = length(vec2<f32>(dx, v.y - yl));
             cov = max(cov, clamp(w * 0.5 - dist + 0.5, 0.0, 1.0));
@@ -462,7 +465,7 @@ fn fs_edge_glow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     var under = P(1) * m;
     if (P(0).z > 0.5) {
-        let g = clamp(sb(uv).a * P(0).y, 0.0, 1.0);
+        let g = 1.0 - exp(-sb(uv).a * P(0).y * 2.0);
         let glow = srgb_pm(vec4<f32>(P(2).rgb * g, g));
         under = under + glow * (1.0 - under.a);
     }
