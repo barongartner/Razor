@@ -361,6 +361,10 @@ pub fn dump_state(app: &RazorApp, label: &str) {
         app.page,
         app.cx.selection.items.len()
     );
+    if let Some(m) = app.cx.panels.hooks.meters.as_ref() {
+        let l = m.loudness();
+        out += &format!("\n  meters master {:?} momentary {:?} true peak {:?}", m.master().map(|m| m.peak_db), l.as_ref().map(|l| l.momentary), l.as_ref().map(|l| l.true_peak));
+    }
     if let Some((m, i, o)) = app.cx.source {
         out += &format!("\n  source {m} at {} in {:?} out {:?} playing {}", f(app.cx.source_time), i.map(f), o.map(f), app.source.playing);
     }
