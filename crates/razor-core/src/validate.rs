@@ -142,6 +142,7 @@ impl Project {
             c.id("sequence", s.id.0, format!("sequence {}", s.name));
             self.validate_sequence(s, &mut c, &mut link_seq);
             self.validate_auditions(s, &mut c);
+            self.validate_track_folders(s, &mut c);
         }
         self.validate_keywords(&mut c);
         self.validate_presets(&mut c);

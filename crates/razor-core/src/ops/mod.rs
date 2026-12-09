@@ -30,6 +30,8 @@
 //! - `keywords.rs`: keywords on media and source ranges, keyword collections (and the
 //!   `SmartRule::Keyword` smart bins), favorite and reject ranges
 //! - `presets.rs`: effect presets saved from an item and applied to others
+//! - `folders.rs`: track folders (nest, collapse, switches pass down) and track groups (shared
+//!   mute, solo and lock)
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -42,6 +44,7 @@
 pub(crate) mod common;
 mod auditions;
 mod extras;
+mod folders;
 mod keywords;
 mod presets;
 mod captions;
@@ -66,6 +69,7 @@ mod timeline;
 pub use auditions::*;
 pub use captions::*;
 pub use edit3pt::*;
+pub use folders::*;
 pub use ingest::*;
 pub use items::*;
 pub use keywords::*;

@@ -53,5 +53,5 @@ pub(crate) fn copy_sequence_extras(src: &Sequence, copy: &mut Sequence, ids: &Id
         }
     }
     copy.auditions = super::auditions::copy_auditions(&src.auditions, &items, ids);
-    let _ = &tracks;
+    copy.track_folders = super::folders::copy_folders(&src.track_folders, &tracks, ids);
 }

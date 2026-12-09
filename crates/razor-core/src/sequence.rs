@@ -57,6 +57,9 @@ pub struct Sequence {
     /// Final Cut auditions: alternate takes for items in this sequence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auditions: Vec<crate::ops::Audition>,
+    /// Fairlight folder tracks and track groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track_folders: Vec<crate::ops::TrackFolder>,
 }
 
 impl Sequence {
