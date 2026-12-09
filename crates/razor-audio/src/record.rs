@@ -231,6 +231,16 @@ impl Recorder {
         RecordState::Recording { elapsed: Duration::from_secs_f64(self.sh.recorded.load(Ordering::Relaxed) as f64 / self.rate as f64) }
     }
 
+    /// Frames the input has delivered so far (count-in included). Zero until the device
+    /// actually starts, which can take a moment after `start`.
+    pub fn frames_seen(&self) -> u64 {
+        self.sh.seen.load(Ordering::Relaxed)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
     pub fn level(&self) -> InputLevel {
         let p = f32::from_bits(self.sh.peak_bits.load(Ordering::Relaxed));
         let ms = f32::from_bits(self.sh.ms_bits.load(Ordering::Relaxed));

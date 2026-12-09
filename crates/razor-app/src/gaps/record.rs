@@ -1,5 +1,6 @@
 //! Audio > Record Voiceover...: arm an audio track, pick an input, press Record. Playback
-//! rolls from three seconds before the playhead while the monitor counts 3, 2, 1; recording
+//! rolls from three seconds before the playhead while the window counts 3, 2, 1 (it starts
+//! once the input delivers sound, so a slow device doesn't stretch the count-in); recording
 //! starts as the count-in ends, so the take lines up with the playhead. Stop (or Space, or
 //! Escape to throw the take away) ends it, and the take lands on the armed track at the
 //! moment recording began, in one undo step (razor-core's `add_voiceover`: imported into the
@@ -20,9 +21,12 @@ pub const COUNT_IN: Duration = Duration::from_secs(3);
 
 pub struct Take {
     rec: Recorder,
-    /// Playback started here, at this instant (maps the first sample to the timeline).
+    /// Playback started here, at this instant (maps the first sample to the timeline). Playback
+    /// waits for the input's first samples, so the count-in over it is exactly three seconds.
     play_from: Time,
     pub play_at: Instant,
+    rolling: bool,
+    pressed: Instant,
     /// Where the playhead was when Record was pressed (the take's target).
     target: Time,
     track: TrackId,
@@ -79,11 +83,9 @@ pub fn start(app: &mut RazorApp) {
         }
     };
     let target = app.cx.playhead;
-    let play_from = (target - Time::from_secs(COUNT_IN.as_secs_f64())).max(Time::ZERO);
     app.pause();
-    app.seek(play_from);
-    app.play(1.0);
-    app.gaps.record.take = Some(Take { rec, play_from, play_at: Instant::now(), target, track });
+    let now = Instant::now();
+    app.gaps.record.take = Some(Take { rec, play_from: target, play_at: now, rolling: false, pressed: now, target, track });
     app.gaps.record.last = None;
 }
 
@@ -148,8 +150,37 @@ pub fn keys(app: &mut RazorApp, ctx: &egui::Context) {
     }
 }
 
-/// Once per frame: the dialog and the count-in overlay.
+/// Start playback once the input delivers: from three seconds (less what's already counted)
+/// before the target, so the playhead reaches it as recording begins. An input that never
+/// starts doesn't hold playback up for more than a second.
+fn roll(app: &mut RazorApp) {
+    let Some(take) = &app.gaps.record.take else { return };
+    if take.rolling {
+        return;
+    }
+    let seen = take.rec.frames_seen();
+    if seen == 0 && take.pressed.elapsed() < Duration::from_secs(1) {
+        return;
+    }
+    let counted = if seen > 0 { seen as f64 / take.rec.sample_rate().max(1) as f64 } else { take.pressed.elapsed().as_secs_f64() - 1.0 };
+    let left = (Time::from_secs(COUNT_IN.as_secs_f64()) - Time::from_secs(counted)).max(Time::ZERO);
+    // Near the start of the sequence there's less than three seconds to play first: wait.
+    if left > take.target {
+        return;
+    }
+    let from = take.target - left;
+    app.seek(from);
+    app.play(1.0);
+    if let Some(t) = &mut app.gaps.record.take {
+        t.play_from = from;
+        t.play_at = Instant::now();
+        t.rolling = true;
+    }
+}
+
+/// Once per frame: playback start, the dialog and the count-in overlay.
 pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
+    roll(app);
     if let Some(take) = &app.gaps.record.take {
         ctx.request_repaint_after(Duration::from_millis(33));
         // Playback stopping on its own (end of the sequence) doesn't stop the take.

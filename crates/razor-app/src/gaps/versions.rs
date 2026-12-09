@@ -46,6 +46,7 @@ pub struct Stash {
     path: Option<PathBuf>,
     saved_revision: u64,
     seq: SequenceId,
+    playhead: razor_core::Time,
 }
 
 #[derive(Default)]
@@ -209,6 +210,7 @@ pub fn view(app: &mut RazorApp, row: Row) {
             path: cx.project_path.take(),
             saved_revision: cx.saved_revision,
             seq: cx.seq,
+            playhead: cx.playhead,
         };
         app.gaps.versions.stash = Some(Box::new(stash));
     }
@@ -232,6 +234,7 @@ pub fn back(app: &mut RazorApp) {
         app.cx.seq = s.seq;
     }
     app.timeline.fit();
+    app.seek(s.playhead);
     app.status.set("Back to the open project".into());
 }
 
