@@ -589,6 +589,97 @@ fn fcpxml_final_cut_structures() {
     assert!(rep.warnings.iter().any(|w| w.contains("compound")), "{:?}", rep.warnings);
 }
 
+/// FCP7 / Premiere layout: a clip next to a transition has -1 for that start or end, and its
+/// in/out run through the transition.
+#[test]
+fn xmeml_premiere_style() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+  <sequence id="sequence-2">
+    <name>Premiere Cut</name>
+    <duration>200</duration>
+    <rate><timebase>24</timebase><ntsc>TRUE</ntsc></rate>
+    <media>
+      <video>
+        <format><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></format>
+        <track>
+          <clipitem id="clipitem-1">
+            <name>A.mov</name>
+            <duration>500</duration>
+            <rate><timebase>24</timebase><ntsc>TRUE</ntsc></rate>
+            <start>0</start>
+            <end>-1</end>
+            <in>10</in>
+            <out>120</out>
+            <file id="file-1">
+              <name>A.mov</name>
+              <pathurl>file://localhost/C%3a/Footage/A.mov</pathurl>
+              <rate><timebase>24</timebase><ntsc>TRUE</ntsc></rate>
+              <duration>500</duration>
+              <media><video/><audio><channelcount>2</channelcount></audio></media>
+            </file>
+            <link><linkclipref>clipitem-1</linkclipref><mediatype>video</mediatype><trackindex>1</trackindex><clipindex>1</clipindex></link>
+            <link><linkclipref>clipitem-3</linkclipref><mediatype>audio</mediatype><trackindex>1</trackindex><clipindex>1</clipindex><groupindex>1</groupindex></link>
+          </clipitem>
+          <transitionitem>
+            <start>90</start>
+            <end>110</end>
+            <alignment>center</alignment>
+            <effect><name>Cross Dissolve</name><effectid>Cross Dissolve</effectid><effecttype>transition</effecttype><mediatype>video</mediatype></effect>
+          </transitionitem>
+          <clipitem id="clipitem-2">
+            <name>B.mov</name>
+            <start>-1</start>
+            <end>200</end>
+            <in>45</in>
+            <out>145</out>
+            <file id="file-2">
+              <name>B.mov</name>
+              <pathurl>file://localhost/C%3a/Footage/B.mov</pathurl>
+              <media><video/></media>
+            </file>
+            <marker><comment>look</comment><name>Flash</name><in>60</in><out>-1</out></marker>
+          </clipitem>
+        </track>
+      </video>
+      <audio>
+        <track>
+          <clipitem id="clipitem-3">
+            <name>A.mov</name>
+            <start>0</start>
+            <end>100</end>
+            <in>10</in>
+            <out>110</out>
+            <file id="file-1"/>
+            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+            <link><linkclipref>clipitem-1</linkclipref><mediatype>video</mediatype></link>
+            <link><linkclipref>clipitem-3</linkclipref><mediatype>audio</mediatype></link>
+          </clipitem>
+        </track>
+      </audio>
+    </media>
+    <marker><name>Sequence Start</name><in>0</in><out>-1</out></marker>
+  </sequence>
+</xmeml>"#;
+    let mut q = Project::new("x");
+    let rep = import_timeline(doc, Format::Xmeml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    let rate = Rate::FPS_23_976;
+    let f = |n: i64| Time::from_frames(n, rate);
+    assert_eq!(s.settings.rate, rate);
+    let v: Vec<(Time, Time, Option<Time>)> = s.video_tracks[0].items.iter().map(|i| (i.start, i.duration, i.source_in())).collect();
+    assert_eq!(v, vec![(f(0), f(100), Some(f(10))), (f(100), f(100), Some(f(55)))]);
+    let x = &s.video_tracks[0].transitions[0];
+    assert_eq!((x.at, x.duration, x.align), (f(100), f(20), TransitionAlign::Center));
+    assert_eq!(s.video_tracks[0].items[0].link, s.audio_tracks[0].items[0].link);
+    assert!(s.video_tracks[0].items[0].link.is_some());
+    // Clip marker at source frame 60 is 5 frames into B (B shows source 55 at its first frame).
+    assert_eq!(s.video_tracks[0].items[1].markers[0].time, f(5));
+    assert_eq!(s.markers[0].name, "Sequence Start");
+    assert_eq!(q.media[0].path, r"C:\Footage\A.mov");
+}
+
 #[test]
 fn fcpxml_split_edits_round_trip() {
     let rate = Rate::FPS_30;
