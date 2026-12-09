@@ -30,9 +30,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Score an adapter: the R7 (AMD) on DX12 first, Vulkan next, then the Intel HD 4600. The GT
-/// 730 is never used.
+/// 730 is never used. Software adapters only with `RAZOR_GPU=llvmpipe` (headless tests).
 fn adapter_score(info: &wgpu::AdapterInfo, prefer: &str) -> Option<i32> {
-    if info.name.contains("GT 730") || info.device_type == wgpu::DeviceType::Cpu {
+    if info.name.contains("GT 730") || (info.device_type == wgpu::DeviceType::Cpu && prefer != "llvmpipe") {
         return None;
     }
     let mut s = match info.vendor {

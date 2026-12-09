@@ -301,6 +301,7 @@ impl RazorApp {
             }
             MenuCmd::About => self.about = true,
             MenuCmd::Quit => self.request(AfterConfirm::Quit, ctx),
+            other => self.menu_cmd_more(ctx, other),
         }
     }
 }

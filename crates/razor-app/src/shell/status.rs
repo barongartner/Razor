@@ -1,5 +1,6 @@
 //! The bottom bar: status messages on the left, the page switcher in the middle (Resolve keeps
-//! its pages down here too), frame time, GPU and save state on the right.
+//! its pages down here too), the save state on the right. Frame times and the GPU name only
+//! show with View > Developer > Show Frame Times (or `RAZOR_FRAME_TIMES=1`).
 
 use super::pages::Page;
 use crate::theme;
@@ -26,13 +27,32 @@ impl StatusLine {
     }
 }
 
+/// Where the project stands on disk, for the calm indicator at the right.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SaveState {
+    Saving,
+    Unsaved,
+    Saved,
+    NeverSaved,
+}
+
+impl SaveState {
+    pub fn label(self) -> &'static str {
+        match self {
+            SaveState::Saving => "Saving...",
+            SaveState::Unsaved => "Edited",
+            SaveState::Saved => "Saved",
+            SaveState::NeverSaved => "Not saved yet",
+        }
+    }
+}
+
 pub struct StatusInfo<'a> {
     pub page: Page,
-    pub frame_ms: f32,
-    pub timeline_ms: f32,
-    pub gpu: &'a str,
-    pub saved: &'a str,
+    pub save: SaveState,
     pub busy: bool,
+    /// Developer readout (UI and timeline frame times, GPU); None hides it.
+    pub dev: Option<(f32, f32, &'a str)>,
 }
 
 /// Returns a page the user clicked.
@@ -83,9 +103,25 @@ pub fn bar(ui: &mut egui::Ui, status: &StatusLine, info: &StatusInfo) -> Option<
         x += w;
     }
 
-    // Right side.
-    let right = format!("{}   UI {:.1} ms   timeline {:.1} ms   {}", info.saved, info.frame_ms, info.timeline_ms, info.gpu);
+    // Right side: the save state, and the developer readout when it's on.
     let clip = Rect::from_min_max(pos2(rect.center().x + total / 2.0 + 10.0, rect.top()), rect.max);
-    p.with_clip_rect(clip).text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, right, theme::body(11.0), theme::TEXT_FAINT);
+    let pc = p.with_clip_rect(clip);
+    let mut x = rect.right() - 12.0;
+    let cy = rect.center().y;
+    let (dot, text_c) = match info.save {
+        SaveState::Saving => (theme::alpha(theme::ACCENT, 0.8), theme::TEXT_DIM),
+        SaveState::Unsaved => (theme::ACCENT, theme::TEXT_DIM),
+        SaveState::Saved => (theme::alpha(theme::OK, 0.85), theme::TEXT_FAINT),
+        SaveState::NeverSaved => (theme::TEXT_DISABLED, theme::TEXT_FAINT),
+    };
+    let g = pc.layout_no_wrap(info.save.label().to_string(), theme::body(11.5), text_c);
+    x -= g.size().x;
+    pc.galley(pos2(x, cy - g.size().y / 2.0), g, text_c);
+    pc.circle_filled(pos2(x - 8.0, cy), 3.0, dot);
+    x -= 22.0;
+    if let Some((ui_ms, tl_ms, gpu)) = info.dev {
+        let s = format!("UI {ui_ms:>4.1} ms   Timeline {tl_ms:>4.1} ms   {gpu}");
+        pc.text(pos2(x, cy), Align2::RIGHT_CENTER, s, theme::mono(10.5), theme::TEXT_FAINT);
+    }
     picked
 }
