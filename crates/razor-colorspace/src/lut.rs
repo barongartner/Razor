@@ -9,9 +9,13 @@
 //!
 //! swscale's Y'CbCr to RGB step uses the file's own matrix and range tags, so the LUT input is
 //! the source's non-linear R'G'B' (what `razor_to_display` takes) and the output is Razor's
-//! Rec.709 gamma 2.4 R'G'B'.
+//! Rec.709 gamma 2.4 R'G'B'. `ffmpeg_filter` builds that chain with the matrix and range spelled
+//! out (so untagged files get the same guesses as the editor), and `ffmpeg_tags` the matching
+//! encoder tags; razor-media's `proxy_args` and razor-analysis' proxy jobs both use them.
 
+use crate::colorspace::ColorSpace;
 use crate::params::{ConversionParams, to_display};
+use crate::ycbcr::YuvMatrix;
 use std::fmt::Write;
 
 /// Lattice size for the LUTs Razor writes. 65 keeps tetrahedral interpolation within about
@@ -37,6 +41,60 @@ pub fn cube(p: &ConversionParams, size: usize, title: &str) -> String {
     }
     s
 }
+
+/// swscale's `in_color_matrix` name for a source matrix ("auto" where swscale has none).
+fn sws_matrix(m: YuvMatrix) -> &'static str {
+    match m {
+        YuvMatrix::Bt709 => "bt709",
+        YuvMatrix::Bt601 => "bt601",
+        YuvMatrix::Bt2020 => "bt2020",
+        YuvMatrix::Smpte240m => "smpte240m",
+        YuvMatrix::Fcc => "fcc",
+        YuvMatrix::YCgCo | YuvMatrix::Rgb => "auto",
+    }
+}
+
+/// A file path as a filtergraph option value, escaped for both levels ffmpeg parses (the
+/// option string, then the graph). Backslashes become slashes first (ffmpeg takes both on
+/// Windows).
+fn filter_path(path: &str) -> String {
+    let mut opt = String::new();
+    for c in path.replace('\\', "/").chars() {
+        if matches!(c, '\\' | '\'' | ':') {
+            opt.push('\\');
+        }
+        opt.push(c);
+    }
+    let mut graph = String::new();
+    for c in opt.chars() {
+        if matches!(c, '\\' | '\'' | '[' | ']' | ',' | ';') {
+            graph.push('\\');
+        }
+        graph.push(c);
+    }
+    graph
+}
+
+/// ffmpeg video filters that bring decoded frames of `source` into Razor's Rec.709 through the
+/// `cube` of its conversion saved at `lut_file`: Y'CbCr to 16-bit R'G'B' with the source's own
+/// matrix and range (resizing to `size` on the way when given), `lut3d` with tetrahedral
+/// interpolation, then to 8-bit 4:2:0 BT.709 limited range, tagged BT.709 (`setparams`), so the
+/// result is plain SDR that needs no conversion when it's played.
+pub fn ffmpeg_filter(source: &ColorSpace, size: Option<(u32, u32)>, lut_file: &str) -> String {
+    let range = if source.full_range { "pc" } else { "tv" };
+    let resize = size.map(|(w, h)| format!("{w}:{h}:flags=bicubic:")).unwrap_or_default();
+    format!(
+        "scale={resize}in_color_matrix={m}:in_range={range},format=gbrp16le,lut3d=file={f}:interp=tetrahedral,\
+         scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+         setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+        m = sws_matrix(source.matrix),
+        f = filter_path(lut_file),
+    )
+}
+
+/// Encoder tags for output made with `ffmpeg_filter`: BT.709 primaries, transfer and matrix,
+/// limited range.
+pub const FFMPEG_TAGS: [&str; 8] = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
 
 /// The lattice values of `cube` (red fastest), for callers that upload a 3D texture instead.
 pub fn lattice(p: &ConversionParams, size: usize) -> Vec<[f32; 3]> {
@@ -123,5 +181,20 @@ mod tests {
         let text = cube(&p, 5, "razor hlg");
         assert!(text.starts_with("TITLE \"razor hlg\"\nLUT_3D_SIZE 5\n"));
         assert_eq!(text.lines().count(), 4 + 125);
+    }
+
+    #[test]
+    fn ffmpeg_filter_spells_out_the_chain() {
+        let f = ffmpeg_filter(&ColorSpace::BT2100_HLG, Some((960, 540)), r"C:\Razor\proxy.cube");
+        assert_eq!(
+            f,
+            "scale=960:540:flags=bicubic:in_color_matrix=bt2020:in_range=tv,format=gbrp16le,\
+             lut3d=file=C\\\\:/Razor/proxy.cube:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,\
+             format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        );
+        let g = ffmpeg_filter(&ColorSpace { full_range: true, ..ColorSpace::BT2100_PQ }, None, "razor.cube");
+        assert!(g.starts_with("scale=in_color_matrix=bt2020:in_range=pc,format=gbrp16le,lut3d=file=razor.cube:"));
+        assert!(!f.contains("arib") && !f.contains("2084") && !f.contains("zscale"));
+        assert_eq!(FFMPEG_TAGS.join(" "), "-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
     }
 }

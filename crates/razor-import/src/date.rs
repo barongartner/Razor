@@ -266,9 +266,23 @@ pub fn today() -> Ymd {
 
 /// Days from `from` to `to`, both included.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawDateRange")]
 pub struct DateRange {
     pub from: Ymd,
     pub to: Ymd,
+}
+
+/// A range as written, put in order on the way in (the UI or Ask AI may send it backwards).
+#[derive(Deserialize)]
+struct RawDateRange {
+    from: Ymd,
+    to: Ymd,
+}
+
+impl From<RawDateRange> for DateRange {
+    fn from(r: RawDateRange) -> DateRange {
+        DateRange::new(r.from, r.to)
+    }
 }
 
 impl DateRange {
@@ -324,6 +338,17 @@ mod tests {
         assert!(DateRange::new(Ymd::new(2026, 11, 30), Ymd::new(2026, 12, 1)).touches_month(2026, 11));
         assert_eq!(Ymd::new(2026, 12, 31).add_days(1), Ymd::new(2027, 1, 1));
         assert_eq!(Ymd::new(2028, 3, 1).add_days(-1), Ymd::new(2028, 2, 29));
+    }
+
+    #[test]
+    fn a_backwards_range_from_json_is_put_in_order() {
+        // An import options file or an Ask AI call naming the later day first. Read as is, the
+        // range holds no day at all: the import copies the month, then deletes every copy as
+        // outside the dates.
+        let r: DateRange = serde_json::from_str(r#"{"from":{"year":2026,"month":12,"day":7},"to":{"year":2026,"month":12,"day":3}}"#).unwrap();
+        assert_eq!(r, DateRange::new(Ymd::new(2026, 12, 3), Ymd::new(2026, 12, 7)));
+        assert!(r.contains(Ymd::new(2026, 12, 5)));
+        assert!(r.touches_month(2026, 12));
     }
 
     #[test]

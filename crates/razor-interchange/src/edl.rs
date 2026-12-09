@@ -282,9 +282,14 @@ fn loc_label(s: &str) -> Option<Label> {
 
 /// Write a timeline as a CMX 3600 EDL.
 pub fn write(tl: &Timeline, opts: &EdlOptions) -> Exported {
+    let mut warnings = lossy_warnings(tl, Caps::default());
+    let mut flat = tl.clone();
+    flat.flatten_multicam(&mut warnings);
+    flat.flatten_nested(&mut warnings);
+    let tl = &flat;
     let rate = tl.rate;
     let drop = opts.drop_frame.unwrap_or(true) && can_drop(rate);
-    let mut ctx = Ctx { tl, rate, reels: reel_names(tl, opts.reels), warnings: Vec::new(), comments: opts.comments };
+    let mut ctx = Ctx { tl, rate, reels: reel_names(tl, opts.reels), warnings, comments: opts.comments };
     let mut events = Vec::new();
     match tl.video.get(opts.video_track) {
         Some(t) if t.enabled => events.extend(track_events(&mut ctx, t, Chan::V)),
@@ -542,7 +547,7 @@ fn parse_text(text: &str, rate: Rate) -> Result<Parsed> {
             };
             let tr = head[3].to_ascii_uppercase();
             let trans = tr.chars().next().unwrap_or('C');
-            let dur = head.get(4).and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
+            let dur = head.get(4).and_then(|d| d.parse::<i64>().ok()).and_then(|d| crate::timecode::sane_frames(d, rate)).unwrap_or(0);
             if trans == 'W' {
                 p.warnings.push(format!("wipe in event {} imported as a dissolve", head[0]));
             } else if trans == 'K' {
@@ -692,7 +697,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
                 (g.from_name.as_deref(), None)
             };
             let speed_fps = g.m2.iter().find(|(r, _)| r.eq_ignore_ascii_case(&l.reel)).map(|m| m.1);
-            let rate_x = speed_fps.map(|f| m2_speed(f, rate)).unwrap_or(1.0);
+            let rate_x = speed_fps.map(|f| m2_speed(f, rate)).filter(|x| x.is_finite()).unwrap_or(1.0).clamp(-1000.0, 1000.0);
             let start = tf(l.rec.0 - rec0);
             let duration = tf(l.rec.1 - rec0) - start;
             for &c in &chans {
@@ -719,6 +724,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
                     markers: Vec::new(),
                     look: XLook::default(),
                     label: Label::None,
+                    effects: Vec::new(),
                 };
                 tracks.entry(c).or_default().push(clip);
             }

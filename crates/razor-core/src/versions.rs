@@ -1,7 +1,8 @@
 //! Version history: the newest N autosaves of a project, each a timestamped `.razor` file in one
-//! folder ("Mustangs Reel 2026-12-08 21-14-03-120.razor", UTC). Writes are atomic (a temp file
-//! renamed over), so a crash mid-save never leaves a broken version, and a save identical to
-//! the newest version writes nothing. Plain filesystem; no clock other than `save`'s now.
+//! folder ("Mustangs Reel 2026-12-08 21-14-03-120.razor", UTC). Writes are atomic (`atomic`: a
+//! temp file flushed and renamed over, retried while the folder is briefly locked), so a crash
+//! mid-save never leaves a broken version, and a save identical to the newest version writes
+//! nothing. Plain filesystem; no clock other than `save`'s now.
 
 use crate::project::{Project, PROJECT_EXT};
 use std::io;
@@ -114,9 +115,7 @@ impl VersionStore {
         }
         let path = self.file_for(ms);
         let json = p.to_json();
-        let tmp = path.with_extension(format!("{PROJECT_EXT}.tmp"));
-        std::fs::write(&tmp, &json)?;
-        std::fs::rename(&tmp, &path)?;
+        crate::atomic::write_atomic(&path, json.as_bytes(), &crate::atomic::SaveOptions::no_backup())?;
         self.prune()?;
         Ok(Some(VersionInfo { path, saved_ms: ms, size: json.len() as u64 }))
     }

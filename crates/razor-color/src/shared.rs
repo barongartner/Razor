@@ -28,15 +28,15 @@ pub(crate) enum Extra {
 
 macro_rules! shaders {
     ($($name:ident => $file:literal [$($extra:ident),*]),* $(,)?) => {
-        #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+        #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
         #[repr(usize)]
         pub(crate) enum Shader { $($name),* }
         impl Shader {
             pub(crate) const ALL: &'static [Shader] = &[$(Shader::$name),*];
-            fn source(self) -> &'static str {
+            pub(crate) fn source(self) -> &'static str {
                 match self { $(Shader::$name => include_str!(concat!("shaders/", $file))),* }
             }
-            fn extras(self) -> &'static [Extra] {
+            pub(crate) fn extras(self) -> &'static [Extra] {
                 match self { $(Shader::$name => &[$(Extra::$extra),*]),* }
             }
         }

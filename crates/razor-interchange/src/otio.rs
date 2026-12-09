@@ -6,9 +6,15 @@
 //! media time of its first frame (media timecode included) and lasts as long as the clip is on
 //! the timeline; a time warp effect says how fast it plays. Transitions sit between items and
 //! take no time; `in_offset` reaches back into the outgoing item, `out_offset` forward into the
-//! incoming one. Things OTIO has no field for (Razor speed ramps, marker kinds, labels,
-//! transform and opacity, titles) ride along in `metadata.razor`, so a Razor round trip is
-//! exact and other apps just ignore them.
+//! incoming one. Nested sequences are Stacks inside tracks (OTIO's own way to nest): the
+//! nested sequence's video tracks under a video track, its audio tracks under an audio track,
+//! trimmed by the Stack's `source_range`. Multicam clips are written as their active angle.
+//!
+//! Things OTIO has no field for ride along in `metadata.razor`, so a Razor round trip is exact
+//! and other apps just ignore them: each clip's whole effect stack (keyframes, masks and all),
+//! look keyframes, speed ramps, marker kinds and colors, labels, links, titles, generators,
+//! shapes, adjustment layers, the multicam behind a multicam clip, the nested sequence's
+//! settings, and the caption tracks.
 
 use crate::fileurl::{path_to_url, url_to_path};
 use crate::model::*;
@@ -107,6 +113,10 @@ fn marker_json(m: &XMarker, offset: Time, r: Rate) -> J {
     })
 }
 
+fn keys_json<T: serde::Serialize>(keys: &[XKey<T>]) -> J {
+    J::Array(keys.iter().map(|k| json!({"t": k.t.0, "v": k.v, "interp": k.interp})).collect())
+}
+
 fn look_json(l: &XLook) -> J {
     let mut m = Map::new();
     if let Some(v) = l.opacity {
@@ -130,12 +140,41 @@ fn look_json(l: &XLook) -> J {
     if let Some(v) = l.volume_db {
         m.insert("volume_db".into(), json!(v));
     }
+    let k = &l.keys;
+    if !k.is_empty() {
+        m.insert(
+            "keys".into(),
+            json!({
+                "opacity": keys_json(&k.opacity),
+                "position": keys_json(&k.position),
+                "scale": keys_json(&k.scale),
+                "rotation": keys_json(&k.rotation),
+                "volume_db": keys_json(&k.volume_db),
+            }),
+        );
+    }
     J::Object(m)
+}
+
+fn keys_from<T: serde::de::DeserializeOwned>(j: Option<&J>) -> Vec<XKey<T>> {
+    j.and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|k| {
+            Some(XKey {
+                t: Time(k.get("t")?.as_i64()?),
+                v: serde_json::from_value(k.get("v")?.clone()).ok()?,
+                interp: k.get("interp").and_then(|i| serde_json::from_value(i.clone()).ok()).unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 fn look_from(j: &J) -> XLook {
     let f = |k: &str| j.get(k).and_then(|v| v.as_f64());
     let v2 = |k: &str| j.get(k).and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok());
+    let k = j.get("keys");
+    let g = |n: &str| k.and_then(|k| k.get(n));
     XLook {
         opacity: f("opacity"),
         position: v2("position"),
@@ -144,6 +183,7 @@ fn look_from(j: &J) -> XLook {
         crop: j.get("crop").and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok()),
         fit: j.get("fit").and_then(|v| v.as_str()).map(str::to_string),
         volume_db: f("volume_db"),
+        keys: XKeys { opacity: keys_from(g("opacity")), position: keys_from(g("position")), scale: keys_from(g("scale")), rotation: keys_from(g("rotation")), volume_db: keys_from(g("volume_db")) },
     }
 }
 
@@ -182,138 +222,237 @@ fn media_ref(m: &XMedia, r: Rate) -> J {
     })
 }
 
-fn clip_json(tl: &Timeline, c: &XClip, warnings: &mut Vec<String>) -> J {
-    let r = tl.rate;
+fn generator_ref(name: &str, kind: &str, params: J) -> J {
+    json!({
+        "OTIO_SCHEMA": "GeneratorReference.1",
+        "name": name,
+        "generator_kind": kind,
+        "parameters": params,
+        "available_range": J::Null,
+        "available_image_bounds": J::Null,
+        "metadata": {},
+    })
+}
+
+/// Everything Razor knows about a clip that OTIO has no field for.
+fn clip_meta(c: &XClip) -> Map<String, J> {
     let mut razor = Map::new();
     razor.insert("look".into(), look_json(&c.look));
     razor.insert("label".into(), json!(label_name(c.label)));
     if let Some(l) = c.link {
         razor.insert("link".into(), json!(l));
     }
-    let (source_range, mref, effects) = match &c.content {
-        XContent::Media { media, speed, stream, .. } => {
-            let m = &tl.media[*media];
-            let mr = m.rate.unwrap_or(r);
-            let first = c.source_at(Time::ZERO).unwrap() + m.start_tc;
-            let mut effects = Vec::new();
-            let sr = c.signed_rate();
-            if speed.rate == 0.0 && speed.remap.is_empty() {
-                effects.push(json!({"OTIO_SCHEMA": "FreezeFrame.1", "name": "", "effect_name": "FreezeFrame", "time_scalar": 0.0, "metadata": {}}));
-            } else if (sr - 1.0).abs() > 1e-12 {
-                effects.push(json!({"OTIO_SCHEMA": "LinearTimeWarp.1", "name": "", "effect_name": "LinearTimeWarp", "time_scalar": sr, "metadata": {}}));
-            }
-            if !speed.remap.is_empty() {
-                warnings.push("speed ramps are written as their average speed (exact ramp kept in metadata for Razor)".into());
-            }
-            razor.insert("speed".into(), serde_json::to_value(speed).unwrap());
-            if let XStream::Audio(n) = stream {
-                razor.insert("audio_stream".into(), json!(n));
-            }
-            (trange(first, c.duration, mr, r), media_ref(m, r), effects)
-        }
-        XContent::Title(t) => {
-            razor.insert("title".into(), serde_json::to_value(t).unwrap());
-            let g = json!({
-                "OTIO_SCHEMA": "GeneratorReference.1",
-                "name": "Title",
-                "generator_kind": "Title",
-                "parameters": {"text": t.text},
-                "available_range": J::Null,
-                "available_image_bounds": J::Null,
-                "metadata": {},
-            });
-            (trange(Time::ZERO, c.duration, r, r), g, Vec::new())
-        }
-        XContent::Solid(col) => {
-            let g = json!({
-                "OTIO_SCHEMA": "GeneratorReference.1",
-                "name": "Solid Color",
-                "generator_kind": "SolidColor",
-                "parameters": {"color": col.to_hex()},
-                "available_range": J::Null,
-                "available_image_bounds": J::Null,
-                "metadata": {},
-            });
-            (trange(Time::ZERO, c.duration, r, r), g, Vec::new())
-        }
-        XContent::Other(_) => unreachable!("written as a gap"),
-    };
-    json!({
-        "OTIO_SCHEMA": "Clip.2",
-        "name": c.name,
-        "source_range": source_range,
-        "effects": effects,
-        "markers": c.markers.iter().map(|m| marker_json(m, c.source_at(Time::ZERO).map(|s| s + c.media().map(|i| tl.media[i].start_tc).unwrap_or(Time::ZERO)).unwrap_or(Time::ZERO), r)).collect::<Vec<_>>(),
-        "enabled": c.enabled,
-        "media_references": {"DEFAULT_MEDIA": mref},
-        "active_media_reference_key": "DEFAULT_MEDIA",
-        "metadata": {"razor": J::Object(razor)},
-    })
-}
-
-fn track_json(tl: &Timeline, t: &XTrack, kind: &str, warnings: &mut Vec<String>) -> J {
-    let r = tl.rate;
-    let mut children = Vec::new();
-    let mut cursor = Time::ZERO;
-    let mut ti = 0;
-    let push_transitions_upto = |at: Time, ti: &mut usize, children: &mut Vec<J>| {
-        while *ti < t.transitions.len() && t.transitions[*ti].at <= at {
-            let x = &t.transitions[*ti];
-            if x.at == at {
-                let ty = if x.kind == "razor.transition.cross_dissolve" || x.kind == "razor.transition.audio_crossfade" { "SMPTE_Dissolve" } else { "Custom_Transition" };
-                children.push(json!({
-                    "OTIO_SCHEMA": "Transition.1",
-                    "name": "",
-                    "transition_type": ty,
-                    "in_offset": rt(x.before, r),
-                    "out_offset": rt(x.after, r),
-                    "metadata": {"razor": {"kind": x.kind}},
-                }));
-            }
-            *ti += 1;
-        }
-    };
-    for c in &t.clips {
-        // Transitions on the previous clip's tail come before any gap.
-        push_transitions_upto(cursor, &mut ti, &mut children);
-        if c.start > cursor {
-            children.push(gap(c.start - cursor, r));
-        }
-        push_transitions_upto(c.start, &mut ti, &mut children);
-        if let XContent::Other(k) = &c.content {
-            warnings.push(format!("{k} clips can't go in OTIO; written as gaps"));
-            children.push(gap(c.duration, r));
-        } else {
-            children.push(clip_json(tl, c, warnings));
-        }
-        cursor = c.end();
+    if !c.effects.is_empty() {
+        razor.insert("effects".into(), serde_json::to_value(&c.effects).unwrap());
     }
-    push_transitions_upto(Time::MAX, &mut ti, &mut children);
-    json!({
-        "OTIO_SCHEMA": "Track.1",
-        "name": t.name,
-        "kind": kind,
-        "children": children,
-        "source_range": J::Null,
-        "effects": [],
-        "markers": [],
-        "enabled": t.enabled,
-        "metadata": {"razor": {"locked": t.locked}},
-    })
+    razor
 }
 
-/// Write a timeline as OTIO JSON.
+/// The active angle of a multicam clip as a plain media clip.
+fn active_angle(tl: &Timeline, c: &XClip, video: bool) -> Option<XClip> {
+    let XContent::Multicam { mc, source_in, angle, audio_angle } = c.content else { return None };
+    let a = if video { angle } else { audio_angle.unwrap_or(angle) };
+    let ang = tl.multicams.get(mc)?.angles.get(a as usize)?;
+    let mut x = c.clone();
+    x.content = XContent::Media { media: ang.media, source_in: source_in + ang.offset, speed: Speed::default(), stream: if video { XStream::Video } else { XStream::Audio(0) } };
+    Some(x)
+}
+
+struct OW<'a> {
+    /// Top timeline (media, compounds, multicams).
+    root: &'a Timeline,
+    warnings: Vec<String>,
+}
+
+impl OW<'_> {
+    fn warn(&mut self, s: String) {
+        if !self.warnings.contains(&s) {
+            self.warnings.push(s);
+        }
+    }
+
+    fn clip_json(&mut self, r: Rate, c: &XClip, video: bool) -> J {
+        let tl = self.root;
+        let mut razor = clip_meta(c);
+        let flat;
+        let c = match &c.content {
+            XContent::Multicam { mc, source_in, angle, audio_angle } => {
+                razor.insert("multicam".into(), json!({"index": mc, "source_in": source_in.0, "angle": angle, "audio_angle": audio_angle}));
+                match active_angle(tl, c, video) {
+                    Some(x) => {
+                        flat = x;
+                        &flat
+                    }
+                    None => c,
+                }
+            }
+            _ => c,
+        };
+        let (source_range, mref, effects) = match &c.content {
+            XContent::Media { media, speed, stream, .. } => {
+                let m = &tl.media[*media];
+                let mr = m.rate.unwrap_or(r);
+                let first = c.source_at(Time::ZERO).unwrap() + m.start_tc;
+                let mut effects = Vec::new();
+                let sr = c.signed_rate();
+                if speed.rate == 0.0 && speed.remap.is_empty() {
+                    effects.push(json!({"OTIO_SCHEMA": "FreezeFrame.1", "name": "", "effect_name": "FreezeFrame", "time_scalar": 0.0, "metadata": {}}));
+                } else if (sr - 1.0).abs() > 1e-12 {
+                    effects.push(json!({"OTIO_SCHEMA": "LinearTimeWarp.1", "name": "", "effect_name": "LinearTimeWarp", "time_scalar": sr, "metadata": {}}));
+                }
+                if !speed.remap.is_empty() {
+                    self.warn("speed ramps are written as their average speed (exact ramp kept in metadata for Razor)".into());
+                }
+                razor.insert("speed".into(), serde_json::to_value(speed).unwrap());
+                if let XStream::Audio(n) = stream {
+                    razor.insert("audio_stream".into(), json!(n));
+                }
+                (trange(first, c.duration, mr, r), media_ref(m, r), effects)
+            }
+            XContent::Title(t) => {
+                razor.insert("title".into(), serde_json::to_value(t).unwrap());
+                (trange(Time::ZERO, c.duration, r, r), generator_ref("Title", "Title", json!({"text": t.text})), Vec::new())
+            }
+            XContent::Solid(col) => (trange(Time::ZERO, c.duration, r, r), generator_ref("Solid Color", "SolidColor", json!({"color": col.to_hex()})), Vec::new()),
+            XContent::Generator(e) => {
+                razor.insert("generator".into(), serde_json::to_value(e).unwrap());
+                let params: Map<String, J> = e.params.iter().map(|(k, p)| (k.clone(), serde_json::to_value(&p.value).unwrap())).collect();
+                let name = registry::get(&e.kind).map(|d| d.name).unwrap_or("Generator");
+                (trange(Time::ZERO, c.duration, r, r), generator_ref(name, &e.kind, J::Object(params)), Vec::new())
+            }
+            XContent::Shape(sh) => {
+                razor.insert("shape".into(), serde_json::to_value(sh).unwrap());
+                (trange(Time::ZERO, c.duration, r, r), generator_ref("Shape", "Shape", J::Object(Map::new())), Vec::new())
+            }
+            XContent::Adjustment => {
+                razor.insert("adjustment".into(), json!(true));
+                (trange(Time::ZERO, c.duration, r, r), generator_ref("Adjustment Layer", "AdjustmentLayer", J::Object(Map::new())), Vec::new())
+            }
+            XContent::Nested { .. } | XContent::Multicam { .. } | XContent::Other(_) => unreachable!("handled by the track"),
+        };
+        let marker_zero = c.source_at(Time::ZERO).map(|s| s + c.media().map(|i| tl.media[i].start_tc).unwrap_or(Time::ZERO)).unwrap_or(Time::ZERO);
+        json!({
+            "OTIO_SCHEMA": "Clip.2",
+            "name": c.name,
+            "source_range": source_range,
+            "effects": effects,
+            "markers": c.markers.iter().map(|m| marker_json(m, marker_zero, r)).collect::<Vec<_>>(),
+            "enabled": c.enabled,
+            "media_references": {"DEFAULT_MEDIA": mref},
+            "active_media_reference_key": "DEFAULT_MEDIA",
+            "metadata": {"razor": J::Object(razor)},
+        })
+    }
+
+    /// A nested clip: a Stack holding the compound's tracks of this kind, trimmed by its
+    /// source range (OTIO's own way to nest).
+    fn stack_json(&mut self, c: &XClip, seq: usize, source_in: Time, video: bool) -> J {
+        let comp = &self.root.compounds[seq];
+        let cr = comp.rate;
+        let mut tracks = Vec::new();
+        for t in if video { &comp.video } else { &comp.audio } {
+            tracks.push(self.track_json(cr, t, if video { "Video" } else { "Audio" }));
+        }
+        let mut razor = clip_meta(c);
+        razor.insert(
+            "compound".into(),
+            json!({
+                "index": seq, "name": comp.name, "width": comp.width, "height": comp.height,
+                "rate": [cr.num, cr.den], "sample_rate": comp.sample_rate, "channels": comp.channels,
+                "markers": comp.markers.iter().map(|m| marker_json(m, Time::ZERO, cr)).collect::<Vec<_>>(),
+                "captions": serde_json::to_value(&comp.captions).unwrap(),
+            }),
+        );
+        json!({
+            "OTIO_SCHEMA": "Stack.1",
+            "name": c.name,
+            "children": tracks,
+            "source_range": trange(source_in, c.duration, cr, cr),
+            "effects": [],
+            "markers": c.markers.iter().map(|m| marker_json(m, source_in, cr)).collect::<Vec<_>>(),
+            "enabled": c.enabled,
+            "metadata": {"razor": J::Object(razor)},
+        })
+    }
+
+    fn track_json(&mut self, r: Rate, t: &XTrack, kind: &str) -> J {
+        let video = kind == "Video";
+        let mut children = Vec::new();
+        let mut cursor = Time::ZERO;
+        let mut ti = 0;
+        let push_transitions_upto = |at: Time, ti: &mut usize, children: &mut Vec<J>| {
+            while *ti < t.transitions.len() && t.transitions[*ti].at <= at {
+                let x = &t.transitions[*ti];
+                if x.at == at {
+                    let ty = if x.kind == "razor.transition.cross_dissolve" || x.kind == "razor.transition.audio_crossfade" { "SMPTE_Dissolve" } else { "Custom_Transition" };
+                    children.push(json!({
+                        "OTIO_SCHEMA": "Transition.1",
+                        "name": "",
+                        "transition_type": ty,
+                        "in_offset": rt(x.before, r),
+                        "out_offset": rt(x.after, r),
+                        "metadata": {"razor": {"kind": x.kind}},
+                    }));
+                }
+                *ti += 1;
+            }
+        };
+        for c in &t.clips {
+            // Transitions on the previous clip's tail come before any gap.
+            push_transitions_upto(cursor, &mut ti, &mut children);
+            if c.start > cursor {
+                children.push(gap(c.start - cursor, r));
+            }
+            push_transitions_upto(c.start, &mut ti, &mut children);
+            match &c.content {
+                XContent::Other(k) => {
+                    self.warn(format!("{k} clips can't go in OTIO; written as gaps"));
+                    children.push(gap(c.duration, r));
+                }
+                XContent::Nested { seq, source_in } => children.push(self.stack_json(c, *seq, *source_in, video)),
+                _ => children.push(self.clip_json(r, c, video)),
+            }
+            cursor = c.end();
+        }
+        push_transitions_upto(Time::MAX, &mut ti, &mut children);
+        json!({
+            "OTIO_SCHEMA": "Track.1",
+            "name": t.name,
+            "kind": kind,
+            "children": children,
+            "source_range": J::Null,
+            "effects": [],
+            "markers": [],
+            "enabled": t.enabled,
+            "metadata": {"razor": {"locked": t.locked}},
+        })
+    }
+}
+
+/// Write a timeline as OTIO JSON. Plain OTIO readers see clips, gaps, transitions, markers,
+/// speed, nested Stacks and generator references; Razor's own extras (effect stacks and
+/// keyframes, titles, multicams, captions, labels, links) ride in `metadata.razor`.
 pub fn write(tl: &Timeline) -> Exported {
-    let mut warnings = Vec::new();
     let r = tl.rate;
+    let mut w = OW { root: tl, warnings: lossy_warnings(tl, Caps { keys: true, effects: true, captions: true, all_params: true }) };
     let mut tracks = Vec::new();
     for t in &tl.video {
-        tracks.push(track_json(tl, t, "Video", &mut warnings));
+        tracks.push(w.track_json(r, t, "Video"));
     }
     for t in &tl.audio {
-        tracks.push(track_json(tl, t, "Audio", &mut warnings));
+        tracks.push(w.track_json(r, t, "Audio"));
     }
-    warnings.dedup();
+    let multicams: Vec<J> = tl
+        .multicams
+        .iter()
+        .map(|m| {
+            json!({
+                "name": m.name,
+                "duration": m.duration.0,
+                "angles": m.angles.iter().map(|a| json!({"name": a.name, "offset": a.offset.0, "media": media_ref(&tl.media[a.media], r)})).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     let doc = json!({
         "OTIO_SCHEMA": "Timeline.1",
         "name": tl.name,
@@ -322,6 +461,8 @@ pub fn write(tl: &Timeline) -> Exported {
             "width": tl.width, "height": tl.height,
             "rate": [tl.rate.num, tl.rate.den],
             "sample_rate": tl.sample_rate, "channels": tl.channels,
+            "captions": serde_json::to_value(&tl.captions).unwrap(),
+            "multicams": multicams,
         }},
         "tracks": {
             "OTIO_SCHEMA": "Stack.1",
@@ -334,7 +475,7 @@ pub fn write(tl: &Timeline) -> Exported {
             "metadata": {},
         },
     });
-    Exported { text: serde_json::to_string_pretty(&doc).unwrap(), warnings }
+    Exported { text: serde_json::to_string_pretty(&doc).unwrap(), warnings: w.warnings }
 }
 
 pub fn export(project: &Project, seq: SequenceId) -> Result<Exported> {
@@ -360,6 +501,9 @@ fn read_rt(j: &J) -> Option<(Time, Rate)> {
     let rate = j.get("rate")?.as_f64()?;
     let value = j.get("value")?.as_f64()?;
     if !(rate > 0.0) {
+        return None;
+    }
+    if !value.is_finite() || !rate.is_finite() || (value / rate).abs() > crate::timecode::MAX_DOC_TIME.secs() {
         return None;
     }
     let r = Rate::from_f64(rate);
@@ -409,6 +553,8 @@ fn read_marker(j: &J, offset: Time) -> Option<XMarker> {
 struct Reader<'a> {
     opts: &'a ImportOptions<'a>,
     warnings: Vec<String>,
+    /// Razor compound index in the document -> compound in the timeline being read.
+    compounds: std::collections::HashMap<u64, usize>,
 }
 
 impl Reader<'_> {
@@ -508,6 +654,7 @@ impl Reader<'_> {
         }
         let label = rm.get("label").and_then(|v| v.as_str()).map(label_from).unwrap_or(Label::None);
         let link = rm.get("link").and_then(|v| v.as_u64()).map(|v| v as u32);
+        let effects: Vec<EffectInstance> = rm.get("effects").and_then(|e| serde_json::from_value(e.clone()).ok()).unwrap_or_default();
         let content;
         let mut marker_offset = Time::ZERO;
         match refs {
@@ -515,6 +662,12 @@ impl Reader<'_> {
                 let kind = str_of(r, "generator_kind");
                 if let Some(t) = rm.get("title").and_then(|t| serde_json::from_value::<Title>(t.clone()).ok()) {
                     content = XContent::Title(t);
+                } else if let Some(g) = rm.get("generator").and_then(|t| serde_json::from_value::<EffectInstance>(t.clone()).ok()) {
+                    content = XContent::Generator(g);
+                } else if let Some(sh) = rm.get("shape").and_then(|t| serde_json::from_value::<Shape>(t.clone()).ok()) {
+                    content = XContent::Shape(sh);
+                } else if rm.get("adjustment").is_some() {
+                    content = XContent::Adjustment;
                 } else if kind.eq_ignore_ascii_case("SolidColor") {
                     let c = r.get("parameters").and_then(|p| p.get("color")).and_then(|c| c.as_str()).and_then(Rgba::hex).unwrap_or(Rgba::BLACK);
                     content = XContent::Solid(c);
@@ -571,7 +724,16 @@ impl Reader<'_> {
                     speed.rate = speed.rate.abs();
                 }
                 let stream = if video { XStream::Video } else { XStream::Audio(rm.get("audio_stream").and_then(|v| v.as_u64()).unwrap_or(0) as u32) };
-                content = XContent::Media { media, source_in, speed, stream };
+                content = match rm.get("multicam") {
+                    // The clip is the active angle; Razor's multicam rides in metadata.
+                    Some(m) if m.get("index").and_then(|v| v.as_u64()).map(|i| (i as usize) < tl.multicams.len()).unwrap_or(false) => XContent::Multicam {
+                        mc: m["index"].as_u64().unwrap() as usize,
+                        source_in: Time(m.get("source_in").and_then(|v| v.as_i64()).unwrap_or(0)),
+                        angle: m.get("angle").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                        audio_angle: m.get("audio_angle").and_then(|v| v.as_u64()).map(|v| v as u32),
+                    },
+                    _ => XContent::Media { media, source_in, speed, stream },
+                };
             }
             None => {
                 self.warn("clips without media references left out");
@@ -592,6 +754,64 @@ impl Reader<'_> {
             markers,
             look,
             label,
+            effects,
+        })
+    }
+
+    /// A nested Stack: a compound with its tracks (Razor's compound index joins the video and
+    /// audio halves of one nested sequence).
+    fn stack(&mut self, tl: &mut Timeline, j: &J, start: Time, dur: Time, _video: bool) -> Option<XClip> {
+        let rm = razor_meta(j);
+        let cm = rm.get("compound");
+        let key = cm.and_then(|c| c.get("index")).and_then(|v| v.as_u64());
+        let src = j.get("source_range").and_then(read_range).map(|r| r.0).unwrap_or(Time::ZERO);
+        let mut tracks = Vec::new();
+        for t in j.get("children").and_then(|c| c.as_array()).into_iter().flatten() {
+            if schema(t).0 != "Track" {
+                self.warn("only tracks are read from nested stacks");
+                continue;
+            }
+            let tv = !str_of(t, "kind").eq_ignore_ascii_case("audio");
+            tracks.push((tv, self.track(tl, t, tv)));
+        }
+        let idx = match key.and_then(|k| self.compounds.get(&k).copied()) {
+            Some(i) => i,
+            None => {
+                let rate = cm.and_then(|c| c.get("rate")).and_then(|r| serde_json::from_value::<(u32, u32)>(r.clone()).ok()).map(|(n, d)| Rate::new(n, d)).unwrap_or(tl.rate);
+                let g = |k: &str| cm.and_then(|c| c.get(k)).and_then(|v| v.as_u64());
+                let name = cm.and_then(|c| c.get("name")).and_then(|v| v.as_str()).map(str::to_string).unwrap_or_else(|| str_of(j, "name").to_string());
+                let mut c = Timeline::new(name, g("width").unwrap_or(tl.width as u64) as u32, g("height").unwrap_or(tl.height as u64) as u32, rate);
+                c.sample_rate = g("sample_rate").unwrap_or(tl.sample_rate as u64) as u32;
+                c.channels = g("channels").unwrap_or(tl.channels as u64) as u16;
+                c.markers = cm.and_then(|c| c.get("markers")).and_then(|m| m.as_array()).into_iter().flatten().filter_map(|m| read_marker(m, Time::ZERO)).collect();
+                c.captions = cm.and_then(|c| c.get("captions")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                tl.compounds.push(c);
+                let i = tl.compounds.len() - 1;
+                if let Some(k) = key {
+                    self.compounds.insert(k, i);
+                }
+                i
+            }
+        };
+        let comp = &mut tl.compounds[idx];
+        for (tv, t) in tracks {
+            if tv { comp.video.push(t) } else { comp.audio.push(t) }
+        }
+        let mut look = XLook::default();
+        if let Some(l) = rm.get("look") {
+            look = look_from(l);
+        }
+        Some(XClip {
+            name: str_of(j, "name").to_string(),
+            start,
+            duration: dur,
+            content: XContent::Nested { seq: idx, source_in: src },
+            enabled: j.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+            link: rm.get("link").and_then(|v| v.as_u64()).map(|v| v as u32),
+            markers: j.get("markers").and_then(|m| m.as_array()).into_iter().flatten().filter_map(|m| read_marker(m, src)).collect(),
+            look,
+            label: rm.get("label").and_then(|v| v.as_str()).map(label_from).unwrap_or(Label::None),
+            effects: rm.get("effects").and_then(|e| serde_json::from_value(e.clone()).ok()).unwrap_or_default(),
         })
     }
 
@@ -625,8 +845,12 @@ impl Reader<'_> {
                         if let Some(x) = self.clip(tl, c, cursor, dur, video) {
                             t.clips.push(x);
                         }
+                    } else if name == "Stack" {
+                        if let Some(x) = self.stack(tl, c, cursor, dur, video) {
+                            t.clips.push(x);
+                        }
                     } else if name != "Gap" {
-                        self.warn("nested stacks and tracks inside tracks are left out (gaps in their place)");
+                        self.warn("tracks directly inside tracks are left out (gaps in their place)");
                     }
                     cursor += dur;
                 }
@@ -660,6 +884,19 @@ impl Reader<'_> {
         let mut tl = Timeline::new(str_of(j, "name"), w, h, rate);
         tl.sample_rate = rm.get("sample_rate").and_then(|v| v.as_u64()).unwrap_or(48000) as u32;
         tl.channels = rm.get("channels").and_then(|v| v.as_u64()).unwrap_or(2) as u16;
+        tl.captions = rm.get("captions").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        self.compounds.clear();
+        // Multicams first: clips point at them by index.
+        for m in rm.get("multicams").and_then(|m| m.as_array()).into_iter().flatten() {
+            let mut angles = Vec::new();
+            for a in m.get("angles").and_then(|a| a.as_array()).into_iter().flatten() {
+                let Some(r) = a.get("media") else { continue };
+                let hv = razor_meta(r).get("has_video").and_then(|v| v.as_bool()).unwrap_or(true);
+                let Some(media) = self.media(&mut tl, r, hv) else { continue };
+                angles.push(XAngle { name: str_of(a, "name").to_string(), media, offset: Time(a.get("offset").and_then(|v| v.as_i64()).unwrap_or(0)) });
+            }
+            tl.multicams.push(XMulticam { name: str_of(m, "name").to_string(), angles, duration: Time(m.get("duration").and_then(|v| v.as_i64()).unwrap_or(0)) });
+        }
         for t in tracks {
             if schema(t).0 != "Track" {
                 self.warn("only tracks are read from the top-level stack");
@@ -698,7 +935,7 @@ impl Reader<'_> {
 /// Read every timeline in an OTIO document (a Timeline, or a SerializableCollection of them).
 pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<Timeline>, Vec<String>)> {
     let j: J = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| anyhow!("not OTIO JSON: {e}"))?;
-    let mut r = Reader { opts, warnings: Vec::new() };
+    let mut r = Reader { opts, warnings: Vec::new(), compounds: Default::default() };
     let mut out = Vec::new();
     let mut stack = vec![&j];
     while let Some(n) = stack.pop() {

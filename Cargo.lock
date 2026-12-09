@@ -2985,6 +2985,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "razor-colorspace",
  "razor-core",
  "rustfft",
  "serde",
@@ -3036,6 +3037,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-audio-extra"
+version = "0.1.0"
+dependencies = [
+ "ebur128",
+ "razor-audio",
+ "razor-core",
+ "rustfft",
+]
+
+[[package]]
 name = "razor-cli"
 version = "0.1.0"
 dependencies = [
@@ -3046,6 +3057,7 @@ dependencies = [
  "png",
  "pollster",
  "razor-audio",
+ "razor-audio-extra",
  "razor-color",
  "razor-colorspace",
  "razor-core",
@@ -3094,6 +3106,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-docs-gen"
+version = "0.1.0"
+dependencies = [
+ "razor-core",
+]
+
+[[package]]
 name = "razor-engine"
 version = "0.1.0"
 dependencies = [
@@ -3129,6 +3148,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-fonts"
+version = "0.1.0"
+
+[[package]]
 name = "razor-fx"
 version = "0.1.0"
 dependencies = [
@@ -3140,6 +3163,20 @@ dependencies = [
  "razor-gpu",
  "serde",
  "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "razor-fx-extra"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "naga",
+ "png",
+ "pollster",
+ "razor-core",
+ "razor-gpu",
  "wgpu",
 ]
 
@@ -3198,6 +3235,7 @@ dependencies = [
  "ffmpeg-sys-next",
  "image",
  "parking_lot 0.13.0",
+ "razor-colorspace",
  "razor-core",
  "serde",
  "serde_json",
@@ -3233,8 +3271,12 @@ dependencies = [
  "cosmic-text",
  "glyphon",
  "image",
+ "razor-colorspace",
  "razor-core",
+ "razor-fonts",
  "razor-gpu",
+ "razor-media",
+ "razor-templates",
  "wgpu",
 ]
 
@@ -3248,6 +3290,7 @@ dependencies = [
  "image",
  "parking_lot 0.13.0",
  "razor-audio",
+ "razor-audio-extra",
  "razor-color",
  "razor-core",
  "razor-engine",
@@ -3299,6 +3342,7 @@ dependencies = [
  "cosmic-text",
  "png",
  "razor-core",
+ "razor-fonts",
  "serde",
  "serde_json",
 ]

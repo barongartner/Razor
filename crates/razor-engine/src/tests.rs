@@ -859,3 +859,25 @@ fn threaded_engine_ui_calls_never_wait_on_slow_work() {
     e.end_scrub();
     assert!(t.elapsed() < Duration::from_millis(100), "UI calls took {:?}", t.elapsed());
 }
+
+/// An edit that lands while the paused frame is on the render thread: that render was made
+/// from the old project. It used to be put on screen marked as the current revision, so the
+/// re-render with the edit was never shown and the viewer kept the pre-edit picture.
+#[test]
+fn edit_during_a_paused_render_shows_the_edited_frame() {
+    let (p, _, seq) = test_project(2);
+    let mut s = Sim::with_project(SimCfg { render: 20 * MS, ..Default::default() }, &p, seq);
+    s.cmd(Cmd::Seek(secs(1.0)));
+    s.run_until(100 * MS, |s| s.rendering.is_some()).expect("render starts");
+    // Slip clip 1 by 5 s while its frame renders.
+    let mut q = p.clone();
+    let item = &mut q.sequence_mut(seq).unwrap().video_tracks[0].items[0];
+    if let ItemKind::Media { source_in, .. } = &mut item.kind {
+        *source_in = secs(5.0);
+    }
+    q.revision += 1;
+    s.cmd(Cmd::SetProject(Arc::new(q)));
+    s.run(200 * MS);
+    let l = s.latest().expect("a frame is up");
+    assert_eq!(l.frame.layers[0].pts, Some(secs(6.0)), "viewer still shows the frame from before the edit");
+}

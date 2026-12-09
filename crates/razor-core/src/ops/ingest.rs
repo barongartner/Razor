@@ -56,7 +56,8 @@ pub struct IngestResult {
     pub skipped: Vec<(usize, String)>,
 }
 
-/// True when this PC should edit from a proxy: anything but 8-bit H.264 at 1080p or smaller.
+/// True when this PC should edit from a proxy: anything but 8-bit H.264 at 1080p or smaller,
+/// and any variable frame rate file (the proxy is constant rate, so frames step evenly).
 /// The R7 decodes 8-bit H.264 up to 1080p in hardware and nothing else.
 pub fn needs_proxy(info: &MediaInfo) -> bool {
     if info.kind != MediaKind::Video {
@@ -66,7 +67,7 @@ pub fn needs_proxy(info: &MediaInfo) -> bool {
     let codec = v.codec.to_ascii_lowercase();
     let h264 = codec == "h264" || codec == "avc1" || codec == "avc";
     let (w, h) = (v.width.max(v.height), v.width.min(v.height));
-    !h264 || v.bit_depth > 8 || w > 1920 || h > 1080
+    !h264 || v.bit_depth > 8 || w > 1920 || h > 1080 || v.vfr
 }
 
 impl Project {
@@ -177,6 +178,9 @@ mod tests {
         assert!(needs_proxy(&video("h264", 1920, 1080, 10, true)));
         assert!(!needs_proxy(&video("h264", 1080, 1920, 8, true)), "vertical 1080p H.264 plays straight");
         assert!(!needs_proxy(&still()));
+        let mut vfr = video("h264", 1080, 1920, 8, true);
+        vfr.video.as_mut().unwrap().vfr = true;
+        assert!(needs_proxy(&vfr), "variable rate phone clips get a constant rate proxy");
     }
 
     #[test]

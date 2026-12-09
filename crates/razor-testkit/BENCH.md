@@ -98,6 +98,20 @@ When `RAZOR_BENCH_LOG=<path>` is set (or `--bench-log <path>` is passed), Razor 
 4. Count `frame` events during both windows: egui should repaint only when something changes, so it must be 0 (a blinking cursor or a running spinner counts as a bug).
 5. Pass: under 1% of one core visible, under 0.5% minimized, 0 frames. Helper jobs the app is waiting on (a proxy render) must not change this: the app polls the helper at most once a second.
 
+## razor-core on the long demo
+
+`examples/core_bench.rs` times the project model on the 60 minute, 3000 item `Long` demo, so the UI's per-frame and per-edit work can be checked without the app:
+
+```bash
+bash /f/Space/Razor/Toolchain/lowcargo.sh run --release -p razor-testkit --example core_bench
+```
+
+- Frame graph: `resolve_frame` at random times, `resolve_frame_into` with one reused graph at random times and over consecutive frames (playback), `resolve_audio` for 100 ms blocks.
+- Every common edit (split, trim, ripple trim, ripple delete, move, ripple insert, add effect, set keyframe) as `History::apply` (begin, op, commit), then undo and redo. `op` lines time the edit alone on a copy.
+- `validate`, `to_json`, `from_json`, `save`, `load`.
+- Targets, p95: `resolve_frame` under 20 us, every edit plus commit under 2 ms, undo and redo under 2 ms, save under 50 ms. It prints PASS or FAIL per target and writes a `razor-core` report.
+- `--quick` takes fewer samples. `--no-op-alone` skips the per-sample project copies behind the `op` lines (they churn the heap and slow what runs after them); `--reverse` runs the edits in the opposite order. Run it on an otherwise idle machine: two full compares of the project per edit make the edit numbers sensitive to anything else using memory bandwidth.
+
 ## Using the bench module in crate tests
 
 Crates that can measure a piece in isolation (decode, compositor, timeline layout, audio mixer) should use `razor_testkit::bench` in an ignored test, so it never slows the normal test run:

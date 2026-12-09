@@ -1,38 +1,117 @@
-//! Undo and redo by snapshot. A transaction records the project before a change; undo swaps it
-//! back. Projects are small (a long edit is a few MB of JSON), so a clone per step is cheap and
-//! makes every operation undoable without writing inverses.
+//! Undo and redo. A transaction records the project before a change; undo puts it back.
+//!
+//! Each undo step holds patches, not a copy of the whole project. History keeps a mirror of
+//! the project as History last saw it, and a commit diffs the project against it (see
+//! `history/patch.rs`), so a step costs what it changed: an edit on a 3000 item timeline is a
+//! few items, a ripple is a list of old start times. The results are exactly what restoring
+//! whole snapshots gave:
+//! - Patches are made and checked with `==`, never guessed.
+//! - The top entry of each stack always leads from the mirror's state. A change made to the
+//!   project outside History (cache and analysis bookkeeping does this on purpose) is noticed
+//!   at the next `begin`, `undo` or `redo` and recorded as a bridge back to the mirror, so
+//!   undo still lands on the state the step started from, and redo on the state it left.
 //!
 //! The Ask AI panel wraps one whole Claude message in a single transaction, so one Ctrl+Z
 //! takes all of it back, and Stop rolls it back with `abort`.
 
-use crate::project::Project;
+mod patch;
+mod pool;
+
+use crate::project::{IdCounter, Project};
+use patch::ProjectPatch;
+use std::collections::VecDeque;
 
 struct Entry {
     label: String,
-    before: Project,
+    /// Applied in order, they turn the mirror's state into the state this entry leads to.
+    patches: Vec<ProjectPatch>,
+    /// The id counter of the state the entry leads to.
+    ids: u64,
+}
+
+struct Pending {
+    label: String,
+    /// The id counter at `begin`.
+    ids: u64,
 }
 
 pub struct History {
-    undo: Vec<Entry>,
+    undo: VecDeque<Entry>,
     redo: Vec<Entry>,
-    pending: Option<Entry>,
+    pending: Option<Pending>,
     depth: usize,
     pub limit: usize,
+    /// The project as History last saw it: after the last commit, undo, redo or abort, or at
+    /// the last `begin` (during a transaction, the project at `begin`).
+    base: Option<Project>,
+    /// The project at the start of the current nested `apply` call, to roll back to.
+    scratch: Option<Project>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        History { undo: Vec::new(), redo: Vec::new(), pending: None, depth: 0, limit: 500 }
+        History { undo: VecDeque::new(), redo: Vec::new(), pending: None, depth: 0, limit: 500, base: None, scratch: None }
     }
+}
+
+/// Set the id counter to `v`, then keep `high` (see `undo`).
+fn restore_ids(project: &mut Project, v: u64, high: u64) {
+    project.next_id = IdCounter::default();
+    project.next_id.bump_to(v);
+    project.next_id.bump_to(high);
 }
 
 impl History {
     /// Start a transaction. Nested begins join the outer one.
     pub fn begin(&mut self, label: impl Into<String>, project: &Project) {
         if self.depth == 0 {
-            self.pending = Some(Entry { label: label.into(), before: project.clone() });
+            let known = self.base.as_mut().is_some_and(|b| patch::same(b, project));
+            if !known {
+                // Changed outside History: rare, so a copy to diff against is fine here.
+                if let Some(b) = self.catch_up(&mut project.clone()) {
+                    self.bridge(&b, true, true);
+                }
+            }
+            self.pending = Some(Pending { label: label.into(), ids: project.ids().peek() });
         }
         self.depth += 1;
+    }
+
+    /// `begin` at depth 0 with the project borrowed mutably, which lets the check against the
+    /// mirror run on the worker pool.
+    fn begin_mut(&mut self, label: String, project: &mut Project) {
+        debug_assert_eq!(self.depth, 0);
+        let known = self.base.as_mut().is_some_and(|b| patch::same_mut(b, project));
+        if !known {
+            if let Some(b) = self.catch_up(project) {
+                self.bridge(&b, true, true);
+            }
+        }
+        self.pending = Some(Pending { label, ids: project.ids().peek() });
+        self.depth = 1;
+    }
+
+    /// The project changed outside History: bring the mirror up to it and return the bridge
+    /// from the new state back to the old one. Every entry that led from the old state must
+    /// get the bridge in front (see `begin` and `step`).
+    fn catch_up(&mut self, project: &mut Project) -> Option<ProjectPatch> {
+        match &mut self.base {
+            Some(base) => patch::sync(base, project),
+            None => {
+                self.base = Some(project.clone());
+                None
+            }
+        }
+    }
+
+    /// Put `bridge` in front of the top entry of the undo stack, the redo stack, or both.
+    fn bridge(&mut self, bridge: &ProjectPatch, undo: bool, redo: bool) {
+        if let Some(e) = self.undo.back_mut().filter(|_| undo) {
+            e.patches.insert(0, bridge.clone());
+        }
+        if let Some(e) = self.redo.last_mut().filter(|_| redo) {
+            e.patches.insert(0, bridge.clone());
+        }
     }
 
     /// Finish a transaction. Returns true when the project actually changed.
@@ -44,16 +123,14 @@ impl History {
         if self.depth > 0 {
             return false;
         }
-        let Some(entry) = self.pending.take() else { return false };
-        let mut before_cmp = entry.before.clone();
-        before_cmp.revision = project.revision;
-        if before_cmp == *project {
-            return false;
-        }
+        let Some(pending) = self.pending.take() else { return false };
+        let base = self.base.as_mut().expect("begin keeps a mirror");
+        let Some(patch) = patch::sync(base, project) else { return false };
         project.revision += 1;
-        self.undo.push(entry);
-        if self.undo.len() > self.limit {
-            self.undo.remove(0);
+        base.revision = project.revision;
+        self.undo.push_back(Entry { label: pending.label, patches: vec![patch], ids: pending.ids });
+        while self.undo.len() > self.limit {
+            self.undo.pop_front();
         }
         self.redo.clear();
         true
@@ -61,12 +138,15 @@ impl History {
 
     /// Throw away everything since `begin` (Stop on an AI run, or a failed edit).
     pub fn abort(&mut self, project: &mut Project) {
-        if let Some(entry) = self.pending.take() {
+        if let Some(pending) = self.pending.take() {
             let rev = project.revision + 1;
             let high = project.ids().peek();
-            *project = entry.before;
+            let base = self.base.as_mut().expect("begin keeps a mirror");
+            // Copy back only what changed since `begin`.
+            patch::sync(project, base);
             project.revision = rev;
-            project.ids().bump_to(high);
+            base.revision = rev;
+            restore_ids(project, pending.ids, high);
         }
         self.depth = 0;
     }
@@ -82,18 +162,25 @@ impl History {
             // Inside a bigger transaction (one Ask AI message, many tool calls): a failed call
             // takes back only its own half-done work. The outer transaction stays open with
             // everything done before it, and still commits as one undo step.
-            let before = project.clone();
+            match &mut self.scratch {
+                Some(m) => {
+                    patch::sync(m, project);
+                }
+                None => self.scratch = Some(project.clone()),
+            }
+            let (rev, ids) = (project.revision, project.ids().peek());
             return match f(project) {
                 Ok(v) => Ok(v),
                 Err(e) => {
                     let high = project.ids().peek();
-                    *project = before;
-                    project.ids().bump_to(high);
+                    patch::sync(project, self.scratch.as_mut().unwrap());
+                    project.revision = rev;
+                    restore_ids(project, ids, high);
                     Err(e)
                 }
             };
         }
-        self.begin(label, project);
+        self.begin_mut(label.into(), project);
         match f(project) {
             Ok(v) => {
                 self.commit(project);
@@ -116,7 +203,7 @@ impl History {
         !self.redo.is_empty()
     }
     pub fn undo_label(&self) -> Option<&str> {
-        self.undo.last().map(|e| e.label.as_str())
+        self.undo.back().map(|e| e.label.as_str())
     }
     pub fn redo_label(&self) -> Option<&str> {
         self.redo.last().map(|e| e.label.as_str())
@@ -133,24 +220,42 @@ impl History {
     // Undo, redo and abort keep the id counter's high-water mark: an id that existed in any
     // state the user or Claude has seen is never handed out again for something else.
     pub fn undo(&mut self, project: &mut Project) -> bool {
-        let Some(e) = self.undo.pop() else { return false };
-        let rev = project.revision + 1;
-        let high = project.ids().peek();
-        let now = std::mem::replace(project, e.before);
-        project.revision = rev;
-        project.ids().bump_to(high);
-        self.redo.push(Entry { label: e.label, before: now });
+        let Some(e) = self.undo.pop_back() else { return false };
+        let back = self.step(project, e, false);
+        self.redo.push(back);
         true
     }
 
     pub fn redo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.redo.pop() else { return false };
+        let back = self.step(project, e, true);
+        self.undo.push_back(back);
+        true
+    }
+
+    /// Move the project along `e` (just taken off the redo stack when `redo`, else the undo
+    /// stack) and return the entry that moves it back.
+    fn step(&mut self, project: &mut Project, mut e: Entry, redo: bool) -> Entry {
         let rev = project.revision + 1;
         let high = project.ids().peek();
-        let now = std::mem::replace(project, e.before);
+        let known = self.base.as_mut().is_some_and(|b| patch::same_mut(b, project));
+        if !known {
+            // `e` and the other stack's top led from the mirror's old state. (The entry now on
+            // top of `e`'s own stack leads from where `e` goes.)
+            if let Some(b) = self.catch_up(project) {
+                self.bridge(&b, redo, !redo);
+                e.patches.insert(0, b);
+            }
+        }
+        let base = self.base.as_mut().expect("History has steps but never saw the project");
+        let mut back: Vec<ProjectPatch> = e.patches.iter().map(|p| patch::apply(base, p.clone())).collect();
+        back.reverse();
+        for p in e.patches {
+            patch::apply(project, p);
+        }
         project.revision = rev;
-        project.ids().bump_to(high);
-        self.undo.push(Entry { label: e.label, before: now });
-        true
+        base.revision = rev;
+        restore_ids(project, e.ids, high);
+        Entry { label: e.label, patches: back, ids: high }
     }
 }

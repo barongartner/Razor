@@ -269,6 +269,17 @@ fn varispeed(src: &SourceReader, map: &SourceMap, l0: i64, out: &mut Planar, scr
 // ---------------------------------------------------------------------------------------------
 // WSOLA time stretch.
 
+/// Frame for onset detection: 2.7 ms at 48 kHz. Compared with the loudest of the four
+/// frames before it (10.7 ms, longer than a voice's pitch period, so the pulses of a
+/// sustained vowel don't count as onsets).
+const ONSET_FRAME: usize = 128;
+/// Most a transient lock may run from the nominal position, in hops (three hops, 32 ms, and
+/// only for the grains around an onset).
+const MAX_TRANSIENT_LEAD_HOPS: i64 = 3;
+/// How far past an onset a splice still counts as replaying it (its first few ms are the
+/// loud part).
+const TRANSIENT_GUARD: i64 = 256;
+
 /// Synthesis hop: about 10.7 ms (512 samples at 48 kHz). Grains are twice that.
 pub fn wsola_hop(rate: u32) -> usize {
     ((512.0 * rate as f64 / 48000.0).round() as usize).max(64)
@@ -360,7 +371,18 @@ impl Wsola {
             let s = match self.prev {
                 Some((ps, pdir)) if pdir == dir => {
                     let natural = ps + dir * hs as i64;
-                    self.search(src, nominal, natural, dir, scratch)
+                    let best = self.search(src, nominal, natural, dir, scratch);
+                    // Transients: a splice anywhere but the natural continuation would drop an
+                    // onset sitting in the last grain's fading half (speeding up) or play one
+                    // the last grain already played a second time (slowing down). Hold the
+                    // natural continuation until the onset is behind us; the stretch catches
+                    // up in the steady sound after it.
+                    let ahead = (natural - nominal).abs() <= MAX_TRANSIENT_LEAD_HOPS * hs as i64;
+                    if dir > 0 && best != natural && ahead && self.onset_between(src, best.min(natural) - TRANSIENT_GUARD, best.max(natural) + hs as i64, scratch) {
+                        natural
+                    } else {
+                        best
+                    }
                 }
                 _ => nominal,
             };
@@ -398,6 +420,41 @@ impl Wsola {
         }
         self.k += 1;
         let _ = delta;
+    }
+
+    /// Whether the source has an onset (a jump in short-term energy, like a plosive or a
+    /// drum hit) starting in `lo .. hi`.
+    fn onset_between(&self, src: &SourceReader, lo: i64, hi: i64, scratch: &mut Scratch) -> bool {
+        const F: i64 = ONSET_FRAME as i64;
+        const HISTORY: i64 = 4;
+        let ch = self.channels;
+        let cap = (scratch.inter.len() / ch) as i64;
+        // Frames on a fixed grid so every grain sees the same onsets.
+        let mut first = lo.div_euclid(F) - HISTORY;
+        let last = (hi + F - 1).div_euclid(F);
+        if (last - first) * F > cap {
+            first = last - cap / F;
+        }
+        let frames = (last - first) as usize;
+        src.read(first * F, frames * ONSET_FRAME, &mut scratch.inter);
+        let mut hist = [0.0f32; HISTORY as usize];
+        for m in 0..frames {
+            let mut e = 0.0f32;
+            for v in &scratch.inter[m * ONSET_FRAME * ch..(m + 1) * ONSET_FRAME * ch] {
+                e += v * v;
+            }
+            let e = e / (ONSET_FRAME * ch) as f32;
+            let start = (first + m as i64) * F;
+            if m >= HISTORY as usize && start >= lo && start < hi {
+                let before = hist.iter().fold(0.0f32, |a, b| a.max(*b));
+                // 10 dB over anything in the last 10 ms, and louder than -50 dBFS.
+                if e > 10.0 * before && e > 1e-5 {
+                    return true;
+                }
+            }
+            hist[m % HISTORY as usize] = e;
+        }
+        false
     }
 
     /// Start position within `nominal +- delta` whose first half best matches the natural
@@ -619,6 +676,86 @@ pub(crate) mod tests {
         assert!((f - 330.0).abs() < 3.0, "pitch {f}");
         for chunk in body.chunks(2400) {
             assert!(rms(chunk) > 0.25, "dropout {}", rms(chunk));
+        }
+    }
+
+    /// Source with a decaying 2 kHz burst (a plosive) every 150 ms, optionally over a vowel.
+    fn bursts(secs: f64, vowel: bool) -> (Vec<f32>, Vec<usize>) {
+        let rate = 48000.0;
+        let n = (secs * rate) as usize;
+        let mut x: Vec<f32> = (0..n)
+            .map(|i| {
+                if !vowel {
+                    return 0.0;
+                }
+                let t = i as f64 / rate;
+                (1..12).map(|h| 0.04 / h as f64 * (2.0 * std::f64::consts::PI * 120.0 * h as f64 * t).sin()).sum::<f64>() as f32
+            })
+            .collect();
+        let mut at = Vec::new();
+        let mut s0 = 1000;
+        while s0 + 400 < n {
+            for i in 0..400 {
+                x[s0 + i] += 0.7 * (-(i as f32) / 80.0).exp() * ((i as f32) * 0.26).sin();
+            }
+            at.push(s0);
+            s0 += 7200;
+        }
+        (x, at)
+    }
+
+    #[test]
+    fn stretch_plays_each_plosive_once_at_full_level() {
+        // Before transient handling: at 0.5x 29 bursts came out for 20 (doubled), at 2x 12
+        // (dropped or smeared, some at a sixth of their level).
+        for vowel in [false, true] {
+            for rate in [0.5, 0.75, 1.5, 2.0] {
+                let (data, at) = bursts(3.0, vowel);
+                let speed = Speed { rate, maintain_pitch: true, ..Speed::default() };
+                let prov = VecProvider { data, channels: 1 };
+                let source = AudioSource::Media { media: MediaId(1), stream: 0 };
+                let reader = SourceReader { provider: &prov, source: &source, rate: 48000, channels: 1 };
+                let duration = Time::from_secs(3.0 / rate);
+                let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration, rate: 48000, offset: 0.0 };
+                let mut seg = SegmentReader::new(&speed, 48000, 1, 1024);
+                let mut scratch = Scratch::new(1024, 48000);
+                let mut buf = Planar::new(1, 1024);
+                let total = duration.samples(48000) as usize;
+                let mut out = Vec::new();
+                let mut l = 0;
+                while l < total {
+                    let k = (total - l).min(512);
+                    buf.set_len(1, k);
+                    seg.read(&reader, &map, l as i64, &mut buf, &mut scratch);
+                    out.extend_from_slice(buf.ch(0));
+                    l += k;
+                }
+                // Envelope in 2 ms windows; a burst is a rise out of quiet (the vowel stays under
+                // 0.15, so over it the bar is higher). Echoes of a doubled burst count too.
+                let (rise, fall) = if vowel { (0.3, 0.2) } else { (0.1, 0.02) };
+                let env: Vec<f32> = out.chunks(96).map(|c| c.iter().fold(0.0f32, |a, v| a.max(v.abs()))).collect();
+                let mut found = Vec::new();
+                let mut quiet = true;
+                for (i, e) in env.iter().enumerate() {
+                    if *e > rise && quiet {
+                        found.push(i);
+                        quiet = false;
+                    }
+                    if *e < fall {
+                        quiet = true;
+                    }
+                }
+                let expected = at.iter().filter(|s| ((**s as f64 / rate) as usize) < total - 2000).count();
+                assert_eq!(found.len(), expected, "x{rate} vowel {vowel}: {} bursts out for {expected}", found.len());
+                for (k, w) in found.iter().enumerate() {
+                    let peak = env[*w..(*w + 4).min(env.len())].iter().fold(0.0f32, |a, b| a.max(*b));
+                    assert!(peak > 0.6, "x{rate} vowel {vowel}: burst {k} at {peak}");
+                    // Lands where the stretch puts it, give or take the transient lock (32 ms).
+                    let want = at[k] as f64 / rate;
+                    let got = (*w * 96) as f64;
+                    assert!((got - want).abs() < 0.035 * 48000.0, "x{rate}: burst {k} {:.1} ms off", (got - want) / 48.0);
+                }
+            }
         }
     }
 }

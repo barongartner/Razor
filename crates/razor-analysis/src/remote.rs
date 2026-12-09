@@ -8,6 +8,8 @@
 //!   oldest-first past `MEDIA_CACHE_BYTES`
 //! - `media/<key>.proxy.mp4`: the proxy, kept so scenes, stabilize and subject jobs decode the
 //!   small file instead of the original
+//! - `luts/<hash>.cube`: the color conversions HDR and wide-gamut proxies bake in, one per
+//!   conversion (named by content), copied into the job folder as `razor.cube`
 //! - `jobs/<id>/`: one folder per job: `run.sh`, `log`, `pid`, `exit`, outputs. Deleted once
 //!   the outputs are home.
 //!
@@ -29,6 +31,9 @@ pub const SCRIPTS: &[(&str, &str)] = &[
 
 pub fn media_dir() -> String {
     format!("{ROOT}/media")
+}
+pub fn lut_dir() -> String {
+    format!("{ROOT}/luts")
 }
 pub fn job_dir(tag: &str) -> String {
     format!("{ROOT}/jobs/{tag}")
@@ -59,12 +64,16 @@ fn limit(work: f64, floor: f64) -> u64 {
     work.max(floor).ceil() as u64
 }
 
-/// Proxy from `input` (path relative to the helper home), `dur` seconds long. Output
-/// `proxy.mp4`.
-pub fn proxy_job(input: &str, spec: &ProxySpec, transfer: &str, dur: f64) -> RemoteJob {
-    let args: Vec<String> = spec.ffmpeg_args(transfer, "proxy.mp4").iter().map(|a| q(a)).collect();
+/// Proxy of `media` from `input` (path relative to the helper home). `lut` is the helper path
+/// of `ProxySpec::lut` for this media's color space (uploaded beforehand), None for Rec.709
+/// sources. Output `proxy.mp4`.
+pub fn proxy_job(input: &str, spec: &ProxySpec, media: &crate::jobs::MediaRef, lut: Option<&str>) -> RemoteJob {
+    let color = media.color_space();
+    let args: Vec<String> = spec.ffmpeg_args(media.width, media.height, &color, "razor.cube", "proxy.mp4").iter().map(|a| q(a)).collect();
+    let copy_lut = lut.map(|l| format!("cp \"$HOME\"/{} razor.cube\n", q(l))).unwrap_or_default();
+    let dur = media.duration;
     RemoteJob {
-        body: format!("echo 'RAZOR_STAGE 0 1'\nrazor_run {} {FF} -i \"$HOME\"/{} {}\n", limit(dur * 6.0, 600.0), q(input), args.join(" ")),
+        body: format!("echo 'RAZOR_STAGE 0 1'\n{copy_lut}razor_run {} {FF} -i \"$HOME\"/{} {}\n", limit(dur * 6.0, 600.0), q(input), args.join(" ")),
         mem_mb: 700,
         outputs: vec!["proxy.mp4".into()],
         stages: 1,
@@ -356,9 +365,45 @@ mod tests {
         assert_eq!(s.candidates.len(), 5);
     }
 
+    fn media_ref(primaries: &str, transfer: &str, matrix: &str) -> crate::jobs::MediaRef {
+        crate::jobs::MediaRef {
+            id: razor_core::MediaId(1),
+            path: "abc.mov".into(),
+            key: "abc".into(),
+            duration: 60.0,
+            has_video: true,
+            has_audio: true,
+            audio_stream: Some(1),
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            transfer: transfer.into(),
+            still: false,
+            video: Some(razor_core::VideoInfo {
+                width: 1920,
+                height: 1080,
+                codec: "hevc".into(),
+                pix_fmt: "yuv420p10le".into(),
+                bit_depth: 10,
+                color_primaries: primaries.into(),
+                color_transfer: transfer.into(),
+                color_matrix: matrix.into(),
+                ..Default::default()
+            }),
+        }
+    }
+
     #[test]
     fn script_has_lock_and_body() {
-        let j = proxy_job("razor/analysis/media/abc.mov", &ProxySpec::default(), "bt709", 60.0);
+        let m = media_ref("bt709", "bt709", "bt709");
+        let j = proxy_job("razor/analysis/media/abc.mov", &ProxySpec::default(), &m, None);
+        assert!(!j.body.contains("razor.cube"), "Rec.709 needs no LUT");
+        assert!(j.body.contains("scale=960:540:flags=bicubic,format=yuv420p"));
+        let hlg = media_ref("bt2020", "arib-std-b67", "bt2020nc");
+        let hdr = proxy_job("razor/analysis/media/abc.mov", &ProxySpec::default(), &hlg, Some("razor/analysis/luts/0123.cube"));
+        assert!(hdr.body.contains("cp \"$HOME\"/'razor/analysis/luts/0123.cube' razor.cube\n"));
+        assert!(hdr.body.contains("lut3d=file=razor.cube:interp=tetrahedral"));
+        assert!(hdr.body.contains("'-color_trc' 'bt709'") && !hdr.body.contains("arib"), "{}", hdr.body);
         let s = run_script(7, "proxy", "razor-helper.lock", &j);
         assert!(s.contains("flock 9"));
         assert!(s.contains("libx264"));

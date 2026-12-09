@@ -99,7 +99,7 @@ pub use cache::{CacheStats, DEFAULT_FRAME_CACHE_BYTES, FrameCache, FrameKey};
 pub use frame::{ColorInfo, Matrix, PixelLayout, Plane, PlaneFormat, Primaries, RgbaConverter, Transfer, VideoFrame, fit_size};
 pub use hw::{HwDecode, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
 pub use probe::{STILL_EXTENSIONS, is_still_path, probe};
-pub use proxy::{PROXY_DIR, needs_proxy, proxy_args, proxy_command, proxy_path, proxy_reasons, proxy_size};
+pub use proxy::{PROXY_DIR, needs_proxy, proxy_args, proxy_command, proxy_conversion, proxy_lut, proxy_path, proxy_reasons, proxy_size};
 pub use thumbs::{ThumbIndex, ThumbSpec, TileRef, build_thumbnails, load_thumbnails, thumbnails};
 pub use util::{ensure_init, fnv1a, media_key};
 pub use video::{DecodeStats, DecoderOptions, StreamInfo, VideoDecoder, default_threads};

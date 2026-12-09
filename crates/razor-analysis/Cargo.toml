@@ -6,6 +6,8 @@ description = "Background analysis and helper jobs: transcripts, silences, scene
 
 [dependencies]
 razor-core = { path = "../razor-core" }
+# HDR and wide-gamut proxies: the editor's conversion as a .cube and the lut3d chain.
+razor-colorspace = { path = "../razor-colorspace" }
 ffmpeg-next = "9.1"
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }

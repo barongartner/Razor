@@ -269,6 +269,20 @@ fn unique_name(dir: &Path, name: &str, taken: &mut HashSet<String>) -> String {
     unreachable!()
 }
 
+/// Files in `dir` its manifest doesn't list (name, size): copies a crash finished but never
+/// recorded, or anything else someone put there.
+fn unrecorded_files(dir: &Path, manifest: &Manifest) -> Vec<(String, u64)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let md = e.metadata().ok().filter(|m| m.is_file())?;
+            let n = e.file_name().to_string_lossy().into_owned();
+            let ours = n.eq_ignore_ascii_case(crate::manifest::MANIFEST_NAME) || n.ends_with(PART_SUFFIX) || manifest.entry(&n).is_some();
+            (!ours).then_some((n, md.len()))
+        })
+        .collect()
+}
+
 /// Delete half-written copies an earlier run left behind (only this crate's own part files).
 pub fn remove_stale_parts(dir: &Path) {
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -338,6 +352,7 @@ pub fn run(
     }
     let apple = plan.apple || dev.is_apple();
     let mut taken: HashSet<String> = HashSet::new();
+    let mut orphans = unrecorded_files(&dest, &manifest);
     let mut fails_in_a_row = 0usize;
     let items = plan.copy.len();
     let mut done_bytes = 0u64;
@@ -347,9 +362,9 @@ pub fn run(
             report.cancelled = true;
             break;
         }
-        let name = unique_name(&dest, item.name(), &mut taken);
+        let mut name = unique_name(&dest, item.name(), &mut taken);
         let part = dest.join(format!("{name}{PART_SUFFIX}"));
-        let fin = dest.join(&name);
+        let mut fin = dest.join(&name);
         let base = Progress { phase: Phase::Copying, item: i, items, name: item.name().to_string(), item_bytes: 0, item_size: item.node.size, done_bytes, total_bytes: plan.bytes };
         progress(&base);
 
@@ -409,7 +424,18 @@ pub fn run(
         };
         fails_in_a_row = 0;
         done_bytes += copied.bytes;
-        std::fs::rename(&part, &fin)?;
+        // A finished copy of this very file whose manifest line a crash never wrote: keep that
+        // one, under its name, instead of a second copy next to it.
+        let orphan = orphans.iter().position(|(n, size)| *size == copied.bytes && hash_file(&dest.join(n), &mut |_| {}, cancel).is_ok_and(|c| c == copied));
+        if let Some(k) = orphan {
+            let (n, _) = orphans.remove(k);
+            std::fs::remove_file(&part)?;
+            taken.insert(n.to_lowercase());
+            fin = dest.join(&n);
+            name = n;
+        } else {
+            std::fs::rename(&part, &fin)?;
+        }
 
         if let Some((dir, e)) = index.find_hash(&copied.hash) {
             let same = dir.join(&e.file);
@@ -802,6 +828,39 @@ mod tests {
         let (_, p, r) = import(&FolderDevice::new(&root2, "Apple iPhone"), &opts3);
         assert_eq!(p.copy.len(), 1);
         assert_eq!(r.imported[0].kind, ItemKind::Sidecar);
+    }
+
+    #[test]
+    fn a_copy_that_lost_its_manifest_line_in_a_crash_is_not_kept_twice() {
+        // Built with real subfolders so it reads the same on any OS.
+        let dir = scratch("orphan");
+        let root = dir.join("Apple iPhone");
+        let month = root.join("Internal Storage").join("202612_a");
+        put(&month.join("IMG_0001.MOV"), &pseudo_random(5_000_000, 2), Some("2026-12-05T12:00:00"));
+        put(&month.join("IMG_0007.MOV"), &pseudo_random(1_200_000, 4), Some("2026-12-07T12:00:00"));
+        let mut opts = ImportOptions::new(dir.join("Media").join("Apple iPhone 2026-12-08"));
+        opts.media_root = Some(dir.join("Media"));
+        let dev = FolderDevice::new(&root, "Apple iPhone").without_sizes();
+        let (_, _, r) = import(&dev, &opts);
+        assert_eq!(r.imported.len(), 2);
+
+        // The app was closed after IMG_0007.MOV got its real name but before its manifest line
+        // was written (it was being probed).
+        let mpath = Manifest::path_in(&opts.dest);
+        let text = std::fs::read_to_string(&mpath).unwrap();
+        let first = text.lines().next().unwrap();
+        assert!(first.contains("IMG_0001.MOV"));
+        std::fs::write(&mpath, format!("{first}\n")).unwrap();
+
+        // Importing again copies it (nothing says it's in), but keeps one copy and records it.
+        let (_, _, r) = import(&dev, &opts);
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        let mut files: Vec<String> = std::fs::read_dir(&opts.dest).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        files.sort();
+        assert_eq!(files, ["IMG_0001.MOV", "IMG_0007.MOV", crate::manifest::MANIFEST_NAME]);
+        let m = Manifest::load(&opts.dest).unwrap();
+        assert_eq!(m.entries.len(), 2);
+        assert!(m.entry("IMG_0007.MOV").is_some());
     }
 
     #[test]

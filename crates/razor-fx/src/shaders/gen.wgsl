@@ -1,14 +1,18 @@
 // Generators: solid, gradients, bars, noise, checkerboard, countdown leader.
 
-fn premul(c: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(c.rgb * c.a, c.a);
-}
-
+// Blend two straight colors premultiplied (as compositors and CSS do), so a fade to a
+// transparent color keeps its hue instead of darkening toward the transparent color's rgb.
+// Returns premultiplied. `linear` blends in linear light.
 fn mix_color(a: vec4<f32>, b: vec4<f32>, t: f32, linear: bool) -> vec4<f32> {
-    if (linear) {
-        return vec4<f32>(to_srgb(mix(to_lin(a.rgb), to_lin(b.rgb), t)), mix(a.a, b.a, t));
+    let al = mix(a.a, b.a, t);
+    if (al <= 0.0) {
+        return vec4<f32>(0.0);
     }
-    return mix(a, b, t);
+    if (linear) {
+        let rgb = mix(to_lin(a.rgb) * a.a, to_lin(b.rgb) * b.a, t) / al;
+        return vec4<f32>(to_srgb(rgb) * al, al);
+    }
+    return vec4<f32>(mix(a.rgb * a.a, b.rgb * b.a, t), al);
 }
 
 // P(0): premultiplied color
@@ -24,7 +28,7 @@ fn fs_lgrad(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let e = P(0).zw;
     let d = e - s;
     let t = clamp(dot(pos.xy - s, d) / max(dot(d, d), 0.0001), 0.0, 1.0);
-    var c = premul(mix_color(P(1), P(2), t, P(3).y > 0.5));
+    var c = mix_color(P(1), P(2), t, P(3).y > 0.5);
     if (P(3).x > 0.5) {
         c = vec4<f32>(c.rgb + dither(pos.xy) * c.a, c.a);
     }
@@ -35,7 +39,7 @@ fn fs_lgrad(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 @fragment
 fn fs_rgrad(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let t = clamp(length(pos.xy - P(0).xy) / max(P(0).z, 0.0001), 0.0, 1.0);
-    var c = premul(mix_color(P(1), P(2), t, P(3).y > 0.5));
+    var c = mix_color(P(1), P(2), t, P(3).y > 0.5);
     if (P(3).x > 0.5) {
         c = vec4<f32>(c.rgb + dither(pos.xy) * c.a, c.a);
     }

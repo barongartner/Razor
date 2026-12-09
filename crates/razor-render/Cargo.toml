@@ -7,6 +7,10 @@ description = "Compositor: turns a FrameGraph into a frame on the GPU (layers, t
 [dependencies]
 razor-core = { path = "../razor-core" }
 razor-gpu = { path = "../razor-gpu" }
+# HDR and wide gamut to Rec.709 on upload (the WGSL snippet and the per-clip parameters).
+razor-colorspace = { path = "../razor-colorspace" }
+# Anton and Barlow Condensed, and the font folders, shared with razor-templates' measurer.
+razor-fonts = { path = "../razor-fonts" }
 # No razor-fx / razor-color here: the engine registers their passes with
 # Renderer::add_video_passes / add_transitions / add_generators, so the compositor builds and
 # tests on its own while those crates change.
@@ -16,3 +20,9 @@ glyphon = "0.12"
 cosmic-text = "0.19"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+# tests/hdr.rs decodes Baron's iPhone HLG clip; tests/templates.rs renders library templates
+# and draws the same frames with the thumbnail rasterizer.
+razor-media = { path = "../razor-media" }
+razor-templates = { path = "../razor-templates", features = ["preview"] }

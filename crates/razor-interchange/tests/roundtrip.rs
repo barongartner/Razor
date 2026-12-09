@@ -246,12 +246,7 @@ fn fcpxml_project(rate: Rate) -> Fx {
     let mut fx = cut_project(rate);
     let fps = rate.nominal_fps() as i64;
     let seq = fx.seq;
-    // FCPXML crossfades V1's own audio with the dissolve; it has no separate A1 transitions.
-    let a1 = fx.a[0];
-    let xs: Vec<TransitionId> = fx.p.sequence(seq).unwrap().track(a1).unwrap().transitions.iter().map(|x| x.id).collect();
-    for x in xs {
-        fx.p.remove_transition(seq, x).unwrap();
-    }
+    // The A1 crossfade under the V1 dissolve rides in the dissolve (filter-audio).
     let t = place_title(&mut fx, 1, fps, 2 * fps, "Hello & <goodbye>");
     fx.set(t, "razor.opacity", "opacity", Value::Float(50.0));
     let ids = fx.clip(2, 0, 2 * fps, 5 * fps, Some(1), None);
@@ -567,7 +562,7 @@ fn fcpxml_final_cut_structures() {
         vec![
             (f(0), f(96), Some(f(48)), "Interview".into()),
             (f(96), f(72), Some(f(200)), "Interview J".into()),
-            (f(168), f(48), Some(f(24)), "Broll".into()),
+            (f(168), f(48), Some(f(0)), "Compound Clip 1".into()),
             (f(216), f(48), Some(f(48)), "Broll".into()),
             (f(288), f(24), Some(f(0)), "Pick".into()),
         ]
@@ -587,7 +582,12 @@ fn fcpxml_final_cut_structures() {
     let iv = q.media.iter().find(|m| m.path.ends_with("Interview.mov")).unwrap();
     assert_eq!(iv.path, "/Users/me/Movies/Interview.mov");
     assert_eq!(iv.info.timecode.as_deref(), Some("01:00:00:00"));
-    assert!(rep.warnings.iter().any(|w| w.contains("compound")), "{:?}", rep.warnings);
+    // The compound clip is a nested sequence of its own.
+    assert!(matches!(s.video_tracks[0].items[2].kind, ItemKind::Nested { .. }));
+    assert_eq!(rep.nested.len(), 1);
+    let c = q.sequence(rep.nested[0]).unwrap();
+    assert_eq!(c.name, "Compound Clip 1");
+    assert_eq!(items(&c.video_tracks[0]), vec![(f(0), f(48), Some(f(24)), "Broll".into())]);
 }
 
 /// FCP7 / Premiere layout: a clip next to a transition has -1 for that start or end, and its
@@ -726,7 +726,8 @@ fn nested_and_multicam_flatten() {
     };
     let (seq, v1) = (fx.seq, fx.v[0]);
     fx.p.place_item(seq, v1, item, PlaceMode::Overwrite).unwrap();
-    let (tl, w) = Timeline::from_sequence(&fx.p, fx.seq).unwrap();
+    let (mut tl, mut w) = Timeline::from_sequence(&fx.p, fx.seq).unwrap();
+    tl.flatten_nested(&mut w);
     assert!(w.iter().any(|w| w.contains("flattened")));
     let s = model::summary(&tl);
     assert!(s.iter().any(|l| l.starts_with("V1 10..40 C:\\Test Media\\Capital Building 1.mov Video in=30")), "{s:?}");
@@ -771,6 +772,21 @@ fn write_samples() {
         let v1 = nf.v[0];
         let head = nf.p.sequence(nf.seq).unwrap().track(v1).unwrap().transitions.iter().find(|x| x.at == Time::ZERO).unwrap().id;
         nf.p.remove_transition(nf.seq, head).unwrap();
+        let rich = rich_project(rate);
+        write(&format!("Rich {tag}.fcpxml"), &fcpxml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
+        write(&format!("Rich {tag}.otio"), &otio::export(&rich.fx.p, rich.fx.seq).unwrap().text);
+        write(&format!("Rich {tag}.xml"), &xmeml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
+        // OpenTimelineIO's FCPXML reader can't follow `video` elements that point at a
+        // generator effect (Final Cut Pro's own Custom solid included), so a copy without
+        // generators, shapes and adjustment layers lets it check everything else.
+        let mut plain = rich_project(rate);
+        let gens: Vec<ItemId> = plain.fx.p.sequence(plain.fx.seq).unwrap().items().filter(|i| matches!(i.kind, ItemKind::Generator(_) | ItemKind::Shape(_) | ItemKind::Adjustment)).map(|i| i.id).collect();
+        plain.fx.p.remove_items(plain.fx.seq, &gens, false).unwrap();
+        write(&format!("Rich No Generators {tag}.fcpxml"), &fcpxml::export(&plain.fx.p, plain.fx.seq, &Default::default()).unwrap().text);
+        let st = storyline_project(rate);
+        write(&format!("Storylines {tag}.fcpxml"), &fcpxml::export(&st.p, st.seq, &Default::default()).unwrap().text);
+        write(&format!("Storylines {tag}.xml"), &xmeml::export(&st.p, st.seq, &Default::default()).unwrap().text);
+        write(&format!("Storylines {tag}.otio"), &otio::export(&st.p, st.seq).unwrap().text);
         write(&format!("Cut No Head Fade {tag}.edl"), &edl::export(&nf.p, nf.seq, &Default::default()).unwrap().text);
     }
 }
@@ -835,4 +851,654 @@ fn real_media_is_found_and_relinked() {
         let got = Timeline::from_sequence(&q, found.sequences[0]).unwrap().0;
         assert_same(&before, &got, fmt, &moved);
     }
+}
+
+/// A document claiming billions of audio streams used to make import allocate one
+/// `AudioInfo` per stream and abort the whole app with an out-of-memory error.
+#[test]
+fn absurd_audio_stream_count_does_not_abort() {
+    let fx = cut_project(Rate::FPS_29_97);
+    let out = export_sequence(&fx.p, fx.seq, Format::Fcpxml).unwrap();
+    let doc = out.text.replace("audioSources=\"1\"", "audioSources=\"4000000000\"");
+    assert_ne!(doc, out.text, "sample has no audioSources to corrupt");
+    let (q, _) = import(&doc, Format::Fcpxml, Rate::FPS_29_97);
+    for m in &q.media {
+        assert!(m.info.audio.len() <= 64, "{} audio streams", m.info.audio.len());
+    }
+}
+
+/// Absurd numbers in a document (a 30-digit timecode hour, a speed of a million fps, a
+/// rational with a huge numerator) used to overflow `Time` math: a panic in debug builds and a
+/// wrapped, garbage timeline in release. They are now refused or clamped on import.
+#[test]
+fn absurd_numbers_import_without_overflow() {
+    let fx = cut_project(Rate::FPS_29_97);
+    let edl = export_sequence(&fx.p, fx.seq, Format::Edl).unwrap().text;
+    let edl = edl.replacen("060.0", "999999999999.0", 1).replacen("01:00:04", "999999999999999:00:04", 1);
+    let fcp = export_sequence(&fx.p, fx.seq, Format::Fcpxml).unwrap().text.replacen("offset=\"", "offset=\"99999999999999999999999999999999", 2);
+    let otio = export_sequence(&fx.p, fx.seq, Format::Otio).unwrap().text.replacen("\"rate\": 2.0", "\"rate\": 1e300", 1).replacen("\"value\": ", "\"value\": 9999999999999999999", 3);
+    let srt = "1\n99999999999999:00:01,000 --> 99999999999999:00:02,000\nx\n";
+    for (f, t) in [(Format::Edl, edl), (Format::Fcpxml, fcp), (Format::Otio, otio)] {
+        let mut q = Project::new("x");
+        let _ = import_timeline(&t, f, &mut q, &ImportOptions { rate: Some(Rate::FPS_29_97), ..Default::default() });
+    }
+    let p = captions::parse_srt(srt, &Default::default(), &IdCounter::default());
+    assert!(p.cues.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rich project: keyframes, a nested sequence with several tracks, a multicam clip,
+// generators, a shape, an adjustment layer with an effect, captions and colored markers.
+
+fn key(fx: &mut Fx, item: ItemId, kind: &str, name: &str, at: i64, v: Value, interp: Interp) {
+    let e = fx.effect_id(item, kind);
+    let t = fx.f(at);
+    fx.p.set_keyframe(fx.seq, item, e, name, t, v, interp).unwrap();
+}
+
+fn gen_item(fx: &Fx, kind: ItemKind, at: i64, len: i64, name: &str) -> Item {
+    Item {
+        id: ItemId(0),
+        name: name.into(),
+        start: fx.f(at),
+        duration: fx.f(len),
+        kind,
+        effects: fx.p.intrinsic_effects(true, false),
+        enabled: true,
+        link: None,
+        group: None,
+        label: Label::None,
+        markers: vec![],
+    }
+}
+
+fn place(fx: &mut Fx, track: TrackId, mut item: Item) -> ItemId {
+    item.id = fx.p.alloc();
+    let seq = fx.seq;
+    fx.p.place_item(seq, track, item, PlaceMode::Overwrite).unwrap()
+}
+
+struct Rich {
+    fx: Fx,
+    inner: SequenceId,
+}
+
+fn rich_project(rate: Rate) -> Rich {
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let fps = rate.nominal_fps() as i64;
+    let seq = fx.seq;
+    // V1/A1: a keyframed clip.
+    let a = fx.clip(0, 2 * fps, 3 * fps, 0, Some(0), Some(0));
+    key(&mut fx, a[0], "razor.opacity", "opacity", 0, Value::Float(0.0), Interp::EaseInOut);
+    key(&mut fx, a[0], "razor.opacity", "opacity", fps, Value::Float(100.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "position", 0, Value::Vec2([0.5, 0.5]), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "position", 2 * fps, Value::Vec2([0.25, 0.625]), Interp::EaseOut);
+    key(&mut fx, a[0], "razor.transform", "scale", 0, Value::Float(100.0), Interp::EaseIn);
+    key(&mut fx, a[0], "razor.transform", "scale", 2 * fps, Value::Float(150.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "rotation", 0, Value::Float(0.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "rotation", 2 * fps, Value::Float(15.0), Interp::Linear);
+    key(&mut fx, a[1], "razor.volume", "level", 0, Value::Float(-12.0), Interp::Linear);
+    key(&mut fx, a[1], "razor.volume", "level", fps, Value::Float(0.0), Interp::Linear);
+    fx.p.update_item(seq, a[0], |it| {
+        it.markers.push(Marker { id: MarkerId(999_997), time: Time::from_frames(5, rate), duration: Time::ZERO, name: "flash".into(), note: String::new(), color: Label::Green, kind: MarkerKind::Standard });
+    })
+    .unwrap();
+
+    // A nested sequence with two video tracks and audio, on V1/A1 at 3 s, linked.
+    let inner = fx.p.add_sequence("Inner", SequenceSettings { width: 1920, height: 1080, rate, ..Default::default() });
+    let (iv1, ia1) = {
+        let s = fx.p.sequence(inner).unwrap();
+        (s.video_tracks[0].id, s.audio_tracks[0].id)
+    };
+    let m1 = fx.m[1];
+    let f = |n: i64| Time::from_frames(n, rate);
+    fx.p.add_clip(inner, m1, Some(TimeRange::at(f(10 * fps), f(3 * fps))), Time::ZERO, Some(iv1), Some(ia1), PlaceMode::Overwrite).unwrap();
+    let iv2 = fx.p.add_track(inner, TrackKind::Video, None).unwrap();
+    let m2 = fx.m[2];
+    fx.p.add_clip(inner, m2, Some(TimeRange::at(f(fps), f(fps))), f(fps / 2), Some(iv2), None, PlaceMode::Overwrite).unwrap();
+    let link: LinkId = fx.p.alloc();
+    let mut nv = gen_item(&fx, ItemKind::Nested { sequence: inner, source_in: f(fps / 2), speed: Speed::default() }, 3 * fps, 2 * fps, "Inner");
+    nv.link = Some(link);
+    let mut na = nv.clone();
+    na.effects = fx.p.intrinsic_effects(false, true);
+    let (v1, a1) = (fx.v[0], fx.a[0]);
+    place(&mut fx, v1, nv);
+    place(&mut fx, a1, na);
+
+    // A multicam clip at 5 s: picture from angle 1, sound from angle 0.
+    let (m0, m2) = (fx.m[0], fx.m[2]);
+    let mc = fx.p.create_multicam("Cams", vec![(m0, Time::ZERO), (m2, f(fps))]).unwrap();
+    fx.p.rename_angle(mc, 1, "Wide").unwrap();
+    fx.p.add_multicam_clip(seq, mc, Some(TimeRange::at(f(2 * fps), f(2 * fps))), f(5 * fps), Some(v1), Some(a1), 1, Some(0), PlaceMode::Overwrite).unwrap();
+
+    // V2: a gradient, a shape and an adjustment layer with a blur.
+    let v2 = fx.v[1];
+    let mut g = fx.p.new_effect("razor.gen.linear_gradient").unwrap();
+    g.params.get_mut("start_color").unwrap().value = Value::Color(Rgba::rgb(1.0, 0.5, 0.0));
+    let gi = gen_item(&fx, ItemKind::Generator(g), 0, fps, "Gradient");
+    place(&mut fx, v2, gi);
+    let shape = Shape { kind: ShapeKind::Rect { corner_radius: 12.0 }, rect: [0.1, 0.2, 0.3, 0.4], fill: Some(Rgba::rgb(0.0, 0.0, 1.0)), stroke: None };
+    let si = gen_item(&fx, ItemKind::Shape(shape), fps, fps, "Box");
+    place(&mut fx, v2, si);
+    let ai = gen_item(&fx, ItemKind::Adjustment, 2 * fps, fps, "Blur Layer");
+    let adj = place(&mut fx, v2, ai);
+    fx.p.add_effect(seq, adj, "razor.blur.gaussian", None).unwrap();
+    // A title with Razor-only animation.
+    let t = place_title(&mut fx, 1, 4 * fps, 2 * fps, "Lower third");
+    fx.p.update_item(seq, t, |it| {
+        if let ItemKind::Title(t) = &mut it.kind {
+            t.anim_in = TextAnim::SlideUp;
+            t.style.background = Some((Rgba::rgb(0.1, 0.1, 0.1), 12.0));
+        }
+    })
+    .unwrap();
+
+    // A2: music with a volume ramp.
+    let mu = fx.clip(3, 0, 7 * fps, 0, None, Some(1))[0];
+    key(&mut fx, mu, "razor.volume", "level", 0, Value::Float(-30.0), Interp::Linear);
+    key(&mut fx, mu, "razor.volume", "level", 2 * fps, Value::Float(-6.0), Interp::Linear);
+
+    fx.p.add_marker(seq, fx.f(fps), "Intro", MarkerKind::Chapter, Label::Red).unwrap();
+    fx.p.add_marker(seq, fx.f(4 * fps), "fix", MarkerKind::Todo, Label::Blue).unwrap();
+    let ct = fx.p.add_caption_track(seq, "English", "en").unwrap();
+    fx.p.add_cue(seq, ct, fx.f(fps / 2), fx.f(2 * fps), "Hello there").unwrap();
+    fx.p.add_cue(seq, ct, fx.f(5 * fps / 2), fx.f(4 * fps), "Second line & more").unwrap();
+    Rich { fx, inner }
+}
+
+/// Effects of every item in track order, ids cleared, for exact comparison.
+fn effect_stacks(p: &Project, seq: SequenceId) -> Vec<String> {
+    let s = p.sequence(seq).unwrap();
+    let mut out = vec![];
+    for t in s.video_tracks.iter().chain(s.audio_tracks.iter()) {
+        for it in &t.items {
+            let mut fx = it.effects.clone();
+            for e in &mut fx {
+                e.id = EffectId(0);
+            }
+            out.push(format!("{} {}", it.name, serde_json::to_string(&fx).unwrap()));
+        }
+    }
+    out
+}
+
+fn captions_of(p: &Project, seq: SequenceId) -> Vec<String> {
+    p.sequence(seq).unwrap().captions.iter().map(|c| {
+        let mut c = c.clone();
+        c.id = CaptionTrackId(0);
+        for q in &mut c.cues {
+            q.id = CueId(0);
+        }
+        serde_json::to_string(&c).unwrap()
+    }).collect()
+}
+
+#[test]
+fn otio_rich_round_trip_is_exact() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = otio::export(&fx.p, fx.seq).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let (q, rep) = import(&out.text, Format::Otio, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Otio, &out.text);
+        assert_eq!(effect_stacks(&fx.p, fx.seq), effect_stacks(&q, rep.sequences[0]));
+        assert_eq!(captions_of(&fx.p, fx.seq), captions_of(&q, rep.sequences[0]));
+        // The nested sequence came back as a sequence of its own with every track.
+        assert_eq!(rep.nested.len(), 1);
+        assert_eq!(effect_stacks(&fx.p, r.inner), effect_stacks(&q, rep.nested[0]));
+        assert_eq!(q.multicams.len(), 1);
+        assert_eq!(q.multicams[0].angles[1].name, "Wide");
+    }
+}
+
+#[test]
+fn rich_summary_shows_everything() {
+    let r = rich_project(Rate::FPS_30);
+    let s = model::summary(&r.fx.timeline()).join("\n");
+    for want in ["nested 0 \"Inner\"", "multicam 0 angle=1 audio=Some(0)", "generator razor.gen.linear_gradient", "shape ", "adjustment", "opacity{", "pos{", "scale{", "rot{", "vol{", "compound 0: V3", "multicam 0 angle \"Wide\"", "cue ", "Green", "Chapter", "title \"Lower third\""] {
+        assert!(s.contains(want), "missing {want}:\n{s}");
+    }
+}
+
+#[test]
+fn fcpxml_rich_round_trip() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = fcpxml::export(&fx.p, fx.seq, &fcpxml::FcpxmlOptions::default()).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        for want in ["<keyframeAnimation>", "<mc-clip ", "<ref-clip ", "<caption ", "<media id=", "<multicam ", fcpxml::SOLID_UID, "razor.gen.linear_gradient"] {
+            if want == fcpxml::SOLID_UID {
+                continue;
+            }
+            assert!(out.text.contains(want), "no {want} in\n{}", out.text);
+        }
+        let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+        assert_eq!(effect_stacks(&fx.p, fx.seq), effect_stacks(&q, rep.sequences[0]), "{}", out.text);
+        assert_eq!(captions_of(&fx.p, fx.seq), captions_of(&q, rep.sequences[0]));
+        assert_eq!(rep.nested.len(), 1);
+        assert_eq!(effect_stacks(&fx.p, r.inner), effect_stacks(&q, rep.nested[0]));
+        let s = q.sequence(rep.sequences[0]).unwrap();
+        let ItemKind::Title(t) = &s.items().find(|i| matches!(i.kind, ItemKind::Title(_))).unwrap().kind else { unreachable!() };
+        assert_eq!(t.anim_in, TextAnim::SlideUp);
+    }
+}
+
+/// V1 cuts with an A1 crossfade and no dissolve above it; V2 with a dip to black between two
+/// touching clips plus a fade in and out; two crossfading music clips on A2.
+fn storyline_project(rate: Rate) -> Fx {
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let fps = rate.nominal_fps() as i64;
+    let seq = fx.seq;
+    let (v1, v2, a1, a2) = (fx.v[0], fx.v[1], fx.a[0], fx.a[1]);
+    fx.clip(0, 0, 3 * fps, 0, Some(0), Some(0));
+    fx.clip(1, 0, 3 * fps, 3 * fps, Some(0), Some(0));
+    // A1 crossfade at the plain V1 cut.
+    fx.p.add_transition(seq, a1, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
+    // V2: two touching clips with a dip to black between, fade in and fade out.
+    fx.clip(2, 0, 2 * fps, fps, Some(1), None);
+    fx.clip(2, 10 * fps, 2 * fps, 3 * fps, Some(1), None);
+    fx.p.add_transition(seq, v2, fx.f(3 * fps), "razor.transition.dip_to_black", fx.f(12), TransitionAlign::Center).unwrap();
+    fx.p.add_transition(seq, v2, fx.f(fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::StartAtCut).unwrap();
+    fx.p.add_transition(seq, v2, fx.f(5 * fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::EndAtCut).unwrap();
+    // A2: two music clips crossfading.
+    fx.clip(3, 0, 3 * fps, 0, None, Some(1));
+    fx.clip(3, 20 * fps, 3 * fps, 3 * fps, None, Some(1));
+    fx.p.add_transition(seq, a2, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(16), TransitionAlign::Center).unwrap();
+    let _ = v1;
+    fx
+}
+
+/// Transitions FCPXML only holds in connected storylines: a dissolve and fades on V2, an
+/// audio-only crossfade between two music clips on A2, and an A1 crossfade with no V1 dissolve
+/// above it (so that A1 audio is written as connected clips instead of riding in V1).
+#[test]
+fn fcpxml_storyline_transitions_round_trip() {
+    for rate in RATES {
+        let fx = storyline_project(rate);
+        let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert!(out.text.contains("<spine lane=\"1\""), "{}", out.text);
+        assert!(out.text.contains("<spine lane=\"-2\""), "{}", out.text);
+        assert!(out.text.contains("name=\"Dip to Black\""), "{}", out.text);
+        assert!(out.text.contains("uid=\"FFAudioTransition\""), "{}", out.text);
+        let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+    }
+}
+
+/// What Final Cut Pro itself writes for captions, multicam, its Custom solid, keyframes (with
+/// a fade handle Razor doesn't have) and a title from a template other than Basic Title.
+#[test]
+fn fcpxml_final_cut_extras() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+  <resources>
+    <format id="r1" name="FFVideoFormat1080p30" frameDuration="100/3000s" width="1920" height="1080"/>
+    <asset id="r2" name="CamA" start="0s" duration="60s" hasVideo="1" hasAudio="1" format="r1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" src="file:///Volumes/Shoot/CamA.mov"/>
+    </asset>
+    <asset id="r3" name="CamB" start="0s" duration="60s" hasVideo="1" hasAudio="1" format="r1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" src="file:///Volumes/Shoot/CamB.mov"/>
+    </asset>
+    <effect id="r4" name="Custom" uid=".../Generators.localized/Solids.localized/Custom.localized/Custom.motn"/>
+    <effect id="r5" name="Lower Third" uid=".../Titles.localized/Lower Thirds.localized/Lower Third.localized/Lower Third.moti"/>
+    <media id="r6" name="Interview MC">
+      <multicam format="r1" tcStart="0s">
+        <mc-angle name="Cam A" angleID="vx767AypQ4KHHxVD6YFRdg">
+          <asset-clip ref="r2" offset="0s" name="CamA" duration="60s"/>
+        </mc-angle>
+        <mc-angle name="Cam B" angleID="Qn2fLgB1Rm6pZ0e9x7aWkA">
+          <gap name="Gap" offset="0s" start="3600s" duration="2s"/>
+          <asset-clip ref="r3" offset="2s" name="CamB" duration="58s"/>
+        </mc-angle>
+      </multicam>
+    </media>
+  </resources>
+  <library>
+    <event name="Shoot">
+      <project name="Extras">
+        <sequence format="r1" duration="20s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+            <asset-clip ref="r2" offset="0s" name="Open" start="10s" duration="5s" format="r1" tcFormat="NDF" audioRole="dialogue">
+              <adjust-transform>
+                <param name="position">
+                  <keyframeAnimation>
+                    <keyframe time="10s" value="0 0"/>
+                    <keyframe time="12s" value="17.777778 -10" interp="easeOut" curve="smooth"/>
+                  </keyframeAnimation>
+                </param>
+              </adjust-transform>
+              <adjust-volume>
+                <param name="amount">
+                  <fadeOut type="easeIn" duration="1s"/>
+                  <keyframeAnimation>
+                    <keyframe time="10s" value="0dB"/>
+                    <keyframe time="11s" value="-3dB"/>
+                  </keyframeAnimation>
+                </param>
+              </adjust-volume>
+              <caption lane="1" offset="11s" name="Hi" start="3600s" duration="2s" role="iTT?captionFormat=ITT.en">
+                <text placement="bottom"><text-style ref="ts1">Hi there</text-style></text>
+                <text-style-def id="ts1"><text-style font=".AppleSystemUIFont" fontSize="13" fontFace="Regular" fontColor="1 1 1 1" backgroundColor="0 0 0 1"/></text-style-def>
+              </caption>
+              <title ref="r5" lane="1" offset="12s" name="Name Key" start="3600s" duration="2s">
+                <text><text-style ref="ts2">Jane Doe</text-style></text>
+                <text><text-style ref="ts2">Director</text-style></text>
+                <text-style-def id="ts2"><text-style font="Helvetica" fontSize="50" fontColor="1 1 1 1"/></text-style-def>
+              </title>
+            </asset-clip>
+            <mc-clip ref="r6" offset="5s" name="Interview MC" start="4s" duration="10s">
+              <mc-source angleID="Qn2fLgB1Rm6pZ0e9x7aWkA" srcEnable="video"/>
+              <mc-source angleID="vx767AypQ4KHHxVD6YFRdg" srcEnable="audio"/>
+            </mc-clip>
+            <video ref="r4" offset="15s" name="Blue" start="3600s" duration="5s">
+              <param name="Color" key="9999/10008/10006/2/1/1" value="0.1 0.2 0.8"/>
+            </video>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>"#;
+    let mut q = Project::new("x");
+    let rep = import_timeline(doc, Format::Fcpxml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    let rate = Rate::FPS_30;
+    let f = |n: i64| Time::from_frames(n, rate);
+    let v1 = &s.video_tracks[0].items;
+    assert_eq!(v1.len(), 3);
+    // Keyframed position: 17.777778% of the height right is 0.1 of the width.
+    let tr = v1[0].effect("razor.transform").unwrap().param("position").unwrap();
+    assert_eq!(tr.keys.len(), 2);
+    assert_eq!(tr.keys[1].t, f(60));
+    let p = tr.keys[1].v.as_vec2();
+    assert!((p[0] - 0.6).abs() < 1e-6 && (p[1] - 0.6).abs() < 1e-9, "{p:?}");
+    assert_eq!(tr.keys[1].interp, Interp::EaseOut);
+    let vol = s.audio_tracks[0].items[0].effect("razor.volume").unwrap().param("level").unwrap();
+    assert_eq!(vol.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(0), 0.0), (f(30), -3.0)]);
+    // Multicam: picture from Cam B, sound from Cam A, multicam time 4 s.
+    let ItemKind::Multicam { multicam, source_in, angle, .. } = &v1[1].kind else { panic!("{:?}", v1[1].kind) };
+    assert_eq!((*source_in, *angle), (f(120), 1));
+    let mc = q.multicam(*multicam).unwrap();
+    assert_eq!(mc.angles.iter().map(|a| (a.name.as_str(), a.offset)).collect::<Vec<_>>(), vec![("Cam A", Time::ZERO), ("Cam B", -f(60))]);
+    let audio_mc = s.audio_tracks[0].items.iter().find(|i| matches!(i.kind, ItemKind::Multicam { .. })).unwrap();
+    assert!(matches!(audio_mc.kind, ItemKind::Multicam { audio_angle: Some(0), .. }));
+    assert_eq!(audio_mc.link, v1[1].link);
+    // The Custom solid.
+    let ItemKind::Generator(g) = &v1[2].kind else { panic!() };
+    assert_eq!(g.kind, "razor.gen.solid");
+    assert_eq!(g.get("color", Time::ZERO).unwrap().as_color(), Rgba::rgb(0.1, 0.2, 0.8));
+    // The lower third keeps both lines of text.
+    let t = s.video_tracks[1].items.iter().find_map(|i| if let ItemKind::Title(t) = &i.kind { Some(t) } else { None }).unwrap();
+    assert_eq!(t.text, "Jane Doe\nDirector");
+    assert!(rep.warnings.iter().any(|w| w.contains("Lower Third")), "{:?}", rep.warnings);
+    // The caption.
+    assert_eq!(s.captions.len(), 1);
+    let c = &s.captions[0];
+    assert_eq!(c.language, "en");
+    assert_eq!(c.cues.iter().map(|q| (q.start, q.end, q.text.as_str())).collect::<Vec<_>>(), vec![(f(30), f(90), "Hi there")]);
+}
+
+fn linear_keys(l: &mut XLook) {
+    fn lin<T>(v: &mut [XKey<T>]) {
+        for k in v {
+            k.interp = Interp::Linear;
+        }
+    }
+    lin(&mut l.keys.opacity);
+    lin(&mut l.keys.position);
+    lin(&mut l.keys.scale);
+    lin(&mut l.keys.rotation);
+    lin(&mut l.keys.volume_db);
+}
+
+/// What Premiere XML is documented to keep of the rich project: multicam as its active angle,
+/// no generators other than color mattes and text, no shapes or adjustment layers, linear
+/// keys, plain markers, no captions.
+fn xmeml_expectation(mut tl: Timeline) -> Timeline {
+    let mut w = vec![];
+    tl.flatten_multicam(&mut w);
+    tl.captions.clear();
+    let n = tl.compounds.len();
+    for i in 0..=n {
+        let p = if i == n { &mut tl } else { &mut tl.compounds[i] };
+        for m in &mut p.markers {
+            m.color = Label::None;
+            m.kind = MarkerKind::Standard;
+        }
+        for t in p.video.iter_mut().chain(p.audio.iter_mut()) {
+            t.clips.retain(|c| c.content.is_plain() || matches!(c.content, XContent::Nested { .. }));
+            for c in &mut t.clips {
+                linear_keys(&mut c.look);
+                for m in &mut c.markers {
+                    m.color = Label::None;
+                }
+            }
+        }
+    }
+    tl
+}
+
+#[test]
+fn xmeml_rich_round_trip() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = xmeml::export(&fx.p, fx.seq, &xmeml::XmemlOptions::default()).unwrap();
+        for want in ["multicam clips exported as their active angle", "keyframe easing", "captions", "shapes, adjustment layers"] {
+            assert!(out.warnings.iter().any(|w| w.contains(want)), "no warning about {want}: {:?}", out.warnings);
+        }
+        assert!(out.text.contains("<keyframe>"), "{}", out.text);
+        assert_eq!(out.text.matches("<sequence id=\"sequence-2\">").count(), 1);
+        assert_eq!(out.text.matches("<sequence id=\"sequence-2\"/>").count(), 1);
+        let (q, rep) = import(&out.text, Format::Xmeml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&xmeml_expectation(fx.timeline()), &got, Format::Xmeml, &out.text);
+        // The nested sequence keeps both of its video tracks.
+        assert_eq!(rep.nested.len(), 1);
+        let n = q.sequence(rep.nested[0]).unwrap();
+        assert_eq!(n.video_tracks.iter().filter(|t| !t.items.is_empty()).count(), 2);
+    }
+}
+
+/// Center offsets are fractions of the clip's own media: a 3840x2160 clip in a 1920x1080
+/// sequence moved 480 px right is 0.125, not 0.25.
+#[test]
+fn xmeml_center_uses_media_size() {
+    let rate = Rate::FPS_30;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    fx.p.media[0].info.video.as_mut().unwrap().width = 3840;
+    fx.p.media[0].info.video.as_mut().unwrap().height = 2160;
+    let ids = fx.clip(0, 0, 30, 0, Some(0), None);
+    fx.set(ids[0], "razor.transform", "position", Value::Vec2([0.75, 0.5]));
+    let out = xmeml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.text.contains("<horiz>0.125</horiz>"), "{}", out.text);
+    let (q, rep) = import(&out.text, Format::Xmeml, rate);
+    let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+    assert_same(&fx.timeline(), &got, Format::Xmeml, &out.text);
+}
+
+/// Outside opinions, run when the tools are there:
+/// - RAZOR_FCPXML_DTD: path to Apple's FCPXMLv1_10.dtd. Every FCPXML these tests make is
+///   validated with `xmllint --dtdvalid`.
+/// - RAZOR_OTIO_PYTHON: a Python with `opentimelineio` and its fcp_xml, fcpx_xml adapters.
+///   Every OTIO, Premiere XML and (generator-free) FCPXML file is read with OTIO's own
+///   adapters, and the OTIO and Premiere XML ones must come out as long as the timeline.
+#[test]
+fn outside_validators() {
+    let dtd = std::env::var("RAZOR_FCPXML_DTD").ok();
+    let py = std::env::var("RAZOR_OTIO_PYTHON").ok();
+    if dtd.is_none() && py.is_none() {
+        eprintln!("skipped: set RAZOR_FCPXML_DTD and/or RAZOR_OTIO_PYTHON");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("razor-interchange-validate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut files: Vec<(std::path::PathBuf, Time)> = vec![];
+    for rate in RATES {
+        let tag = format!("{:.3}", rate.fps()).replace('.', "_");
+        let mut plain = rich_project(rate);
+        let gens: Vec<ItemId> = plain.fx.p.sequence(plain.fx.seq).unwrap().items().filter(|i| matches!(i.kind, ItemKind::Generator(_) | ItemKind::Shape(_) | ItemKind::Adjustment)).map(|i| i.id).collect();
+        plain.fx.p.remove_items(plain.fx.seq, &gens, false).unwrap();
+        let projects: Vec<(&str, Project, SequenceId)> = vec![
+            ("cut", cut_project(rate).p, cut_project(rate).seq),
+            ("full", fcpxml_project(rate).p, fcpxml_project(rate).seq),
+            ("rich", rich_project(rate).fx.p, rich_project(rate).fx.seq),
+            ("plain", plain.fx.p, plain.fx.seq),
+            ("storylines", storyline_project(rate).p, storyline_project(rate).seq),
+        ];
+        for (name, p, seq) in &projects {
+            let end = p.sequence(*seq).unwrap().duration();
+            for f in [Format::Fcpxml, Format::Otio, Format::Xmeml] {
+                let path = dir.join(format!("{name} {tag}.{}", f.extension()));
+                std::fs::write(&path, export_sequence(p, *seq, f).unwrap().text).unwrap();
+                files.push((path, end));
+            }
+        }
+    }
+    if let Some(dtd) = &dtd {
+        for (f, _) in files.iter().filter(|f| f.0.extension().unwrap() == "fcpxml") {
+            let out = std::process::Command::new("xmllint").arg("--noout").arg("--dtdvalid").arg(dtd).arg(f).output().expect("xmllint");
+            assert!(out.status.success(), "{} isn't valid FCPXML 1.10:\n{}", f.display(), String::from_utf8_lossy(&out.stderr));
+        }
+    }
+    if let Some(py) = &py {
+        let script = r#"
+import sys, opentimelineio as otio
+path, ext = sys.argv[1], sys.argv[1].rsplit('.', 1)[1]
+ad = {'otio': 'otio_json', 'xml': 'fcp_xml', 'fcpxml': 'fcpx_xml'}[ext]
+t = otio.adapters.read_from_file(path, adapter_name=ad)
+tl = t if isinstance(t, otio.schema.Timeline) else next(iter(t.find_children(descended_from_type=otio.schema.Timeline)))
+print(tl.duration().to_seconds())
+"#;
+        for (f, end) in &files {
+            // OTIO's FCPXML reader can't follow `video` elements on generator effects (Final
+            // Cut Pro's own Custom solid included); "plain" is the rich project without them.
+            if f.extension().unwrap() == "fcpxml" && f.file_name().unwrap().to_string_lossy().starts_with("rich ") {
+                continue;
+            }
+            let out = std::process::Command::new(py).arg("-I").arg("-c").arg(script).arg(f).output().expect("python");
+            assert!(out.status.success(), "OpenTimelineIO can't read {}:\n{}", f.display(), String::from_utf8_lossy(&out.stderr));
+            let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+            // OTIO's FCPXML reader rounds NTSC times to whole-number rates; the others are exact.
+            if f.extension().unwrap() != "fcpxml" {
+                assert!((secs - end.secs()).abs() < 0.05, "{}: OTIO reads {secs} s, Razor wrote {} s", f.display(), end.secs());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A nested sequence's sound crossfading into music on A2: an audio storyline holding a
+/// compound clip.
+#[test]
+fn fcpxml_nested_audio_in_a_storyline() {
+    let rate = Rate::FPS_25;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let inner = fx.p.add_sequence("Sound Bed", SequenceSettings { width: 1920, height: 1080, rate, ..Default::default() });
+    let ia = fx.p.sequence(inner).unwrap().audio_tracks[0].id;
+    let m3 = fx.m[3];
+    fx.p.add_clip(inner, m3, Some(TimeRange::at(Time::ZERO, fx.f(100))), Time::ZERO, None, Some(ia), PlaceMode::Overwrite).unwrap();
+    let mut n = gen_item(&fx, ItemKind::Nested { sequence: inner, source_in: fx.f(10), speed: Speed::default() }, 0, 50, "Sound Bed");
+    n.effects = fx.p.intrinsic_effects(false, true);
+    let a2 = fx.a[1];
+    place(&mut fx, a2, n);
+    fx.clip(3, 200, 50, 50, None, Some(1));
+    fx.p.add_transition(fx.seq, a2, fx.f(50), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
+    fx.clip(0, 0, 100, 0, Some(0), Some(0));
+    let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(out.text.contains("srcEnable=\"audio\""), "{}", out.text);
+    let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+    let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+    assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+}
+
+#[test]
+fn fcpxml_reports_what_it_drops() {
+    let rate = Rate::FPS_30;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let ids = fx.clip(0, 0, 60, 0, Some(0), None);
+    key(&mut fx, ids[0], "razor.transform", "crop_left", 0, Value::Float(0.0), Interp::Linear);
+    key(&mut fx, ids[0], "razor.transform", "crop_left", 30, Value::Float(20.0), Interp::Linear);
+    fx.set(ids[0], "razor.transform", "flip_h", Value::Bool(true));
+    let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.warnings.iter().any(|w| w.contains("crop keyframes")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("flips")), "{:?}", out.warnings);
+    assert!(otio::export(&fx.p, fx.seq).unwrap().warnings.is_empty());
+}
+
+/// Premiere's keyframes: `when` in source frames, starting at the clip's `in`.
+#[test]
+fn xmeml_premiere_keyframes() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+  <sequence id="sequence-1">
+    <name>Keys</name>
+    <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
+    <media>
+      <video>
+        <format><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></format>
+        <track>
+          <clipitem id="clipitem-1">
+            <name>A.mov</name>
+            <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
+            <start>0</start><end>100</end><in>500</in><out>600</out>
+            <file id="file-1"><name>A.mov</name><pathurl>file://localhost/D%3a/A.mov</pathurl>
+              <media><video><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></video><audio><channelcount>2</channelcount></audio></media></file>
+            <filter><effect><name>Opacity</name><effectid>opacity</effectid><effecttype>motion</effecttype><mediatype>video</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>opacity</parameterid><name>Opacity</name><valuemin>0</valuemin><valuemax>100</valuemax><value>100</value>
+                <keyframe><when>500</when><value>0</value></keyframe>
+                <keyframe><when>525</when><value>100</value></keyframe>
+              </parameter></effect></filter>
+            <filter><effect><name>Basic Motion</name><effectid>basic</effectid><effecttype>motion</effecttype><mediatype>video</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>scale</parameterid><name>Scale</name><value>100</value>
+                <keyframe><when>550</when><value>100</value></keyframe>
+                <keyframe><when>600</when><value>120</value></keyframe>
+              </parameter>
+              <parameter authoringApp="PremierePro"><parameterid>center</parameterid><name>Center</name><value><horiz>0</horiz><vert>0</vert></value>
+                <keyframe><when>500</when><value><horiz>0</horiz><vert>0</vert></value></keyframe>
+                <keyframe><when>600</when><value><horiz>-0.25</horiz><vert>0.1</vert></value></keyframe>
+              </parameter></effect></filter>
+          </clipitem>
+        </track>
+      </video>
+      <audio>
+        <track>
+          <clipitem id="clipitem-2">
+            <name>A.mov</name>
+            <start>0</start><end>100</end><in>500</in><out>600</out>
+            <file id="file-1"/>
+            <filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>level</parameterid><name>Level</name><value>1</value>
+                <keyframe><when>575</when><value>1</value></keyframe>
+                <keyframe><when>600</when><value>0.5011872336</value></keyframe>
+              </parameter></effect></filter>
+          </clipitem>
+        </track>
+      </audio>
+    </media>
+  </sequence>
+</xmeml>"#;
+    let mut q = Project::new("x");
+    let rep = import_timeline(doc, Format::Xmeml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    let f = |n: i64| Time::from_frames(n, Rate::FPS_25);
+    let v = &s.video_tracks[0].items[0];
+    let op = v.effect("razor.opacity").unwrap().param("opacity").unwrap();
+    assert_eq!(op.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(0), 0.0), (f(25), 100.0)]);
+    let sc = v.effect("razor.transform").unwrap().param("scale").unwrap();
+    assert_eq!(sc.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(50), 100.0), (f(100), 120.0)]);
+    let pos = v.effect("razor.transform").unwrap().param("position").unwrap();
+    assert_eq!(pos.keys[1].v.as_vec2(), [0.25, 0.6]);
+    let lv = s.audio_tracks[0].items[0].effect("razor.volume").unwrap().param("level").unwrap();
+    assert_eq!(lv.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(75), 0.0), (f(100), -6.0)]);
 }

@@ -101,7 +101,8 @@ impl Project {
         name: impl Into<String>,
         settings: SequenceSettings,
     ) -> EditResult<(SequenceId, Vec<(ItemId, ItemId)>)> {
-        let mut copy = self.seq(seq)?.clone();
+        let src = self.seq(seq)?.clone();
+        let mut copy = src.clone();
         let ids = self.ids();
         let mut links: HashMap<LinkId, LinkId> = HashMap::new();
         let mut groups: HashMap<GroupId, GroupId> = HashMap::new();
@@ -145,6 +146,7 @@ impl Project {
             }
         }
         fresh_effects(&mut copy.master_effects);
+        super::extras::copy_sequence_extras(&src, &mut copy, ids);
         let id = copy.id;
         self.sequences.push(copy);
         Ok((id, map))

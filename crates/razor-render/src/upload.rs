@@ -1,9 +1,20 @@
 //! CPU frame to GPU frame: planes go up as integer textures (one cached set per format and
 //! size, so steady playback allocates nothing), then one pass converts them to an upright,
 //! premultiplied `FRAME_FORMAT` frame.
+//!
+//! Color: the same pass brings the clip into Razor's working space (Rec.709, gamma 2.4, SDR)
+//! with razor-colorspace's WGSL snippet, straight after Y'CbCr to R'G'B' (and before
+//! premultiplying, for RGBA), before anything else touches the pixel. The `ConversionParams`
+//! come from the file being decoded: `ClipColors::params` gives `conversion_for_media` for
+//! originals (the probed tags, the clip's HDR override and the sequence's settings, cached per
+//! clip and project revision) and `ConversionParams::identity()` for proxies, which
+//! razor-analysis already converted to Rec.709 with the same math, so a proxy is never tone
+//! mapped twice. Identity conversions run a pipeline with no color code in it at all.
 
 use crate::frame::{CpuFrame, PixelFormat, Transfer};
 use crate::gfx::{self, BindCache, Slot, UniformRing};
+use razor_colorspace::{ColorSpace, ConversionParams};
+use razor_core::{MediaId, Project, SequenceId};
 use razor_gpu::{wgpu, Frame, Gpu, FRAME_FORMAT};
 use std::collections::HashMap;
 
@@ -14,15 +25,25 @@ struct ConvU {
     chroma: [f32; 4],
     mode: [u32; 4],
     mode2: [u32; 4],
+    /// WGSL `color: RazorColor`.
+    color: ConversionParams,
 }
+
+// The WGSL struct has `color` at byte 64 and every member on a 16-byte boundary.
+const _: () = assert!(std::mem::offset_of!(ConvU, color) == 64);
+const _: () = assert!(std::mem::size_of::<ConvU>() == 64 + 288 && std::mem::size_of::<ConvU>() % 16 == 0);
 
 struct PlaneSet {
     tex: Vec<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 pub struct Uploader {
+    /// Converting pipelines for `FRAME_FORMAT` and `Rgba8Unorm` targets.
     pipeline: wgpu::RenderPipeline,
     pipeline8: wgpu::RenderPipeline,
+    /// The same decode without the conversion, for identity conversions.
+    plain: wgpu::RenderPipeline,
+    plain8: wgpu::RenderPipeline,
     ubo_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
     ring: UniformRing,
@@ -42,30 +63,23 @@ fn plane_format(f: PixelFormat, i: usize) -> wgpu::TextureFormat {
     }
 }
 
-/// The built-in HDR tone map (HLG/PQ BT.2020 to SDR Rec.709). See `Uploader::with_tone_map`.
-pub const DEFAULT_TONE_MAP_WGSL: &str = include_str!("shaders/tonemap.wgsl");
+/// The convert shader: razor-colorspace's snippet, then `shaders/convert.wgsl`.
+pub fn convert_wgsl() -> String {
+    format!("{}\n{}", razor_colorspace::wgsl::SNIPPET, include_str!("shaders/convert.wgsl"))
+}
 
 impl Uploader {
     pub fn new(gpu: &Gpu) -> Uploader {
-        Self::with_tone_map(gpu, DEFAULT_TONE_MAP_WGSL)
-    }
-
-    /// HDR hook. `tone_map_wgsl` replaces the built-in tone map and must define
-    /// `fn hdr_to_sdr(rgb: vec3<f32>, transfer: u32) -> vec3<f32>`: `rgb` is non-linear BT.2020
-    /// R'G'B' straight after YUV to RGB (0..1), `transfer` is 1 for HLG and 2 for PQ, and the
-    /// result is display-referred Rec.709, gamma-encoded, 0..1 (the frame convention). It runs
-    /// only for frames whose `CpuFrame::transfer` isn't `Sdr`, before rotation is written out
-    /// and before any compositing. razor-colorspace plugs in here.
-    pub fn with_tone_map(gpu: &Gpu, tone_map_wgsl: &str) -> Uploader {
         let ubo_layout = gfx::ubo_layout(gpu);
         let tex_layout = gfx::texture_layout(gpu, &[Slot::Uint, Slot::Uint, Slot::Uint], "razor upload planes");
-        let src = format!("{}\n{}", include_str!("shaders/convert.wgsl"), tone_map_wgsl);
-        let module = gfx::shader(gpu, "razor convert", &src);
-        let mk = |format| {
-            gfx::pipeline(gpu, gfx::PipeDesc { label: "razor convert", module: &module, vs: "vs", fs: "fs", layouts: &[&ubo_layout, &tex_layout], format, blend: None, strip: false })
+        let module = gfx::shader(gpu, "razor convert", &convert_wgsl());
+        let mk = |fs, format| {
+            gfx::pipeline(gpu, gfx::PipeDesc { label: "razor convert", module: &module, vs: "vs", fs, layouts: &[&ubo_layout, &tex_layout], format, blend: None, strip: false })
         };
-        let pipeline = mk(FRAME_FORMAT);
-        let pipeline8 = mk(wgpu::TextureFormat::Rgba8Unorm);
+        let pipeline = mk("fs", FRAME_FORMAT);
+        let pipeline8 = mk("fs", wgpu::TextureFormat::Rgba8Unorm);
+        let plain = mk("fs_plain", FRAME_FORMAT);
+        let plain8 = mk("fs_plain", wgpu::TextureFormat::Rgba8Unorm);
         let ring = UniformRing::new(gpu, &ubo_layout);
         let dummy_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("razor dummy plane"),
@@ -78,7 +92,21 @@ impl Uploader {
             view_formats: &[],
         });
         let dummy = dummy_tex.create_view(&Default::default());
-        Uploader { pipeline, pipeline8, ubo_layout, tex_layout, ring, planes: HashMap::new(), dummy, binds: BindCache::new(gpu) }
+        Uploader { pipeline, pipeline8, plain, plain8, ubo_layout, tex_layout, ring, planes: HashMap::new(), dummy, binds: BindCache::new(gpu) }
+    }
+
+    /// The conversion `upload` and `upload_into` use when the caller doesn't pass one, from the
+    /// frame's own tags: HLG and PQ are taken as BT.2100 (BT.2020 primaries) and tone mapped
+    /// with Razor's defaults, everything else passes through. The engine knows more (primaries,
+    /// the clip's override, the sequence's settings, proxy or not) and passes
+    /// `ClipColors::params` to `upload_into_with` instead.
+    pub fn default_conversion(f: &CpuFrame) -> ConversionParams {
+        let source = match f.transfer {
+            Transfer::Sdr => return ConversionParams::identity(),
+            Transfer::Hlg => ColorSpace::BT2100_HLG,
+            Transfer::Pq => ColorSpace::BT2100_PQ,
+        };
+        razor_colorspace::conversion_for(&ColorSpace { full_range: f.full_range, ..source }, &ColorSpace::REC709)
     }
 
     /// Texture format an uploaded frame should use: `Rgba8Unorm` for 8-bit SDR sources (same
@@ -89,26 +117,46 @@ impl Uploader {
         if f.format.bits() > 8 || f.transfer != Transfer::Sdr { FRAME_FORMAT } else { wgpu::TextureFormat::Rgba8Unorm }
     }
 
-    /// Upload into a new frame of the upright size, in `target_format`.
+    /// Upload into a new frame of the upright size, in `target_format`, with
+    /// `default_conversion`.
     pub fn upload(&mut self, gpu: &Gpu, f: &CpuFrame) -> anyhow::Result<Frame> {
+        self.upload_with(gpu, f, &Self::default_conversion(f))
+    }
+
+    /// `target_format` for a frame uploaded with `color`: any real conversion gets
+    /// `FRAME_FORMAT` (converted 8-bit sources are no longer 8-bit values).
+    pub fn target_format_with(f: &CpuFrame, color: &ConversionParams) -> wgpu::TextureFormat {
+        if color.is_identity() { Self::target_format(f) } else { FRAME_FORMAT }
+    }
+
+    /// `upload` with the clip's conversion, in `target_format_with`.
+    pub fn upload_with(&mut self, gpu: &Gpu, f: &CpuFrame, color: &ConversionParams) -> anyhow::Result<Frame> {
         let (w, h) = f.display_size();
-        let out = Frame::with_format(gpu, w, h, "uploaded frame", Self::target_format(f), razor_gpu::FRAME_USAGE_RENDER);
-        self.upload_into(gpu, f, &out)?;
+        let out = Frame::with_format(gpu, w, h, "uploaded frame", Self::target_format_with(f, color), razor_gpu::FRAME_USAGE_RENDER);
+        self.upload_into_with(gpu, f, &out, color)?;
         Ok(out)
     }
 
     /// Upload into an existing frame (`Renderer::media_frame` hands out the right kind from a
     /// pool: `target_format`, no `STORAGE_BINDING`). `out` must be the upright size and
     /// `FRAME_FORMAT` or `Rgba8Unorm`. Submits its own small command buffer, so the planes can
-    /// be reused by the next call right away.
+    /// be reused by the next call right away. Uses `default_conversion`.
     pub fn upload_into(&mut self, gpu: &Gpu, f: &CpuFrame, out: &Frame) -> anyhow::Result<()> {
+        self.upload_into_with(gpu, f, out, &Self::default_conversion(f))
+    }
+
+    /// `upload_into` with the clip's conversion (`ClipColors::params`).
+    pub fn upload_into_with(&mut self, gpu: &Gpu, f: &CpuFrame, out: &Frame, color: &ConversionParams) -> anyhow::Result<()> {
         f.validate()?;
         let (dw, dh) = f.display_size();
         anyhow::ensure!(out.width == dw && out.height == dh, "upload target is {}x{}, frame is {}x{}", out.width, out.height, dw, dh);
-        let pipeline = match out.texture.format() {
-            FRAME_FORMAT => &self.pipeline,
-            wgpu::TextureFormat::Rgba8Unorm => &self.pipeline8,
-            other => anyhow::bail!("can't upload into a {other:?} frame"),
+        let identity = color.is_identity();
+        let pipeline = match (out.texture.format(), identity) {
+            (FRAME_FORMAT, false) => &self.pipeline,
+            (FRAME_FORMAT, true) => &self.plain,
+            (wgpu::TextureFormat::Rgba8Unorm, false) => &self.pipeline8,
+            (wgpu::TextureFormat::Rgba8Unorm, true) => &self.plain8,
+            (other, _) => anyhow::bail!("can't upload into a {other:?} frame"),
         };
         let key = (f.format, f.width, f.height);
         if !self.planes.contains_key(&key) {
@@ -157,16 +205,8 @@ impl Uploader {
             size: [dw as f32, dh as f32, f.width as f32, f.height as f32],
             chroma: [cdx as f32, cdy as f32, kr, kb],
             mode: [f.rotation.quarter_turns(), layout, f.format.bits(), if f.format == PixelFormat::P010 { 6 } else { 0 }],
-            mode2: [
-                f.full_range as u32,
-                match f.transfer {
-                    Transfer::Sdr => 0,
-                    Transfer::Hlg => 1,
-                    Transfer::Pq => 2,
-                },
-                (f.format == PixelFormat::Bgra) as u32,
-                0,
-            ],
+            mode2: [f.full_range as u32, 0, (f.format == PixelFormat::Bgra) as u32, 0],
+            color: *color,
         };
         self.ring.reset();
         let off = self.ring.push(&u);
@@ -186,5 +226,39 @@ impl Uploader {
         self.binds.end_frame();
         let _ = &self.ubo_layout;
         Ok(())
+    }
+}
+
+/// Each clip's `ConversionParams`, worked out once per clip and project revision (the probed
+/// tags, the clip's `HdrMode` override and the sequence's color settings only change through
+/// ops, and every op bumps `Project::revision`). One per open project: call `clear` when
+/// another project opens.
+#[derive(Default)]
+pub struct ClipColors {
+    revision: u64,
+    params: HashMap<(SequenceId, MediaId), ConversionParams>,
+}
+
+impl ClipColors {
+    pub fn new() -> ClipColors {
+        ClipColors::default()
+    }
+
+    /// The conversion for a frame of `media` shown in `seq`. `from_proxy` frames get the
+    /// identity: proxies are already Rec.709 (razor-analysis bakes this same conversion in
+    /// with a 3D LUT), so they are never tone mapped twice.
+    pub fn params(&mut self, project: &Project, seq: SequenceId, media: MediaId, from_proxy: bool) -> ConversionParams {
+        if from_proxy {
+            return ConversionParams::identity();
+        }
+        if project.revision != self.revision {
+            self.params.clear();
+            self.revision = project.revision;
+        }
+        *self.params.entry((seq, media)).or_insert_with(|| razor_colorspace::conversion_for_media(project, seq, media))
+    }
+
+    pub fn clear(&mut self) {
+        self.params.clear();
     }
 }

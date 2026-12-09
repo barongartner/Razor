@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "Minimal",
+  "next_id": 10,
+  "settings": {
+    "proxy_mode": "auto",
+    "cache_dir": "F:\\Space\\Razor\\Cache",
+    "default_sequence": {"width": 1920, "height": 1080, "rate": {"num": 30000, "den": 1001}, "sample_rate": 48000, "channels": 2, "background": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}}
+  },
+  "media": [
+    {
+      "id": 1,
+      "path": "F:\\Edits\\clip.mov",
+      "name": "clip",
+      "bin": null,
+      "info": {
+        "kind": "video",
+        "duration": 7056000000,
+        "video": {"width": 1920, "height": 1080, "rate": {"num": 30000, "den": 1001}, "rotation": 0, "codec": "h264", "pix_fmt": "yuv420p", "bit_depth": 8, "has_alpha": false, "color_primaries": "bt709", "color_transfer": "bt709", "color_matrix": "bt709", "full_range": false, "stream_index": 0},
+        "container": "mov",
+        "file_size": 1000
+      }
+    }
+  ],
+  "bins": [],
+  "sequences": [
+    {
+      "id": 2,
+      "name": "Sequence 1",
+      "settings": {"width": 1920, "height": 1080, "rate": {"num": 30000, "den": 1001}, "sample_rate": 48000, "channels": 2, "background": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}},
+      "video_tracks": [
+        {
+          "id": 3,
+          "kind": "video",
+          "name": "V1",
+          "items": [
+            {"id": 5, "name": "clip", "start": 0, "duration": 705600000, "kind": {"type": "media", "media": 1, "source_in": 0, "stream": {"type": "video"}}}
+          ]
+        }
+      ],
+      "audio_tracks": [
+        {"id": 4, "kind": "audio", "name": "A1", "items": []}
+      ]
+    }
+  ],
+  "active_sequence": 2
+}

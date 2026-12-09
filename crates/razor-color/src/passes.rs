@@ -1,6 +1,7 @@
-//! One `VideoPass` per registered color effect. Each turns its params into a uniform and runs a
-//! fullscreen shader; an effect left at its defaults copies the input instead (no shader, no
-//! rounding).
+//! One `VideoPass` per registered color effect. Each turns its params into a `Stage` (a uniform
+//! plus the lookup textures it reads) and runs a fullscreen shader; an effect left at its defaults
+//! copies the input instead (no shader, no rounding). `Kit::prepare` is shared with the fused grade
+//! (fused.rs), so a fused run and the passes one by one see exactly the same uniforms.
 
 use crate::cube::CubeLut;
 use crate::looks::{LOOK_LUT_SIZE, LOOK_NAMES, apply_look, look_index};
@@ -19,10 +20,13 @@ fn default_of(kind: &str, name: &str) -> Option<&'static Value> {
     registry::get(kind)?.param_desc(name).map(|p| &p.default)
 }
 
+/// A numeric param, or its registry default when missing or not finite (a NaN from degenerate
+/// keyframe math would otherwise clip the whole frame to a white or black flash).
 fn num(e: &ResolvedEffect, name: &str) -> f32 {
     e.params
         .get(name)
         .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
         .or_else(|| default_of(&e.kind, name).and_then(Value::as_f64))
         .unwrap_or(0.0) as f32
 }
@@ -35,7 +39,7 @@ fn flag(e: &ResolvedEffect, name: &str) -> bool {
 }
 
 fn vec2(e: &ResolvedEffect, name: &str) -> [f64; 2] {
-    e.params.get(name).map(Value::as_vec2).unwrap_or([0.0, 0.0])
+    e.params.get(name).map(Value::as_vec2).filter(|v| v.iter().all(|c| c.is_finite())).unwrap_or([0.0, 0.0])
 }
 
 fn curve<'a>(e: &'a ResolvedEffect, name: &str) -> &'a Curve {
@@ -61,12 +65,169 @@ fn color(e: &ResolvedEffect, name: &str) -> Rgba {
     }
 }
 
-fn copy(ctx: &mut PassCtx, input: &Frame, output: &Frame) {
-    ctx.encoder.copy_texture_to_texture(
-        input.texture.as_image_copy(),
-        output.texture.as_image_copy(),
-        wgpu::Extent3d { width: input.width.min(output.width), height: input.height.min(output.height), depth_or_array_layers: 1 },
-    );
+/// Output size and preview scale, the only things besides params a stage's uniform depends on.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct Geom {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+}
+
+/// A binding a stage needs besides the common three (cheap clones of wgpu handles).
+#[derive(Clone)]
+pub(crate) enum Owned {
+    View(wgpu::TextureView),
+    Sampler(wgpu::Sampler),
+}
+
+impl Owned {
+    pub fn bind(&self) -> Bind<'_> {
+        match self {
+            Owned::View(v) => Bind::View(v),
+            Owned::Sampler(s) => Bind::Sampler(s),
+        }
+    }
+}
+
+/// What one color effect does to a frame, ready to draw. Short-lived (built per apply), so the
+/// two inline uniforms of the qualifier variant are fine.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Stage {
+    /// Left at its defaults: the output is the input.
+    Copy,
+    /// One fullscreen draw of `shader`. `neighbors` is set when it reads other pixels of its
+    /// input (creative sharpen), so a fused run can only start with it.
+    Draw { shader: Shader, u: Uniform, binds: Vec<Owned>, neighbors: bool },
+    /// Key, optional separable blur of the key (taps, sigma), then the grade through the matte.
+    Qualifier { key: Uniform, blur: Option<(f32, f32)>, apply: Uniform },
+}
+
+impl Stage {
+    fn draw(shader: Shader, u: U, binds: Vec<Owned>) -> Stage {
+        Stage::Draw { shader, u: u.data, binds, neighbors: false }
+    }
+}
+
+/// Everything the color passes share: pipelines and uniform ring, baked curve textures, LUT
+/// files, look LUTs and qualifier mattes.
+pub(crate) struct Kit {
+    pub s: Arc<Shared>,
+    curves: Mutex<BakeCache>,
+    hue: Mutex<BakeCache>,
+    luts: Mutex<LutCache>,
+    looks: Vec<OnceLock<wgpu::TextureView>>,
+    mattes: Mutex<Vec<Mattes>>,
+}
+
+impl Kit {
+    pub fn new(s: Arc<Shared>) -> Kit {
+        Kit {
+            s,
+            curves: Mutex::new(BakeCache::new(32)),
+            hue: Mutex::new(BakeCache::new(32)),
+            luts: Mutex::new(LutCache::default()),
+            looks: LOOK_NAMES.iter().map(|_| OnceLock::new()).collect(),
+            mattes: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Turns a color effect into a stage. Errors only for an id this crate doesn't implement.
+    pub fn prepare(&self, e: &ResolvedEffect, geom: Geom) -> anyhow::Result<Stage> {
+        Ok(match e.kind.as_str() {
+            "razor.color.basic" => self.basic(e),
+            "razor.color.wheels" => self.wheels(e),
+            "razor.color.curves" => self.curves(e),
+            "razor.color.hue_curves" => self.hue_curves(e),
+            "razor.color.lut" => self.lut(e),
+            "razor.color.creative" => self.creative(e, geom),
+            "razor.color.qualifier" => self.qualifier(e, geom),
+            "razor.color.vignette" => self.vignette(e, geom),
+            "razor.color.bw" => self.bw(e),
+            "razor.color.tint" => self.tint(e),
+            "razor.color.match" => self.match_color(e),
+            "razor.color.auto" => self.auto(e),
+            k => anyhow::bail!("razor-color has no pass for {k}"),
+        })
+    }
+
+    /// Runs the qualifier's key (and blur) from `input` into a matte texture and returns it.
+    pub fn key_matte(&self, encoder: &mut wgpu::CommandEncoder, input: &Frame, key: &Uniform, blur: Option<(f32, f32)>) -> wgpu::TextureView {
+        let (matte, tmp) = self.mattes(input.width, input.height);
+        self.s.draw(encoder, Shader::QualMatte, &input.view, &[], key, &matte);
+        if let Some((taps, sigma)) = blur {
+            let hu = U::new().v4(1.0, 0.0, taps, sigma);
+            self.s.draw(encoder, Shader::QualBlur, &matte, &[], &hu.data, &tmp);
+            let vu = U::new().v4(0.0, 1.0, taps, sigma);
+            self.s.draw(encoder, Shader::QualBlur, &tmp, &[], &vu.data, &matte);
+        }
+        matte
+    }
+}
+
+/// Gaussian sigma of the qualifier's matte blur in output pixels (blurred when >= 0.3).
+fn qualifier_sigma(e: &ResolvedEffect, scale: f32) -> f32 {
+    num(e, "matte_blur") * scale * 0.5
+}
+
+/// True when the effect reads pixels other than the one it writes (creative sharpen, the
+/// qualifier's matte blur). Such an effect has to see its real input texture, so it can only
+/// open a fused run. Vignette depends on position only and fuses anywhere.
+pub(crate) fn reads_neighbors(e: &ResolvedEffect, scale: f32) -> bool {
+    match e.kind.as_str() {
+        "razor.color.creative" => num(e, "sharpen") > 0.0,
+        "razor.color.qualifier" => qualifier_sigma(e, scale) >= 0.3,
+        _ => false,
+    }
+}
+
+/// Worst-case extra texture bindings an effect adds to a fused shader (the input frame and the
+/// clamp sampler are shared), as (textures, samplers).
+pub(crate) fn extra_bindings(e: &ResolvedEffect, scale: f32) -> (u32, u32) {
+    match e.kind.as_str() {
+        "razor.color.curves" | "razor.color.creative" => (1, 0),
+        "razor.color.hue_curves" => (1, 1),
+        "razor.color.lut" => (2, 0),
+        "razor.color.qualifier" if reads_neighbors(e, scale) => (1, 0),
+        _ => (0, 0),
+    }
+}
+
+impl Kit {
+    /// Draws one stage from `input` into `output` (what the stand-alone pass does).
+    pub fn run_stage(&self, encoder: &mut wgpu::CommandEncoder, stage: &Stage, input: &Frame, output: &Frame) {
+        match stage {
+            Stage::Copy => {
+                let size = wgpu::Extent3d { width: input.width.min(output.width), height: input.height.min(output.height), depth_or_array_layers: 1 };
+                encoder.copy_texture_to_texture(input.texture.as_image_copy(), output.texture.as_image_copy(), size);
+            }
+            Stage::Draw { shader, u, binds, .. } => {
+                let extras: Vec<Bind> = binds.iter().map(Owned::bind).collect();
+                self.s.draw(encoder, *shader, &input.view, &extras, u, &output.view);
+            }
+            Stage::Qualifier { key, blur, apply } => {
+                let matte = self.key_matte(encoder, input, key, *blur);
+                self.s.draw(encoder, Shader::QualApply, &input.view, &[Bind::View(&matte)], apply, &output.view);
+            }
+        }
+    }
+}
+
+/// The stand-alone pass for one color id.
+struct ColorPass {
+    kit: Arc<Kit>,
+    kinds: &'static [&'static str],
+}
+
+impl VideoPass for ColorPass {
+    fn kinds(&self) -> &'static [&'static str] {
+        self.kinds
+    }
+    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+        let geom = Geom { width: input.width, height: input.height, scale: ctx.scale };
+        let stage = self.kit.prepare(e, geom)?;
+        self.kit.run_stage(ctx.encoder, &stage, input, output);
+        Ok(())
+    }
 }
 
 fn hash_curve(h: &mut impl std::hash::Hasher, c: &Curve) {
@@ -80,52 +241,35 @@ fn hash_curve(h: &mut impl std::hash::Hasher, c: &Curve) {
 
 // ---- razor.color.basic ---------------------------------------------------------------------
 
-struct Basic {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Basic {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.basic"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn basic(&self, e: &ResolvedEffect) -> Stage {
         let g = |n| num(e, n);
         let (exposure, contrast, sat, vib) = (g("exposure"), g("contrast"), g("saturation"), g("vibrance"));
         let (hi, sh, wh, bl) = (g("highlights"), g("shadows"), g("whites"), g("blacks"));
         let (temp, tint) = (g("temperature"), g("tint"));
         if [exposure, contrast, vib, hi, sh, wh, bl, temp, tint].iter().all(|v| *v == 0.0) && sat == 100.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let wb = white_balance(temp as f64, tint as f64);
         let u = U::new()
             .m3(&wb)
             .v4(exposure.exp2(), (contrast / 100.0 * 0.75).exp2(), sat / 100.0, vib / 100.0)
             .v4(hi / 100.0 * 0.07, sh / 100.0 * 0.07, wh / 100.0 * 0.08, bl / 100.0 * 0.08);
-        self.s.draw(ctx.encoder, Shader::Basic, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Basic, u, vec![])
     }
 }
 
 // ---- razor.color.wheels --------------------------------------------------------------------
 
-struct Wheels {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Wheels {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.wheels"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn wheels(&self, e: &ResolvedEffect) -> Stage {
         let w = |n| wheel_rgb(vec2(e, n));
         let (lift, gamma, gain, offset) = (w("lift"), w("gamma"), w("gain"), w("offset"));
         let (ll, gl, nl, ol) = (num(e, "lift_luma"), num(e, "gamma_luma"), num(e, "gain_luma"), num(e, "offset_luma"));
         let sat = num(e, "saturation") / 100.0;
         let still = |v: [f32; 3]| v == [0.0; 3];
         if still(lift) && still(gamma) && still(gain) && still(offset) && [ll, gl, nl, ol].iter().all(|v| *v == 0.0) && sat == 1.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let u = U::new()
             .v3(offset.map(|c| ol * STOP + c * STOP), 0.0)
@@ -133,19 +277,13 @@ impl VideoPass for Wheels {
             .v3(gain.map(|c| (nl + c * 0.5).exp2()), 0.0)
             .v3(gamma.map(|c| (-(gl + c * 0.5)).exp2()), 0.0)
             .v4(sat, 0.0, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Wheels, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Wheels, u, vec![])
     }
 }
 
 // ---- razor.color.curves --------------------------------------------------------------------
 
 const CURVE_LUT: usize = 1024;
-
-struct Curves {
-    s: Arc<Shared>,
-    cache: Mutex<BakeCache>,
-}
 
 /// Master then per channel, as one LUT per channel (RGBA16F, CURVE_LUT wide).
 pub(crate) fn bake_rgb_curves(m: &Curve, r: &Curve, g: &Curve, b: &Curve) -> Vec<u16> {
@@ -158,32 +296,22 @@ pub(crate) fn bake_rgb_curves(m: &Curve, r: &Curve, g: &Curve, b: &Curve) -> Vec
     v
 }
 
-impl VideoPass for Curves {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.curves"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn curves(&self, e: &ResolvedEffect) -> Stage {
         let cs = [curve(e, "master"), curve(e, "red"), curve(e, "green"), curve(e, "blue")];
         if cs.iter().all(|c| is_identity(c)) {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let key = hash_of(|h| cs.iter().for_each(|c| hash_curve(h, c)));
-        let view = self.cache.lock().unwrap().get_2d(&self.s.gpu, key, [CURVE_LUT as u32, 1], || bake_rgb_curves(cs[0], cs[1], cs[2], cs[3]));
+        let view = self.curves.lock().unwrap().get_2d(&self.s.gpu, key, [CURVE_LUT as u32, 1], || bake_rgb_curves(cs[0], cs[1], cs[2], cs[3]));
         let u = U::new().v4(CURVE_LUT as f32, 0.0, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Curves, &input.view, &[Bind::View(&view)], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Curves, u, vec![Owned::View(view)])
     }
 }
 
 // ---- razor.color.hue_curves ----------------------------------------------------------------
 
 const HUE_LUT: usize = 256;
-
-struct HueCurves {
-    s: Arc<Shared>,
-    cache: Mutex<BakeCache>,
-}
 
 /// Row 0: hue_sat, hue_hue, hue_luma at hue i / N (periodic). Row 1: luma_sat, sat_sat at
 /// i / (N - 1).
@@ -202,22 +330,16 @@ pub(crate) fn bake_hue_curves(cs: [&Curve; 5]) -> Vec<u16> {
     v
 }
 
-impl VideoPass for HueCurves {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.hue_curves"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn hue_curves(&self, e: &ResolvedEffect) -> Stage {
         let cs = [curve(e, "hue_sat"), curve(e, "hue_hue"), curve(e, "hue_luma"), curve(e, "luma_sat"), curve(e, "sat_sat")];
         if cs.iter().all(|c| is_flat(c, 0.5)) {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let key = hash_of(|h| cs.iter().for_each(|c| hash_curve(h, c)));
-        let view = self.cache.lock().unwrap().get_2d(&self.s.gpu, key, [HUE_LUT as u32, 2], || bake_hue_curves(cs));
+        let view = self.hue.lock().unwrap().get_2d(&self.s.gpu, key, [HUE_LUT as u32, 2], || bake_hue_curves(cs));
         let u = U::new().v4(HUE_LUT as f32, 0.0, 0.0, 0.0);
-        let extras = [Bind::View(&view), Bind::Sampler(&self.s.linear_repeat)];
-        self.s.draw(ctx.encoder, Shader::HueCurves, &input.view, &extras, &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::HueCurves, u, vec![Owned::View(view), Owned::Sampler(self.s.linear_repeat.clone())])
     }
 }
 
@@ -307,27 +429,17 @@ impl LutCache {
     }
 }
 
-struct Lut {
-    s: Arc<Shared>,
-    cache: Mutex<LutCache>,
-}
-
-impl VideoPass for Lut {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.lut"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn lut(&self, e: &ResolvedEffect) -> Stage {
         let path = text(e, "file").trim();
         let intensity = num(e, "intensity") / 100.0;
         if path.is_empty() || intensity <= 0.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         // A missing or broken LUT shows the clip ungraded rather than dropping the layer; the
         // error is logged once per file change.
-        let Ok(lut) = self.cache.lock().unwrap().get(&self.s.gpu, path) else {
-            copy(ctx, input, output);
-            return Ok(());
+        let Ok(lut) = self.luts.lock().unwrap().get(&self.s.gpu, path) else {
+            return Stage::Copy;
         };
         let flags = (lut.view1.is_some() as u32) | ((lut.view3.is_some() as u32) << 1);
         let u = U::new()
@@ -336,21 +448,15 @@ impl VideoPass for Lut {
             .v3(lut.min1, 0.0)
             .v3(lut.max1, 0.0)
             .v4(lut.n3 as f32, lut.n1 as f32, intensity.min(1.0), flags as f32);
-        let v3 = lut.view3.as_ref().unwrap_or(&self.s.dummy_3d);
-        let v1 = lut.view1.as_ref().unwrap_or(&self.s.dummy_2d);
-        self.s.draw(ctx.encoder, Shader::Lut, &input.view, &[Bind::View(v3), Bind::View(v1)], &u.data, &output.view);
-        Ok(())
+        let v3 = lut.view3.as_ref().unwrap_or(&self.s.dummy_3d).clone();
+        let v1 = lut.view1.as_ref().unwrap_or(&self.s.dummy_2d).clone();
+        Stage::draw(Shader::Lut, u, vec![Owned::View(v3), Owned::View(v1)])
     }
 }
 
 // ---- razor.color.creative ------------------------------------------------------------------
 
-struct Creative {
-    s: Arc<Shared>,
-    looks: Vec<OnceLock<wgpu::TextureView>>,
-}
-
-impl Creative {
+impl Kit {
     fn look_view(&self, i: usize) -> &wgpu::TextureView {
         self.looks[i].get_or_init(|| {
             let n = LOOK_LUT_SIZE;
@@ -370,11 +476,8 @@ impl Creative {
     }
 }
 
-impl VideoPass for Creative {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.creative"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn creative(&self, e: &ResolvedEffect, geom: Geom) -> Stage {
         let look = look_index(text(e, "look"));
         let intensity = (num(e, "intensity") / 100.0).clamp(0.0, 1.0);
         let (faded, sharpen, vib, sat, bal) =
@@ -383,8 +486,7 @@ impl VideoPass for Creative {
         let ht = wheel_rgb(vec2(e, "highlight_tint")).map(|c| c * STOP * 1.5);
         let look_on = look.is_some() && intensity > 0.0;
         if !look_on && faded == 0.0 && sharpen == 0.0 && vib == 0.0 && sat == 1.0 && st == [0.0; 3] && ht == [0.0; 3] {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let view = match look {
             Some(i) if look_on => self.look_view(i),
@@ -392,12 +494,15 @@ impl VideoPass for Creative {
         };
         let u = U::new()
             .v4(if look_on { intensity } else { 0.0 }, faded, sharpen, vib)
-            .v4(sat, bal, ctx.scale.max(0.35), if look_on { LOOK_LUT_SIZE as f32 } else { 0.0 })
+            .v4(sat, bal, geom.scale.max(0.35), if look_on { LOOK_LUT_SIZE as f32 } else { 0.0 })
             .v3(st, 0.0)
             .v3(ht, 0.0)
-            .v4(1.0 / input.width as f32, 1.0 / input.height as f32, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Creative, &input.view, &[Bind::View(view)], &u.data, &output.view);
-        Ok(())
+            .v4(1.0 / geom.width as f32, 1.0 / geom.height as f32, 0.0, 0.0);
+        let mut st = Stage::draw(Shader::Creative, u, vec![Owned::View(view.clone())]);
+        if let Stage::Draw { neighbors, .. } = &mut st {
+            *neighbors = reads_neighbors(e, geom.scale);
+        }
+        st
     }
 }
 
@@ -412,13 +517,8 @@ struct Mattes {
     b: wgpu::TextureView,
 }
 
-struct Qualifier {
-    s: Arc<Shared>,
-    mattes: Mutex<Vec<Mattes>>,
-}
-
-impl Qualifier {
-    fn mattes(&self, w: u32, h: u32) -> (wgpu::TextureView, wgpu::TextureView) {
+impl Kit {
+    pub(crate) fn mattes(&self, w: u32, h: u32) -> (wgpu::TextureView, wgpu::TextureView) {
         let mut list = self.mattes.lock().unwrap();
         if let Some(m) = list.iter().find(|m| m.w == w && m.h == h) {
             return (m.a.clone(), m.b.clone());
@@ -450,113 +550,65 @@ impl Qualifier {
     }
 }
 
-impl VideoPass for Qualifier {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.qualifier"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn qualifier(&self, e: &ResolvedEffect, geom: Geom) -> Stage {
         let g = |n| num(e, n);
         let (exposure, sat, hue_shift, temp, tint) = (g("exposure"), g("saturation"), g("hue_shift"), g("temperature"), g("tint"));
         let show = flag(e, "show_matte");
         if !show && exposure == 0.0 && sat == 100.0 && hue_shift == 0.0 && temp == 0.0 && tint == 0.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let on = |n| if flag(e, n) { 1.0 } else { 0.0 };
         let mu = U::new()
             .v4(g("hue_center").rem_euclid(360.0) / 360.0, g("hue_width") / 720.0, g("hue_soft") / 360.0, on("hue_on"))
             .v4(g("sat_center") / 100.0, g("sat_width") / 200.0, g("sat_soft") / 100.0, on("sat_on"))
             .v4(g("luma_center") / 100.0, g("luma_width") / 200.0, g("luma_soft") / 100.0, on("luma_on"));
-        let (matte, tmp) = self.mattes(input.width, input.height);
-        self.s.draw(ctx.encoder, Shader::QualMatte, &input.view, &[], &mu.data, &matte);
-        let sigma = g("matte_blur") * ctx.scale * 0.5;
-        if sigma >= 0.3 {
-            let taps = (sigma * 3.0).ceil().min(64.0);
-            let hu = U::new().v4(1.0, 0.0, taps, sigma);
-            self.s.draw(ctx.encoder, Shader::QualBlur, &matte, &[], &hu.data, &tmp);
-            let vu = U::new().v4(0.0, 1.0, taps, sigma);
-            self.s.draw(ctx.encoder, Shader::QualBlur, &tmp, &[], &vu.data, &matte);
-        }
+        let sigma = qualifier_sigma(e, geom.scale);
+        let blur = (sigma >= 0.3).then(|| ((sigma * 3.0).ceil().min(64.0), sigma));
         let wb = white_balance(temp as f64, tint as f64);
         let au = U::new()
             .m3(&wb)
             .v4(exposure.exp2(), sat / 100.0, hue_shift.to_radians(), 0.0)
             .v4(g("clean_black") / 200.0, g("clean_white") / 200.0, on("invert"), if show { 1.0 } else { 0.0 });
-        self.s.draw(ctx.encoder, Shader::QualApply, &input.view, &[Bind::View(&matte)], &au.data, &output.view);
-        Ok(())
+        Stage::Qualifier { key: mu.data, blur, apply: au.data }
     }
 }
 
 // ---- razor.color.vignette, bw, tint ----------------------------------------------------------
 
-struct Vignette {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Vignette {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.vignette"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn vignette(&self, e: &ResolvedEffect, geom: Geom) -> Stage {
         let amount = (num(e, "amount") / 100.0).clamp(-1.0, 1.0);
         if amount == 0.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let u = U::new()
             .v4(amount, num(e, "midpoint") / 100.0, (num(e, "roundness") / 100.0).clamp(-1.0, 1.0), num(e, "feather") / 100.0)
-            .v4(input.width as f32, input.height as f32, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Vignette, &input.view, &[], &u.data, &output.view);
-        Ok(())
+            .v4(geom.width as f32, geom.height as f32, 0.0, 0.0);
+        Stage::draw(Shader::Vignette, u, vec![])
     }
-}
 
-struct Bw {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Bw {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.bw"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+    fn bw(&self, e: &ResolvedEffect) -> Stage {
         let amount = (num(e, "amount") / 100.0).clamp(0.0, 1.0);
         if amount == 0.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let u = U::new().v4(num(e, "red") / 100.0, num(e, "green") / 100.0, num(e, "blue") / 100.0, 0.0).v4(amount, 0.0, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Bw, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Bw, u, vec![])
     }
-}
 
-struct Tint {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Tint {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.tint"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+    fn tint(&self, e: &ResolvedEffect) -> Stage {
         let amount = (num(e, "amount") / 100.0).clamp(0.0, 1.0);
         if amount == 0.0 {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let lin = |c: Rgba| srgb_to_linear3([c.r, c.g, c.b]);
         let u = U::new().v3(lin(color(e, "map_black")), 0.0).v3(lin(color(e, "map_white")), 0.0).v4(amount, 0.0, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Tint, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Tint, u, vec![])
     }
 }
 
 // ---- razor.color.match, auto -------------------------------------------------------------
-
-struct Match {
-    s: Arc<Shared>,
-}
 
 /// Per-channel scale and bias in Oklab for the match transfer.
 pub(crate) fn match_transfer(e: &ResolvedEffect) -> ([f32; 3], [f32; 3]) {
@@ -574,43 +626,27 @@ pub(crate) fn match_transfer(e: &ResolvedEffect) -> ([f32; 3], [f32; 3]) {
     (scale, bias)
 }
 
-impl VideoPass for Match {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.match"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+impl Kit {
+    fn match_color(&self, e: &ResolvedEffect) -> Stage {
         let amount = (num(e, "amount") / 100.0).clamp(0.0, 1.0);
         let (scale, bias) = match_transfer(e);
         let noop = scale.iter().all(|s| (s - 1.0).abs() < 1e-6) && bias.iter().all(|b| b.abs() < 1e-6);
         if amount == 0.0 || noop {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let u = U::new().v3(scale, 0.0).v3(bias, 0.0).v4(amount, 0.0, 0.0, 0.0);
-        self.s.draw(ctx.encoder, Shader::Match, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Match, u, vec![])
     }
-}
 
-struct Auto {
-    s: Arc<Shared>,
-}
-
-impl VideoPass for Auto {
-    fn kinds(&self) -> &'static [&'static str] {
-        &["razor.color.auto"]
-    }
-    fn apply(&self, ctx: &mut PassCtx, e: &ResolvedEffect, input: &Frame, output: &Frame) -> anyhow::Result<()> {
+    fn auto(&self, e: &ResolvedEffect) -> Stage {
         let g = |n| num(e, n);
         let gains = [g("gain_r"), g("gain_g"), g("gain_b")];
         let (black, white, gamma, amount) = (g("black"), g("white"), g("gamma").max(0.05), (g("amount") / 100.0).clamp(0.0, 1.0));
         if amount == 0.0 || (gains == [1.0; 3] && black == 0.0 && white == 1.0 && gamma == 1.0) {
-            copy(ctx, input, output);
-            return Ok(());
+            return Stage::Copy;
         }
         let u = U::new().v3(gains, 0.0).v4(black, 1.0 / (white - black).max(0.01), 1.0 / gamma, amount);
-        self.s.draw(ctx.encoder, Shader::Auto, &input.view, &[], &u.data, &output.view);
-        Ok(())
+        Stage::draw(Shader::Auto, u, vec![])
     }
 }
 
@@ -630,20 +666,7 @@ pub const KINDS: &[&str] = &[
     "razor.color.auto",
 ];
 
-pub(crate) fn build(s: &Arc<Shared>) -> Vec<Box<dyn VideoPass>> {
-    let s = || s.clone();
-    vec![
-        Box::new(Basic { s: s() }),
-        Box::new(Wheels { s: s() }),
-        Box::new(Curves { s: s(), cache: Mutex::new(BakeCache::new(32)) }),
-        Box::new(HueCurves { s: s(), cache: Mutex::new(BakeCache::new(32)) }),
-        Box::new(Lut { s: s(), cache: Mutex::new(LutCache::default()) }),
-        Box::new(Creative { s: s(), looks: LOOK_NAMES.iter().map(|_| OnceLock::new()).collect() }),
-        Box::new(Qualifier { s: s(), mattes: Mutex::new(Vec::new()) }),
-        Box::new(Vignette { s: s() }),
-        Box::new(Bw { s: s() }),
-        Box::new(Tint { s: s() }),
-        Box::new(Match { s: s() }),
-        Box::new(Auto { s: s() }),
-    ]
+/// Every pass shares one `Kit` (pipelines, baked curves, LUT and look textures, mattes).
+pub(crate) fn build(kit: &Arc<Kit>) -> Vec<Box<dyn VideoPass>> {
+    (0..KINDS.len()).map(|i| Box::new(ColorPass { kit: kit.clone(), kinds: &KINDS[i..i + 1] }) as Box<dyn VideoPass>).collect()
 }

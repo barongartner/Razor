@@ -265,7 +265,7 @@ impl AudioReader {
                 self.buf.resize(need, 0.0);
             }
             let mut out_ptr = self.buf.as_mut_ptr() as *mut u8;
-            let n = ff::ffi::swr_convert(self.swr, &mut out_ptr, max_out as i32, input as _, in_count);
+            let n = ff::ffi::swr_convert(self.swr, &mut out_ptr as *mut *mut u8 as _, max_out as i32, input as _, in_count);
             if n < 0 {
                 return Err(anyhow!("swr_convert failed ({n})"));
             }

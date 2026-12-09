@@ -5,7 +5,7 @@
 use crate::date::{utc_to_local, LocalDateTime};
 use crate::device::ItemKind;
 use anyhow::{bail, Context};
-use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Time, VideoInfo};
+use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Sar, Time, VideoInfo};
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -221,6 +221,12 @@ pub fn parse(j: &Value, kind: ItemKind, file_size: u64) -> anyhow::Result<ProbeI
             .filter(|fps| mkind != MediaKind::Image && *fps >= 1.0)
             .map(Rate::from_f64)
             .unwrap_or(Rate::FPS_30);
+        // Variable frame rate: the average rate is off the nominal (r_frame_rate) one by more
+        // than half a percent. Phones do this; stills never do.
+        let nominal = s(v, "r_frame_rate").and_then(ratio).map(|(a, b)| a as f64 / b as f64).unwrap_or(0.0);
+        let avg_fps = s(v, "avg_frame_rate").and_then(ratio).map(|(a, b)| a as f64 / b as f64).unwrap_or(0.0);
+        let vfr = mkind != MediaKind::Image && nominal > 0.0 && avg_fps > 0.0 && (nominal - avg_fps).abs() / nominal > 0.005;
+        let max_fps = if mkind == MediaKind::Image { 0.0 } else { nominal };
         let rot = v
             .get("side_data_list")
             .and_then(|l| l.as_array())
@@ -243,6 +249,10 @@ pub fn parse(j: &Value, kind: ItemKind, file_size: u64) -> anyhow::Result<ProbeI
             color_transfer: s(v, "color_transfer").unwrap_or("").to_string(),
             color_matrix: s(v, "color_space").unwrap_or("").to_string(),
             stream_index: num(v, "index").unwrap_or(0.0) as u32,
+            sar: s(v, "sample_aspect_ratio").and_then(Sar::parse).unwrap_or_default(),
+            vfr,
+            avg_fps,
+            max_fps,
         }
     });
     let codec = vinfo.as_ref().map(|v| v.codec.clone()).or_else(|| audio.first().map(|a| a.codec.clone())).filter(|c| !c.is_empty());

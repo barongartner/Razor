@@ -350,7 +350,9 @@ pub fn solve_at(a: &SubjectAnalysis, opts: &ReframeOptions, crop: [f64; 2], time
     if times.is_empty() {
         return CameraPath { crop, shots: Vec::new() };
     }
-    let range = (times[0], times[times.len() - 1] + 1e-6);
+    // The end is exclusive and `shot_bounds` drops cuts within 1e-6 of it, so leave room for a
+    // cut that lands exactly on the last time (a clip ending one frame past a scene cut).
+    let range = (times[0], times[times.len() - 1] + 1e-3);
     let bounds = shot_bounds(a, opts, range);
     let cut_times: Vec<Time> = bounds[1..bounds.len() - 1].iter().map(|&s| Time::from_secs(s)).collect();
     let tracks = build_tracks(a, &cut_times);
@@ -551,6 +553,25 @@ mod tests {
                 assert!(v <= opts.max_speed * crop[0] + 1e-6, "{v}");
             }
         }
+    }
+
+    #[test]
+    fn cut_on_the_last_frame_starts_a_new_shot() {
+        // A clip whose out point is one frame past a scene cut (a common trim): subject at 0.2
+        // before the cut, 0.8 from the cut on. The clip's last frame (t = 3 s) is the cut.
+        let frames = track_frames(4.0, 5.0, |t| vec![person(if t < 3.0 { 0.2 } else { 0.8 }, 0.5, 0.08, 0.6)]);
+        let mut a = analysis(1920, 1080, frames);
+        let rate = razor_core::Rate::FPS_30;
+        a.cuts = vec![Time::from_frames(90, rate)];
+        let times: Vec<f64> = (0..=90).map(|j| Time::from_frames(j, rate).secs()).collect();
+        let crop = fill_crop((1920, 1080), (1080, 1920));
+        let path = solve_at(&a, &ReframeOptions::default(), crop, &times);
+        assert_eq!(path.shots.len(), 2, "the cut on the last frame was dropped");
+        // The cut frame shows the new subject, and the shot before it never pans toward it.
+        let r = path.crop_at(3.0);
+        assert!(0.8 > r[0] && 0.8 < r[0] + r[2], "subject out of frame on the cut frame: {r:?}");
+        let before = path.at(Time::from_frames(89, rate).secs()).cx;
+        assert!((before - path.at(0.0).cx).abs() < 1e-9, "camera drifted toward the next shot: {before}");
     }
 
     #[test]

@@ -102,7 +102,7 @@ impl Project {
         };
         let video_tracks: Vec<Track> = src.video_tracks.iter().map(&mut copy_track).collect();
         let audio_tracks: Vec<Track> = src.audio_tracks.iter().map(&mut copy_track).collect();
-        let mut copy = Sequence { id: ids.next(), name: name.map(String::from).unwrap_or_else(|| format!("{} Copy", src.name)), video_tracks, audio_tracks, ..src };
+        let mut copy = Sequence { id: ids.next(), name: name.map(String::from).unwrap_or_else(|| format!("{} Copy", src.name)), video_tracks, audio_tracks, ..src.clone() };
         for m in &mut copy.markers {
             m.id = ids.next();
         }
@@ -115,6 +115,7 @@ impl Project {
                 q.id = ids.next();
             }
         }
+        super::extras::copy_sequence_extras(&src, &mut copy, ids);
         let id = copy.id;
         self.sequences.push(copy);
         Ok(id)
@@ -130,6 +131,7 @@ impl Project {
             return Err(invalid("another sequence uses this one as a nested clip"));
         }
         self.sequences.retain(|s| s.id != seq);
+        self.forget_sequence(seq);
         if self.active_sequence == Some(seq) {
             self.active_sequence = self.sequences.first().map(|s| s.id);
         }

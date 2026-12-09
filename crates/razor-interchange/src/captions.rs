@@ -56,7 +56,7 @@ fn parse_stamp(s: &str) -> Option<Time> {
     }
     let nums: Vec<i64> = parts.iter().map(|p| p.parse::<i64>().ok()).collect::<Option<_>>()?;
     let (h, m, sec) = if nums.len() == 3 { (nums[0], nums[1], nums[2]) } else { (0, nums[0], nums[1]) };
-    if m >= 60 || sec >= 60 {
+    if h >= 1000 || m >= 60 || sec >= 60 {
         return None;
     }
     let ms = match frac {
