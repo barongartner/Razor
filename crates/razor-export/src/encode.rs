@@ -42,6 +42,7 @@ pub fn src_pix_fmt(l: PixelLayout) -> AVPixelFormat {
     match l {
         PixelLayout::Rgba8 => AVPixelFormat::AV_PIX_FMT_RGBA,
         PixelLayout::Rgba16 => AVPixelFormat::AV_PIX_FMT_RGBA64LE,
+        PixelLayout::Nv12 => AVPixelFormat::AV_PIX_FMT_NV12,
     }
 }
 
@@ -53,8 +54,14 @@ pub fn sws_cs(m: Matrix) -> c_int {
     }
 }
 
+/// SWS_BICUBIC | SWS_FULL_CHR_H_INP | SWS_ACCURATE_RND. Spelled out: FFmpeg 8 turned these
+/// #defines into `enum SwsFlags`, and the helper links FFmpeg 7.1, so neither binding name
+/// builds on both. The values are the same in both.
 pub fn sws_flags() -> c_int {
-    SwsFlags::SWS_BICUBIC as c_int | SwsFlags::SWS_ACCURATE_RND as c_int | SwsFlags::SWS_FULL_CHR_H_INP as c_int
+    const SWS_BICUBIC: c_int = 4;
+    const SWS_FULL_CHR_H_INP: c_int = 0x4000;
+    const SWS_ACCURATE_RND: c_int = 0x40000;
+    SWS_BICUBIC | SWS_FULL_CHR_H_INP | SWS_ACCURATE_RND
 }
 
 /// True when FreeCast is running. It may hold the only AMF session the R7 can run, and a second
@@ -354,11 +361,18 @@ impl Encoder {
         Ok(Encoder { out, video, audio, pkt: Packet::new(), info, packets: [0, 0] })
     }
 
-    /// Convert and encode one frame. `src` points at the top-left pixel of the output-sized
-    /// region (`stride` bytes per row) in the renderer's layout.
-    pub fn push_video(&mut self, src: &[u8], offset: usize, stride: usize) -> Result<()> {
+    /// Convert and encode one frame. `offsets[0]` is the top-left pixel of the output-sized
+    /// region in `src` (`stride` bytes per row) in the renderer's layout; `offsets[1]` is the
+    /// same for the U,V plane of NV12 (ignored for RGBA).
+    pub fn push_video(&mut self, src: &[u8], offsets: [usize; 2], stride: usize) -> Result<()> {
         let v = self.video.as_mut().ok_or_else(|| anyhow!("no video stream"))?;
-        let needed = offset + (v.height as usize - 1) * stride + v.width as usize * if v.src_fmt == AVPixelFormat::AV_PIX_FMT_RGBA { 4 } else { 8 };
+        let [offset, uv] = offsets;
+        let (w, h) = (v.width as usize, v.height as usize);
+        let needed = match v.src_fmt {
+            AVPixelFormat::AV_PIX_FMT_RGBA => offset + (h - 1) * stride + w * 4,
+            AVPixelFormat::AV_PIX_FMT_NV12 => (offset + (h - 1) * stride + w).max(uv + (h / 2 - 1) * stride + w),
+            _ => offset + (h - 1) * stride + w * 8,
+        };
         if src.len() < needed {
             bail!("frame buffer too small: {} < {needed}", src.len());
         }
@@ -374,8 +388,9 @@ impl Encoder {
         }
         v.frame.make_writable()?;
         unsafe {
-            let sp = [src.as_ptr().add(offset), ptr::null(), ptr::null(), ptr::null()];
-            let ss = [stride as c_int, 0, 0, 0];
+            let nv12 = v.src_fmt == AVPixelFormat::AV_PIX_FMT_NV12;
+            let sp = [src.as_ptr().add(offset), if nv12 { src.as_ptr().add(uv) } else { ptr::null() }, ptr::null(), ptr::null()];
+            let ss = [stride as c_int, if nv12 { stride as c_int } else { 0 }, 0, 0];
             let f = &mut *v.frame.0;
             sws_scale(v.sws.as_ref().unwrap().0, sp.as_ptr(), ss.as_ptr(), 0, v.height as c_int, f.data.as_ptr(), f.linesize.as_ptr());
             f.pts = pts;
@@ -560,8 +575,13 @@ fn open_video(out: &mut OutputCtx, v: &VideoSettings, s: &EncoderSetup, global: 
     } else {
         let dst = av_pix_fmt(v.pix_fmt);
         let mut sws = Sws::new(s.width, s.height, src_fmt, s.width, s.height, dst, sws_flags())?;
-        if v.pix_fmt.is_yuv() {
-            sws.colorspace(SWS_CS_DEFAULT as c_int, true, sws_cs(v.color.matrix), v.color.range == Range::Full);
+        let full = v.color.range == Range::Full;
+        if src_fmt == AVPixelFormat::AV_PIX_FMT_NV12 {
+            // Already YUV in the output's matrix and range (the GPU converted it): just
+            // de-interleave the chroma, no matrix or range change.
+            sws.colorspace(sws_cs(v.color.matrix), full, sws_cs(v.color.matrix), full);
+        } else if v.pix_fmt.is_yuv() {
+            sws.colorspace(SWS_CS_DEFAULT as c_int, true, sws_cs(v.color.matrix), full);
         }
         let frame = Frame::video(dst, s.width, s.height)?;
         // Some encoders (prores_ks) write the frame's color tags into the bitstream, not the

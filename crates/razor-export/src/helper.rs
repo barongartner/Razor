@@ -17,7 +17,7 @@
 
 use crate::export::{CancelToken, ExportReport, Progress, ProgressMeter, Stage};
 use crate::ff::{self, InputCtx, OutputCtx, Packet, check};
-use crate::job::{ExportJob, WireEvent, progress_from};
+use crate::job::{ExportJob, HelperEvent, PathRemap, parse_event, progress_from};
 use crate::sequence::{self, ExportSpec};
 use crate::timing::{self, Timing};
 use crate::verify::{self, Expected};
@@ -690,6 +690,18 @@ fn download(cfg: &HelperConfig, remote: &str, local: &Path, cancel: &CancelToken
     Ok(size)
 }
 
+/// Deletes a helper job folder when dropped.
+struct RemoteDir<'a> {
+    cfg: &'a HelperConfig,
+    dir: String,
+}
+
+impl Drop for RemoteDir<'_> {
+    fn drop(&mut self) {
+        let _ = self.cfg.run(&format!("rm -rf \"$HOME\"/{}", sh(&self.dir)));
+    }
+}
+
 /// Copy many small files (PNG sequence frames, SRT sidecars) back in one connection: the helper
 /// prints each file's size on a line, then its bytes.
 fn download_many(cfg: &HelperConfig, jobdir: &str, names: &[String], out_dir: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(&Progress)) -> Result<Vec<String>> {
@@ -743,9 +755,19 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
     let root = &cfg.root;
     let remote_root = format!("{home}/{root}");
     let Prepared { project: copy, remap, uploads, notes } = prepare(cfg, project, seq, req.range, &remote_root)?;
+    // razor-cli refuses a job when any file `media_used` lists is missing, so the pruned copy
+    // must reference exactly what gets uploaded.
+    for m in copy.media_used(seq) {
+        let path = copy.media(m).map(|x| x.path.clone()).unwrap_or_default();
+        if !uploads.iter().any(|u| path.ends_with(&u.remote)) {
+            bail!("internal: the helper copy uses {m} ({path}) but it isn't being sent");
+        }
+    }
     let name = job_name(project);
     let jobdir = format!("{root}/jobs/{name}");
     let jobdir_abs = format!("{home}/{jobdir}");
+    // However this ends (done, failed, cancelled), the job folder goes; media stays cached.
+    let cleanup = RemoteDir { cfg, dir: jobdir.clone() };
     // Prune export's own media cache (other tools keep folders in ~/razor/media too), then
     // find out what the helper already has.
     let mut check_script = format!(
@@ -774,9 +796,9 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
 
     // Job files.
     let out_name = file_name(&req.output);
-    let mut job = ExportJob::new(&name, format!("{jobdir_abs}/project.razor"), req.preset.clone(), format!("{jobdir_abs}/{out_name}"));
-    job.sequence = Some(seq.to_string());
-    job.remap = remap;
+    let mut job = ExportJob::new(&name, format!("{jobdir_abs}/project.razor"), &req.preset, format!("{jobdir_abs}/{out_name}"));
+    job.job.sequence = Some(seq.to_string());
+    job.job.remap = PathRemap(remap);
     job.set_range(req.range);
     job.verify = req.verify.clone();
     job.captions = spec.captions;
@@ -823,15 +845,14 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
         if cancel.is_cancelled() {
             let _ = cfg.run(&format!("cd \"$HOME\"/{} && kill -- -$(cat .pid) 2>/dev/null; kill $(cat .pid) 2>/dev/null; true", sh(&jobdir)));
             let _ = child.kill();
-            let _ = cfg.run(&format!("rm -rf \"$HOME\"/{}", sh(&jobdir)));
             bail!("cancelled");
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => {
-                if let Some(ev) = WireEvent::parse(&line) {
+                if let Some(ev) = parse_event(&line) {
                     match ev {
-                        WireEvent::Progress { stage, done, total, fps, eta_s } => progress(&progress_from(&stage, done, total, fps, eta_s)),
-                        WireEvent::Done { elapsed_s, output, detail } => {
+                        HelperEvent::Progress { stage, done, total, fps, eta_s } => progress(&progress_from(&stage, done, total, fps, eta_s)),
+                        HelperEvent::Done { elapsed_s, output, detail } => {
                             // razor-cli puts razor-export's ExportReport in `detail`.
                             report = Some(serde_json::from_value::<ExportReport>(detail).unwrap_or_else(|_| ExportReport {
                                 output: output.unwrap_or_default(),
@@ -839,9 +860,9 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
                                 ..Default::default()
                             }));
                         }
-                        WireEvent::Error { kind, message } => error = Some(format!("{kind}: {message}")),
-                        WireEvent::Warn { message } => warnings.push(message),
-                        WireEvent::Gpu { name, backend, .. } => warnings.push(format!("helper GPU: {name} ({backend})")),
+                        HelperEvent::Error { kind, message } => error = Some(format!("{kind}: {message}")),
+                        HelperEvent::Warn { message } => warnings.push(message),
+                        HelperEvent::Gpu { name, backend, .. } => warnings.push(format!("helper GPU: {name} ({backend})")),
                         _ => {}
                     }
                 } else if let Some(code) = line.strip_prefix("RAZOR-EXIT ") {
@@ -884,7 +905,7 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
         .collect();
     let out_dir = req.output.parent().map(Path::to_path_buf).unwrap_or_default();
     let local_files = download_many(cfg, &jobdir, &names, &out_dir, cancel, progress)?;
-    let _ = cfg.run(&format!("rm -rf \"$HOME\"/{}", sh(&jobdir)));
+    drop(cleanup);
 
     // Don't trust the copy: probe it here against what it should be.
     let mut verify_meter = ProgressMeter::new(Stage::Verifying, 1);

@@ -13,21 +13,46 @@ pub const CODE_BITS: u32 = 16;
 
 /// Moving gradients plus a 16-bit frame number drawn as black/white blocks across the top.
 /// Frames listed in `flash` are white (the strip stays readable). `tamper` draws one frame
-/// wrong on purpose (inverted), for testing that verification notices.
+/// wrong on purpose (inverted), for testing that verification notices. `rgba16` and `nv12`
+/// opt in to those layouts (NV12 converted on the CPU with `render::rgb_to_yuv`).
 #[derive(Clone, Debug)]
 pub struct TestPattern {
     pub rate: Rate,
     pub flash: Vec<i64>,
     pub tamper: Option<i64>,
     pub rgba16: bool,
+    pub nv12: bool,
 }
 
 impl TestPattern {
     pub fn new(rate: Rate) -> TestPattern {
-        TestPattern { rate, flash: Vec::new(), tamper: None, rgba16: false }
+        TestPattern { rate, flash: Vec::new(), tamper: None, rgba16: false, nv12: false }
     }
     fn strip_h(h: u32) -> u32 {
         (h / 10).max(4)
+    }
+    /// The 8-bit RGBA pixel at (x, y) of frame `n` at `w` x `h`.
+    pub fn pixel(&self, n: i64, x: u32, y: u32, w: u32, h: u32) -> [u8; 4] {
+        let strip = TestPattern::strip_h(h);
+        let bw = (w / CODE_BITS).max(1);
+        let code = n as u32 & 0xffff;
+        let mut px = if y < strip {
+            let bit = (x / bw).min(CODE_BITS - 1);
+            let on = code >> (CODE_BITS - 1 - bit) & 1 == 1;
+            let v = if on { 235 } else { 16 };
+            [v, v, v, 255]
+        } else if self.flash.contains(&n) {
+            [255, 255, 255, 255]
+        } else {
+            let r = tri(x * 510 / w + n as u32 * 6);
+            let g = tri(y * 510 / h + n as u32 * 4);
+            let b = tri(n as u32 * 10 + 60);
+            [r, g, b, 255]
+        };
+        if self.tamper == Some(n) {
+            px = [255 - px[0], 255 - px[1], 255 - px[2], 255];
+        }
+        px
     }
 }
 
@@ -38,36 +63,47 @@ fn tri(v: u32) -> u8 {
 
 impl FrameRenderer for TestPattern {
     fn supports(&self, layout: PixelLayout) -> bool {
-        layout == PixelLayout::Rgba8 || (self.rgba16 && layout == PixelLayout::Rgba16)
+        match layout {
+            PixelLayout::Rgba8 => true,
+            PixelLayout::Rgba16 => self.rgba16,
+            PixelLayout::Nv12 => self.nv12,
+        }
     }
     fn render(&mut self, time: Time, t: &mut FrameTarget<'_>) -> Result<()> {
         let n = time.frame_round(self.rate);
         let (w, h) = (t.width, t.height);
-        let flash = self.flash.contains(&n);
-        let strip = TestPattern::strip_h(h);
-        let bw = (w / CODE_BITS).max(1);
-        let code = n as u32 & 0xffff;
-        let invert = self.tamper == Some(n);
+        let layout = t.layout;
+        if layout == PixelLayout::Nv12 {
+            let c = t.color;
+            for y in 0..h {
+                let row = t.row_mut(y);
+                for x in 0..w {
+                    let p = self.pixel(n, x, y, w, h);
+                    row[x as usize] = crate::render::rgb_to_yuv([p[0], p[1], p[2]], c)[0];
+                }
+            }
+            for y2 in 0..h / 2 {
+                let row = t.uv_row_mut(y2);
+                for x2 in 0..w / 2 {
+                    let mut s = [0u32; 3];
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let p = self.pixel(n, x2 * 2 + dx, y2 * 2 + dy, w, h);
+                        for k in 0..3 {
+                            s[k] += p[k] as u32;
+                        }
+                    }
+                    let avg = s.map(|v| ((v + 2) / 4) as u8);
+                    let yuv = crate::render::rgb_to_yuv(avg, c);
+                    row[x2 as usize * 2] = yuv[1];
+                    row[x2 as usize * 2 + 1] = yuv[2];
+                }
+            }
+            return Ok(());
+        }
         for y in 0..h {
-            let layout = t.layout;
             let row = t.row_mut(y);
             for x in 0..w {
-                let mut px = if y < strip {
-                    let bit = (x / bw).min(CODE_BITS - 1);
-                    let on = code >> (CODE_BITS - 1 - bit) & 1 == 1;
-                    let v = if on { 235 } else { 16 };
-                    [v, v, v, 255]
-                } else if flash {
-                    [255, 255, 255, 255]
-                } else {
-                    let r = tri(x * 510 / w + n as u32 * 6);
-                    let g = tri(y * 510 / h + n as u32 * 4);
-                    let b = tri(n as u32 * 10 + 60);
-                    [r, g, b, 255]
-                };
-                if invert {
-                    px = [255 - px[0], 255 - px[1], 255 - px[2], 255];
-                }
+                let px = self.pixel(n, x, y, w, h);
                 match layout {
                     PixelLayout::Rgba8 => row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&px),
                     PixelLayout::Rgba16 => {
@@ -77,6 +113,7 @@ impl FrameRenderer for TestPattern {
                             row[i..i + 2].copy_from_slice(&v);
                         }
                     }
+                    PixelLayout::Nv12 => unreachable!(),
                 }
             }
         }

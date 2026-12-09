@@ -5,7 +5,7 @@
 //! chews on frame k, and nothing is allocated per frame.
 
 use crate::encode::{Encoder, EncoderInfo, EncoderSetup};
-use crate::preset::{Container, Preset};
+use crate::preset::{ColorTags, Container, PixFmt, Preset};
 use crate::render::{AudioRenderer, FrameRenderer, FrameTarget, PixelLayout};
 use crate::still;
 use crate::timing::{self, Layout, SourceFormat, Timing};
@@ -146,43 +146,94 @@ pub struct ExportReport {
     pub helper: bool,
 }
 
-/// Pick the pixel layout to ask the renderer for.
+/// Pick the pixel layout to ask the renderer for: NV12 for 8-bit 4:2:0 outputs when the
+/// renderer can convert on the GPU (fastest readback), 16-bit for 10-bit outputs, else RGBA8.
 pub fn render_layout(preset: &Preset, renderer: &dyn FrameRenderer) -> PixelLayout {
-    let deep = preset.video.as_ref().map(|v| v.pix_fmt.bit_depth() > 8).unwrap_or(false);
-    if deep && renderer.supports(PixelLayout::Rgba16) { PixelLayout::Rgba16 } else { PixelLayout::Rgba8 }
+    let Some(v) = preset.video.as_ref() else { return PixelLayout::Rgba8 };
+    if v.pix_fmt == PixFmt::Yuv420p && renderer.supports(PixelLayout::Nv12) {
+        return PixelLayout::Nv12;
+    }
+    if v.pix_fmt.bit_depth() > 8 && renderer.supports(PixelLayout::Rgba16) { PixelLayout::Rgba16 } else { PixelLayout::Rgba8 }
 }
 
 /// A frame buffer laid out for one export (letterbox bars or crop margin included).
 pub struct FrameSlot {
     pub buf: Vec<u8>,
     pub stride: usize,
-    /// Byte offset of the output-sized region the encoder reads.
+    /// Byte offsets of the output-sized region the encoder reads: the first plane, and the U,V
+    /// plane for NV12.
     pub enc_offset: usize,
-    /// Byte offset where the renderer draws.
+    pub enc_uv_offset: usize,
+    /// Byte offset where the renderer draws, and its U,V plane relative to that.
     pub render_offset: usize,
+    pub render_uv_offset: usize,
     pub layout: PixelLayout,
     pub geom: Layout,
+    pub color: ColorTags,
 }
 
 impl FrameSlot {
     pub fn new(geom: Layout, layout: PixelLayout) -> FrameSlot {
+        FrameSlot::with_color(geom, layout, ColorTags::default())
+    }
+
+    /// `color` is what NV12 frames are converted with (the output's tags).
+    pub fn with_color(mut geom: Layout, layout: PixelLayout, color: ColorTags) -> FrameSlot {
+        let nv12 = layout == PixelLayout::Nv12;
+        if nv12 {
+            // 4:2:0 needs even sizes and offsets everywhere.
+            geom.render_w &= !1;
+            geom.render_h &= !1;
+            if geom.crop {
+                geom.offset_x = ((geom.render_w - geom.out_w) / 2) & !1;
+                geom.offset_y = ((geom.render_h - geom.out_h) / 2) & !1;
+            } else {
+                geom.offset_x &= !1;
+                geom.offset_y &= !1;
+            }
+        }
         let bpp = layout.bytes_per_pixel();
         let (bw, bh) = if geom.crop { (geom.render_w, geom.render_h) } else { (geom.out_w, geom.out_h) };
         let stride = bw as usize * bpp;
-        let mut slot = FrameSlot { buf: vec![0; stride * bh as usize], stride, enc_offset: 0, render_offset: 0, layout, geom };
-        let off = geom.offset_y as usize * stride + geom.offset_x as usize * bpp;
+        let y_size = stride * bh as usize;
+        let size = if nv12 { y_size + stride * (bh as usize / 2) } else { y_size };
+        let mut slot = FrameSlot {
+            buf: vec![0; size],
+            stride,
+            enc_offset: 0,
+            enc_uv_offset: if nv12 { y_size } else { 0 },
+            render_offset: 0,
+            render_uv_offset: if nv12 { y_size } else { 0 },
+            layout,
+            geom,
+            color,
+        };
+        let (ox, oy) = (geom.offset_x as usize, geom.offset_y as usize);
+        let off = oy * stride + ox * bpp;
+        let uv_off = y_size + oy / 2 * stride + ox;
         if geom.crop {
             slot.enc_offset = off;
+            slot.enc_uv_offset = uv_off;
         } else {
             slot.render_offset = off;
+            slot.render_uv_offset = if nv12 { uv_off - off } else { 0 };
             if geom.render_w != geom.out_w || geom.render_h != geom.out_h {
                 // Letterbox bars: opaque black, drawn once; the renderer never touches them.
-                let mut t = FrameTarget { width: geom.out_w, height: geom.out_h, stride, layout, data: &mut slot.buf };
+                let mut t = FrameTarget {
+                    width: geom.out_w,
+                    height: geom.out_h,
+                    stride,
+                    layout,
+                    data: &mut slot.buf,
+                    uv_offset: y_size,
+                    color,
+                };
                 t.fill([0, 0, 0, 255]);
             }
         }
         slot
     }
+
     pub fn target(&mut self) -> FrameTarget<'_> {
         FrameTarget {
             width: self.geom.render_w,
@@ -190,9 +241,17 @@ impl FrameSlot {
             stride: self.stride,
             layout: self.layout,
             data: &mut self.buf[self.render_offset..],
+            uv_offset: self.render_uv_offset,
+            color: self.color,
         }
     }
-    /// The output-sized picture as 8-bit RGBA rows (for verification).
+
+    /// Plane offsets for the encoder.
+    pub fn enc_offsets(&self) -> [usize; 2] {
+        [self.enc_offset, self.enc_uv_offset]
+    }
+
+    /// One pixel of the output-sized picture as 8-bit RGBA (for verification).
     pub fn out_pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let bpp = self.layout.bytes_per_pixel();
         let i = self.enc_offset + y as usize * self.stride + x as usize * bpp;
@@ -201,6 +260,11 @@ impl FrameSlot {
             PixelLayout::Rgba16 => {
                 let c = |k: usize| (u16::from_le_bytes([self.buf[i + 2 * k], self.buf[i + 2 * k + 1]]) as u32 * 255 + 32767) / 65535;
                 [c(0) as u8, c(1) as u8, c(2) as u8, c(3) as u8]
+            }
+            PixelLayout::Nv12 => {
+                let j = self.enc_uv_offset + (y / 2) as usize * self.stride + (x / 2 * 2) as usize;
+                let [r, g, b] = crate::render::yuv_to_rgb([self.buf[i], self.buf[j], self.buf[j + 1]], self.color);
+                [r, g, b, 255]
             }
         }
     }
@@ -280,7 +344,8 @@ pub fn export(
     };
     let encoder = Encoder::open(&setup).with_context(|| format!("opening {}", req.output.display()))?;
 
-    let result = run_pipeline(encoder, &timing, geom, layout, video.as_deref_mut(), if audio_in.is_some() { audio.as_deref_mut() } else { None }, cancel, progress);
+    let color = p.video.as_ref().map(|v| v.color).unwrap_or_default();
+    let result = run_pipeline(encoder, &timing, geom, layout, color, video.as_deref_mut(), if audio_in.is_some() { audio.as_deref_mut() } else { None }, cancel, progress);
     let info = match result {
         Ok(info) => info,
         Err(e) => {
@@ -322,6 +387,7 @@ fn run_pipeline(
     timing: &Timing,
     geom: Option<Layout>,
     layout: PixelLayout,
+    color: ColorTags,
     mut video: Option<&mut (dyn FrameRenderer + '_)>,
     mut audio: Option<&mut (dyn AudioRenderer + '_)>,
     cancel: &CancelToken,
@@ -335,14 +401,14 @@ fn run_pipeline(
     let (to_enc, enc_rx) = mpsc::sync_channel::<Work>(2);
     let (to_render, free_rx) = mpsc::channel::<Work>();
     for _ in 0..3 {
-        let frame = geom.filter(|_| has_video).map(|g| FrameSlot::new(g, layout));
+        let frame = geom.filter(|_| has_video).map(|g| FrameSlot::with_color(g, layout, color));
         to_render.send(Work { frame, audio: vec![0.0; block * a_ch.max(1)], audio_len: 0 }).unwrap();
     }
     let worker_cancel = cancel.clone();
     let worker = std::thread::Builder::new().name("razor-export-encode".into()).spawn(move || -> Result<EncoderInfo> {
         while let Ok(w) = enc_rx.recv() {
             if let Some(f) = &w.frame {
-                encoder.push_video(&f.buf, f.enc_offset, f.stride)?;
+                encoder.push_video(&f.buf, f.enc_offsets(), f.stride)?;
             }
             if w.audio_len > 0 {
                 encoder.push_audio(&w.audio[..w.audio_len])?;

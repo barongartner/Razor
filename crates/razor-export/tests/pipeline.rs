@@ -388,3 +388,41 @@ fn amf_is_never_opened_while_freecast_runs() {
     // Plain H.264 is always x264.
     assert_eq!(razor_export::encode::pick_video_encoder(VideoCodec::H264, &mut warnings).unwrap().0, "libx264");
 }
+
+#[test]
+fn nv12_readback_path() {
+    // The GPU-converted NV12 path: plain, letterboxed and cropped outputs.
+    for (id, fit, name) in [
+        ("youtube_1080p", Fit::Letterbox, "NV12 Plain"),
+        ("instagram_reel", Fit::Letterbox, "NV12 Letterbox"),
+        ("square_1080", Fit::Fill, "NV12 Fill"),
+    ] {
+        let mut p = fast(id);
+        p.video.as_mut().unwrap().fit = fit;
+        let req = request(p, name, 1.0);
+        let mut v = TestPattern::new(Rate::FPS_30);
+        v.nv12 = true;
+        let r = run(&req, &mut v, None);
+        let ver = r.verify.unwrap();
+        assert!(ver.ok, "{name}: {:?}", ver.problems);
+        for c in &ver.checks {
+            assert!(c.psnr > 34.0, "{name}: {c:?}");
+        }
+        let mut rd = VideoReader::open(&req.output).unwrap();
+        let (w, h) = (rd.width, rd.height);
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut k = 0;
+        while rd.next().unwrap().is_some() {
+            rd.to_rgba(w, h, &mut buf, w as usize * 4).unwrap();
+            if name == "NV12 Plain" {
+                assert_eq!(read_code(&buf, w as usize * 4, w, h), k, "{name} frame {k}");
+            }
+            if name == "NV12 Letterbox" {
+                let i = (5 * w as usize + 10) * 4;
+                assert!(buf[i] < 24 && buf[i + 1] < 24 && buf[i + 2] < 24, "bar pixel {:?}", &buf[i..i + 3]);
+            }
+            k += 1;
+        }
+        assert_eq!(k, 30, "{name}");
+    }
+}

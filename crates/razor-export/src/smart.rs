@@ -600,7 +600,7 @@ fn try_smart(
         Ok(())
     };
 
-    let mut slot = FrameSlot::new(geom, layout);
+    let mut slot = FrameSlot::with_color(geom, layout, p.video.as_ref().map(|v| v.color).unwrap_or_default());
     let mut meter = ProgressMeter::new(Stage::Rendering, timing.frames);
     let mut done = 0u64;
     let mut opened: HashMap<MediaId, Source> = HashMap::new();
@@ -621,7 +621,7 @@ fn try_smart(
                         bail!("cancelled");
                     }
                     r.render(timing.frame_time(k), &mut slot.target())?;
-                    enc.push_video(&slot.buf, slot.enc_offset, slot.stride)?;
+                    enc.push_video(&slot.buf, slot.enc_offsets(), slot.stride)?;
                     push_audio(&mut enc, k, &mut audio)?;
                     done += 1;
                     meter.tick(done, false, progress);
