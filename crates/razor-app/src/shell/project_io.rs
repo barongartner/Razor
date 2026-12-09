@@ -70,6 +70,31 @@ impl Settings {
     pub fn save(&self) -> std::io::Result<()> {
         self.save_to(&paths::settings_file())
     }
+    /// Save on a background writer (one thread, newest copy wins), so a page switch or a
+    /// panel drag never waits on the disk.
+    pub fn save_in_background(&self) {
+        use std::sync::mpsc::{Sender, channel};
+        use std::sync::{Mutex, OnceLock};
+        static WRITER: OnceLock<Mutex<Sender<Settings>>> = OnceLock::new();
+        let tx = WRITER.get_or_init(|| {
+            let (tx, rx) = channel::<Settings>();
+            let _ = std::thread::Builder::new().name("razor-settings".into()).spawn(move || {
+                while let Ok(mut s) = rx.recv() {
+                    // Skip to the newest queued copy.
+                    while let Ok(newer) = rx.try_recv() {
+                        s = newer;
+                    }
+                    if let Err(e) = s.save() {
+                        eprintln!("Razor: couldn't save settings: {e}");
+                    }
+                }
+            });
+            Mutex::new(tx)
+        });
+        if let Ok(tx) = tx.lock() {
+            let _ = tx.send(self.clone());
+        }
+    }
     pub fn add_recent(&mut self, p: &Path) {
         self.recent.retain(|r| r != p);
         self.recent.insert(0, p.to_path_buf());

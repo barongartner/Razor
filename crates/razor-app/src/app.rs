@@ -687,7 +687,9 @@ impl RazorApp {
         self.settings_dirty = true;
     }
 
-    fn save_settings(&mut self) {
+    /// Collect the settings; `now` writes them on this thread (on exit), otherwise a
+    /// background writer does.
+    fn save_settings(&mut self, now: bool) {
         self.settings.keymap = self.keymap.to_saved();
         self.settings.snapping = self.timeline.snapping;
         self.settings.linked_selection = self.timeline.linked_selection;
@@ -698,8 +700,12 @@ impl RazorApp {
                 self.settings.layouts.insert(p.key().into(), v);
             }
         }
-        if let Err(e) = self.settings.save() {
-            eprintln!("Razor: couldn't save settings: {e}");
+        if now {
+            if let Err(e) = self.settings.save() {
+                eprintln!("Razor: couldn't save settings: {e}");
+            }
+        } else {
+            self.settings.save_in_background();
         }
         self.settings_dirty = false;
     }
@@ -1076,7 +1082,7 @@ impl eframe::App for RazorApp {
             ctx.request_repaint_after(wait);
         }
         if self.settings_dirty && !ctx.input(|i| i.pointer.any_down()) {
-            self.save_settings();
+            self.save_settings(false);
         }
         if let Some(left) = self.status.remaining() {
             ctx.request_repaint_after(left.min(Duration::from_millis(250)));
@@ -1100,7 +1106,7 @@ impl eframe::App for RazorApp {
     fn on_exit(&mut self) {
         crate::profile::finish();
         if self.shooter.is_none() {
-            self.save_settings();
+            self.save_settings(true);
         }
     }
 
