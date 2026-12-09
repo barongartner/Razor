@@ -8,6 +8,7 @@ use crate::ctx::AppCtx;
 use crate::shell::widgets::{icon_button, timecode_field};
 use crate::theme;
 use crate::timeline::icons::Icon;
+use crate::timeline::visuals::ClipVisuals;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureId};
 use overlay::Xform;
 use razor_core::*;
@@ -127,11 +128,15 @@ pub struct MonitorView {
     drag: Option<(ItemId, EffectId, HandleDrag)>,
     /// Source monitor: the marks last mirrored from the project into `AppCtx::source`.
     seen_marks: Option<(MediaId, Option<Time>, Option<Time>)>,
+    /// Waveform peaks for a sound-only source, reused every frame.
+    peaks: Vec<(f32, f32)>,
+    /// The last title measured for its handles: (what was measured, its box in the layer).
+    title_box: Option<(String, [f64; 4])>,
 }
 
 impl MonitorView {
     pub fn new(kind: MonitorKind) -> MonitorView {
-        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None }
+        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None, peaks: Vec::new(), title_box: None }
     }
 
     /// Source monitor: keep `AppCtx::source`'s in and out equal to the project's source marks
@@ -161,7 +166,7 @@ impl MonitorView {
         self.seen_marks = cx.source;
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>) -> MonitorOut {
+    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>, vis: &mut dyn ClipVisuals) -> MonitorOut {
         let mut out = MonitorOut::default();
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
@@ -214,7 +219,13 @@ impl MonitorView {
         let max_size = [(canvas.width() * ppp).round().max(1.0) as u32, (canvas.height() * ppp).round().max(1.0) as u32];
         // An empty source monitor has nothing to ask for (media None means the program).
         let empty_source = self.kind == MonitorKind::Source && media.is_none();
-        let image = engine.filter(|_| !empty_source).and_then(|e| {
+        // A song (or any file without picture) shows its waveform, so it can be marked by ear
+        // and by eye; there's no frame to ask the engine for.
+        let sound_only = media.and_then(|m| cx.project.media(m)).filter(|m| m.info.video.is_none() && !m.info.audio.is_empty()).map(|m| (m.id, m.info.audio[0].stream_index));
+        if let Some((m, stream)) = sound_only {
+            self.waveform(ui, &pp, area, id, m, stream, time, duration, marks, vis, &mut out);
+        }
+        let image = engine.filter(|_| !empty_source && sound_only.is_none()).and_then(|e| {
             let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
             e.frame(&req)
         });
@@ -225,6 +236,7 @@ impl MonitorView {
                     pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 }
             }
+            None if sound_only.is_some() => {}
             None => {
                 pp.rect_filled(canvas, CornerRadius::ZERO, Color32::BLACK);
                 pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
@@ -241,7 +253,7 @@ impl MonitorView {
                 pp.text(canvas.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, info, theme::mono(10.5), theme::alpha(theme::TEXT_FAINT, 0.7));
             }
         }
-        if self.safe_margins {
+        if self.safe_margins && sound_only.is_none() {
             let st = Stroke::new(1.0, Color32::from_white_alpha(70));
             for k in [0.9, 0.8] {
                 let r = Rect::from_center_size(canvas.center(), canvas.size() * k);
@@ -336,6 +348,76 @@ impl MonitorView {
         }
     }
 
+    /// A sound-only source: the whole file's waveform across the picture area, the in to out
+    /// range lit, everything outside it dimmed, in and out brackets and the playhead. Click or
+    /// drag to move the playhead, as on the scrub bar.
+    #[allow(clippy::too_many_arguments)]
+    fn waveform(&mut self, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, id: Id, media: MediaId, stream: u32, time: Time, duration: Time, marks: (Option<Time>, Option<Time>), vis: &mut dyn ClipVisuals, out: &mut MonitorOut) {
+        let r = area.shrink2(vec2(12.0, 16.0));
+        if r.width() < 8.0 || r.height() < 8.0 {
+            return;
+        }
+        let total = duration.max(Time::from_frames(1, Rate::FPS_30));
+        let x = |t: Time| r.left() + (t.secs() / total.secs()).clamp(0.0, 1.0) as f32 * r.width();
+        let resp = ui.interact(r, id.with("wave"), Sense::click_and_drag());
+        let mut time = time;
+        if resp.is_pointer_button_down_on()
+            && let Some(pt) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let t = Time::from_secs(total.secs() * ((pt.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64);
+            if t != time {
+                time = t;
+                out.actions.push(MonitorAction::Seek(t));
+                ui.ctx().request_repaint();
+            }
+        }
+        p.rect_filled(r, CornerRadius::same(2), theme::BG1);
+        let mid = r.center().y;
+        p.hline(r.x_range(), mid, Stroke::new(1.0, theme::LINE));
+        let cols = (r.width().floor() as usize).clamp(1, 4096);
+        if vis.peaks(media, stream, TimeRange::new(Time::ZERO, total), cols, &mut self.peaks) {
+            let amp = r.height() * 0.46;
+            let step = r.width() / cols as f32;
+            let mut mesh = egui::Mesh::default();
+            for (i, (lo, hi)) in self.peaks.iter().take(cols).enumerate() {
+                let x0 = r.left() + i as f32 * step;
+                let top = mid - hi.clamp(-1.0, 1.0) * amp - 0.5;
+                let bot = mid - lo.clamp(-1.0, 1.0) * amp + 0.5;
+                mesh.add_colored_rect(Rect::from_min_max(pos2(x0, top), pos2((x0 + step.max(1.0)).min(r.right()), bot)), theme::WAVEFORM);
+            }
+            p.add(Shape::mesh(mesh));
+        } else {
+            p.text(r.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "Reading the waveform...", theme::body(12.0), theme::TEXT_FAINT);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Outside in to out goes dark; the range gets the ruler's in/out band along the top.
+        if marks.0.is_some() || marks.1.is_some() {
+            let a = x(marks.0.unwrap_or(Time::ZERO));
+            let b = x(marks.1.unwrap_or(total));
+            let shade = Color32::from_black_alpha(150);
+            p.rect_filled(Rect::from_min_max(r.min, pos2(a, r.bottom())), CornerRadius::ZERO, shade);
+            p.rect_filled(Rect::from_min_max(pos2(b, r.top()), r.max), CornerRadius::ZERO, shade);
+            p.rect_filled(Rect::from_min_max(pos2(a, r.top()), pos2(b, r.top() + 4.0)), CornerRadius::ZERO, theme::alpha(theme::ACCENT, 0.3));
+            let bracket = |t: Time, inward: f32| {
+                let px = x(t);
+                let st = Stroke::new(2.0, theme::ACCENT);
+                p.vline(px, r.y_range(), st);
+                p.line_segment([pos2(px, r.top() + 1.0), pos2(px + 6.0 * inward, r.top() + 1.0)], st);
+                p.line_segment([pos2(px, r.bottom() - 1.0), pos2(px + 6.0 * inward, r.bottom() - 1.0)], st);
+            };
+            if let Some(t) = marks.0 {
+                bracket(t, 1.0);
+            }
+            if let Some(t) = marks.1 {
+                bracket(t, -1.0);
+            }
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        let px = (x(time) * ppp).round() / ppp;
+        p.vline(px, r.y_range(), Stroke::new(2.0, theme::ACCENT));
+        p.add(Shape::convex_polygon(vec![pos2(px - 6.0, r.top() - 8.0), pos2(px + 6.0, r.top() - 8.0), pos2(px, r.top())], theme::ACCENT, Stroke::NONE));
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn scrub_bar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: Id, time: Time, duration: Time, marks: (Option<Time>, Option<Time>), out: &mut MonitorOut) {
         let total = duration.max(Time::from_secs(1.0));
@@ -412,8 +494,16 @@ impl MonitorView {
             }
             return;
         };
-        let q = overlay::corners(&x, media_px, frame);
-        let rh = overlay::rotate_handle(&x, media_px, frame, 26.0 / k);
+        // Titles and shapes fill the frame as a layer; the box goes around what's drawn on it.
+        let part = match cx.sequence().item(item).map(|it| &it.kind) {
+            Some(ItemKind::Title(t)) => self.title_part(t, frame),
+            Some(ItemKind::Shape(sh)) => [sh.rect[0].min(sh.rect[0] + sh.rect[2]), sh.rect[1].min(sh.rect[1] + sh.rect[3]), sh.rect[0].max(sh.rect[0] + sh.rect[2]), sh.rect[1].max(sh.rect[1] + sh.rect[3])],
+            _ => overlay::WHOLE,
+        };
+        // Scale and rotate about the middle of the box for a part, the pivot for a whole layer.
+        let about = |x: &Xform| if part == overlay::WHOLE { overlay::pivot(x, frame) } else { overlay::center(&overlay::part_corners(x, media_px, frame, part)) };
+        let q = overlay::part_corners(&x, media_px, frame, part);
+        let rh = overlay::part_rotate_handle(&x, media_px, frame, part, 26.0 / k);
         let pts: Vec<Pos2> = q.iter().map(|c| to_screen(*c)).collect();
         let p = ui.painter().with_clip_rect(canvas.expand(40.0));
         p.add(Shape::closed_line(pts.clone(), Stroke::new(1.0, theme::ACCENT)));
@@ -425,7 +515,7 @@ impl MonitorView {
             let r = Rect::from_center_size(*c, vec2(8.0, 8.0));
             p.rect(r, CornerRadius::ZERO, theme::BG0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Middle);
         }
-        p.circle_stroke(to_screen(overlay::pivot(&x, frame)), 3.0, Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.8)));
+        p.circle_stroke(to_screen(about(&x)), 3.0, Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.8)));
 
         let resp = ui.interact(canvas.expand(30.0), id.with("handles"), Sense::click_and_drag());
         let ptr = ui.input(|i| i.pointer.latest_pos());
@@ -479,20 +569,59 @@ impl MonitorView {
             if resp.dragged() {
                 let seq = cx.seq;
                 let shift = ui.input(|i| i.modifiers.shift);
-                let (name, value) = match d {
+                let (name, value, pos) = match d {
                     HandleDrag::Move { from, x0 } => {
                         let df = [((pt.x - from.x) as f64) / k, ((pt.y - from.y) as f64) / k];
-                        ("position", Value::Vec2(overlay::moved(x0, frame, df)))
+                        ("position", Value::Vec2(overlay::moved(x0, frame, df)), None)
                     }
-                    HandleDrag::Scale { from, x0 } => ("scale", Value::Float(overlay::scaled(x0, frame, to_frame(*from), to_frame(pt)))),
-                    HandleDrag::Rotate { from, x0 } => ("rotation", Value::Float(overlay::rotated(x0, frame, to_frame(*from), to_frame(pt), shift))),
+                    HandleDrag::Scale { from, x0 } => {
+                        let (sc, pos) = overlay::scaled_about(x0, frame, about(x0), to_frame(*from), to_frame(pt));
+                        ("scale", Value::Float(sc), Some(pos))
+                    }
+                    HandleDrag::Rotate { from, x0 } => {
+                        let (r, pos) = overlay::rotated_about(x0, frame, about(x0), to_frame(*from), to_frame(pt), shift);
+                        ("rotation", Value::Float(r), Some(pos))
+                    }
                 };
                 let _ = cx.project.set_param(seq, *it, *eff, name, value, Some(local));
+                // Turning or scaling about anything but the pivot moves the layer too.
+                if let Some(pos) = pos.filter(|_| part != overlay::WHOLE) {
+                    let _ = cx.project.set_param(seq, *it, *eff, "position", Value::Vec2(pos), Some(local));
+                }
             }
         }
         if resp.drag_stopped() && self.drag.take().is_some() {
             cx.history.commit(&mut cx.project);
         }
+    }
+}
+
+impl MonitorView {
+    /// Where a title's text block sits on its full-frame layer, `[x0, y0, x1, y1]` normalized:
+    /// measured with the same fonts and units as the renderer (a 1080 design unit on the
+    /// frame's short side, wrapped at `max_width`), centered on the title's position, plus its
+    /// background box padding. Cached while the title doesn't change.
+    fn title_part(&mut self, t: &Title, frame: [f64; 2]) -> [f64; 4] {
+        use razor_core::template::TextMeasure;
+        let key = format!("{:?}|{:?}|{:?}|{}|{:?}", t.text, t.style, t.position, t.max_width, frame);
+        if let Some((k, b)) = &self.title_box
+            && *k == key
+        {
+            return *b;
+        }
+        let unit = frame[0].min(frame[1]) / 1080.0;
+        let wrap = (t.max_width > 0.0).then(|| t.max_width * frame[0] / unit);
+        let m = razor_templates::fonts::FontMeasure::shared().measure(&t.text, &t.style, wrap);
+        let b = if m.block[0] <= 0.0 || m.block[1] <= 0.0 {
+            overlay::WHOLE
+        } else {
+            let pad = t.style.background.map(|(_, p)| p.max(0.0)).unwrap_or(0.0) + t.style.stroke.map(|(_, w)| w.max(0.0) / 2.0).unwrap_or(0.0);
+            let (w, h) = ((m.block[0] + 2.0 * pad) * unit, (m.block[1] + 2.0 * pad) * unit);
+            let (cx, cy) = (t.position[0] * frame[0], t.position[1] * frame[1]);
+            [(cx - w / 2.0) / frame[0], (cy - h / 2.0) / frame[1], (cx + w / 2.0) / frame[0], (cy + h / 2.0) / frame[1]]
+        };
+        self.title_box = Some((key, b));
+        b
     }
 }
 

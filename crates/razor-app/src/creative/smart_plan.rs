@@ -68,6 +68,8 @@ pub struct Params {
     pub min_silence: f64,
     pub remix_target: f64,
     pub beat_mode: BeatMode,
+    /// Snap mode: move only the picture edge (each moved cut becomes an L or J cut).
+    pub beat_picture_only: bool,
     pub beats_per_shot: u32,
     pub highlight_target: f64,
     pub highlight_order: HighlightOrder,
@@ -88,6 +90,7 @@ impl Default for Params {
             min_silence: CutOptions::default().min_silence.secs(),
             remix_target: 30.0,
             beat_mode: BeatMode::Snap,
+            beat_picture_only: false,
             beats_per_shot: 4,
             highlight_target: 30.0,
             highlight_order: HighlightOrder::Chronological,
@@ -372,7 +375,7 @@ fn beat_cut(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
         BeatMode::Snap => {
             let track = media_items(s, Some(TrackKind::Video)).find(|(_, i)| sel.contains(&i.id)).map(|(t, _)| t.id).or_else(|| s.video_tracks.first().map(|t| t.id));
             let Some(track) = track else { return Preview::problem("No video track to snap.") };
-            let (mut plan, snaps) = snap_track(s, track, &grid, &SnapOptions::default());
+            let (mut plan, snaps) = snap_track(s, track, &grid, &SnapOptions { picture_only: prm.beat_picture_only, ..Default::default() });
             plan.label = "Cut to the Beat".into();
             let moved: Vec<_> = snaps.iter().filter(|x| x.from != x.to).collect();
             let mut out = Preview { plan, ..Default::default() };
@@ -383,6 +386,7 @@ fn beat_cut(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
                 let mean = moved.iter().map(|x| (x.to - x.from).secs().abs()).sum::<f64>() / moved.len() as f64;
                 out.lines.push(format!("{} of {} cuts move onto the beat (average {:.0} ms)", moved.len(), snaps.len(), mean * 1000.0));
                 out.lines.push(format!("{:.0} BPM", grid.bpm));
+                out.lines.push(if prm.beat_picture_only { "Picture only: the sound stays (L and J cuts)".into() } else { "Sound moves with its picture".into() });
             }
             out
         }

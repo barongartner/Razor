@@ -11,6 +11,10 @@
 //! - `stability`: share of spectral peaks still there 100 ms later (held notes)
 //! - `beat`: how periodic the onsets are at 0.25 to 1 s (rhythm)
 //! - `onsets`: sharp level jumps per second
+//! - `peaks`: median count of spectral peaks in sounding frames (a test tone has one or two,
+//!   chords and voices many)
+//! - `flux`: spectral flux relative to the spectrum's size (how much the sound changes at all;
+//!   a held test tone is near 0, and its `beat` is then 0 rather than the rhythm of rounding)
 
 use crate::tags::{ClipTags, RoleScores, WindowTag};
 use crate::wav::Audio;
@@ -35,6 +39,10 @@ pub struct Features {
     pub stability: f64,
     pub beat: f64,
     pub onsets: f64,
+    #[serde(default)]
+    pub flux: f64,
+    #[serde(default)]
+    pub peaks: f64,
 }
 
 struct Frame {
@@ -43,6 +51,8 @@ struct Frame {
     voicing: f64,
     peaks: Vec<u16>,
     flux: f64,
+    /// Sum of the spectrum's magnitudes, to put `flux` in proportion.
+    mag: f64,
 }
 
 /// Mono at 16 kHz: box low-pass, then linear interpolation.
@@ -125,8 +135,9 @@ fn frames(x: &[f32]) -> Vec<Frame> {
         let r0 = buf[0].re.max(1e-12);
         let voicing = (40..=200).map(|l| (buf[l].re / r0) * (wac[0] / wac[l])).fold(f32::MIN, f32::max).min(1.0) as f64;
         let flux: f64 = mag.iter().zip(&prev_mag).map(|(a, b)| ((a - b).max(0.0)) as f64).sum::<f64>();
+        let msum: f64 = mag.iter().map(|m| *m as f64).sum();
         prev_mag = mag;
-        out.push(Frame { db: 10.0 * (e + 1e-12).log10(), flat, voicing, peaks, flux });
+        out.push(Frame { db: 10.0 * (e + 1e-12).log10(), flat, voicing, peaks, flux, mag: msum });
         i += HOP;
     }
     out
@@ -171,6 +182,8 @@ fn features(fr: &[Frame]) -> Features {
         }
     }
     let stability = if total > 0 { kept as f64 / total as f64 } else { 0.0 };
+    let mut npk: Vec<f64> = active.iter().map(|f| f.peaks.len() as f64).collect();
+    let peaks = percentile(&mut npk, 0.5);
     // Level modulation spectrum.
     let env: Vec<f64> = fr.iter().map(|f| f.db.max(top - 40.0)).collect();
     let mean = env.iter().sum::<f64>() / env.len() as f64;
@@ -198,11 +211,15 @@ fn features(fr: &[Frame]) -> Features {
     let fm = fl.iter().sum::<f64>() / n as f64;
     let fc: Vec<f64> = fl.iter().map(|v| v - fm).collect();
     let r0: f64 = fc.iter().map(|v| v * v).sum::<f64>().max(1e-12);
-    let beat = (25..=100.min(n.saturating_sub(1)))
-        .map(|l| fc.iter().zip(&fc[l..]).map(|(a, b)| a * b).sum::<f64>() / r0)
-        .fold(0.0f64, f64::max);
+    let flux = fm / (fr.iter().map(|f| f.mag).sum::<f64>() / n as f64).max(1e-12);
+    // A sound that doesn't change has no onsets to be periodic: its flux is rounding noise.
+    let beat = if flux < 0.01 {
+        0.0
+    } else {
+        (25..=100.min(n.saturating_sub(1))).map(|l| fc.iter().zip(&fc[l..]).map(|(a, b)| a * b).sum::<f64>() / r0).fold(0.0f64, f64::max)
+    };
     let onsets = (3..n).filter(|&t| fr[t].db - fr[t - 3].db > 9.0 && fr[t].db > top - 20.0).count() as f64 / (n as f64 / FPS);
-    Features { level_db, voiced, syllabic, dyn_db, density, flatness, stability, beat, onsets }
+    Features { level_db, voiced, syllabic, dyn_db, density, flatness, stability, beat, onsets, flux, peaks }
 }
 
 fn sig(x: f64) -> f64 {
@@ -211,22 +228,35 @@ fn sig(x: f64) -> f64 {
 
 /// Role scores (0..1 each) from window features. Hand-set thresholds: speech has pitch, a 2 to
 /// 8 Hz level wobble and moving harmonics (low `stability`); music holds steady harmonics with
-/// some regularity, or has a beat; beds are steady in level; anything else that comes and goes
-/// is an effect.
+/// some regularity, or has a beat on a sound that isn't noise; beds are steady in level;
+/// anything else that comes and goes sparsely is an effect. What fits none of them (talk-like
+/// noise with no pitch, a held test tone) scores low everywhere and stays untagged.
 pub fn classify(f: &Features) -> RoleScores {
     let steady = sig((9.0 - f.dyn_db) / 2.0);
-    let rhythm = sig((f.beat - 0.28) / 0.04) * sig((f.onsets - 0.8) / 0.3);
-    let tonal = sig((f.stability - 0.6) / 0.06) * sig((f.beat - 0.12) / 0.04);
+    // Speech-like: pitched, syllabic, harmonics on the move. A beat found in it is the
+    // syllable rate, not rhythm.
+    let speechy = sig((f.voiced - 0.4) / 0.06) * sig((0.4 - f.stability) / 0.05) * sig((f.syllabic - 0.3) / 0.06);
+    // A beat makes music only on a sound that isn't noise (gated noise and gunfire have
+    // periodic onsets too) and isn't speech.
+    let not_noise = sig((0.2 - f.flatness) / 0.04);
+    let rhythm = sig((f.beat - 0.28) / 0.04) * sig((f.onsets - 0.8) / 0.3) * not_noise * (1.0 - speechy);
+    // Held harmonics make music when there's more than one of them: a lone held peak is a
+    // test tone (a camera's 1 kHz, a sine on a slate), not a song.
+    let tonal = sig((f.stability - 0.6) / 0.06) * sig((f.beat - 0.12) / 0.04) * sig((f.peaks - 1.5) / 0.25);
     let music = rhythm.max(tonal);
     let dialogue = sig((f.voiced - 0.25) / 0.06)
         * sig((f.syllabic - 0.2) / 0.05)
         * sig((0.45 - f.stability) / 0.05)
-        * sig((0.28 - f.beat) / 0.04)
+        * sig((0.4 - f.beat) / 0.04)
         * sig((0.15 - f.flatness) / 0.04)
         * sig((f.density - 0.15) / 0.04)
         * (1.0 - steady);
-    let ambience = steady * (1.0 - tonal);
-    let sfx = (1.0 - steady) * (1.0 - dialogue.max(music));
+    // A bed is steady in level and not one held note (a test tone is neither bed nor music).
+    let held_tone = sig((f.stability - 0.95) / 0.01) * sig((1.5 - f.peaks) / 0.25);
+    let ambience = steady * (1.0 - tonal) * (1.0 - held_tone);
+    // Effects come and go: sparse in time. Something that fills its time without being speech,
+    // music or a bed is unknown, not an effect.
+    let sfx = (1.0 - steady) * (1.0 - dialogue.max(music)) * sig((0.35 - f.density) / 0.06);
     RoleScores { dialogue, music, sfx, ambience }
 }
 

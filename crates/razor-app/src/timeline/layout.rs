@@ -68,6 +68,36 @@ impl Rows {
         self.total = y;
     }
 
+    /// Only the tracks that hold something (V1 and A1 when nothing does), no caption lanes,
+    /// every row the same height so they all fit in `avail` points (between MIN_HEIGHT and the
+    /// default video height). When even that doesn't fit, the lowest video tracks come first
+    /// from the divider up, so V1 is the last to scroll away.
+    pub fn build_fit(&mut self, seq: &Sequence, avail: f32) {
+        self.rows.clear();
+        self.captions.clear();
+        let used = |t: &&razor_core::Track| !t.items.is_empty();
+        let mut video: Vec<usize> = seq.video_tracks.iter().enumerate().filter(|(_, t)| used(t)).map(|(i, _)| i).collect();
+        let mut audio: Vec<usize> = seq.audio_tracks.iter().enumerate().filter(|(_, t)| used(t)).map(|(i, _)| i).collect();
+        if video.is_empty() && audio.is_empty() {
+            video = (0..seq.video_tracks.len().min(1)).collect();
+            audio = (0..seq.audio_tracks.len().min(1)).collect();
+        }
+        let n = (video.len() + audio.len()).max(1) as f32;
+        let h = ((avail - DIVIDER) / n).floor().clamp(MIN_HEIGHT, DEFAULT_VIDEO);
+        let mut y = 0.0;
+        for &i in video.iter().rev() {
+            self.rows.push(Row { track: seq.video_tracks[i].id, kind: TrackKind::Video, index: i, y, h });
+            y += h;
+        }
+        self.divider = y;
+        y += DIVIDER;
+        for &i in &audio {
+            self.rows.push(Row { track: seq.audio_tracks[i].id, kind: TrackKind::Audio, index: i, y, h });
+            y += h;
+        }
+        self.total = y;
+    }
+
     /// Row under content y.
     pub fn at(&self, y: f32) -> Option<&Row> {
         let i = self.rows.partition_point(|r| r.y + r.h <= y);
@@ -157,5 +187,42 @@ mod tests {
         assert!(r.at(5.0).is_none(), "no track row in the caption area");
         assert_eq!(r.caption_at(CAPTION_H + 1.0).unwrap().track, a);
         assert!(r.caption_at(2.0 * CAPTION_H + 1.0).is_none());
+    }
+
+    #[test]
+    fn fit_rows_show_tracks_with_content_and_fit() {
+        use razor_core::ops::PlaceMode;
+        use razor_core::*;
+        let mut p = Project::new("t");
+        let seq = p.active_sequence.unwrap();
+        // Nothing yet: V1 and A1, at most the default height.
+        let mut r = Rows::default();
+        r.build_fit(p.sequence(seq).unwrap(), 400.0);
+        assert_eq!(r.rows.iter().map(|x| (x.kind, x.index)).collect::<Vec<_>>(), vec![(TrackKind::Video, 0), (TrackKind::Audio, 0)]);
+        assert_eq!(r.rows[0].h, DEFAULT_VIDEO);
+
+        // Footage on V1 with its sound on A1, music on A2, an adjustment layer on V3; V2 empty.
+        let mut info = MediaInfo::audio_file(Time::from_secs(10.0), 48000, 2, "aac", "mp4", 1000);
+        info.video = Some(VideoInfo { width: 1080, height: 1920, rate: Rate::FPS_30, codec: "h264".into(), ..Default::default() });
+        info.kind = MediaKind::Video;
+        let m = p.import_media("/tmp/razor-fit-rows.mp4", info, None).unwrap();
+        let (v1, a1, a2) = {
+            let s = p.sequence(seq).unwrap();
+            (s.video_tracks[0].id, s.audio_tracks[0].id, s.audio_tracks[1].id)
+        };
+        p.add_clip(seq, m, None, Time::ZERO, Some(v1), Some(a1), PlaceMode::Overwrite).unwrap();
+        p.add_clip(seq, m, None, Time::ZERO, None, Some(a2), PlaceMode::Overwrite).unwrap();
+        let v3 = p.add_track(seq, TrackKind::Video, None).unwrap();
+        p.add_clip(seq, m, None, Time::ZERO, Some(v3), None, PlaceMode::Overwrite).unwrap();
+        let s = p.sequence(seq).unwrap();
+        r.build_fit(s, 150.0);
+        // V3 over V1 (V2 left out), then A1 and A2; all of them fit in 150 points.
+        assert_eq!(
+            r.rows.iter().map(|x| (x.kind, x.index)).collect::<Vec<_>>(),
+            vec![(TrackKind::Video, 2), (TrackKind::Video, 0), (TrackKind::Audio, 0), (TrackKind::Audio, 1)]
+        );
+        assert!(r.total <= 150.0, "{}", r.total);
+        assert!(r.rows.iter().all(|x| x.h >= MIN_HEIGHT));
+        assert!(r.captions.is_empty());
     }
 }

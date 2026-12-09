@@ -345,6 +345,9 @@ pub(crate) struct CutToBeat {
     /// Snap mode: whose cuts move. Default V1.
     #[serde(default)]
     track: Option<String>,
+    /// Snap mode: move only the picture cuts and leave the linked sound where it is (L and J cuts). Default false: sound moves with its picture.
+    #[serde(default)]
+    picture_only: bool,
     #[serde(default)]
     sequence: Option<String>,
 }
@@ -443,10 +446,11 @@ pub(crate) fn cut_to_beat(ctx: &Ctx, args: J) -> Result<Op, String> {
         None => {
             let track = track_lookup(s, a.track.as_deref().unwrap_or("V1")).ok_or("no such track")?;
             let every = a.every_n_beats;
+            let picture_only = a.picture_only;
             Ok(Box::new(move |p: &mut Project| {
                 let s = p.seq(seq).map_err(e2s)?;
                 let (_, tl_grid) = on_timeline(s)?;
-                let mut opts = razor_smart::SnapOptions::default();
+                let mut opts = razor_smart::SnapOptions { picture_only, ..Default::default() };
                 if let Some(n) = every {
                     opts.min_shot = opts.min_shot.max(Time(tl_grid.beat_len().unwrap_or(Time::ZERO).0 * n.max(1) as i64 / 2));
                 }

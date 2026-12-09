@@ -98,16 +98,18 @@ impl Inspector {
         // Header: label, name, enabled.
         ui.horizontal(|ui| {
             style::label_dot(ui, item.label);
-            let mut name = item.name.clone();
-            let r = ui.add(egui::TextEdit::singleline(&mut name).font(egui::FontId::proportional(13.0)).desired_width(ui.available_width() - 74.0));
-            let ch = edit::track_with(ui, r.id, &item.name, r.changed().then_some(name), r.has_focus());
-            if !ch.is_none() {
-                self.item_acts.push(Act::Rename(item.id, ch));
-            }
-            let mut en = item.enabled;
-            if ui.checkbox(&mut en, egui::RichText::new("Enabled").font(style::small())).changed() {
-                self.item_acts.push(Act::Enabled(item.id, en));
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut en = item.enabled;
+                if ui.checkbox(&mut en, egui::RichText::new("Enabled").font(style::small())).changed() {
+                    self.item_acts.push(Act::Enabled(item.id, en));
+                }
+                let mut name = item.name.clone();
+                let r = ui.add(egui::TextEdit::singleline(&mut name).font(egui::FontId::proportional(13.0)).desired_width(f32::INFINITY));
+                let ch = edit::track_with(ui, r.id, &item.name, r.changed().then_some(name), r.has_focus());
+                if !ch.is_none() {
+                    self.item_acts.push(Act::Rename(item.id, ch));
+                }
+            });
         });
         let what = match &item.kind {
             ItemKind::Media { media, .. } => {
@@ -343,20 +345,23 @@ impl Inspector {
             new = Some(Title { style: st, ..t.clone() });
         }
         row(ui, "Saved Styles", |ui| {
-            egui::ComboBox::from_id_salt(sid.with("saved")).width(ui.available_width() * 0.5).selected_text(egui::RichText::new("Apply...").font(style::small())).show_ui(ui, |ui| {
-                if cx.project.title_styles.is_empty() {
-                    ui.label(egui::RichText::new("No saved styles yet").font(style::small()).color(style::dim(ui)));
+            // From the right: Save, the name, then the list in what's left (never past the edge).
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::button(ui, "Save").clicked() && !self.style_name.trim().is_empty() {
+                    self.item_acts.push(Act::SaveStyle(t.style.clone(), std::mem::take(&mut self.style_name)));
                 }
-                for (name, st) in &cx.project.title_styles {
-                    if ui.selectable_label(false, name.as_str()).clicked() {
-                        new = Some(Title { style: st.clone(), ..t.clone() });
+                ui.add(egui::TextEdit::singleline(&mut self.style_name).hint_text("Style name").font(style::small()).desired_width((ui.available_width() * 0.5).max(60.0)));
+                egui::ComboBox::from_id_salt(sid.with("saved")).width(ui.available_width()).selected_text(egui::RichText::new("Apply...").font(style::small())).show_ui(ui, |ui| {
+                    if cx.project.title_styles.is_empty() {
+                        ui.label(egui::RichText::new("No saved styles yet").font(style::small()).color(style::dim(ui)));
                     }
-                }
+                    for (name, st) in &cx.project.title_styles {
+                        if ui.selectable_label(false, name.as_str()).clicked() {
+                            new = Some(Title { style: st.clone(), ..t.clone() });
+                        }
+                    }
+                });
             });
-            ui.add(egui::TextEdit::singleline(&mut self.style_name).hint_text("Style name").font(style::small()).desired_width(ui.available_width() - 44.0));
-            if style::button(ui, "Save").clicked() && !self.style_name.trim().is_empty() {
-                self.item_acts.push(Act::SaveStyle(t.style.clone(), std::mem::take(&mut self.style_name)));
-            }
         });
         let frame = [s.settings.width as f64, s.settings.height as f64];
         row(ui, "Position", |ui| {

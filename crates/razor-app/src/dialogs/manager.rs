@@ -80,6 +80,8 @@ pub const CODECS: [Intermediate; 5] = [Intermediate::ProRes422Hq, Intermediate::
 pub struct CopySettings {
     pub dest: String,
     pub name: String,
+    /// The name the copy gets when `name` is empty: the open project's, as the title bar shows it.
+    pub default_name: String,
     pub mode: Mode,
     pub handles: f64,
     pub codec: Intermediate,
@@ -105,7 +107,7 @@ impl CopySettings {
             (Mode::Exact, true) => TrimMode::Exact(self.codec),
         };
         o.handles = Time::from_secs(self.handles.clamp(0.0, 60.0));
-        o.name = (!self.name.trim().is_empty()).then(|| self.name.trim().to_string());
+        o.name = [self.name.trim(), self.default_name.trim()].into_iter().find(|n| !n.is_empty()).map(str::to_string);
         if let Some(s) = self.only_sequence {
             o.scope = Scope::Sequences { ids: vec![s] };
         }
@@ -183,7 +185,7 @@ impl Default for ProjectManager {
         ProjectManager {
             visible: false,
             tab: Tab::Copy,
-            copy: CopySettings { dest: String::new(), name: String::new(), mode: Mode::Collect, handles: 1.0, codec: Intermediate::ProRes422, use_helper: true, only_sequence: None, proxies: true, analysis: true, verify: true },
+            copy: CopySettings { dest: String::new(), name: String::new(), default_name: String::new(), mode: Mode::Collect, handles: 1.0, codec: Intermediate::ProRes422, use_helper: true, only_sequence: None, proxies: true, analysis: true, verify: true },
             dest_pick: None,
             run: None,
             helper_up: None,
@@ -224,7 +226,8 @@ fn manage_err(e: razor_manage::ManageError) -> String {
 impl ProjectManager {
     pub fn open(&mut self, cx: &crate::ctx::AppCtx) {
         self.visible = true;
-        let name = cx.project.name.clone();
+        let name = cx.display_name();
+        self.copy.default_name = name.clone();
         if self.copy.dest.is_empty() {
             self.copy.dest = super::default_dir("Collected").join(&name).display().to_string();
         }
@@ -293,7 +296,7 @@ impl ProjectManager {
         self.error = None;
         let cancel = Cancel::new();
         let c2 = cancel.clone();
-        let job = jobs_row.then(|| app.cx.media.jobs.add(Group::Manage, format!("{what}: {}", app.cx.project.name), Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)))));
+        let job = jobs_row.then(|| app.cx.media.jobs.add(Group::Manage, format!("{what}: {}", app.cx.display_name()), Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)))));
         let task = Task::spawn("manage", Some(ctx.clone()), move |r| {
             let mut ctl = Ctl::new(c2, |p: &Progress| r.send(p.clone()));
             f(&mut ctl)
@@ -544,7 +547,7 @@ impl ProjectManager {
             folder_field(ui, "To folder", &mut self.copy.dest, &mut self.dest_pick, "Folder for the copy");
             ui.horizontal(|ui| {
                 super::label_w(ui, "Project name", 96.0);
-                ui.add(egui::TextEdit::singleline(&mut self.copy.name).hint_text(app.cx.project.name.clone()).desired_width(260.0));
+                ui.add(egui::TextEdit::singleline(&mut self.copy.name).hint_text(app.cx.display_name()).desired_width(260.0));
             });
         });
         // Size estimate.
@@ -995,7 +998,7 @@ mod tests {
     use super::*;
 
     fn settings(mode: Mode, helper: bool) -> CopySettings {
-        CopySettings { dest: "/tmp/x".into(), name: String::new(), mode, handles: 2.0, codec: Intermediate::DnxhrHq, use_helper: helper, only_sequence: None, proxies: false, analysis: true, verify: false }
+        CopySettings { dest: "/tmp/x".into(), name: String::new(), default_name: String::new(), mode, handles: 2.0, codec: Intermediate::DnxhrHq, use_helper: helper, only_sequence: None, proxies: false, analysis: true, verify: false }
     }
 
     #[test]
@@ -1014,6 +1017,22 @@ mod tests {
         assert_eq!(s.options().unwrap().scope, Scope::Sequences { ids: vec![SequenceId(7)] });
         s.dest.clear();
         assert!(s.options().is_err());
+    }
+
+    #[test]
+    fn manager_names_the_project_as_the_title_bar_does() {
+        // A project saved as "Hockey Reel.razorproj" whose internal name is still "Untitled".
+        let mut cx = crate::ctx::AppCtx::new(Project::new("Untitled"));
+        cx.project_path = Some(PathBuf::from("/reels/Hockey Reel.razorproj"));
+        assert_eq!(cx.display_name(), "Hockey Reel");
+        let mut pm = ProjectManager::default();
+        pm.open(&cx);
+        assert!(pm.copy.dest.ends_with("Hockey Reel"), "{}", pm.copy.dest);
+        assert!(pm.archive_target.ends_with("Hockey Reel.zip"), "{}", pm.archive_target);
+        assert_eq!(pm.copy.options().unwrap().name.as_deref(), Some("Hockey Reel"));
+        // A typed name still wins.
+        pm.copy.name = "Playoffs".into();
+        assert_eq!(pm.copy.options().unwrap().name.as_deref(), Some("Playoffs"));
     }
 
     #[test]

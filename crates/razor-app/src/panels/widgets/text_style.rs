@@ -39,21 +39,26 @@ pub fn text_style_ui(ui: &mut Ui, id: Id, s: &TextStyle, fonts: &[String]) -> Op
         out = Some(n);
     };
 
+    // Rows with a control of fixed width at the end lay out from the right: the fixed ones
+    // first, then the stretchy one takes what's left, so nothing runs past the panel's edge
+    // at any width (a combo box's width is only its minimum).
     row(ui, "Font", |ui| {
-        let mut font = s.font.clone();
-        let r = ui.add(egui::TextEdit::singleline(&mut font).font(style::small()).desired_width((ui.available_width() - 24.0).max(60.0)));
-        if r.changed() {
-            edit(&mut |t| t.font = font.clone());
-        }
-        if !fonts.is_empty() {
-            egui::ComboBox::from_id_salt(id.with("fonts")).width(18.0).selected_text("").show_ui(ui, |ui| {
-                for f in fonts {
-                    if ui.selectable_label(*f == s.font, f.as_str()).clicked() {
-                        edit(&mut |t| t.font = f.clone());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !fonts.is_empty() {
+                egui::ComboBox::from_id_salt(id.with("fonts")).width(0.0).selected_text("").show_ui(ui, |ui| {
+                    for f in fonts {
+                        if ui.selectable_label(*f == s.font, f.as_str()).clicked() {
+                            edit(&mut |t| t.font = f.clone());
+                        }
                     }
-                }
-            });
-        }
+                });
+            }
+            let mut font = s.font.clone();
+            let r = ui.add(egui::TextEdit::singleline(&mut font).font(style::small()).desired_width(f32::INFINITY));
+            if r.changed() {
+                edit(&mut |t| t.font = font.clone());
+            }
+        });
     });
     row(ui, "Size", |ui| {
         if let (_, Some(v)) = ValueSlider::new(s.size, 1.0, 1000.0).soft(Some((8.0, 300.0))).step(1.0).unit("px").show(ui, id.with("size")) {
@@ -61,21 +66,23 @@ pub fn text_style_ui(ui: &mut Ui, id: Id, s: &TextStyle, fonts: &[String]) -> Op
         }
     });
     row(ui, "Weight", |ui| {
-        egui::ComboBox::from_id_salt(id.with("weight")).width(ui.available_width() - 60.0).selected_text(weight_name(s.weight)).show_ui(ui, |ui| {
-            for (w, n) in WEIGHTS {
-                if ui.selectable_label(s.weight == w, n).clicked() {
-                    edit(&mut |t| t.weight = w);
-                }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut up = s.uppercase;
+            if ui.toggle_value(&mut up, egui::RichText::new("AA").font(style::small())).on_hover_text("All caps").changed() {
+                edit(&mut |t| t.uppercase = up);
             }
+            let mut it = s.italic;
+            if ui.toggle_value(&mut it, egui::RichText::new("I").italics().font(style::small())).on_hover_text("Italic").changed() {
+                edit(&mut |t| t.italic = it);
+            }
+            egui::ComboBox::from_id_salt(id.with("weight")).width(ui.available_width()).selected_text(weight_name(s.weight)).show_ui(ui, |ui| {
+                for (w, n) in WEIGHTS {
+                    if ui.selectable_label(s.weight == w, n).clicked() {
+                        edit(&mut |t| t.weight = w);
+                    }
+                }
+            });
         });
-        let mut it = s.italic;
-        if ui.toggle_value(&mut it, egui::RichText::new("I").italics().font(style::small())).on_hover_text("Italic").changed() {
-            edit(&mut |t| t.italic = it);
-        }
-        let mut up = s.uppercase;
-        if ui.toggle_value(&mut up, egui::RichText::new("AA").font(style::small())).on_hover_text("All caps").changed() {
-            edit(&mut |t| t.uppercase = up);
-        }
     });
     row(ui, "Color", |ui| {
         if let Some(c) = color_button(ui, s.color) {

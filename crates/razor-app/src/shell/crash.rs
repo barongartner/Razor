@@ -247,7 +247,7 @@ mod tests {
         let root = scratch("fatal");
         let mut p = Project::new("Mustangs: Reel");
         p.revision = 42;
-        let file = root.join("Mustangs.razor");
+        let file = root.join("Mustangs.razorproj");
         let files = write_crash(&root, Some((&p, Some(&file))), "Panic on thread 'main' at x.rs:1:1:\nboom\n", true);
         let a = files.autosave.clone().expect("autosave written");
         // Through the normal autosave path: the Autosave folder, the project's sanitized name.
@@ -317,7 +317,7 @@ mod tests {
         track(Arc::new(p.clone()), None);
         assert_eq!(tracked_revision(), Some(3));
         p.revision = 4;
-        track(Arc::new(p), Some(PathBuf::from("x.razor")));
+        track(Arc::new(p), Some(PathBuf::from("x.razorproj")));
         assert_eq!(tracked_revision(), Some(4));
     }
 }

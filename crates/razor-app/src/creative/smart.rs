@@ -215,6 +215,12 @@ fn params_ui(ui: &mut Ui, op: Op, p: &mut Params) {
                 ui.radio_value(&mut p.beat_mode, BeatMode::Montage, small("Montage from selected"));
             });
             ui.end_row();
+            if p.beat_mode == BeatMode::Snap {
+                ui.label(dim("Sound"));
+                ui.checkbox(&mut p.beat_picture_only, small("Picture only (L and J cuts)"))
+                    .on_hover_text("Move only the picture edge and leave each shot's sound where it is. Off: sound moves with its picture.");
+                ui.end_row();
+            }
             if p.beat_mode == BeatMode::Montage {
                 ui.label(dim("Beats per shot"));
                 ui.add(egui::Slider::new(&mut p.beats_per_shot, 1..=16));

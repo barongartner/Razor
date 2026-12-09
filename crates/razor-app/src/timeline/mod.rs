@@ -236,6 +236,8 @@ pub struct TimelineView {
     snaps: SnapSet,
     snap_at: Option<Time>,
     rows: Rows,
+    /// Last frame laid out only the tracks with content (`Chrome::fit_tracks`).
+    fit_rows_seen: bool,
     sel: HashSet<ItemId>,
     hl: HashSet<ItemId>,
     peaks: Vec<(f32, f32)>,
@@ -314,6 +316,7 @@ impl Default for TimelineView {
             snaps: SnapSet::default(),
             snap_at: None,
             rows: Rows::default(),
+            fit_rows_seen: false,
             sel: HashSet::new(),
             hl: HashSet::new(),
             peaks: Vec::new(),
@@ -678,8 +681,19 @@ impl TimelineView {
             self.pointer_drag = false;
         }
         let rate = cx.rate();
-        self.rows.build(cx.sequence(), &self.heights);
         let body_h = reg.tracks.height();
+        if self.chrome.fit_tracks {
+            self.rows.build_fit(cx.sequence(), body_h);
+            if self.rows.total <= body_h {
+                self.scroll_y = 0.0;
+            } else if !self.fit_rows_seen {
+                // Too many tracks even at the smallest height: start with V1 in view.
+                self.scroll_y = (self.rows.divider + layout::DIVIDER - body_h).max(0.0);
+            }
+        } else {
+            self.rows.build(cx.sequence(), &self.heights);
+        }
+        self.fit_rows_seen = self.chrome.fit_tracks;
         self.scroll_y = self.scroll_y.clamp(0.0, (self.rows.total - body_h + 40.0).max(0.0));
         self.sel.clear();
         self.sel.extend(cx.selection.items.iter().copied());

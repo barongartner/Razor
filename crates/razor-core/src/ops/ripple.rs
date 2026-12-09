@@ -1,11 +1,12 @@
 //! Ripple trims that keep a cut in sync: the clip, its linked partners and the captions and
-//! markers after the edit all move together.
+//! markers after the edit all move together, and a caption across the trimmed edge is trimmed
+//! with the picture.
 
 use super::common::*;
 use super::timeline::{Edge, TrimMode};
 use crate::ids::*;
 use crate::project::Project;
-use crate::time::Time;
+use crate::time::{Time, TimeRange};
 use crate::EditResult;
 
 impl Project {
@@ -13,10 +14,15 @@ impl Project {
     /// `items` (its linked partners) by the same amount, whatever their own edges: an L or J cut
     /// keeps its offset, and everything after the edit moves by the same amount on every track
     /// that holds one of them. Sequence markers and captions after the edit move with the
-    /// picture. Returns the delta applied to the first item.
+    /// picture, and captions are trimmed the way the clip was: shortening a clip cuts the same
+    /// span out of a cue across it (a cue that ended with the old shot ends with the new one),
+    /// lengthening it moves later cues on. Returns the delta applied to the first item.
     pub fn ripple_trim_linked(&mut self, seq: SequenceId, items: &[ItemId], edge: Edge, delta: Time) -> EditResult<Time> {
         let Some(&main) = items.first() else { return Ok(Time::ZERO) };
-        let old_end = self.seq(seq)?.item(main).ok_or_else(|| not_found(main))?.end();
+        let (old_start, old_end) = {
+            let it = self.seq(seq)?.item(main).ok_or_else(|| not_found(main))?;
+            (it.start, it.end())
+        };
         let d = self.trim(seq, main, edge, delta, TrimMode::Ripple)?;
         if d == Time::ZERO {
             return Ok(d);
@@ -24,11 +30,15 @@ impl Project {
         for id in &items[1..] {
             self.trim(seq, *id, edge, d, TrimMode::Ripple)?;
         }
-        let shift = match edge {
-            Edge::Head => -d,
-            Edge::Tail => d,
-        };
-        shift_extras(self.seq_mut(seq)?, old_end, shift);
+        let s = self.seq_mut(seq)?;
+        match edge {
+            // Tail shorter: the clip's last -d of picture is gone, so is that span of captions.
+            Edge::Tail if d < Time::ZERO => trim_extras(s, TimeRange::new(old_end + d, old_end)),
+            Edge::Tail => shift_extras(s, old_end, d),
+            // Head later: the clip's first d of picture is gone and the rest moves back.
+            Edge::Head if d > Time::ZERO => trim_extras(s, TimeRange::new(old_start, old_start + d)),
+            Edge::Head => shift_extras(s, old_start, -d),
+        }
         Ok(d)
     }
 }
@@ -39,7 +49,7 @@ mod tests {
     use crate::testutil::*;
 
     use crate::ops::PlaceMode;
-    use crate::TimeRange;
+    use crate::sequence::MarkerKind;
 
     /// Place the source range `src` (seconds) at `at` on V1 and A1 as separate items; returns
     /// (video, audio). `a_at` and `a_src` let the sound start elsewhere (an L or J cut).
@@ -79,6 +89,39 @@ mod tests {
         let s = p.seq(seq).unwrap();
         let (vb, ab) = (s.item(b).unwrap(), s.item(ba).unwrap());
         assert_eq!(vb.start - vb.source_in().unwrap(), ab.start - ab.source_in().unwrap());
+        assert_valid(&p);
+    }
+
+    #[test]
+    fn ripple_trims_captions_across_the_edit_like_the_clip() {
+        let (mut p, seq, m) = project();
+        let (a, aa) = clip(&mut p, seq, m, 0.0, (2.0, 8.0), 0.0, (2.0, 8.0));
+        let (b, ba) = clip(&mut p, seq, m, 6.0, (10.0, 16.0), 6.0, (10.0, 16.0));
+        // One cue ends with shot a, one sits inside shot b, and (on a second track) one runs
+        // across the cut.
+        let c1 = p.add_caption_track(seq, "caps", "en").unwrap();
+        let c2 = p.add_caption_track(seq, "names", "en").unwrap();
+        p.add_cue(seq, c1, secs(4.0), secs(6.0), "end of a").unwrap();
+        p.add_cue(seq, c1, secs(8.0), secs(9.0), "in b").unwrap();
+        p.add_cue(seq, c2, secs(5.5), secs(6.5), "across").unwrap();
+        p.add_marker(seq, secs(5.5), "inside the trim", MarkerKind::default(), Default::default()).unwrap();
+        let cues = |p: &Project, i: usize| -> Vec<(Time, Time)> { p.seq(seq).unwrap().captions[i].cues.iter().map(|q| (q.start, q.end)).collect() };
+
+        // Shorten a by 1 s: the cue that ended with a now ends with it at 5 s, not over b.
+        assert_eq!(p.ripple_trim_linked(seq, &[a, aa], Edge::Tail, secs(-1.0)).unwrap(), secs(-1.0));
+        assert_eq!(p.seq(seq).unwrap().item(b).unwrap().start, secs(5.0));
+        assert_eq!(cues(&p, 0), vec![(secs(4.0), secs(5.0)), (secs(7.0), secs(8.0))]);
+        assert_eq!(cues(&p, 1), vec![(secs(5.0), secs(5.5))]);
+        assert_eq!(p.seq(seq).unwrap().markers[0].time, secs(5.0));
+
+        // Head trim on b (now 5..11) by 1 s: the first second of b and its captions go.
+        assert_eq!(p.ripple_trim_linked(seq, &[b, ba], Edge::Head, secs(1.0)).unwrap(), secs(1.0));
+        assert_eq!(cues(&p, 0), vec![(secs(4.0), secs(5.0)), (secs(6.0), secs(7.0))]);
+        assert!(cues(&p, 1).is_empty());
+
+        // Lengthen b's head back by 1 s: later cues move on, the one ending at the cut stays.
+        assert_eq!(p.ripple_trim_linked(seq, &[b, ba], Edge::Head, secs(-1.0)).unwrap(), secs(-1.0));
+        assert_eq!(cues(&p, 0), vec![(secs(4.0), secs(5.0)), (secs(7.0), secs(8.0))]);
         assert_valid(&p);
     }
 }

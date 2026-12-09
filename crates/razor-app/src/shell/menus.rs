@@ -893,7 +893,7 @@ pub fn menu_bar(ui: &mut Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState, bar_b
 /// window is narrow, and left out when there's no room for it at all.
 pub fn title(ui: &Ui, rect: Rect, cx: &AppCtx, menus_right: f32) {
     let p = ui.painter();
-    let name = cx.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| cx.project.name.clone());
+    let name = cx.display_name();
     let g = p.layout_no_wrap(name, theme::medium(12.0), theme::TEXT_DIM);
     let w = g.size().x;
     let mut pos = rect.center() - g.size() / 2.0;

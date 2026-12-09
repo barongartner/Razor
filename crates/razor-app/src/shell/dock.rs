@@ -159,14 +159,14 @@ impl DockViewer<'_> {
                 self.timeline.ui(ui, self.cx, self.keymap, self.visuals);
             }
             PROGRAM => {
-                let out = self.program.ui(ui, self.cx, self.engine.as_deref_mut());
+                let out = self.program.ui(ui, self.cx, self.engine.as_deref_mut(), self.visuals);
                 if out.focused {
                     *self.focus = Focus::Program;
                 }
                 self.monitor_actions.extend(out.actions.into_iter().map(|a| (MonitorKind::Program, a)));
             }
             SOURCE => {
-                let out = self.source.ui(ui, self.cx, self.engine.as_deref_mut());
+                let out = self.source.ui(ui, self.cx, self.engine.as_deref_mut(), self.visuals);
                 if out.focused {
                     *self.focus = Focus::Source;
                 }

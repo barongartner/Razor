@@ -41,7 +41,8 @@
 //!   action name from the keymap (`MarkIn`, `Insert`, `Undo`, `PageColor`...) or one of
 //!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
-//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
+//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll` (ripple takes the
+//!   linked partners, captions and markers, as the Ripple tool does), `state:<label>`,
 //!   `save:<file>` (File > Save to that path), `gap:<step>` (version history, workspaces,
 //!   compare, auto duck, voiceover recording: see `gaps/script.rs`), `item:<step>` (Rename,
 //!   Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto Captions:
@@ -678,6 +679,11 @@ pub fn dump_state(app: &RazorApp, label: &str) {
         let fr = |t: Time| if t.floor_frame(r) == t { format!("frame {}", t.frame(r)) } else { format!("between frames ({} flicks past {})", (t - t.floor_frame(r)).0, t.frame(r)) };
         out += &format!("\n  source {m} at {} ({}) in {:?} out {:?} playing {}", f(app.cx.source_time), fr(app.cx.source_time), i.map(fr), o.map(fr), app.source.playing);
     }
+    // Audio roles (tagging), for the media that has sound.
+    let roles: Vec<String> = app.cx.project.media.iter().filter(|m| !m.info.audio.is_empty()).map(|m| format!("{} {}", m.name, m.audio_role.as_ref().map(|r| format!("{:?}", r.role)).unwrap_or_else(|| "untagged".into()))).collect();
+    if !roles.is_empty() {
+        out += &format!("\n  roles: {}", roles.join(", "));
+    }
     for (k, tracks) in [("V", &seq.video_tracks), ("A", &seq.audio_tracks)] {
         for (n, tr) in tracks.iter().enumerate() {
             let items: Vec<String> = tr
@@ -810,6 +816,15 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 _ => razor_core::ops::TrimMode::Normal,
             };
             match item_at(app, spec) {
+                // Ripple goes the way the Ripple tool's drag does: the clip and its linked
+                // partners, with captions and markers.
+                Some(i) if mode == razor_core::ops::TrimMode::Ripple => {
+                    let seq = app.cx.seq;
+                    let mut items = vec![i];
+                    items.extend(app.cx.project.expand_linked(seq, &[i]).into_iter().filter(|x| *x != i));
+                    let r = app.cx.edit("Ripple Edit", |p| p.ripple_trim_linked(seq, &items, edge, Time::from_frames(n, rate)));
+                    eprintln!("script: ripple trim {} items -> {r:?}", items.len());
+                }
                 Some(i) => {
                     let r = crate::timeline::edit::trim(&mut app.cx, i, edge, Time::from_frames(n, rate), mode);
                     eprintln!("script: trim -> {r:?}");
@@ -818,6 +833,18 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        // `smart:beat` (or any RAZOR_SHOT_SMART op) opens Smart Edits on it and applies its
+        // preview, mid-walk; `smart:beat:picture` ticks Picture only first.
+        "smart" => {
+            let (key, opt) = arg.split_once(':').unwrap_or((arg, ""));
+            if let Some(op) = crate::creative_shot::op_from_key(key) {
+                app.cx.panels.creative.smart.open(op);
+                app.cx.panels.creative.smart.params.beat_picture_only = opt == "picture";
+                app.show_panel(crate::creative::SMART);
+                return Some(Step::Creative(crate::creative_shot::Step::SmartApply(Instant::now())));
+            }
+            eprintln!("script: no smart edit called {key}");
+        }
         "gap" => {
             if let Some(again) = crate::gaps::script::run(app, arg, ctx) {
                 return Some(Step::Do(again));

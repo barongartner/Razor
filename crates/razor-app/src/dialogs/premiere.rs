@@ -290,7 +290,7 @@ impl PremiereImport {
             }
             if let Some(imp) = &self.ready {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("\"{}\" has unsaved changes that are lost if the Premiere project opens in its place.", app.cx.project.name)).color(super::jobs::STATUS_WARN));
+                ui.label(RichText::new(format!("\"{}\" has unsaved changes that are lost if the Premiere project opens in its place.", app.cx.display_name())).color(super::jobs::STATUS_WARN));
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {
                         drop_ready = true;
