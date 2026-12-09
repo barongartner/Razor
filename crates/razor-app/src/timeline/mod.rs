@@ -388,6 +388,8 @@ impl TimelineView {
 
         let id = ui.scope_id().with("timeline");
         self.tools_ui(ui, &reg, keymap, id);
+        ui.painter().rect_filled(reg.all, 0.0, theme::BG1);
+        ui.painter().rect_filled(reg.corner, 0.0, theme::BG2);
         self.corner_ui(ui, cx, &reg, id, rate);
         self.headers_ui(ui, cx, &reg, id);
         self.ruler_ui(ui, cx, &reg, map, id, rate);

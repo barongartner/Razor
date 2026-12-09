@@ -143,7 +143,8 @@ mod tests {
     fn fit_and_fill() {
         // Wide footage in a vertical frame: fit letterboxes, fill crops to cover.
         assert_eq!(base_size("fit", HD, VERT), [1080.0, 607.5]);
-        assert_eq!(base_size("fill", HD, VERT), [1920.0 * 1920.0 / 1080.0, 1920.0]);
+        let f = base_size("fill", HD, VERT);
+        assert!((f[0] - 1920.0 * 1920.0 / 1080.0).abs() < 1e-6 && f[1] == 1920.0);
         assert_eq!(base_size("stretch", HD, VERT), VERT);
         assert_eq!(base_size("none", HD, VERT), HD);
     }

@@ -161,8 +161,8 @@ impl ProjectIo {
                 d = d.set_directory(dir);
             }
             let paths = match pick {
-                Pick::Open => d.add_filter("Razor project", &["razor"]).set_title("Open Project").pick_file().into_iter().collect(),
-                Pick::SaveAs => d.add_filter("Razor project", &["razor"]).set_title("Save Project As").save_file().into_iter().collect(),
+                Pick::Open => d.add_filter("Razor project", &[razor_core::PROJECT_EXT]).set_title("Open Project").pick_file().into_iter().collect(),
+                Pick::SaveAs => d.add_filter("Razor project", &[razor_core::PROJECT_EXT]).set_title("Save Project As").save_file().into_iter().collect(),
                 Pick::Import => d.set_title("Import Media").pick_files().unwrap_or_default(),
             };
             let _ = tx.send(IoEvent::Picked { pick, paths });
