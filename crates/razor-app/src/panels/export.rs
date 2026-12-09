@@ -305,7 +305,11 @@ mod tests {
         let s = p.sequence(seq).unwrap();
         assert_eq!(export_range(s, RangeMode::Whole), Some(TimeRange::new(Time::ZERO, Time::from_secs(10.0))));
         assert_eq!(export_range(s, RangeMode::InOut), Some(TimeRange::new(Time::from_secs(2.0), Time::from_secs(10.0))));
-        assert_eq!(with_ext(r"C:\v\Reel.mp4", "mov"), r"C:\v\Reel.mov");
-        assert_eq!(default_output(Path::new(r"C:\v"), "Game 3: Recap", "mp4"), r"C:\v\Game 3  Recap.mp4");
+        // Backslash paths only parse as folders on Windows.
+        if cfg!(windows) {
+            assert_eq!(with_ext(r"C:\v\Reel.mp4", "mov"), r"C:\v\Reel.mov");
+            assert_eq!(default_output(Path::new(r"C:\v"), "Game 3: Recap", "mp4"), r"C:\v\Game 3  Recap.mp4");
+        }
+        assert_eq!(with_ext("v/Reel.mp4", "mov"), "v/Reel.mov");
     }
 }
