@@ -185,16 +185,18 @@ mod tests {
             assert_eq!(v["version"], 1);
         }
         assert_eq!(read_version(&json!({"version": 99_999_999_999u64})).0, u32::MAX);
-        assert!(matches!(migrate_with(&mut json!({"version": -3}), &[], 1), Ok(_)));
+        assert!(migrate_with(&mut json!({"version": -3}), &[], 1).is_ok());
     }
 
     #[test]
     fn the_real_chain_reaches_this_build() {
         // Every format from 1 up to PROJECT_VERSION has a step: bumping the format without a
         // migration fails here.
-        for from in 1..PROJECT_VERSION {
+        let mut from = 1;
+        while from < PROJECT_VERSION {
             let n = MIGRATIONS.iter().filter(|m| m.from == from).count();
             assert_eq!(n, 1, "format {from} needs exactly one migration");
+            from += 1;
         }
         for m in MIGRATIONS {
             assert_eq!(m.to, m.from + 1, "{m:?}");
