@@ -10,8 +10,9 @@ chunks, stitches them, and finishes the audio with ffmpeg.
     razor_tts.py check                           -> versions, exits 0 when everything loads
 
 The model runs in ONNX Runtime (models/kokoro.onnx, exported from the official weights by
-setup.sh with its duration output kept). On the helper's i5-3550 that is about 25% faster than
-torch and loads in a second, and torch never gets imported at run time. Text to phonemes is
+setup.sh with its duration output kept). On the helper's i5-3550 that speaks at 0.65x realtime
+against torch's 0.80, loads in about 3 s against 12, and peaks at 0.8 GB against 1.5, because torch
+never gets imported at run time. Text to phonemes is
 misaki, Kokoro's own G2P, with espeak-ng for words it doesn't know.
 
 Progress goes to stdout as one JSON object per line, prefixed with "RAZOR ":

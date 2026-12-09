@@ -10,8 +10,9 @@
 #   ~/razor/voice/razor_tts.py      the generator (Razor uploads it before each job)
 #
 # Kokoro-82M is an 82M parameter TTS model (Apache 2.0). Its duration predictor gives word
-# timestamps for free, so no Whisper pass is needed. Run time is ONNX Runtime on the CPU: about
-# 0.6x realtime on the helper's i5-3550 with other jobs running, under 1.4 GB of RAM.
+# timestamps for free, so no Whisper pass is needed. Run time is ONNX Runtime on the CPU
+# (measured 2026-12-08 on the helper's i5-3550): speaks at 0.65x realtime, loads in about 3 s,
+# peaks around 0.8 GB of RAM.
 #
 # Usage: bash setup.sh
 set -euo pipefail
