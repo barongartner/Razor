@@ -316,17 +316,7 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
             ids.push(p.import_media(&path, info, None)?);
         }
         if let Some(pl) = place {
-            let mut at = pl.at;
-            for id in &ids {
-                // Whole frames only, so the next clip starts on a frame (a 20.04 s song would
-                // put every clip after it between frames).
-                let len = p.media(*id).map(|m| m.info.duration).unwrap_or(Time::MAX);
-                let range = (len < Time::MAX && len.floor_frame(rate) > Time::ZERO).then(|| TimeRange::new(Time::ZERO, len.floor_frame(rate)));
-                let placed = p.add_clip(seq, *id, range, at, pl.video, pl.audio, PlaceMode::Overwrite)?;
-                if let Some(end) = placed.iter().filter_map(|i| p.seq(seq).ok().and_then(|s| s.item(*i)).map(|it| it.end())).max() {
-                    at = end;
-                }
-            }
+            place_files(p, seq, &ids, pl, rate)?;
         }
         Ok(ids)
     });
@@ -338,6 +328,53 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
     cx.status(msg);
     cx.selection.media = ids.clone();
     ids
+}
+
+/// Import and Place (files dropped on the timeline). Pictures (clips and stills) go one after
+/// another from the drop point on the video track, their sound linked on the audio track under
+/// it. Files with only sound go one after another from the drop point too, but on their own
+/// audio track when pictures came with them (the first one below that's free there, or a new
+/// one): a song dropped with the shots lands as the bed under them, not after the last one.
+/// Everything is cut to whole frames, so each clip starts on a frame (a 20.04 s song would put
+/// every clip after it between frames).
+fn place_files(p: &mut Project, seq: SequenceId, ids: &[MediaId], pl: Placement, rate: Rate) -> razor_core::EditResult<()> {
+    let range_of = |p: &Project, id: MediaId| {
+        let len = p.media(id).map(|m| m.info.duration).unwrap_or(Time::MAX);
+        (len < Time::MAX && len.floor_frame(rate) > Time::ZERO).then(|| TimeRange::new(Time::ZERO, len.floor_frame(rate)))
+    };
+    let sound_only = |p: &Project, id: MediaId| p.media(id).map(|m| m.info.video.is_none()).unwrap_or(false);
+    let (pictures, sounds): (Vec<MediaId>, Vec<MediaId>) = ids.iter().partition(|id| !sound_only(p, **id));
+    let mut at = pl.at;
+    for id in &pictures {
+        let placed = p.add_clip(seq, *id, range_of(p, *id), at, pl.video, pl.audio, PlaceMode::Overwrite)?;
+        if let Some(end) = placed.iter().filter_map(|i| p.seq(seq).ok().and_then(|s| s.item(*i)).map(|it| it.end())).max() {
+            at = end;
+        }
+    }
+    if sounds.is_empty() {
+        return Ok(());
+    }
+    let mut track = pl.audio;
+    if !pictures.is_empty() {
+        // The music's own track: below the pictures' sound, free from the drop point on.
+        let len = sounds.iter().filter_map(|id| range_of(p, *id)).map(|r| r.duration()).fold(Time::ZERO, |a, b| a + b);
+        let span = TimeRange::new(pl.at, pl.at + len.max(Time::from_frames(1, rate)));
+        let s = p.seq(seq)?;
+        let below = s.audio_tracks.iter().position(|t| Some(t.id) == pl.audio).map(|i| i + 1).unwrap_or(0);
+        let free = s.audio_tracks.iter().skip(below).find(|t| !t.locked && t.items.iter().all(|it| !it.range().overlaps(span))).map(|t| t.id);
+        track = Some(match free {
+            Some(t) => t,
+            None => p.add_track(seq, TrackKind::Audio, None)?,
+        });
+    }
+    let mut at = pl.at;
+    for id in &sounds {
+        let placed = p.add_clip(seq, *id, range_of(p, *id), at, None, track, PlaceMode::Overwrite)?;
+        if let Some(end) = placed.iter().filter_map(|i| p.seq(seq).ok().and_then(|s| s.item(*i)).map(|it| it.end())).max() {
+            at = end;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -434,5 +471,36 @@ mod tests {
             assert_eq!(it.start, it.start.round_frame(rate), "{} starts between frames", it.name);
             assert_eq!(it.end(), it.end().round_frame(rate), "{} ends between frames", it.name);
         }
+    }
+
+    #[test]
+    fn several_files_place_shots_in_order_and_the_song_under_them() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let song = MediaInfo {
+            kind: MediaKind::Audio,
+            duration: Time::from_secs(40.0),
+            video: None,
+            audio: vec![AudioInfo { stream_index: 0, sample_rate: 48000, channels: 2, codec: "mp3".into() }],
+            container: "mp3".into(),
+            creation_time: None,
+            timecode: None,
+            file_size: 0,
+        };
+        let clip = MediaInfo { kind: MediaKind::Video, duration: Time::from_secs(6.0), video: Some(VideoInfo { width: 1080, height: 1920, ..Default::default() }), container: "mp4".into(), ..song.clone() };
+        let still = MediaInfo { kind: MediaKind::Image, duration: Time::MAX, audio: Vec::new(), container: "png".into(), ..clip.clone() };
+        let (v, a) = (cx.sequence().video_tracks[0].id, cx.sequence().audio_tracks[0].id);
+        // The QA order: clips, the song, then a still.
+        let done = ImportDone {
+            results: vec![("a.mp4".into(), Ok(clip.clone())), ("song.mp3".into(), Ok(song)), ("b.mp4".into(), Ok(clip)), ("still.png".into(), Ok(still))],
+            place: Some(Placement { video: Some(v), audio: Some(a), at: Time::ZERO }),
+        };
+        apply(&mut cx, done);
+        let s = cx.sequence();
+        let starts = |t: &razor_core::Track| t.items.iter().map(|i| (i.name.clone(), i.start.secs())).collect::<Vec<_>>();
+        // Shots and the still in order on V1 with no gap; their sound on A1.
+        assert_eq!(starts(&s.video_tracks[0]), vec![("a".into(), 0.0), ("b".into(), 6.0), ("still".into(), 12.0)]);
+        assert_eq!(starts(&s.audio_tracks[0]), vec![("a".into(), 0.0), ("b".into(), 6.0)]);
+        // The song from the drop point on its own track.
+        assert_eq!(starts(&s.audio_tracks[1]), vec![("song".into(), 0.0)]);
     }
 }
