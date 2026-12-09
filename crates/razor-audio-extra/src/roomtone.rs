@@ -486,6 +486,30 @@ mod tests {
     }
 
     #[test]
+    fn words_in_the_stretch_do_not_color_the_profile() {
+        let clean = colored_noise(48000 * 10);
+        // Loud 2 kHz "words" over a fifth of the stretch.
+        let mut busy = clean.clone();
+        for (i, v) in busy.iter_mut().enumerate() {
+            if (i / 24000) % 5 == 0 {
+                *v += 0.3 * (2.0 * std::f64::consts::PI * 2000.0 * i as f64 / RATE).sin() as f32;
+            }
+        }
+        let a = analyze_room_tone(&clean, 1, 48000).unwrap();
+        let b = analyze_room_tone(&busy, 1, 48000).unwrap();
+        for k in 0..BANDS {
+            if (40.0..18000.0).contains(&band_center(k)) {
+                assert!(
+                    (a.db[k] - b.db[k]).abs() < 1.0,
+                    "band {k}: clean {} busy {}",
+                    a.db[k],
+                    b.db[k]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn fill_mode_only_fills_quiet_parts() {
         let mut e = inst("razor.audio.room_tone");
         set(
