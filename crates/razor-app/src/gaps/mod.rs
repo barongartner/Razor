@@ -3,6 +3,7 @@
 //! ducking, voiceover recording and the audio clip inspector. The shell holds `Gaps` on
 //! `RazorApp`, runs `frame` once per frame and hands menu picks to `menu`.
 
+pub mod audio_clip;
 pub mod compare;
 pub mod duck;
 pub mod record;

@@ -25,6 +25,8 @@ pub struct Inspector {
     curve_tab: std::collections::HashMap<EffectId, &'static str>,
     /// Template fields, AI masks and AI audio state (crate::creative).
     creative: crate::creative::InspectorExtras,
+    /// A fade length typed in the audio clip's Fades rows (gaps/audio_clip.rs).
+    fade_edit: Option<crate::gaps::audio_clip::FadeEdit>,
 }
 
 /// Effect being dragged to a new place in the stack.
@@ -64,6 +66,10 @@ impl Panel for Inspector {
         });
         self.apply(ui.ctx(), cx);
         self.creative.apply(cx);
+        if let Some(e) = self.fade_edit.take() {
+            let seq = cx.seq;
+            cx.edit(if e.head { "Fade In" } else { "Fade Out" }, |p| crate::gaps::audio_clip::set_fade(p, seq, e));
+        }
     }
 }
 
@@ -145,6 +151,9 @@ impl Inspector {
                     self.item_acts.push(Act::Speed(item.id, sp.rate.max(0.01), rev));
                 }
             });
+        }
+        if let Some(e) = crate::gaps::audio_clip::inspector_ui(ui, track, item, rate) {
+            self.fade_edit = Some(e);
         }
         style::rule(ui);
         self.creative.item_ui(ui, cx, item);

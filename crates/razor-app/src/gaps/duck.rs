@@ -197,7 +197,7 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     if !app.gaps.duck.open {
         return;
     }
-    let tracks: Vec<(TrackId, String, usize)> = app.cx.sequence().audio_tracks.iter().enumerate().map(|(i, t)| (t.id, if t.name.is_empty() { format!("A{}", i + 1) } else { format!("A{} {}", i + 1, t.name) }, t.items.len())).collect();
+    let tracks: Vec<(TrackId, String, usize)> = app.cx.sequence().audio_tracks.iter().enumerate().map(|(i, t)| (t.id, if t.name.is_empty() || t.name == format!("A{}", i + 1) { format!("A{}", i + 1) } else { format!("A{} {}", i + 1, t.name) }, t.items.len())).collect();
     let mut open = true;
     let mut go = false;
     let busy = app.gaps.duck.running.is_some();

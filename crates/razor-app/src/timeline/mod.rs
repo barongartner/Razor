@@ -408,6 +408,11 @@ impl TimelineView {
         }
         self.ruler_ui(ui, cx, &reg, map, id, rate);
         let tracks_resp = ui.interact(reg.tracks, id.with("tracks"), Sense::click_and_drag());
+        // Fade handles on audio clips sit on top of the track area (gaps/audio_clip.rs).
+        if self.drag.is_none() {
+            let clips = self.audio_clip_rects(cx, &reg, map);
+            crate::gaps::audio_clip::handles(ui, cx, &clips, |t| map.x(t), |x| map.time(x));
+        }
         self.tracks_ui(ui, cx, &reg, map, &tracks_resp, rate);
         if self.chrome.nav {
             self.nav_ui(ui, cx, &reg, id);
@@ -849,6 +854,28 @@ impl TimelineView {
                 cx.selection.effect = Some((item, e.id));
             }
         }
+    }
+
+    /// (track, item, content rect) of the audio clips on screen, tall enough for fade handles.
+    fn audio_clip_rects(&self, cx: &AppCtx, reg: &Regions, map: TimeMap) -> Vec<(TrackId, ItemId, Rect)> {
+        let s = cx.sequence();
+        let (t0, t1) = (map.time(reg.tracks.left()), map.time(reg.tracks.right()));
+        let mut out = Vec::new();
+        for row in &self.rows.rows {
+            let top = reg.tracks.top() + row.y - self.scroll_y;
+            if top + row.h < reg.tracks.top() || top > reg.tracks.bottom() || row.h < 26.0 {
+                continue;
+            }
+            let Some(track) = s.track(row.track).filter(|t| t.kind == TrackKind::Audio) else { continue };
+            for it in track.items.iter().filter(|i| i.end() > t0 && i.start < t1) {
+                // Same geometry as draw.rs: the body, then the part under the 16 px name strip.
+                let r = Rect::from_min_max(pos2(map.x(it.start), top + 1.0 + 16.0), pos2(map.x(it.end()), top + row.h - 2.0));
+                if r.width() >= 24.0 {
+                    out.push((track.id, it.id, r.intersect(reg.tracks)));
+                }
+            }
+        }
+        out
     }
 
     fn tracks_ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, reg: &Regions, map: TimeMap, resp: &Response, rate: Rate) {
