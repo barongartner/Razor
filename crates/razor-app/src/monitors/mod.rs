@@ -1,0 +1,456 @@
+//! Program and source monitors. Pictures come from a `MonitorSource` (the playback engine after
+//! the merge); with none connected the monitor draws an honest empty frame, never fake video.
+//! The program monitor also carries the transform handles for the selected clip.
+
+pub mod overlay;
+
+use crate::ctx::AppCtx;
+use crate::shell::widgets::{icon_button, timecode_field};
+use crate::theme;
+use crate::timeline::icons::Icon;
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureId};
+use overlay::Xform;
+use razor_core::*;
+
+/// What a monitor asks the engine for.
+pub struct FrameRequest<'a> {
+    pub project: &'a Project,
+    pub seq: SequenceId,
+    /// Sequence time (program) or source time (source monitor).
+    pub time: Time,
+    /// Source monitor media; None for the program monitor.
+    pub media: Option<MediaId>,
+    /// Largest useful size in physical pixels (the engine may render smaller while scrubbing).
+    pub max_size: [u32; 2],
+}
+
+/// A picture already registered with egui (the engine registers its wgpu texture through
+/// `egui_wgpu::Renderer::register_native_texture` and hands back the id).
+#[derive(Copy, Clone, Debug)]
+pub struct MonitorImage {
+    pub texture: TextureId,
+    pub size: [u32; 2],
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Transport {
+    Play { speed: f64 },
+    Pause,
+    Seek(Time),
+}
+
+/// Implemented by the playback engine adapter after the merge.
+pub trait MonitorSource {
+    /// For the About box and status bar ("razor-engine, DX12").
+    fn name(&self) -> String;
+    /// The picture for `req`, or None while it isn't ready (draws the empty frame, never stale
+    /// video from another time).
+    fn frame(&mut self, req: &FrameRequest) -> Option<MonitorImage>;
+    /// While playing, the engine's clock (audio is master). None lets the shell keep time.
+    fn clock(&mut self) -> Option<Time>;
+    fn transport(&mut self, cmd: Transport);
+}
+
+/// For the engine adapter: show a wgpu texture view in a monitor. Register once, then update
+/// the same id when the engine swaps textures (no per-frame bind group churn).
+#[allow(dead_code)] // The engine adapter calls this after the merge.
+pub fn register_wgpu_view(rs: &eframe::egui_wgpu::RenderState, view: &eframe::wgpu::TextureView, old: Option<TextureId>) -> TextureId {
+    let mut r = rs.renderer.write();
+    match old {
+        Some(id) => {
+            r.update_egui_texture_from_wgpu_texture(&rs.device, view, eframe::wgpu::FilterMode::Linear, id);
+            id
+        }
+        None => r.register_native_texture(&rs.device, view, eframe::wgpu::FilterMode::Linear),
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MonitorKind {
+    Program,
+    Source,
+}
+
+/// Requests from the monitor's buttons, run by the shell in the right context.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum MonitorAction {
+    PlayPause,
+    StepBack,
+    StepForward,
+    ToIn,
+    ToOut,
+    MarkIn,
+    MarkOut,
+    ToggleLoop,
+    Insert,
+    Overwrite,
+    Seek(Time),
+}
+
+#[derive(Default)]
+pub struct MonitorOut {
+    pub focused: bool,
+    pub actions: Vec<MonitorAction>,
+}
+
+#[derive(Clone, Debug)]
+enum HandleDrag {
+    Move { from: Pos2, x0: Xform },
+    Scale { from: Pos2, x0: Xform },
+    Rotate { from: Pos2, x0: Xform },
+}
+
+/// 0 means fit.
+pub const ZOOMS: [f32; 5] = [0.0, 25.0, 50.0, 100.0, 200.0];
+
+pub struct MonitorView {
+    pub kind: MonitorKind,
+    pub zoom: f32,
+    pub safe_margins: bool,
+    /// Source monitor transport (the program uses `AppCtx::playing`).
+    pub playing: bool,
+    drag: Option<(ItemId, EffectId, HandleDrag)>,
+}
+
+impl MonitorView {
+    pub fn new(kind: MonitorKind) -> MonitorView {
+        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None }
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>) -> MonitorOut {
+        let mut out = MonitorOut::default();
+        let full = ui.available_rect_before_wrap();
+        ui.allocate_rect(full, Sense::hover());
+        if ui.rect_contains_pointer(full) && ui.input(|i| i.pointer.any_pressed()) {
+            out.focused = true;
+        }
+        let id = ui.id().with(("monitor", self.kind as u8));
+        let p = ui.painter().clone();
+        p.rect_filled(full, CornerRadius::ZERO, theme::BG1);
+        let top = Rect::from_min_size(full.min, vec2(full.width(), 24.0));
+        let transport = Rect::from_min_max(pos2(full.left(), full.bottom() - 38.0), full.max);
+        let scrub = Rect::from_min_max(pos2(full.left() + 10.0, transport.top() - 16.0), pos2(full.right() - 10.0, transport.top() - 2.0));
+        let area = Rect::from_min_max(pos2(full.left() + 8.0, top.bottom() + 4.0), pos2(full.right() - 8.0, scrub.top() - 6.0));
+
+        let rate = cx.rate();
+        let (frame_px, title, time, duration, marks, media) = self.subject(cx);
+
+        // Header: what's showing, zoom, safe margins.
+        p.text(top.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, &title, theme::medium(11.5), theme::TEXT_DIM);
+        let zr = Rect::from_min_size(pos2(top.right() - 76.0, top.top() + 3.0), vec2(68.0, 18.0));
+        let zlabel = if self.zoom == 0.0 { "Fit".to_string() } else { format!("{:.0}%", self.zoom) };
+        let mut zoom = self.zoom;
+        ui.put(zr, |ui: &mut egui::Ui| {
+            egui::ComboBox::from_id_salt(id.with("zoom"))
+                .selected_text(zlabel)
+                .width(60.0)
+                .show_ui(ui, |ui| {
+                    for z in ZOOMS {
+                        let l = if z == 0.0 { "Fit".to_string() } else { format!("{z:.0}%") };
+                        ui.selectable_value(&mut zoom, z, l);
+                    }
+                })
+                .response
+        });
+        self.zoom = zoom;
+        let sm = Rect::from_min_size(pos2(zr.left() - 26.0, top.top() + 2.0), vec2(20.0, 20.0));
+        if icon_button(ui, sm, id.with("safe"), Icon::SafeMargins, self.safe_margins, "Safe Margins").clicked() {
+            self.safe_margins = !self.safe_margins;
+        }
+
+        // Picture.
+        let ppp = ui.ctx().pixels_per_point();
+        let canvas = canvas_rect(area, frame_px, self.zoom, ppp);
+        let pp = p.with_clip_rect(area);
+        pp.rect_filled(area, CornerRadius::ZERO, theme::BG0);
+        let max_size = [(canvas.width() * ppp).round().max(1.0) as u32, (canvas.height() * ppp).round().max(1.0) as u32];
+        let image = engine.and_then(|e| {
+            let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
+            e.frame(&req)
+        });
+        match image {
+            Some(img) => {
+                pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            None => {
+                pp.rect_filled(canvas, CornerRadius::ZERO, Color32::from_rgb(0x07, 0x07, 0x08));
+                pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
+                let msg = match (self.kind, media) {
+                    (MonitorKind::Source, None) => "No clip loaded\nDouble-click media in the bin",
+                    _ => "No preview engine connected",
+                };
+                let fps = rate.fps();
+                let fps_txt = if (fps - fps.round()).abs() < 0.001 { format!("{fps:.0}") } else { format!("{fps:.3}") };
+                let info = format!("{} x {}   {} fps", frame_px[0], frame_px[1], fps_txt);
+                pp.text(canvas.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, msg, theme::body(12.0), theme::TEXT_FAINT);
+                pp.text(canvas.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, info, theme::mono(10.5), theme::alpha(theme::TEXT_FAINT, 0.7));
+            }
+        }
+        if self.safe_margins {
+            let st = Stroke::new(1.0, Color32::from_white_alpha(70));
+            for k in [0.9, 0.8] {
+                let r = Rect::from_center_size(canvas.center(), canvas.size() * k);
+                pp.rect_stroke(r, CornerRadius::ZERO, st, StrokeKind::Middle);
+            }
+            let c = canvas.center();
+            pp.line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], st);
+            pp.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], st);
+        }
+        if self.kind == MonitorKind::Program {
+            self.handles(ui, cx, canvas, frame_px, id);
+        }
+
+        // Scrub bar.
+        self.scrub_bar(ui, &p, scrub, id, time, duration, marks, &mut out);
+
+        // Transport.
+        let tc = Rect::from_min_size(pos2(transport.left() + 8.0, transport.top() + 7.0), vec2(118.0, 24.0));
+        if let Some(t) = timecode_field(ui, id.with("tc"), tc, time, rate, theme::ACCENT, 14.0) {
+            out.actions.push(MonitorAction::Seek(t.max(Time::ZERO)));
+        }
+        let dur_text = match marks {
+            (Some(i), Some(o)) => format!("{}", (o - i).timecode(rate)),
+            _ => duration.timecode(rate),
+        };
+        p.text(pos2(transport.right() - 10.0, transport.center().y), Align2::RIGHT_CENTER, dur_text, theme::mono(12.0), theme::TEXT_DIM);
+        let playing = match self.kind {
+            MonitorKind::Program => cx.playing,
+            MonitorKind::Source => self.playing,
+        };
+        let mut buttons: Vec<(Icon, MonitorAction, &str, bool)> = vec![
+            (Icon::MarkIn, MonitorAction::MarkIn, "Mark In (I)", false),
+            (Icon::MarkOut, MonitorAction::MarkOut, "Mark Out (O)", false),
+            (Icon::ToIn, MonitorAction::ToIn, "Go to In (Shift+I)", false),
+            (Icon::StepBack, MonitorAction::StepBack, "Step Back (Left)", false),
+            (if playing { Icon::Pause } else { Icon::Play }, MonitorAction::PlayPause, "Play / Pause (Space)", playing),
+            (Icon::StepForward, MonitorAction::StepForward, "Step Forward (Right)", false),
+            (Icon::ToOut, MonitorAction::ToOut, "Go to Out (Shift+O)", false),
+            (Icon::Loop, MonitorAction::ToggleLoop, "Loop", cx.loop_playback),
+        ];
+        if self.kind == MonitorKind::Source {
+            buttons.push((Icon::Insert, MonitorAction::Insert, "Insert (,)", false));
+            buttons.push((Icon::Overwrite, MonitorAction::Overwrite, "Overwrite (.)", false));
+        }
+        let bw = 28.0;
+        let total = bw * buttons.len() as f32 + 10.0;
+        let mut x = transport.center().x - total / 2.0;
+        for (i, (icon, act, tip, on)) in buttons.into_iter().enumerate() {
+            if i == 3 || i == 7 || i == 8 {
+                x += 5.0;
+            }
+            let r = Rect::from_min_size(pos2(x, transport.top() + 6.0), vec2(bw - 2.0, 26.0));
+            let big = act == MonitorAction::PlayPause;
+            let resp = icon_button(ui, if big { r } else { r.shrink(2.0) }, id.with(("btn", i)), icon, on, tip);
+            if resp.clicked() {
+                out.actions.push(act);
+            }
+            x += bw;
+        }
+        out
+    }
+
+    /// (frame size in pixels, title, current time, duration, (in, out), source media).
+    fn subject(&self, cx: &AppCtx) -> ([u32; 2], String, Time, Time, (Option<Time>, Option<Time>), Option<MediaId>) {
+        let s = cx.sequence();
+        match self.kind {
+            MonitorKind::Program => ([s.settings.width, s.settings.height], format!("Program: {}", s.name), cx.playhead, s.duration(), (s.mark_in, s.mark_out), None),
+            MonitorKind::Source => match cx.source.and_then(|(m, i, o)| cx.project.media(m).map(|mi| (mi, i, o))) {
+                Some((m, i, o)) => {
+                    let (w, h) = m.info.display_size().unwrap_or((s.settings.width, s.settings.height));
+                    let d = if m.info.duration >= Time::MAX { cx.project.default_still_duration() } else { m.info.duration };
+                    ([w, h], format!("Source: {}", m.name), cx.source_time, d, (i, o), Some(m.id))
+                }
+                None => ([s.settings.width, s.settings.height], "Source: (no clip)".into(), Time::ZERO, Time::ZERO, (None, None), None),
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scrub_bar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: Id, time: Time, duration: Time, marks: (Option<Time>, Option<Time>), out: &mut MonitorOut) {
+        let total = duration.max(Time::from_secs(1.0));
+        let x = |t: Time| r.left() + (t.secs() / total.secs()) as f32 * r.width();
+        let mid = r.center().y;
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), mid - 1.5), pos2(r.right(), mid + 1.5)), CornerRadius::same(1), theme::BG3);
+        if marks.0.is_some() || marks.1.is_some() {
+            let a = x(marks.0.unwrap_or(Time::ZERO));
+            let b = x(marks.1.unwrap_or(total));
+            p.rect_filled(Rect::from_min_max(pos2(a, mid - 2.5), pos2(b, mid + 2.5)), CornerRadius::same(1), theme::alpha(theme::ACCENT, 0.5));
+        }
+        let px = x(time.min(total));
+        p.add(Shape::convex_polygon(vec![pos2(px - 5.0, r.top()), pos2(px + 5.0, r.top()), pos2(px, r.top() + 7.0)], theme::ACCENT, Stroke::NONE));
+        p.vline(px, (r.top() + 6.0)..=r.bottom(), Stroke::new(1.0, theme::ACCENT));
+        let resp = ui.interact(r, id.with("scrub"), Sense::click_and_drag());
+        if resp.dragged() || resp.clicked() {
+            if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
+                let k = ((pt.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
+                out.actions.push(MonitorAction::Seek(Time::from_secs(total.secs() * k)));
+            }
+        }
+    }
+
+    /// Transform handles for the first selected video clip under the playhead.
+    fn handles(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, canvas: Rect, frame_px: [u32; 2], id: Id) {
+        let frame = [frame_px[0] as f64, frame_px[1] as f64];
+        let k = canvas.width() as f64 / frame[0].max(1.0);
+        let to_screen = |q: [f64; 2]| pos2(canvas.left() + (q[0] * k) as f32, canvas.top() + (q[1] * k) as f32);
+        let to_frame = |p: Pos2| [((p.x - canvas.left()) as f64) / k, ((p.y - canvas.top()) as f64) / k];
+
+        let target = transform_target(cx);
+        let Some((item, effect, local, x, media_px)) = target else {
+            if let Some(_d) = self.drag.take() {
+                cx.history.commit(&mut cx.project);
+            }
+            return;
+        };
+        let q = overlay::corners(&x, media_px, frame);
+        let rh = overlay::rotate_handle(&x, media_px, frame, 26.0 / k);
+        let pts: Vec<Pos2> = q.iter().map(|c| to_screen(*c)).collect();
+        let p = ui.painter().with_clip_rect(canvas.expand(40.0));
+        p.add(Shape::closed_line(pts.clone(), Stroke::new(1.0, theme::ACCENT)));
+        let top_mid = pos2((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0);
+        let rh_s = to_screen(rh);
+        p.line_segment([top_mid, rh_s], Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.7)));
+        p.circle(rh_s, 4.5, theme::BG0, Stroke::new(1.5, theme::ACCENT));
+        for c in &pts {
+            let r = Rect::from_center_size(*c, vec2(8.0, 8.0));
+            p.rect(r, CornerRadius::ZERO, theme::BG0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Middle);
+        }
+        p.circle_stroke(to_screen(overlay::pivot(&x, frame)), 3.0, Stroke::new(1.0, theme::alpha(theme::ACCENT, 0.8)));
+
+        let resp = ui.interact(canvas.expand(30.0), id.with("handles"), Sense::click_and_drag());
+        let ptr = ui.input(|i| i.pointer.latest_pos());
+        let hover_kind = |pt: Pos2| -> Option<u8> {
+            if pt.distance(rh_s) <= 8.0 {
+                Some(2)
+            } else if pts.iter().any(|c| c.distance(pt) <= 8.0) {
+                Some(1)
+            } else if overlay::inside(&q, to_frame(pt)) {
+                Some(0)
+            } else {
+                None
+            }
+        };
+        if let Some(pt) = ptr {
+            if resp.hovered() || resp.dragged() {
+                let kind = match &self.drag {
+                    Some((_, _, HandleDrag::Move { .. })) => Some(0),
+                    Some((_, _, HandleDrag::Scale { .. })) => Some(1),
+                    Some((_, _, HandleDrag::Rotate { .. })) => Some(2),
+                    None => hover_kind(pt),
+                };
+                match kind {
+                    Some(0) => ui.ctx().set_cursor_icon(egui::CursorIcon::Move),
+                    Some(1) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe),
+                    Some(2) => ui.ctx().set_cursor_icon(egui::CursorIcon::Alias),
+                    _ => {}
+                }
+            }
+        }
+        if resp.drag_started() {
+            if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
+                let d = match hover_kind(start) {
+                    Some(0) => Some(HandleDrag::Move { from: start, x0: x.clone() }),
+                    Some(1) => Some(HandleDrag::Scale { from: start, x0: x.clone() }),
+                    Some(2) => Some(HandleDrag::Rotate { from: start, x0: x.clone() }),
+                    _ => None,
+                };
+                if let Some(d) = d {
+                    let label = match d {
+                        HandleDrag::Move { .. } => "Move in Frame",
+                        HandleDrag::Scale { .. } => "Scale",
+                        HandleDrag::Rotate { .. } => "Rotate",
+                    };
+                    cx.history.begin(label, &cx.project);
+                    self.drag = Some((item, effect, d));
+                }
+            }
+        }
+        if let (Some((it, eff, d)), Some(pt)) = (&self.drag, ptr) {
+            if resp.dragged() {
+                let seq = cx.seq;
+                let shift = ui.input(|i| i.modifiers.shift);
+                let (name, value) = match d {
+                    HandleDrag::Move { from, x0 } => {
+                        let df = [((pt.x - from.x) as f64) / k, ((pt.y - from.y) as f64) / k];
+                        ("position", Value::Vec2(overlay::moved(x0, frame, df)))
+                    }
+                    HandleDrag::Scale { from, x0 } => ("scale", Value::Float(overlay::scaled(x0, frame, to_frame(*from), to_frame(pt)))),
+                    HandleDrag::Rotate { from, x0 } => ("rotation", Value::Float(overlay::rotated(x0, frame, to_frame(*from), to_frame(pt), shift))),
+                };
+                let _ = cx.project.set_param(seq, *it, *eff, name, value, Some(local));
+            }
+        }
+        if resp.drag_stopped() && self.drag.take().is_some() {
+            cx.history.commit(&mut cx.project);
+        }
+    }
+}
+
+/// Selected video clip under the playhead with a transform: (item, effect, local time, values,
+/// media pixel size).
+fn transform_target(cx: &AppCtx) -> Option<(ItemId, EffectId, Time, Xform, [f64; 2])> {
+    let s = cx.sequence();
+    let frame = [s.settings.width as f64, s.settings.height as f64];
+    for id in &cx.selection.items {
+        let Some(track) = s.track_of(*id) else { continue };
+        if track.kind != TrackKind::Video || track.hidden {
+            continue;
+        }
+        let Some(it) = s.item(*id) else { continue };
+        if !it.enabled || !it.range().contains(cx.playhead) {
+            continue;
+        }
+        let Some(e) = it.effect("razor.transform") else { continue };
+        let local = cx.playhead - it.start;
+        let f = |n: &str, d: f64| e.get(n, local).map(|v| v.f()).unwrap_or(d);
+        let v2 = |n: &str, d: [f64; 2]| e.get(n, local).map(|v| v.as_vec2()).unwrap_or(d);
+        let x = Xform {
+            fit: e.get("fit", local).map(|v| v.as_str().to_string()).unwrap_or_else(|| "fit".into()),
+            position: v2("position", [0.5, 0.5]),
+            scale: f("scale", 100.0),
+            scale_x: f("scale_x", 100.0),
+            scale_y: f("scale_y", 100.0),
+            rotation: f("rotation", 0.0),
+            anchor: v2("anchor", [0.5, 0.5]),
+        };
+        let media_px = match &it.kind {
+            ItemKind::Media { media, .. } => cx.project.media(*media).and_then(|m| m.info.display_size()).map(|(w, h)| [w as f64, h as f64]).unwrap_or(frame),
+            _ => frame,
+        };
+        return Some((it.id, e.id, local, x, media_px));
+    }
+    None
+}
+
+/// Where the picture goes in the monitor: fit (zoom 0) or a fixed percentage of the frame's
+/// pixel size, centered.
+pub fn canvas_rect(area: Rect, frame_px: [u32; 2], zoom: f32, ppp: f32) -> Rect {
+    let (fw, fh) = (frame_px[0].max(1) as f32, frame_px[1].max(1) as f32);
+    let size = if zoom <= 0.0 {
+        let k = (area.width() / fw).min(area.height() / fh);
+        vec2(fw * k, fh * k)
+    } else {
+        vec2(fw, fh) * (zoom / 100.0) / ppp
+    };
+    let r = Rect::from_center_size(area.center(), size);
+    // Snap to whole pixels so the frame border stays crisp.
+    Rect::from_min_size(pos2(r.left().round(), r.top().round()), vec2(r.width().round(), r.height().round()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_fits_and_zooms() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let fit = canvas_rect(area, [1080, 1920], 0.0, 1.0);
+        assert_eq!(fit.height(), 600.0);
+        assert!((fit.width() - 337.5).abs() <= 1.0);
+        assert!((fit.center().x - 400.0).abs() <= 1.0);
+        let half = canvas_rect(area, [1920, 1080], 50.0, 1.0);
+        assert_eq!(half.width(), 960.0);
+        let hidpi = canvas_rect(area, [1920, 1080], 100.0, 2.0);
+        assert_eq!(hidpi.width(), 960.0);
+    }
+}

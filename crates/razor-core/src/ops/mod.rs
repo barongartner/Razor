@@ -9,10 +9,14 @@
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //!   rate stretch, speed, gaps, add clip
 //! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
+//! - `shell.rs`: in/out marks, sequence settings, adding media to the bin, clipboard copy and
+//!   paste, duplicate, title clips (shell agent)
 //! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
 //!   `lib.rs` docs as they arrive
 
 mod effects;
+mod shell;
 mod timeline;
 
+pub use shell::*;
 pub use timeline::*;

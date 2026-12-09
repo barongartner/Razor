@@ -1,14 +1,248 @@
 //! Razor. The app-shell agent owns this file, `app.rs`, `ctx.rs`, `panel.rs`, `theme.rs`,
-//! `timeline/` and `monitors/`. The panels agent owns `panels/`.
+//! `timeline/`, `monitors/` and `shell/`. The panels agent owns `panels/` (picked up
+//! automatically: build.rs sets `razor_panels` when `src/panels/mod.rs` exists).
+//!
+//! Usage:
+//!   Razor.exe [project.razor]
+//!   Razor.exe mcp --port P --token T      the MCP bridge Claude talks to (razor-ai)
+//!   Razor.exe demo <out.razor> [cuts]     write the demo edit used for screenshots
+//!   Razor.exe gpus                        list GPUs and the one Razor would pick
+//!
+//! Env: RAZOR_GPU=dx12|vulkan|amd|intel picks the GPU; RAZOR_SHOT / RAZOR_BENCH (see
+//! shell/shot.rs) render screenshots and benchmarks.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
 mod ctx;
+mod monitors;
 mod panel;
+#[cfg(razor_panels)]
+mod panels;
+mod shell;
+mod theme;
+mod timeline;
 
 use eframe::egui;
+use eframe::wgpu;
+use razor_core::Project;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn arg_value(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+/// Score an adapter: the R7 (AMD) on DX12 first, Vulkan next, then the Intel HD 4600. The GT
+/// 730 is never used.
+fn adapter_score(info: &wgpu::AdapterInfo, prefer: &str) -> Option<i32> {
+    if info.name.contains("GT 730") || info.device_type == wgpu::DeviceType::Cpu {
+        return None;
+    }
+    let mut s = match info.vendor {
+        0x1002 => 300,
+        0x8086 => 200,
+        0x10de => 50,
+        _ => 100,
+    };
+    s += match info.backend {
+        wgpu::Backend::Dx12 => 20,
+        wgpu::Backend::Vulkan => 10,
+        _ => 0,
+    };
+    if info.device_type == wgpu::DeviceType::DiscreteGpu {
+        s += 5;
+    }
+    match prefer {
+        "intel" if info.vendor == 0x8086 => s += 500,
+        "amd" if info.vendor == 0x1002 => s += 500,
+        _ => {}
+    }
+    Some(s)
+}
+
+fn gpu_pref() -> String {
+    std::env::var("RAZOR_GPU").unwrap_or_default().to_ascii_lowercase()
+}
+
+fn backends(pref: &str) -> wgpu::Backends {
+    match pref {
+        "dx12" => wgpu::Backends::DX12,
+        "vulkan" => wgpu::Backends::VULKAN,
+        _ => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+    }
+}
+
+fn wgpu_options(bench: bool) -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{SurfaceConfig, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let pref = gpu_pref();
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = backends(&pref);
+    setup.power_preference = wgpu::PowerPreference::HighPerformance;
+    let p2 = pref.clone();
+    setup.native_adapter_selector = Some(Arc::new(move |adapters: &[wgpu::Adapter], surface: Option<&wgpu::Surface<'_>>| {
+        let mut best: Option<(i32, &wgpu::Adapter)> = None;
+        for a in adapters {
+            let info = a.get_info();
+            let ok_surface = surface.map(|s| a.is_surface_supported(s)).unwrap_or(true);
+            let score = adapter_score(&info, &p2).filter(|_| ok_surface);
+            eprintln!("Razor: adapter {} ({:?}, vendor {:#06x}) score {:?}", info.name, info.backend, info.vendor, score);
+            if let Some(s) = score {
+                if best.map(|b| s > b.0).unwrap_or(true) {
+                    best = Some((s, a));
+                }
+            }
+        }
+        best.map(|b| b.1.clone()).ok_or_else(|| "no usable GPU (the GT 730 is excluded)".to_string())
+    }));
+    let surface = if bench {
+        SurfaceConfig { present_mode: wgpu::PresentMode::AutoNoVsync, desired_maximum_frame_latency: Some(1) }
+    } else {
+        SurfaceConfig::LOW_LATENCY
+    };
+    WgpuConfiguration { surface, wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
+}
+
+fn list_gpus() {
+    let pref = gpu_pref();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(&pref), ..wgpu::InstanceDescriptor::new_without_display_handle() });
+    let adapters = pollster_block(instance.enumerate_adapters(backends(&pref)));
+    let mut best: Option<(i32, String)> = None;
+    for a in &adapters {
+        let i = a.get_info();
+        let s = adapter_score(&i, &pref);
+        println!("{:<40} {:?}  vendor {:#06x}  {:?}  driver {}  score {:?}", i.name, i.backend, i.vendor, i.device_type, i.driver_info, s);
+        if let Some(s) = s {
+            if best.as_ref().map(|b| s > b.0).unwrap_or(true) {
+                best = Some((s, format!("{} ({:?})", i.name, i.backend)));
+            }
+        }
+    }
+    println!("Razor would use: {}", best.map(|b| b.1).unwrap_or_else(|| "nothing".into()));
+}
+
+/// Tiny executor for the one async wgpu call in `gpus` (no extra dependency).
+fn pollster_block<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+    fn noop(_: *const ()) {}
+    fn clone(p: *const ()) -> RawWaker {
+        RawWaker::new(p, &VTABLE)
+    }
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+    let mut cx = Context::from_waker(&waker);
+    let mut f = std::pin::pin!(f);
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
+}
 
 fn main() {
-    let _ = std::mem::size_of::<ctx::AppCtx>();
-    let _: Option<&dyn panel::Panel> = None;
-    let _ = egui::Context::default;
-    println!("Razor");
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("mcp") => {
+            let port = arg_value(&args, "--port");
+            let token = arg_value(&args, "--token");
+            // TODO(integration): dispatch to razor-ai's bridge once it lands, e.g.
+            //     razor_ai::bridge::run(port, token)
+            // The bridge talks MCP over stdio to `claude -p` and forwards tool calls to the
+            // running editor on 127.0.0.1:<port>, authenticated with <token>. The editor side
+            // (a listener that applies edits on the UI thread inside one History transaction
+            // per Claude message) also lands with razor-ai.
+            eprintln!("Razor: MCP bridge isn't built yet (port {:?}, token given: {})", port, token.is_some());
+            std::process::exit(2);
+        }
+        Some("demo") => {
+            let Some(out) = args.get(2) else {
+                eprintln!("usage: Razor demo <out.razor> [cuts]");
+                std::process::exit(2);
+            };
+            let cuts = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(120);
+            let Some(prober) = shell::import::FfprobeProber::find() else {
+                eprintln!("Razor: ffprobe.exe not found");
+                std::process::exit(1);
+            };
+            match shell::demo::build(&prober, cuts) {
+                Ok(p) => {
+                    if let Err(e) = p.save(std::path::Path::new(out)) {
+                        eprintln!("Razor: couldn't write {out}: {e}");
+                        std::process::exit(1);
+                    }
+                    let s = p.active().unwrap();
+                    println!("Wrote {out}: {} items, {}", s.items().count(), s.duration().timecode(s.settings.rate));
+                }
+                Err(e) => {
+                    eprintln!("Razor: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        Some("gpus") => {
+            list_gpus();
+            return;
+        }
+        _ => {}
+    }
+
+    let shot = shell::shot::ShotPlan::from_env();
+    let mut path: Option<PathBuf> = args.get(1).filter(|a| !a.starts_with('-')).map(PathBuf::from);
+    if let Some(s) = &shot {
+        if let Some(p) = &s.project {
+            path = Some(p.clone());
+        }
+    }
+    let mut project = None;
+    if let Some(n) = shot.as_ref().and_then(|s| s.demo) {
+        if let Some(prober) = shell::import::FfprobeProber::find() {
+            match shell::demo::build(&prober, n) {
+                Ok(p) => project = Some(p),
+                Err(e) => eprintln!("Razor: demo failed: {e}"),
+            }
+        }
+        path = None;
+    }
+    let project = match (project, &path) {
+        (Some(p), _) => p,
+        (None, Some(p)) => match Project::load(p) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Razor: couldn't open {}: {e}", p.display());
+                path = None;
+                Project::new("Untitled")
+            }
+        },
+        (None, None) => Project::new("Untitled"),
+    };
+
+    let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false);
+    let mut viewport = egui::ViewportBuilder::default().with_title("Razor").with_min_inner_size([960.0, 600.0]).with_app_id("razor");
+    viewport = if shot.is_some() { viewport.with_inner_size([1904.0, 1150.0]).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
+    let settings_dir = shell::paths::settings_dir();
+    let _ = std::fs::create_dir_all(&settings_dir);
+    let options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options: wgpu_options(bench),
+        persist_window: shot.is_none(),
+        persistence_path: Some(settings_dir.join("Window.ron")),
+        clipboard_shortcuts: false,
+        dithering: false,
+        ..Default::default()
+    };
+    let res = eframe::run_native(
+        "Razor",
+        options,
+        Box::new(move |cc| {
+            let app = app::RazorApp::new(cc, project, path, shot);
+            Ok(Box::new(app))
+        }),
+    );
+    if let Err(e) = res {
+        eprintln!("Razor: {e}");
+        std::process::exit(1);
+    }
 }

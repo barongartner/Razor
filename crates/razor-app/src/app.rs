@@ -1,0 +1,994 @@
+//! The editor window: menu bar, docked pages, status bar, shortcuts, playback clock, project
+//! files, import and autosave. Repaints only while playing or when something changes, so an
+//! idle Razor sits near 0% CPU.
+
+use crate::ctx::{AppCtx, Command};
+use crate::monitors::{MonitorAction, MonitorKind, MonitorSource, MonitorView, Transport};
+use crate::panel::Panel;
+use crate::shell::dock::{self, DockViewer, Focus};
+use crate::shell::import::{self, Importer, MediaProber, Placement};
+use crate::shell::keymap::{Keymap, ShortcutEditor};
+use crate::shell::menus::{self, MenuCmd, MenuState};
+use crate::shell::pages::{self, Page};
+use crate::shell::project_io::{IoEvent, Pick, ProjectIo, Settings};
+use crate::shell::shot::{Shooter, ShotPlan, Stats};
+use crate::shell::status::{self, StatusInfo, StatusLine};
+use crate::theme;
+use crate::timeline::script::{Script, ScriptKind};
+use crate::timeline::visuals::{ClipVisuals, NoVisuals};
+use crate::timeline::TimelineView;
+use eframe::egui::{self, Color32, Frame, Margin};
+use egui_dock::{DockArea, DockState};
+use razor_core::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What to do once the "save changes?" question is answered.
+#[derive(Clone, Debug)]
+pub enum AfterConfirm {
+    New,
+    Open(Option<PathBuf>),
+    Quit,
+}
+
+pub struct SpeedDialog {
+    pub items: Vec<ItemId>,
+    pub percent: f64,
+    pub reverse: bool,
+    pub ripple: bool,
+}
+
+pub struct RazorApp {
+    pub cx: AppCtx,
+    pub timeline: TimelineView,
+    pub program: MonitorView,
+    pub source: MonitorView,
+    pub panels: Vec<Box<dyn Panel>>,
+    /// The playback engine after the merge. None draws the "no engine" frame.
+    pub engine: Option<Box<dyn MonitorSource>>,
+    pub visuals: Box<dyn ClipVisuals>,
+    pub prober: Option<Arc<dyn MediaProber>>,
+    pub importer: Importer,
+    pub io: ProjectIo,
+    pub settings: Settings,
+    pub keymap: Keymap,
+    pub shortcut_editor: ShortcutEditor,
+    pub page: Page,
+    pub docks: HashMap<Page, DockState<String>>,
+    pub focus: Focus,
+    pub status: StatusLine,
+    clock: Option<(Instant, Time, f64)>,
+    source_clock: Option<(Instant, Time)>,
+    play_range: Option<TimeRange>,
+    pub confirm: Option<AfterConfirm>,
+    pub speed_dialog: Option<SpeedDialog>,
+    pub about: bool,
+    pub gpu: String,
+    pub fonts: theme::FontReport,
+    frame_ms: f32,
+    title_shown: String,
+    settings_dirty: bool,
+    fullscreen: bool,
+    quit_confirmed: bool,
+    shooter: Option<Shooter>,
+    bench: Vec<Stats>,
+    bench_queue: Vec<(ScriptKind, String)>,
+    last_cpu: f32,
+}
+
+impl RazorApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>) -> RazorApp {
+        let fonts = theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx);
+        let settings = Settings::load();
+        let keymap = Keymap::from_saved(&settings.keymap);
+        let mut docks = HashMap::new();
+        for p in Page::ALL {
+            let saved = settings.layouts.get(p.key()).and_then(|v| serde_json::from_value::<DockState<String>>(v.clone()).ok());
+            docks.insert(p, saved.unwrap_or_else(|| pages::default_layout(p)));
+        }
+        let gpu = cc
+            .wgpu_render_state
+            .as_ref()
+            .map(|rs| {
+                let i = rs.adapter.get_info();
+                format!("{} ({:?})", i.name.trim(), i.backend)
+            })
+            .unwrap_or_else(|| "no GPU".into());
+        eprintln!("Razor: GPU {gpu}");
+        let mut timeline = TimelineView { snapping: settings.snapping, linked_selection: settings.linked_selection, ..Default::default() };
+        let mut program = MonitorView::new(MonitorKind::Program);
+        program.safe_margins = settings.safe_margins;
+        let page = shot.as_ref().and_then(|s| s.page).or_else(|| Page::from_key(&settings.page)).unwrap_or(Page::Edit);
+        let mut cx = AppCtx::new(project);
+        cx.project_path = path.clone();
+        let mut io = ProjectIo::default();
+        io.reset_autosave(cx.project.revision);
+        let mut app = RazorApp {
+            cx,
+            timeline: TimelineView::default(),
+            program,
+            source: MonitorView::new(MonitorKind::Source),
+            panels: dock::external_panels(),
+            engine: None,
+            visuals: Box::new(NoVisuals),
+            prober: import::FfprobeProber::find().map(|p| Arc::new(p) as Arc<dyn MediaProber>),
+            importer: Importer::default(),
+            io,
+            settings,
+            keymap,
+            shortcut_editor: ShortcutEditor::default(),
+            page,
+            docks,
+            focus: Focus::Timeline,
+            status: StatusLine::default(),
+            clock: None,
+            source_clock: None,
+            play_range: None,
+            confirm: None,
+            speed_dialog: None,
+            about: false,
+            gpu,
+            fonts,
+            frame_ms: 0.0,
+            title_shown: String::new(),
+            settings_dirty: false,
+            fullscreen: false,
+            quit_confirmed: false,
+            shooter: None,
+            bench: Vec::new(),
+            bench_queue: Vec::new(),
+            last_cpu: 0.0,
+        };
+        std::mem::swap(&mut app.timeline, &mut timeline);
+        if let Some(p) = path {
+            app.settings.add_recent(&p);
+            app.settings_dirty = true;
+        }
+        if app.prober.is_none() {
+            app.status.set("Import isn't wired: ffprobe.exe not found and razor-media's prober isn't connected yet".into());
+        }
+        if let Some(plan) = shot {
+            app.setup_shot(&plan);
+            app.shooter = Some(Shooter::new(plan));
+        }
+        app
+    }
+
+    fn setup_shot(&mut self, plan: &ShotPlan) {
+        if let Some(t) = plan.playhead {
+            self.cx.playhead = Time::from_secs(t).round_frame(self.cx.rate());
+        }
+        if let Some(pps) = plan.pps {
+            self.timeline.pps = pps;
+            self.timeline.scroll = (self.cx.playhead.secs() - 900.0 / pps).max(0.0);
+            // Keep the explicit zoom instead of fitting on the first frame.
+            self.timeline.skip_fit(self.cx.seq);
+        }
+        if plan.select {
+            let s = self.cx.sequence();
+            let item = s.video_tracks.first().and_then(|t| t.item_at(self.cx.playhead).map(|i| t.items[i].id));
+            if let Some(i) = item {
+                self.cx.selection.items = self.cx.project.expand_linked(self.cx.seq, &[i]);
+            }
+        }
+        if plan.safe {
+            self.program.safe_margins = true;
+        }
+        if let Some(t) = &plan.tool {
+            if let Some(tool) = crate::timeline::Tool::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(t)) {
+                self.timeline.tool = tool;
+            }
+        }
+        match plan.drag.as_deref() {
+            Some("move") => self.timeline.script = Some(Script::new(ScriptKind::Move, 24, true)),
+            Some("trim") => self.timeline.script = Some(Script::new(ScriptKind::Trim, 24, true)),
+            _ => {}
+        }
+        if let Some(n) = plan.bench {
+            self.bench_queue = vec![
+                (ScriptKind::ZoomSweep, format!("Zoom sweep, fit to frame level and back ({n} frames)")),
+                (ScriptKind::Scroll, format!("Scroll through the whole sequence ({n} frames)")),
+                (ScriptKind::Move, format!("Dragging a linked clip with snapping and ghosts ({n} frames)")),
+                (ScriptKind::Trim, format!("Live ripple trim, re-applied every frame ({n} frames)")),
+            ];
+            self.bench_queue.reverse();
+        }
+    }
+
+    pub fn page_dock(&mut self) -> &mut DockState<String> {
+        let page = self.page;
+        self.docks.entry(page).or_insert_with(|| pages::default_layout(page))
+    }
+
+    pub fn fullscreen_toggle(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+    }
+
+    pub fn mark_settings_dirty(&mut self) {
+        self.settings_dirty = true;
+    }
+
+    pub fn set_page(&mut self, p: Page) {
+        if self.page != p {
+            self.page = p;
+            self.settings.page = p.key().into();
+            self.settings_dirty = true;
+        }
+    }
+
+    // ---- playback ----------------------------------------------------------------------
+
+    pub fn play(&mut self, speed: f64) {
+        self.cx.speed = speed;
+        self.cx.playing = true;
+        self.clock = Some((Instant::now(), self.cx.playhead, speed));
+        if let Some(e) = &mut self.engine {
+            e.transport(Transport::Play { speed });
+        }
+    }
+
+    pub fn pause(&mut self) {
+        self.cx.playing = false;
+        self.clock = None;
+        self.play_range = None;
+        if let Some(e) = &mut self.engine {
+            e.transport(Transport::Pause);
+        }
+    }
+
+    pub fn toggle_play(&mut self) {
+        if self.cx.playing {
+            self.pause();
+        } else {
+            self.play(1.0);
+        }
+    }
+
+    pub fn play_in_to_out(&mut self) {
+        let s = self.cx.sequence();
+        let a = s.mark_in.unwrap_or(Time::ZERO);
+        let b = s.mark_out.unwrap_or(s.duration());
+        if b <= a {
+            return;
+        }
+        self.seek(a);
+        self.play(1.0);
+        self.play_range = Some(TimeRange::new(a, b));
+    }
+
+    pub fn seek(&mut self, t: Time) {
+        let t = t.max(Time::ZERO);
+        self.cx.playhead = t;
+        if self.cx.playing {
+            self.clock = Some((Instant::now(), t, self.cx.speed));
+        }
+        if let Some(e) = &mut self.engine {
+            e.transport(Transport::Seek(t));
+        }
+    }
+
+    /// J/K/L: each L doubles forward speed up to 8x, each J the same in reverse, K stops.
+    pub fn shuttle(&mut self, dir: i32) {
+        if dir == 0 {
+            self.pause();
+            self.cx.speed = 1.0;
+            return;
+        }
+        let cur = if self.cx.playing { self.cx.speed } else { 0.0 };
+        let next = if dir > 0 {
+            if cur <= 0.0 { 1.0 } else { (cur * 2.0).min(8.0) }
+        } else if cur >= 0.0 {
+            -1.0
+        } else {
+            (cur * 2.0).max(-8.0)
+        };
+        self.play(next);
+    }
+
+    fn advance_playback(&mut self, ctx: &egui::Context) {
+        if self.cx.playing {
+            let end = self.cx.sequence().duration();
+            let engine_now = self.engine.as_mut().and_then(|e| e.clock());
+            let t = match (engine_now, self.clock) {
+                (Some(t), _) => t,
+                (None, Some((at, from, speed))) => from + Time::from_secs(at.elapsed().as_secs_f64() * speed),
+                _ => self.cx.playhead,
+            };
+            let range = self.play_range.unwrap_or(TimeRange::new(Time::ZERO, end));
+            let mut t = t.floor_frame(self.cx.rate());
+            if t >= range.end {
+                if self.cx.loop_playback && range.duration() > Time::ZERO {
+                    self.seek(range.start);
+                    t = range.start;
+                } else {
+                    t = range.end;
+                    self.pause();
+                }
+            } else if t <= Time::ZERO && self.cx.speed < 0.0 {
+                t = Time::ZERO;
+                self.pause();
+            }
+            self.cx.playhead = t;
+            ctx.request_repaint();
+        }
+        if self.source.playing {
+            let len = self.source_len();
+            if let Some((at, from)) = self.source_clock {
+                let mut t = from + Time::from_secs(at.elapsed().as_secs_f64());
+                let out = self.cx.source.and_then(|s| s.2).unwrap_or(len).min(len);
+                if t >= out {
+                    t = out;
+                    self.source.playing = false;
+                    self.source_clock = None;
+                }
+                self.cx.source_time = t;
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn source_len(&self) -> Time {
+        self.cx
+            .source
+            .and_then(|(m, _, _)| self.cx.project.media(m))
+            .map(|m| if m.info.duration >= Time::MAX { self.cx.project.default_still_duration() } else { m.info.duration })
+            .unwrap_or(Time::ZERO)
+    }
+
+    pub fn source_toggle(&mut self) {
+        if self.cx.source.is_none() {
+            return;
+        }
+        self.source.playing = !self.source.playing;
+        self.source_clock = self.source.playing.then(|| (Instant::now(), self.cx.source_time));
+    }
+
+    pub fn source_seek(&mut self, t: Time) {
+        let len = self.source_len();
+        self.cx.source_time = t.clamp(Time::ZERO, len);
+        if self.source.playing {
+            self.source_clock = Some((Instant::now(), self.cx.source_time));
+        }
+    }
+
+    // ---- commands from panels -------------------------------------------------------------
+
+    fn run_commands(&mut self, ctx: &egui::Context) {
+        let cmds = std::mem::take(&mut self.cx.commands);
+        for c in cmds {
+            match c {
+                Command::Seek(t) => {
+                    self.seek(t);
+                }
+                Command::Play => self.play(1.0),
+                Command::Pause => self.pause(),
+                Command::TogglePlay => self.toggle_play(),
+                Command::Shuttle(s) => {
+                    if s == 0.0 {
+                        self.pause();
+                    } else {
+                        self.play(s);
+                    }
+                }
+                Command::OpenSource(m) => {
+                    if self.cx.source.map(|s| s.0) != Some(m) {
+                        self.cx.source = Some((m, None, None));
+                        self.cx.source_time = Time::ZERO;
+                        self.source.playing = false;
+                    }
+                    self.focus = Focus::Source;
+                    self.show_panel(pages::SOURCE);
+                }
+                Command::Import(paths) => {
+                    if paths.is_empty() {
+                        self.io.pick(Pick::Import, None, ctx);
+                    } else {
+                        self.import(paths, None, ctx);
+                    }
+                }
+                Command::Export => self.set_page(Page::Export),
+                Command::SaveProject => self.save(false, ctx),
+                Command::SaveProjectAs => self.save(true, ctx),
+                Command::Status(s) => self.status.set(s),
+                Command::Undo => self.undo(),
+                Command::Redo => self.redo(),
+                Command::NewProject => self.request(AfterConfirm::New, ctx),
+                Command::OpenProject(p) => self.request(AfterConfirm::Open(p), ctx),
+                Command::EditSource { overwrite } => crate::timeline::edit::edit_source(&mut self.cx, overwrite),
+                Command::ShowPage(name) => {
+                    if let Some(p) = Page::from_key(&name) {
+                        self.set_page(p);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn undo(&mut self) {
+        if self.cx.history.in_transaction() {
+            return;
+        }
+        let label = self.cx.history.undo_label().map(|s| s.to_string());
+        if self.cx.history.undo(&mut self.cx.project) {
+            self.cx.prune_selection();
+            self.status.set(format!("Undo {}", label.unwrap_or_default()));
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.cx.history.in_transaction() {
+            return;
+        }
+        let label = self.cx.history.redo_label().map(|s| s.to_string());
+        if self.cx.history.redo(&mut self.cx.project) {
+            self.cx.prune_selection();
+            self.status.set(format!("Redo {}", label.unwrap_or_default()));
+        }
+    }
+
+    pub fn import(&mut self, paths: Vec<PathBuf>, place: Option<Placement>, ctx: &egui::Context) {
+        match &self.prober {
+            Some(p) => {
+                self.importer.start(p.clone(), paths, place, ctx.clone());
+                self.status.set("Importing...".into());
+            }
+            None => self.status.set("Import isn't wired yet: no prober (ffprobe.exe not found, razor-media not connected)".into()),
+        }
+    }
+
+    // ---- project files -----------------------------------------------------------------
+
+    pub fn save(&mut self, save_as: bool, ctx: &egui::Context) {
+        match (&self.cx.project_path, save_as) {
+            (Some(p), false) => {
+                let p = p.clone();
+                self.io.save(&self.cx.project, p, false, ctx);
+            }
+            _ => {
+                let dir = self.cx.project_path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())).or_else(|| Some(crate::shell::paths::projects_dir()));
+                if let Some(d) = &dir {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                self.io.pick(Pick::SaveAs, dir, ctx);
+            }
+        }
+    }
+
+    /// New/Open/Quit, asking about unsaved changes first.
+    pub fn request(&mut self, what: AfterConfirm, ctx: &egui::Context) {
+        if self.cx.dirty() {
+            self.confirm = Some(what);
+        } else {
+            self.proceed(what, ctx);
+        }
+    }
+
+    fn proceed(&mut self, what: AfterConfirm, ctx: &egui::Context) {
+        match what {
+            AfterConfirm::New => {
+                self.pause();
+                self.cx.replace_project(Project::new("Untitled"), None);
+                self.io.reset_autosave(self.cx.project.revision);
+                self.timeline.fit();
+                self.status.set("New project".into());
+            }
+            AfterConfirm::Open(Some(p)) => self.io.open(p, ctx),
+            AfterConfirm::Open(None) => {
+                let dir = self.settings.recent.first().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+                self.io.pick(Pick::Open, dir, ctx);
+            }
+            AfterConfirm::Quit => {
+                self.quit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        for ev in self.io.poll() {
+            match ev {
+                IoEvent::Saved { path, revision, autosave } => {
+                    if !autosave {
+                        if self.cx.project_path.as_ref() != Some(&path) {
+                            self.cx.project_path = Some(path.clone());
+                        }
+                        self.cx.saved_revision = self.cx.saved_revision.max(revision);
+                        self.settings.add_recent(&path);
+                        self.settings_dirty = true;
+                        self.status.set(format!("Saved {}", path.display()));
+                    }
+                }
+                IoEvent::SaveFailed { path, error, autosave } => {
+                    self.status.set(format!("{} failed for {}: {error}", if autosave { "Autosave" } else { "Save" }, path.display()));
+                }
+                IoEvent::Opened { path, project } => {
+                    self.pause();
+                    self.cx.replace_project(*project, Some(path.clone()));
+                    self.io.reset_autosave(self.cx.project.revision);
+                    self.timeline.fit();
+                    self.settings.add_recent(&path);
+                    self.settings_dirty = true;
+                    self.status.set(format!("Opened {}", path.display()));
+                }
+                IoEvent::OpenFailed { path, error } => {
+                    self.settings.recent.retain(|r| r != &path);
+                    self.settings_dirty = true;
+                    self.status.set(format!("Couldn't open {}: {error}", path.display()));
+                }
+                IoEvent::Picked { pick, paths } => match pick {
+                    Pick::Open => {
+                        if let Some(p) = paths.into_iter().next() {
+                            self.io.open(p, ctx);
+                        }
+                    }
+                    Pick::SaveAs => {
+                        if let Some(mut p) = paths.into_iter().next() {
+                            if p.extension().is_none() {
+                                p.set_extension(PROJECT_EXT);
+                            }
+                            if let Some(stem) = p.file_stem() {
+                                let name = stem.to_string_lossy().to_string();
+                                self.cx.project.name = name;
+                            }
+                            self.io.save(&self.cx.project, p, false, ctx);
+                        }
+                    }
+                    Pick::Import => {
+                        if !paths.is_empty() {
+                            self.import(paths, None, ctx);
+                        }
+                    }
+                },
+            }
+        }
+        for done in self.importer.poll() {
+            let placed = done.place.is_some();
+            let ids = import::apply(&mut self.cx, done);
+            if !placed {
+                if let Some(first) = ids.first() {
+                    if self.cx.source.is_none() {
+                        self.cx.source = Some((*first, None, None));
+                        self.cx.source_time = Time::ZERO;
+                    }
+                }
+            } else {
+                self.timeline.reveal(self.cx.playhead);
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(), i.pointer.latest_pos()));
+        if files.is_empty() {
+            return;
+        }
+        let place = pos.and_then(|p| self.timeline.drop_target(&self.cx, p)).map(|(video, audio, at)| Placement { video, audio, at });
+        self.import(files, place, ctx);
+    }
+
+    // ---- panels --------------------------------------------------------------------------
+
+    /// Every panel name the Window menu offers.
+    pub fn panel_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = pages::BUILT_IN.iter().map(|s| s.to_string()).collect();
+        for e in pages::EXPECTED {
+            v.push(e.to_string());
+        }
+        for p in &self.panels {
+            let t = p.title().to_string();
+            let taken = v.iter().any(|x| x.eq_ignore_ascii_case(&t)) || pages::EXPECTED.iter().any(|e| dock::find_panel(std::slice::from_ref(p), e).is_some());
+            if !taken {
+                v.push(t);
+            }
+        }
+        v
+    }
+
+    /// Bring a panel forward on the current page, adding it if the page doesn't have it.
+    pub fn show_panel(&mut self, name: &str) {
+        let dock = self.page_dock();
+        if let Some(path) = dock.find_tab(&name.to_string()) {
+            let _ = dock.set_active_tab(path);
+        } else {
+            dock.push_to_focused_leaf(name.to_string());
+        }
+        self.settings_dirty = true;
+    }
+
+    fn save_settings(&mut self) {
+        self.settings.keymap = self.keymap.to_saved();
+        self.settings.snapping = self.timeline.snapping;
+        self.settings.linked_selection = self.timeline.linked_selection;
+        self.settings.safe_margins = self.program.safe_margins;
+        self.settings.layouts.clear();
+        for (p, d) in &self.docks {
+            if let Ok(v) = serde_json::to_value(d) {
+                self.settings.layouts.insert(p.key().into(), v);
+            }
+        }
+        if let Err(e) = self.settings.save() {
+            eprintln!("Razor: couldn't save settings: {e}");
+        }
+        self.settings_dirty = false;
+    }
+
+    // ---- frame ---------------------------------------------------------------------------
+
+    fn monitor_action(&mut self, ctx: &egui::Context, kind: MonitorKind, a: MonitorAction) {
+        use crate::shell::keymap::Action;
+        match (kind, a) {
+            (MonitorKind::Source, MonitorAction::PlayPause) => self.source_toggle(),
+            (MonitorKind::Source, MonitorAction::Seek(t)) => self.source_seek(t),
+            (MonitorKind::Source, MonitorAction::Insert) => crate::timeline::edit::edit_source(&mut self.cx, false),
+            (MonitorKind::Source, MonitorAction::Overwrite) => crate::timeline::edit::edit_source(&mut self.cx, true),
+            (MonitorKind::Source, other) => {
+                let prev = self.focus;
+                self.focus = Focus::Source;
+                let act = match other {
+                    MonitorAction::StepBack => Some(Action::StepBack),
+                    MonitorAction::StepForward => Some(Action::StepForward),
+                    MonitorAction::ToIn => Some(Action::GoToIn),
+                    MonitorAction::ToOut => Some(Action::GoToOut),
+                    MonitorAction::MarkIn => Some(Action::MarkIn),
+                    MonitorAction::MarkOut => Some(Action::MarkOut),
+                    MonitorAction::ToggleLoop => Some(Action::ToggleLoop),
+                    _ => None,
+                };
+                if let Some(act) = act {
+                    self.run_action(ctx, act);
+                }
+                self.focus = prev;
+            }
+            (MonitorKind::Program, MonitorAction::Seek(t)) => {
+                self.seek(t);
+                self.timeline.reveal(t);
+            }
+            (MonitorKind::Program, MonitorAction::PlayPause) => self.toggle_play(),
+            (MonitorKind::Program, other) => {
+                let prev = self.focus;
+                self.focus = Focus::Program;
+                let act = match other {
+                    MonitorAction::StepBack => Some(Action::StepBack),
+                    MonitorAction::StepForward => Some(Action::StepForward),
+                    MonitorAction::ToIn => Some(Action::GoToIn),
+                    MonitorAction::ToOut => Some(Action::GoToOut),
+                    MonitorAction::MarkIn => Some(Action::MarkIn),
+                    MonitorAction::MarkOut => Some(Action::MarkOut),
+                    MonitorAction::ToggleLoop => Some(Action::ToggleLoop),
+                    MonitorAction::Insert => Some(Action::Insert),
+                    MonitorAction::Overwrite => Some(Action::Overwrite),
+                    _ => None,
+                };
+                if let Some(act) = act {
+                    self.run_action(ctx, act);
+                }
+                self.focus = prev;
+            }
+        }
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.shortcut_editor.show(ctx, &mut self.keymap) {
+            self.settings_dirty = true;
+        }
+        if let Some(what) = self.confirm.clone() {
+            let name = self.cx.project.name.clone();
+            let mut choice = None;
+            egui::Modal::new(egui::Id::new("confirm-save")).show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.label(egui::RichText::new(format!("Save changes to \"{name}\"?")).font(theme::semibold(14.0)));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("Your changes are lost if you don't save them.").color(theme::TEXT_DIM));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        choice = Some(0);
+                    }
+                    if ui.button("Don't Save").clicked() {
+                        choice = Some(1);
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        choice = Some(2);
+                    }
+                });
+            });
+            match choice {
+                Some(0) => {
+                    self.confirm = None;
+                    match self.cx.project_path.clone() {
+                        Some(p) => match self.cx.project.save(&p) {
+                            Ok(()) => {
+                                self.cx.saved_revision = self.cx.project.revision;
+                                self.proceed(what, ctx);
+                            }
+                            Err(e) => self.status.set(format!("Save failed: {e}")),
+                        },
+                        None => {
+                            self.status.set("Save the project first (Ctrl+Shift+S), then try again".into());
+                            self.save(true, ctx);
+                        }
+                    }
+                }
+                Some(1) => {
+                    self.confirm = None;
+                    self.cx.saved_revision = self.cx.project.revision;
+                    self.proceed(what, ctx);
+                }
+                Some(_) => self.confirm = None,
+                None => {}
+            }
+        }
+        if let Some(d) = &mut self.speed_dialog {
+            let mut close = false;
+            let mut apply = false;
+            egui::Window::new("Speed / Duration").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                egui::Grid::new("speed").num_columns(2).show(ui, |ui| {
+                    ui.label("Speed");
+                    ui.add(egui::DragValue::new(&mut d.percent).range(1.0..=10000.0).suffix(" %").speed(1.0));
+                    ui.end_row();
+                    ui.label("");
+                    ui.checkbox(&mut d.reverse, "Reverse Speed");
+                    ui.end_row();
+                    ui.label("");
+                    ui.checkbox(&mut d.ripple, "Ripple Edit, Shifting Trailing Clips");
+                    ui.end_row();
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        close = true;
+                    }
+                });
+            });
+            if apply {
+                let (items, pct, rev, rip) = (d.items.clone(), d.percent, d.reverse, d.ripple);
+                crate::timeline::edit::set_speed(&mut self.cx, &items, pct, rev, rip);
+                close = true;
+            }
+            if close {
+                self.speed_dialog = None;
+            }
+        }
+        if self.about {
+            let mut open = true;
+            egui::Window::new("About Razor").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+                ui.label(egui::RichText::new("Razor").font(theme::semibold(18.0)).color(theme::ACCENT));
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.add_space(6.0);
+                egui::Grid::new("about").num_columns(2).show(ui, |ui| {
+                    ui.label("GPU");
+                    ui.label(&self.gpu);
+                    ui.end_row();
+                    ui.label("Preview engine");
+                    ui.label(self.engine.as_ref().map(|e| e.name()).unwrap_or_else(|| "not connected".into()));
+                    ui.end_row();
+                    ui.label("Media prober");
+                    ui.label(self.prober.as_ref().map(|p| p.name().to_string()).unwrap_or_else(|| "none".into()));
+                    ui.end_row();
+                    ui.label("Fonts");
+                    ui.label(format!("{}, {}", self.fonts.ui, self.fonts.mono));
+                    ui.end_row();
+                    ui.label("Settings");
+                    ui.label(crate::shell::paths::settings_file().display().to_string());
+                    ui.end_row();
+                    ui.label("Autosave");
+                    ui.label(self.io.autosave_dir.display().to_string());
+                    ui.end_row();
+                });
+            });
+            self.about = open;
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let name = self.cx.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| self.cx.project.name.clone());
+        let t = format!("Razor - {name}{}", if self.cx.dirty() { " *" } else { "" });
+        if t != self.title_shown {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
+            self.title_shown = t;
+        }
+    }
+
+    fn bench_tick(&mut self) -> bool {
+        if self.bench_queue.is_empty() && self.timeline.script.is_none() {
+            return true;
+        }
+        let n = self.shooter.as_ref().and_then(|s| s.plan.bench).unwrap_or(0);
+        match &self.timeline.script {
+            Some(s) if !s.finished() => {
+                if let Some(st) = self.bench.last_mut() {
+                    st.timeline_ms.push(self.timeline.last_ms);
+                    st.ui_ms.push(self.frame_ms);
+                    st.frame_ms.push(self.last_cpu);
+                }
+                false
+            }
+            _ => {
+                self.timeline.script = None;
+                if let Some((kind, name)) = self.bench_queue.pop() {
+                    self.bench.push(Stats { name, ..Default::default() });
+                    self.timeline.script = Some(Script::new(kind, n, false));
+                    false
+                } else {
+                    self.finish_bench();
+                    true
+                }
+            }
+        }
+    }
+
+    fn finish_bench(&mut self) {
+        let s = self.cx.sequence();
+        let mut report = format!(
+            "Razor timeline benchmark\nGPU: {}\nSequence: {} items on {} tracks, {}\n\n",
+            self.gpu,
+            s.items().count(),
+            s.video_tracks.len() + s.audio_tracks.len(),
+            s.duration().timecode(s.settings.rate)
+        );
+        for st in &self.bench {
+            // Skip the first few frames of each phase (setup, galley cache warm-up).
+            let mut st = st.clone();
+            for v in [&mut st.timeline_ms, &mut st.ui_ms, &mut st.frame_ms] {
+                if v.len() > 5 {
+                    v.drain(..3);
+                }
+            }
+            report.push_str(&st.report());
+        }
+        eprintln!("{report}");
+        let out = self
+            .shooter
+            .as_ref()
+            .and_then(|s| s.plan.bench_out.clone().or_else(|| s.plan.path.as_ref().map(|p| p.with_extension("bench.txt"))))
+            .unwrap_or_else(|| crate::shell::paths::root().join("Bench.txt"));
+        let _ = std::fs::write(&out, report);
+        self.bench.clear();
+    }
+}
+
+impl eframe::App for RazorApp {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let t0 = Instant::now();
+        let ctx = ui.ctx().clone();
+        self.last_cpu = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
+        let rev_before = self.cx.project.revision;
+
+        self.poll_background(&ctx);
+        self.handle_dropped_files(&ctx);
+        self.handle_shortcuts(&ctx);
+        self.advance_playback(&ctx);
+
+        // Menu bar.
+        let mut menu_cmds = Vec::new();
+        egui::Panel::top("razor-menu")
+            .exact_size(28.0)
+            .frame(Frame::new().fill(theme::BG0).inner_margin(Margin::symmetric(6, 0)))
+            .show_inside(ui, |ui| {
+                let rect = ui.max_rect();
+                ui.horizontal_centered(|ui| {
+                    let names = self.panel_names();
+                    let st = MenuState {
+                        recent: &self.settings.recent,
+                        panels: &names,
+                        page: self.page,
+                        snapping: self.timeline.snapping,
+                        linked: self.timeline.linked_selection,
+                        safe_margins: self.program.safe_margins,
+                        loop_playback: self.cx.loop_playback,
+                    };
+                    menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st);
+                });
+                menus::title(ui, rect, &self.cx);
+            });
+
+        // Status and page bar.
+        let mut page_pick = None;
+        egui::Panel::bottom("razor-status").exact_size(30.0).frame(Frame::new().fill(theme::BG0)).show_inside(ui, |ui| {
+            let saved = if self.io.busy() {
+                "Saving...".to_string()
+            } else if self.cx.dirty() {
+                "Unsaved changes".to_string()
+            } else if self.cx.project_path.is_some() {
+                "Saved".to_string()
+            } else {
+                "Not saved yet".to_string()
+            };
+            let info = StatusInfo { page: self.page, frame_ms: self.frame_ms, timeline_ms: self.timeline.last_ms, gpu: &self.gpu, saved: &saved, busy: self.importer.busy() || self.io.busy() };
+            page_pick = status::bar(ui, &self.status, &info);
+        });
+        if let Some(p) = page_pick {
+            self.set_page(p);
+        }
+
+        // The page.
+        let mut monitor_actions = Vec::new();
+        let style = theme::dock_style(&ctx.style());
+        egui::CentralPanel::no_frame().show_inside(ui, |ui| {
+            let page = self.page;
+            let dock = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
+            let mut viewer = DockViewer {
+                cx: &mut self.cx,
+                timeline: &mut self.timeline,
+                program: &mut self.program,
+                source: &mut self.source,
+                panels: &mut self.panels,
+                engine: self.engine.as_deref_mut(),
+                visuals: self.visuals.as_mut(),
+                keymap: &self.keymap,
+                focus: &mut self.focus,
+                monitor_actions: &mut monitor_actions,
+            };
+            DockArea::new(dock)
+                .id(egui::Id::new(("razor-dock", page.key())))
+                .style(style)
+                .show_close_buttons(true)
+                .show_add_buttons(false)
+                .tab_context_menus(true)
+                .show_leaf_close_all_buttons(false)
+                .show_leaf_collapse_buttons(false)
+                .show_inside(ui, &mut viewer);
+        });
+
+        for (k, a) in monitor_actions {
+            self.monitor_action(&ctx, k, a);
+        }
+        for a in std::mem::take(&mut self.timeline.actions) {
+            self.run_action(&ctx, a);
+        }
+        for c in menu_cmds {
+            self.menu_cmd(&ctx, c);
+        }
+        self.dialogs(&ctx);
+        self.run_commands(&ctx);
+        if self.cx.project.revision != rev_before {
+            self.cx.prune_selection();
+        }
+
+        // Quit with unsaved work asks first.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed && self.cx.dirty() && self.shooter.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm = Some(AfterConfirm::Quit);
+        }
+
+        // Autosave and settings.
+        if let Some(wait) = self.io.autosave_tick(&self.cx.project, &ctx) {
+            ctx.request_repaint_after(wait);
+        }
+        if self.settings_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            self.save_settings();
+        }
+        if let Some(left) = self.status.remaining() {
+            ctx.request_repaint_after(left.min(Duration::from_millis(250)));
+        }
+        self.update_title(&ctx);
+
+        // Screenshot / benchmark.
+        if self.shooter.is_some() {
+            let ready = self.bench_tick();
+            let close = self.shooter.as_mut().map(|s| s.tick(&ctx, ready)).unwrap_or(false);
+            if close {
+                self.quit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        self.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    fn on_exit(&mut self) {
+        if self.shooter.is_none() {
+            self.save_settings();
+        }
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        Color32::from_rgb(0x10, 0x11, 0x12).to_normalized_gamma_f32()
+    }
+}
