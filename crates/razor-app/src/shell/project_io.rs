@@ -68,6 +68,9 @@ pub struct Settings {
     /// Sound output device name; empty follows the system default.
     #[serde(default)]
     pub audio_device: String,
+    /// Windows: .razorproj files open in this Razor (checked at every start, HKCU only).
+    #[serde(default = "yes")]
+    pub register_file_type: bool,
 }
 
 fn autosave_minutes() -> f64 {
@@ -114,6 +117,7 @@ impl Default for Settings {
             helper_host: String::new(),
             playback_resolution: half(),
             audio_device: String::new(),
+            register_file_type: true,
         }
     }
 }

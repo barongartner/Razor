@@ -114,6 +114,8 @@ pub struct RazorApp {
     /// Rename, Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto
     /// Captions (items/).
     pub items: crate::items::Items,
+    /// Command line files, launches from other Razor processes, the jump list (desktop/).
+    pub desktop: crate::desktop::hook::State,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -123,11 +125,14 @@ pub fn show_export_page(app: &mut RazorApp) {
 
 impl RazorApp {
     pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>, gpu_ctx: Option<razor_gpu::GpuContext>) -> RazorApp {
+        let mut laps = crate::desktop::startup::laps();
         let fonts = theme::install_fonts(&cc.egui_ctx);
+        laps.lap("fonts");
         theme::apply(&cc.egui_ctx);
         if !crate::icons::load_atlas(&cc.egui_ctx) {
             eprintln!("Razor: icon atlas didn't load; icons won't draw");
         }
+        laps.lap("theme and icon atlas");
         let settings = Settings::load();
         let keymap = Keymap::from_saved(&settings.keymap);
         let mut docks = HashMap::new();
@@ -158,16 +163,25 @@ impl RazorApp {
         io.reset_autosave(cx.project.revision);
         io.set_autosave(settings.autosave_minutes, settings.autosave_versions);
         razor_core::helper::set_helper_prefs(settings.helper_prefs());
+        // .razorproj opens in this Razor (Windows, HKCU, on a background thread).
+        crate::desktop::apply_file_type(settings.register_file_type, shot.is_some());
+        laps.lap("settings and layouts");
+        let prober = import::FfprobeProber::find().map(|p| Arc::new(p) as Arc<dyn MediaProber>);
+        laps.lap("find ffprobe");
+        let panels = dock::external_panels();
+        laps.lap("panels");
+        let crash_offer = crate::shell::crash::pending();
+        laps.lap("crash check");
         let mut app = RazorApp {
             cx,
             timeline: TimelineView::default(),
             cut: crate::cut::CutPage::default(),
             program,
             source: MonitorView::new(MonitorKind::Source),
-            panels: dock::external_panels(),
+            panels,
             engine: None,
             visuals: Box::new(NoVisuals),
-            prober: import::FfprobeProber::find().map(|p| Arc::new(p) as Arc<dyn MediaProber>),
+            prober,
             importer: Importer::default(),
             io,
             settings,
@@ -211,12 +225,15 @@ impl RazorApp {
             gpu_restarts: 0,
             gpu_restarting: false,
             started: Instant::now(),
-            crash_offer: crate::shell::crash::pending(),
+            crash_offer,
             items: Default::default(),
+            desktop: Default::default(),
         };
         crate::wire::recover::set_context(&cc.egui_ctx);
         app.panels.extend(crate::dialogs::panels());
+        laps.lap("dialog panels");
         crate::wire::install(&mut app, cc, gpu_ctx);
+        laps.lap("wire (engine, AI, hooks)");
         std::mem::swap(&mut app.timeline, &mut timeline);
         if let Some(p) = path {
             app.settings.add_recent(&p);
@@ -739,8 +756,10 @@ impl RazorApp {
                     self.settings.add_recent(&path);
                     self.settings_dirty = true;
                     self.status.set(format!("Opened {}", path.display()));
+                    crate::desktop::hook::on_opened(self, &path, ctx);
                 }
                 IoEvent::OpenFailed { path, error } => {
+                    crate::desktop::hook::on_open_failed(self, &path);
                     self.settings.recent.retain(|r| r != &path);
                     self.settings_dirty = true;
                     self.status.set(format!("Couldn't open {}: {error}", path.display()));
@@ -1226,6 +1245,7 @@ impl eframe::App for RazorApp {
             return;
         }
 
+        crate::desktop::hook::frame(self, &ctx);
         {
             let _s = crate::profile::span("poll background");
             self.poll_background(&ctx);

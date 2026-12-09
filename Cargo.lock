@@ -3035,6 +3035,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "windows",
  "winresource",
 ]
 

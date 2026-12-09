@@ -3,13 +3,17 @@
 //! automatically: build.rs sets `razor_panels` when `src/panels/mod.rs` exists).
 //!
 //! Usage:
-//!   Razor.exe [project.razorproj]
+//!   Razor.exe [project.razorproj] [media...]    open the project, import the media
+//!   Razor.exe --new-instance ...                  don't hand the files to a Razor that's open
 //!   Razor.exe mcp --port P --token T      the MCP bridge Claude talks to (razor-ai)
 //!   Razor.exe demo <out.razorproj> [cuts]     write the demo edit used for screenshots
 //!   Razor.exe gpus                        list GPUs and the one Razor would pick
 //!
 //! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
 //! shell/shot.rs) render screenshots and benchmarks; RAZOR_SHOT_SIZE=<w>x<h> sizes the screenshot window.
+//! RAZOR_PROFILE=1 also logs the time from process start to the first painted frame.
+//! RAZOR_NO_ASSOC=1 leaves the .razorproj registration alone; RAZOR_SINGLE=1 makes a cargo build
+//! use the single-instance handoff too (installed builds always do, see src/desktop).
 //! RAZOR_FAULT=<configure|configure-idle|acquire|validation|lost|panic>@<frame>,... injects GPU
 //! failures and a crash to prove recovery (wire/recover.rs); RAZOR_GPU_STRICT=1 keeps wgpu's
 //! panicking error handler.
@@ -22,6 +26,7 @@ mod creative;
 #[path = "creative/shot.rs"]
 mod creative_shot;
 mod ctx;
+mod desktop;
 mod dialogs;
 mod gaps;
 mod icons;
@@ -161,6 +166,7 @@ fn pollster_block<F: std::future::Future>(f: F) -> F::Output {
 }
 
 fn main() {
+    desktop::startup::mark_main();
     // `Razor mcp --port P --token T`: Claude Code's MCP server process. It relays stdio to the
     // running editor's tool server and never opens a window.
     if let Some(code) = razor_ai::bridge::main_if_mcp() {
@@ -202,7 +208,31 @@ fn main() {
     }
 
     let shot = shell::shot::ShotPlan::from_env();
-    let mut path: Option<PathBuf> = args.get(1).filter(|a| !a.starts_with('-')).map(PathBuf::from);
+    // `Razor.exe <file.razorproj> [media...]`: Explorer's open command and the jump list.
+    let (launch, flags) = desktop::launch::Launch::parse(&args[1..]);
+    let launch = launch.resolve(&std::env::current_dir().unwrap_or_default());
+    // One Razor at a time: a second launch gives its files to the one that's open and exits.
+    let instance = if single_instance(shot.is_some(), flags.new_instance) {
+        match desktop::instance::claim(&desktop::instance::dir(), &launch) {
+            desktop::instance::Claim::Primary(i) => Some(Arc::new(i)),
+            desktop::instance::Claim::Forwarded { pid } => {
+                desktop::bring_to_front(pid);
+                eprintln!("Razor: handed the files to the Razor that's open (process {pid})");
+                return;
+            }
+            desktop::instance::Claim::Alone(why) => {
+                eprintln!("Razor: running as a separate Razor: {why}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // The GPU device opens while the project loads (after the handoff above: a launch that only
+    // passes its files on never touches the GPU).
+    let gpu_open = std::thread::Builder::new().name("razor-gpu-open".into()).spawn(|| desktop::startup::step("open GPU device", wire::gpu::open)).ok();
+    let mut startup_imports = launch.imports.clone();
+    let mut path: Option<PathBuf> = launch.project.clone();
     if let Some(s) = &shot {
         if let Some(p) = &s.project {
             path = Some(p.clone());
@@ -218,9 +248,12 @@ fn main() {
         }
         path = None;
     }
+    if shot.is_some() {
+        startup_imports.clear();
+    }
     let project = match (project, &path) {
         (Some(p), _) => p,
-        (None, Some(p)) => match Project::load(p) {
+        (None, Some(p)) => match desktop::startup::step("load project", || Project::load(p)) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("Razor: couldn't open {}: {e}", p.display());
@@ -236,14 +269,17 @@ fn main() {
     let _ = std::fs::create_dir_all(&settings_dir);
     // A crash writes a crash autosave and a log first (shell/crash.rs).
     shell::crash::install_panic_hook();
-    let (mut project, mut path, mut shot) = (project, path, shot);
+    let (mut project, mut path, mut shot, mut gpu_open) = (project, path, shot, gpu_open);
     let mut restored: Option<wire::recover::Restart> = None;
     loop {
         // After a lost device: wait a moment (the driver resets), then a new device.
         if let Some(r) = &restored {
             std::thread::sleep(wire::recover::restart_delay(r.attempts));
         }
-        let gpu_ctx = wire::gpu::open();
+        let gpu_ctx = match gpu_open.take() {
+            Some(h) => desktop::startup::step("wait for the GPU device", || h.join().ok().flatten()),
+            None => wire::gpu::open(),
+        };
         let gpu_ctx2 = gpu_ctx.clone();
         let options = eframe::NativeOptions {
             viewport: viewport(shot.is_some()),
@@ -256,11 +292,13 @@ fn main() {
             ..Default::default()
         };
         let carry = restored.take();
+        let (inst, imports) = (instance.clone(), std::mem::take(&mut startup_imports));
         let res = eframe::run_native(
             "Razor",
             options,
             Box::new(move |cc| {
-                let mut app = app::RazorApp::new(cc, project, path, shot, gpu_ctx2);
+                let mut app = desktop::startup::step("RazorApp::new", || app::RazorApp::new(cc, project, path, shot, gpu_ctx2));
+                app.desktop.attach(inst, imports, &cc.egui_ctx);
                 if let Some(r) = carry {
                     wire::recover::restore(&mut app, r);
                 }
@@ -289,6 +327,17 @@ fn main() {
         }
         break;
     }
+}
+
+/// Use the single-instance handoff? Not for screenshot runs or `--new-instance`, and a cargo
+/// build only with RAZOR_SINGLE=1 (so a test build never hands its files to Baron's Razor).
+fn single_instance(shot: bool, new_instance: bool) -> bool {
+    let env = std::env::var("RAZOR_SINGLE").ok();
+    if shot || new_instance || env.as_deref() == Some("0") {
+        return false;
+    }
+    let dev = std::env::current_exe().map(|e| desktop::assoc::is_dev_build(&e)).unwrap_or(false);
+    !dev || env.is_some_and(|v| !v.is_empty())
 }
 
 /// The main window: maximized, or a fixed size for screenshots (1904x1150 unless

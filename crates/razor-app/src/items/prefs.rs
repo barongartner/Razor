@@ -1,7 +1,8 @@
 //! Edit > Preferences...: one dialog for the settings Razor already has, laid out like
 //! Premiere's Preferences pages.
 //!
-//! - General: autosave interval and how many autosaves are kept, still image duration.
+//! - General: autosave interval and how many autosaves are kept, still image duration, and
+//!   (Windows) whether .razorproj files open in Razor.
 //! - Media: cache folder and proxy policy (this project).
 //! - Render helper: on or off, and its address (empty uses `helper.conf`).
 //! - New sequences: frame size, frame rate, sample rate and channels (this project).
@@ -63,6 +64,10 @@ pub fn apply(app: &mut RazorApp, d: Draft) -> String {
     s.helper_host = d.app.helper_host.trim().to_string();
     s.playback_resolution = d.app.playback_resolution.clone();
     s.audio_device = d.app.audio_device.trim().to_string();
+    s.register_file_type = d.app.register_file_type;
+    if old.register_file_type != s.register_file_type {
+        crate::desktop::apply_file_type(s.register_file_type, false);
+    }
     app.io.set_autosave(app.settings.autosave_minutes, app.settings.autosave_versions);
     razor_core::helper::set_helper_prefs(app.settings.helper_prefs());
     if old.helper_enabled != app.settings.helper_enabled || old.helper_host != app.settings.helper_host {
@@ -125,6 +130,12 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
             ui.label("Still image duration");
             ui.add(egui::DragValue::new(&mut d.still_secs).range(0.04..=3600.0).speed(0.1).suffix(" s"));
             ui.end_row();
+            if cfg!(windows) {
+                ui.label("Project files");
+                ui.checkbox(&mut d.app.register_file_type, format!("Open .{} files in Razor", razor_core::PROJECT_EXT))
+                    .on_hover_text("Checked at every start, for your Windows account only. Turning it off removes the registration if it points at this Razor.");
+                ui.end_row();
+            }
         });
         head(ui, "Media (this project)");
         grid(ui, "prefs-media", &mut |ui| {
