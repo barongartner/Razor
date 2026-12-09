@@ -131,8 +131,10 @@ impl Manifest {
     pub fn load(dir: &Path) -> anyhow::Result<Manifest> {
         let p = Manifest::path_in(dir);
         let mut m = Manifest { dir: dir.to_path_buf(), entries: Vec::new() };
-        let text = match std::fs::read_to_string(&p) {
-            Ok(t) => t,
+        // Lossy: a line torn inside a multi-byte character (a crash mid-write) must cost only
+        // that line, not make the whole manifest unreadable.
+        let text = match std::fs::read(&p) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(m),
             Err(e) => return Err(e).with_context(|| format!("reading {}", p.display())),
         };
@@ -317,5 +319,21 @@ mod tests {
         let again = Manifest::load(&dir).unwrap();
         let files: Vec<&str> = again.entries.iter().map(|e| e.file.as_str()).collect();
         assert_eq!(files, ["IMG_0001.MOV", "IMG_0003.MOV"]);
+    }
+
+    #[test]
+    fn a_line_torn_inside_a_non_ascii_character_loses_only_that_line() {
+        // iPhones are named "Baron's iPhone" with a curly apostrophe: three bytes in UTF-8. A
+        // crash between them leaves a file that isn't valid UTF-8.
+        let dir = scratch("manifest-utf8");
+        let mut m = Manifest::load(&dir).unwrap();
+        m.append(entry("IMG_0001.MOV")).unwrap();
+        torn(&m, &entry("IMG_0002.MOV"), |s| s.find('\u{2019}').unwrap() + 1);
+        let m = Manifest::load(&dir).expect("a torn last line is ignored, not fatal");
+        assert_eq!(m.entries.len(), 1);
+        std::fs::write(dir.join("IMG_0001.MOV"), b"x").unwrap();
+        let mut ix = ManifestIndex::default();
+        ix.add_dir(&dir);
+        assert_eq!(ix.len(), 1, "the index still knows what's imported");
     }
 }
