@@ -38,7 +38,7 @@ pub fn descriptors() -> Vec<EffectDescriptor> {
         )
         .param(
             ParamDescriptor::choice("quality", "Quality", ISOLATE_QUALITY, "fast")
-                .help("fast: MRX dialogue/music/effects model. best: HTDemucs vocals for the voice, several times slower. Re-renders."),
+                .help("fast: MRX dialogue/music/effects model, about 2.5x faster than real time on the helper. best: HTDemucs vocals for the voice, cleaner, about 3x slower than real time. Re-renders."),
         )
         .analysis(),
     ]
