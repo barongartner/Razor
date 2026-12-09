@@ -6,9 +6,8 @@ description = "Background analysis and helper jobs: transcripts, silences, scene
 
 [dependencies]
 razor-core = { path = "../razor-core" }
-razor-media = { path = "../razor-media" }
+ffmpeg-next = "9.1"
 rustfft = "6"
-rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
