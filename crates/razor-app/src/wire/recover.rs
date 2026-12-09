@@ -1,0 +1,604 @@
+//! The UI side of surviving GPU hiccups (see `razor_gpu::health` for the device side).
+//!
+//! - Frame acquire failures (Timeout, Outdated, Lost, a validation error from a failed
+//!   configure): eframe calls `on_surface_status`; `SurfaceGuard` picks skip, reconfigure or a
+//!   new surface, spaces repeated reconfigures with a backoff, and asks egui for a repaint so a
+//!   skipped frame is drawn again (Razor only repaints on demand).
+//! - A failed `Surface::configure` (the crash on Baron's R7: "Failed to wait for GPU to come
+//!   idle") is logged and counted by the device's error handler, which asks for a retry;
+//!   `Reconfig` configures the surface again on a later frame, with backoff. eframe has no
+//!   "reconfigure now" call, so it goes through `Frame::set_wgpu_surface_config`: back to the
+//!   wanted config when the current one differs, else one frame on a neighbour config (one more
+//!   frame of latency) and back.
+//! - A lost device: the app saves a crash autosave, hands its project and undo history to
+//!   `request_restart`, and closes the window; `main` opens a new device and runs the app again
+//!   on it (new compositor, monitors, scopes, egui renderer), which shows a quiet status line.
+//! - `RAZOR_FAULT=<kind>@<frame>[,<kind>@<frame>...]` (or the script step `fault:<kind>`) injects
+//!   failures to prove all of this: `configure` (a real failing `Surface::configure`, through an
+//!   unsupported present mode; falls back to the exact crash error through the handler),
+//!   `configure-idle` (the crash's own error text through the handler), `acquire` (frame
+//!   timeouts through `on_surface_status`), `validation` (a real invalid call on the device),
+//!   `lost` (a real `Device::destroy`, which fires wgpu's device-lost callback) and `panic` (a
+//!   panic on the UI thread: crash autosave, crash log, reopen offer on the next start).
+
+use eframe::egui;
+use eframe::egui_wgpu::{SurfaceConfig, SurfaceErrorAction};
+use eframe::wgpu;
+use razor_gpu::health::{self, AcquireStatus, Backoff, SurfaceAction};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// A failure this long after the previous one starts a new streak.
+const STREAK_GAP: Duration = Duration::from_secs(2);
+
+/// Decides what a failed frame acquire does.
+pub struct SurfaceGuard {
+    failures: u32,
+    last: Option<Instant>,
+    backoff: Backoff,
+}
+
+impl Default for SurfaceGuard {
+    fn default() -> Self {
+        SurfaceGuard { failures: 0, last: None, backoff: Backoff::new(Duration::from_millis(30), Duration::from_secs(2)) }
+    }
+}
+
+impl SurfaceGuard {
+    /// The action for a failed acquire at `now`, and when to draw again.
+    pub fn on_failure(&mut self, status: AcquireStatus, now: Instant) -> (SurfaceAction, Duration) {
+        if self.last.is_none_or(|t| now.saturating_duration_since(t) > STREAK_GAP) {
+            self.failures = 0;
+            self.backoff.succeed();
+        }
+        self.last = Some(now);
+        self.failures = self.failures.saturating_add(1);
+        let action = health::surface_action(status, self.failures);
+        let retry = match status {
+            AcquireStatus::Occluded => Duration::from_millis(250),
+            _ => Duration::from_millis(16),
+        };
+        if action == SurfaceAction::Skip {
+            return (action, retry);
+        }
+        // Reconfigure and recreate are the costly ones (a GPU idle wait): space them out.
+        if !self.backoff.ready(now) {
+            return (SurfaceAction::Skip, self.backoff.remaining(now).max(retry));
+        }
+        self.backoff.fail(now);
+        (action, Duration::ZERO)
+    }
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+}
+
+fn guard() -> &'static Mutex<SurfaceGuard> {
+    static G: OnceLock<Mutex<SurfaceGuard>> = OnceLock::new();
+    G.get_or_init(Default::default)
+}
+
+fn egui_ctx() -> &'static OnceLock<egui::Context> {
+    static C: OnceLock<egui::Context> = OnceLock::new();
+    &C
+}
+
+/// The app's egui context, so a skipped frame can ask for the next one.
+pub fn set_context(ctx: &egui::Context) {
+    let _ = egui_ctx().set(ctx.clone());
+}
+
+fn repaint_after(d: Duration) {
+    if let Some(c) = egui_ctx().get() {
+        if d.is_zero() {
+            c.request_repaint();
+        } else {
+            c.request_repaint_after(d);
+        }
+    }
+}
+
+/// Run a failed acquire through the guard (eframe's callback and the fault injection).
+pub fn handle_acquire(status: AcquireStatus) -> SurfaceAction {
+    let (action, again) = guard().lock().unwrap_or_else(|p| p.into_inner()).on_failure(status, Instant::now());
+    let n = guard().lock().map(|g| g.failures()).unwrap_or(0);
+    if status != AcquireStatus::Occluded && (n <= 3 || n % 100 == 0) {
+        eprintln!("Razor: frame skipped ({status:?}, {n} in a row): {action:?}, next try in {} ms", again.as_millis());
+    }
+    if status != AcquireStatus::Occluded {
+        health::report("surface", health::GpuErrorClass::SurfaceAcquire, &format!("acquire {status:?}"));
+    }
+    repaint_after(again);
+    action
+}
+
+/// eframe's `on_surface_status`: never panics, never gives up.
+pub fn on_surface_status() -> Arc<dyn Fn(&wgpu::CurrentSurfaceTexture) -> SurfaceErrorAction + Send + Sync> {
+    Arc::new(|status| {
+        let Some(s) = AcquireStatus::of(status) else {
+            return SurfaceErrorAction::SkipFrame;
+        };
+        match handle_acquire(s) {
+            SurfaceAction::Skip => SurfaceErrorAction::SkipFrame,
+            SurfaceAction::Reconfigure => SurfaceErrorAction::Reconfigure,
+            SurfaceAction::Recreate => SurfaceErrorAction::RecreateSurface,
+        }
+    })
+}
+
+/// Configure-again after a failed `Surface::configure`, one frame at a time.
+pub struct Reconfig {
+    /// The config Razor wants (read on the first frame).
+    pub base: Option<SurfaceConfig>,
+    backoff: Backoff,
+    pending: bool,
+    /// The neighbour config is set; put `base` back next frame.
+    restore_next: bool,
+    last_retry: Option<Instant>,
+}
+
+impl Default for Reconfig {
+    fn default() -> Self {
+        Reconfig { base: None, backoff: Backoff::new(Duration::from_millis(50), Duration::from_secs(4)), pending: false, restore_next: false, last_retry: None }
+    }
+}
+
+/// `base` with one more frame of latency: a different config, so eframe configures again.
+pub fn neighbour(base: SurfaceConfig) -> SurfaceConfig {
+    SurfaceConfig { desired_maximum_frame_latency: Some(base.desired_maximum_frame_latency.unwrap_or(2) + 1), ..base }
+}
+
+/// Quiet this long after a retry: the surface is fine again, the backoff starts over.
+const QUIET: Duration = Duration::from_secs(5);
+
+impl Reconfig {
+    /// One UI frame. `failed`: a configure failed since the last frame. `current`: the config
+    /// eframe has. Returns the config to set this frame (None: leave it) and when to look again.
+    pub fn step(&mut self, now: Instant, failed: bool, current: SurfaceConfig) -> (Option<SurfaceConfig>, Option<Duration>) {
+        let base = *self.base.get_or_insert(current);
+        if failed {
+            self.pending = true;
+            self.restore_next = false;
+            let wait = self.backoff.fail(now);
+            eprintln!("Razor: surface configure failed (try {}); configuring again in {} ms", self.backoff.failures(), wait.as_millis());
+        } else if !self.pending && self.backoff.failures() > 0 && self.last_retry.is_some_and(|t| now.saturating_duration_since(t) > QUIET) {
+            self.backoff.succeed();
+        }
+        if self.restore_next {
+            self.restore_next = false;
+            return (Some(base), None);
+        }
+        if !self.pending {
+            return (None, None);
+        }
+        if !self.backoff.ready(now) {
+            return (None, Some(self.backoff.remaining(now)));
+        }
+        self.pending = false;
+        self.last_retry = Some(now);
+        if current != base {
+            (Some(base), None)
+        } else {
+            self.restore_next = true;
+            (Some(neighbour(base)), Some(Duration::ZERO))
+        }
+    }
+}
+
+/// Per frame, from the app: apply surface reconfigure retries.
+pub fn frame(re: &mut Reconfig, frame: &mut eframe::Frame, ctx: &egui::Context) {
+    let Some(current) = frame.wgpu_surface_config() else {
+        return;
+    };
+    let failed = health::take_surface_retry();
+    let (set, again) = re.step(Instant::now(), failed, current);
+    if let Some(c) = set {
+        frame.set_wgpu_surface_config(c);
+        ctx.request_repaint();
+    }
+    if let Some(d) = again {
+        ctx.request_repaint_after(d);
+    }
+}
+
+/// What carries over a device recreation.
+pub struct Restart {
+    pub project: razor_core::Project,
+    pub history: razor_core::History,
+    pub path: Option<PathBuf>,
+    pub saved_revision: u64,
+    pub seq: razor_core::SequenceId,
+    pub playhead: razor_core::Time,
+    pub reason: String,
+    /// Recreations so far this run (main gives up after a few in a row).
+    pub attempts: u32,
+    /// The screenshot run continues on the new device (its script isn't run again).
+    pub shot: Option<crate::shell::shot::ShotPlan>,
+}
+
+fn restart_slot() -> &'static Mutex<Option<Restart>> {
+    static R: Mutex<Option<Restart>> = Mutex::new(None);
+    &R
+}
+
+pub fn request_restart(r: Restart) {
+    *restart_slot().lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
+}
+
+pub fn take_restart() -> Option<Restart> {
+    restart_slot().lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// Device recreations in a row before Razor stops trying (and exits with the crash autosave).
+pub const MAX_RESTARTS: u32 = 5;
+
+/// Wait before opening a new device after the `attempts`th loss (the driver needs a moment
+/// after a reset).
+pub fn restart_delay(attempts: u32) -> Duration {
+    Backoff::new(Duration::from_millis(250), Duration::from_secs(4)).delay_for(attempts)
+}
+
+// Fault injection.
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Configure,
+    ConfigureIdle,
+    Acquire,
+    Validation,
+    Lost,
+    Panic,
+}
+
+impl Fault {
+    pub fn parse(s: &str) -> Option<Fault> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "configure" | "surface" => Fault::Configure,
+            "configure-idle" | "idle" => Fault::ConfigureIdle,
+            "acquire" | "timeout" => Fault::Acquire,
+            "validation" => Fault::Validation,
+            "lost" | "device-lost" => Fault::Lost,
+            "panic" | "crash" => Fault::Panic,
+            _ => return None,
+        })
+    }
+}
+
+/// `RAZOR_FAULT=lost@120,panic@400`: faults and the UI frame each fires on (default 60).
+pub fn parse_faults(spec: &str) -> Vec<(Fault, u64)> {
+    spec.split([',', ';'])
+        .filter_map(|p| {
+            let (k, at) = p.split_once('@').map(|(k, a)| (k, a.trim().parse().ok())).unwrap_or((p, Some(60)));
+            Some((Fault::parse(k)?, at?))
+        })
+        .collect()
+}
+
+/// Faults still to fire this process (a device recreation doesn't fire them again).
+fn fault_plan() -> &'static Mutex<Vec<(Fault, u64)>> {
+    static P: OnceLock<Mutex<Vec<(Fault, u64)>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(std::env::var("RAZOR_FAULT").map(|s| parse_faults(&s)).unwrap_or_default()))
+}
+
+/// Faults due at UI frame `n` (each fires once).
+pub fn due_faults(n: u64) -> Vec<Fault> {
+    let mut plan = fault_plan().lock().unwrap_or_else(|p| p.into_inner());
+    let due: Vec<Fault> = plan.iter().filter(|f| f.1 <= n).map(|f| f.0).collect();
+    plan.retain(|f| f.1 > n);
+    due
+}
+
+/// The exact error from the crash on Baron's PC.
+pub const IDLE_ERROR: &str = "Validation Error\n\nCaused by:\n  In Surface::configure\n    Failed to wait for GPU to come idle before reconfiguring the Surface\n";
+
+/// Fire one fault. `device`: the UI's device. Returns a line for the log.
+pub fn fire(fault: Fault, frame: &mut eframe::Frame, device: Option<&wgpu::Device>, adapter: Option<&wgpu::Adapter>, instance: Option<&wgpu::Instance>) -> String {
+    match fault {
+        Fault::Configure => {
+            // A real failing Surface::configure: ask eframe for a present mode the surface
+            // doesn't have (wgpu rejects explicit modes it can't do).
+            let mode = unsupported_present_mode(frame, adapter, instance);
+            match (mode, frame.wgpu_surface_config()) {
+                (Some(m), Some(cur)) => {
+                    frame.set_wgpu_surface_config(SurfaceConfig { present_mode: m, ..cur });
+                    format!("surface configure with unsupported present mode {m:?}")
+                }
+                _ => {
+                    health::report("surface (injected)", health::classify_message(health::ErrorKind::Validation, IDLE_ERROR), IDLE_ERROR);
+                    "no unsupported present mode here; reported the idle-wait error instead".into()
+                }
+            }
+        }
+        Fault::ConfigureIdle => {
+            health::report("surface (injected)", health::classify_message(health::ErrorKind::Validation, IDLE_ERROR), IDLE_ERROR);
+            "Surface::configure idle-wait error".into()
+        }
+        Fault::Acquire => {
+            let actions: Vec<SurfaceAction> = (0..5).map(|_| handle_acquire(AcquireStatus::Timeout)).collect();
+            // A reconfigure from the guard goes through the same retry as a failed configure.
+            if actions.iter().any(|a| *a != SurfaceAction::Skip) {
+                health::report("surface (injected)", health::GpuErrorClass::SurfaceConfigure, "acquire timeouts: reconfigure");
+            }
+            format!("5 frame timeouts: {actions:?}")
+        }
+        Fault::Validation => match device {
+            Some(d) => {
+                let _b = d.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("RAZOR_FAULT validation"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                "invalid buffer on the UI device".into()
+            }
+            None => "no device".into(),
+        },
+        Fault::Lost => match device {
+            Some(d) => {
+                d.destroy();
+                let _ = d.poll(wgpu::PollType::Poll);
+                "Device::destroy on the UI device".into()
+            }
+            None => "no device".into(),
+        },
+        Fault::Panic => panic!("RAZOR_FAULT panic: a crash on the UI thread, on purpose"),
+    }
+}
+
+fn unsupported_present_mode(frame: &eframe::Frame, adapter: Option<&wgpu::Adapter>, instance: Option<&wgpu::Instance>) -> Option<wgpu::PresentMode> {
+    let (adapter, instance) = (adapter?, instance?);
+    // A second surface on the window only to read its capabilities (never configured).
+    let target = unsafe { wgpu::SurfaceTargetUnsafe::from_display_and_window(frame, frame) }.ok()?;
+    let surface = unsafe { instance.create_surface_unsafe(target) }.ok()?;
+    let caps = surface.get_capabilities(adapter);
+    [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::FifoRelaxed].into_iter().find(|m| !caps.present_modes.contains(m))
+}
+
+// The app side.
+
+use crate::app::RazorApp;
+use crate::shell::crash;
+
+/// Once per UI frame, first thing. True when the device is gone and the window is closing
+/// (main runs the app again on a new device).
+pub fn app_frame(app: &mut RazorApp, ctx: &egui::Context, frame: &mut eframe::Frame) -> bool {
+    if app.gpu_restarting {
+        return true;
+    }
+    app.ui_frames += 1;
+    let mut faults = due_faults(app.ui_frames);
+    faults.append(&mut app.faults);
+    if !faults.is_empty() {
+        let rs = frame.wgpu_render_state().cloned();
+        for f in faults {
+            let what = fire(f, frame, rs.as_ref().map(|r| &r.device), rs.as_ref().map(|r| &r.adapter), rs.as_ref().map(|r| &r.instance));
+            eprintln!("Razor: RAZOR_FAULT {f:?} at UI frame {}: {what}", app.ui_frames);
+        }
+    }
+    frame_reconfig(app, frame, ctx);
+    if let Some(w) = &app.gpu_watch {
+        if w.is_lost() {
+            let reason = w.reason().unwrap_or_else(|| "device lost".into());
+            begin_restart(app, ctx, &reason);
+            return true;
+        }
+    }
+    false
+}
+
+fn frame_reconfig(app: &mut RazorApp, frame: &mut eframe::Frame, ctx: &egui::Context) {
+    self::frame(&mut app.reconfig, frame, ctx);
+}
+
+/// Save everything, hand the project to main and close the window.
+fn begin_restart(app: &mut RazorApp, ctx: &egui::Context, reason: &str) {
+    app.pause();
+    // In case the new device never comes: the crash autosave and a log first.
+    let report = format!("GPU device lost: {reason}\nRazor is making a new device and keeps the project open.\n");
+    let files = crash::write_crash(&crate::shell::paths::root(), Some((&app.cx.project, app.cx.project_path.as_deref())), &report, false);
+    // Losses far apart are separate incidents; only quick repeats count toward giving up.
+    let attempts = if app.started.elapsed() > Duration::from_secs(60) { 1 } else { app.gpu_restarts + 1 };
+    eprintln!(
+        "Razor: GPU device lost ({reason}); saved {}; making a new device (attempt {attempts})",
+        files.autosave.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "nothing".into())
+    );
+    if let Some(w) = &app.gpu_watch {
+        w.retire();
+    }
+    request_restart(Restart {
+        project: app.cx.project.clone(),
+        history: std::mem::take(&mut app.cx.history),
+        path: app.cx.project_path.clone(),
+        saved_revision: app.cx.saved_revision,
+        seq: app.cx.seq,
+        playhead: app.cx.playhead,
+        reason: reason.to_string(),
+        attempts,
+        shot: app.shooter.as_ref().map(|s| s.plan.clone()),
+    });
+    app.gpu_restarting = true;
+    app.quit_confirmed = true;
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+/// Right after `RazorApp::new` on the new device: the undo history, the playhead and the
+/// saved state come back, and a quiet status line says what happened.
+pub fn restore(app: &mut RazorApp, r: Restart) {
+    app.cx.history = r.history;
+    app.cx.saved_revision = r.saved_revision;
+    if app.cx.project.sequence(r.seq).is_some() {
+        app.cx.seq = r.seq;
+    }
+    app.cx.playhead = r.playhead;
+    app.gpu_restarts = r.attempts;
+    // A scripted run doesn't run its steps (and faults) again.
+    app.script = None;
+    // The crash autosave of the device loss isn't a crash to offer back.
+    app.crash_offer = None;
+    eprintln!("Razor: running on a new GPU device after: {}", r.reason);
+    app.status.set("The GPU reset. Razor made a new device; your edit is as it was.".into());
+}
+
+/// Keep the crash autosave's copy current (after `wire::tick`, which makes the engine's copy).
+pub fn track_project(app: &RazorApp) {
+    let rev = app.cx.project.revision;
+    let path = app.cx.project_path.as_deref();
+    crash::track_if_changed(rev, path, || {
+        if let Some(w) = &app.wire {
+            let s = w.snapshot.lock().clone();
+            if s.revision == rev {
+                return s;
+            }
+        }
+        Arc::new(app.cx.project.clone())
+    });
+}
+
+/// The "Razor closed unexpectedly" question. `RAZOR_SHOT_RECOVER=reopen|dismiss` answers it in
+/// scripted runs.
+pub fn crash_offer(app: &mut RazorApp, ctx: &egui::Context) {
+    let Some(p) = app.crash_offer.clone() else {
+        return;
+    };
+    let auto = std::env::var("RAZOR_SHOT_RECOVER").ok().map(|v| v.trim().to_ascii_lowercase());
+    let mut choice = match auto.as_deref() {
+        Some("reopen") => Some(true),
+        Some("dismiss") => Some(false),
+        _ => None,
+    };
+    let when = razor_core::versions::stamp(p.when_ms);
+    egui::Modal::new(egui::Id::unique("crash-offer")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.label(egui::RichText::new("Razor closed unexpectedly").font(crate::theme::semibold(14.0)));
+        ui.add_space(4.0);
+        let name = if p.name.is_empty() { "your project".to_string() } else { format!("\"{}\"", p.name) };
+        ui.label(format!("Razor saved {name} as it was when it closed ({when} UTC). Reopen it?"));
+        ui.add_space(2.0);
+        ui.label(egui::RichText::new(format!("Crash log: {}", p.log.display())).color(crate::theme::TEXT_DIM).small());
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("Reopen").clicked() {
+                choice = Some(true);
+            }
+            if ui.button("Not Now").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                choice = Some(false);
+            }
+        });
+    });
+    let Some(reopen) = choice else {
+        return;
+    };
+    app.crash_offer = None;
+    crash::dismiss();
+    if !reopen {
+        return;
+    }
+    match razor_core::Project::load(&p.autosave) {
+        Ok(project) => {
+            app.pause();
+            app.cx.replace_project(project, p.project_path.clone());
+            // Unsaved until Baron saves it (Save goes to the original file).
+            app.cx.project.revision += 1;
+            app.timeline.tabs = Default::default();
+            app.timeline.fit();
+            app.status.set(format!("Reopened the crash autosave of {}", p.name));
+            eprintln!("Razor: reopened the crash autosave {}", p.autosave.display());
+        }
+        Err(e) => app.status.set(format!("Couldn't reopen the crash autosave {}: {e}", p.autosave.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(latency: Option<u32>) -> SurfaceConfig {
+        SurfaceConfig { present_mode: wgpu::PresentMode::AutoVsync, desired_maximum_frame_latency: latency }
+    }
+
+    #[test]
+    fn guard_skips_then_reconfigures_then_backs_off() {
+        let t = Instant::now();
+        let mut g = SurfaceGuard::default();
+        assert_eq!(g.on_failure(AcquireStatus::Timeout, t).0, SurfaceAction::Skip);
+        let (a, d) = g.on_failure(AcquireStatus::Timeout, t + Duration::from_millis(16));
+        assert_eq!((a, d), (SurfaceAction::Reconfigure, Duration::ZERO));
+        // Right after a reconfigure another one waits for the backoff.
+        let (a, d) = g.on_failure(AcquireStatus::Timeout, t + Duration::from_millis(20));
+        assert_eq!(a, SurfaceAction::Skip);
+        assert!(d > Duration::ZERO);
+        // Once the backoff passed, the streak (4 failures) asks for a new surface.
+        let (a, _) = g.on_failure(AcquireStatus::Timeout, t + Duration::from_millis(200));
+        assert_eq!(a, SurfaceAction::Recreate);
+        // After a quiet spell a timeout starts a fresh streak.
+        let (a, _) = g.on_failure(AcquireStatus::Timeout, t + Duration::from_secs(10));
+        assert_eq!(a, SurfaceAction::Skip);
+        assert_eq!(g.failures(), 1);
+    }
+
+    #[test]
+    fn guard_lost_and_occluded() {
+        let t = Instant::now();
+        let mut g = SurfaceGuard::default();
+        assert_eq!(g.on_failure(AcquireStatus::Lost, t).0, SurfaceAction::Recreate);
+        let (a, d) = g.on_failure(AcquireStatus::Occluded, t + Duration::from_secs(5));
+        assert_eq!(a, SurfaceAction::Skip);
+        assert_eq!(d, Duration::from_millis(250));
+        assert_eq!(g.on_failure(AcquireStatus::Outdated, t + Duration::from_secs(10)).0, SurfaceAction::Reconfigure);
+    }
+
+    #[test]
+    fn reconfig_toggles_and_restores() {
+        let t = Instant::now();
+        let base = cfg(Some(1));
+        let mut r = Reconfig::default();
+        assert_eq!(r.step(t, false, base), (None, None));
+        assert_eq!(r.base, Some(base));
+        // A failed configure: wait for the first backoff step.
+        let (set, again) = r.step(t, true, base);
+        assert_eq!(set, None);
+        assert_eq!(again, Some(Duration::from_millis(50)));
+        // Then the neighbour config one frame, and back.
+        let (set, _) = r.step(t + Duration::from_millis(60), false, base);
+        assert_eq!(set, Some(neighbour(base)));
+        assert_eq!(neighbour(base).desired_maximum_frame_latency, Some(2));
+        assert_eq!(r.step(t + Duration::from_millis(76), false, neighbour(base)).0, Some(base));
+        assert_eq!(r.step(t + Duration::from_millis(92), false, base).0, None);
+    }
+
+    #[test]
+    fn reconfig_puts_back_a_changed_config_and_backs_off() {
+        let t = Instant::now();
+        let base = cfg(Some(1));
+        let bad = SurfaceConfig { present_mode: wgpu::PresentMode::Mailbox, ..base };
+        let mut r = Reconfig::default();
+        r.step(t, false, base);
+        r.step(t, true, bad);
+        assert_eq!(r.step(t + Duration::from_millis(50), false, bad).0, Some(base));
+        // It failed again: the wait doubles.
+        assert_eq!(r.step(t + Duration::from_millis(60), true, base).1, Some(Duration::from_millis(100)));
+        assert_eq!(r.step(t + Duration::from_millis(100), false, base).0, None);
+        assert_eq!(r.step(t + Duration::from_millis(160), false, base).0, Some(neighbour(base)));
+        // A quiet spell resets the backoff: the next failure waits the base step again.
+        r.step(t + Duration::from_millis(176), false, neighbour(base));
+        r.step(t + Duration::from_secs(10), false, base);
+        assert_eq!(r.step(t + Duration::from_secs(11), true, base).1, Some(Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn fault_specs() {
+        assert_eq!(parse_faults("lost@120, panic@400"), vec![(Fault::Lost, 120), (Fault::Panic, 400)]);
+        assert_eq!(parse_faults("configure"), vec![(Fault::Configure, 60)]);
+        assert_eq!(parse_faults("nope@3,acquire@5;idle@7"), vec![(Fault::Acquire, 5), (Fault::ConfigureIdle, 7)]);
+        assert!(parse_faults("").is_empty());
+    }
+
+    #[test]
+    fn restart_delays_grow() {
+        assert_eq!(restart_delay(0), Duration::ZERO);
+        assert_eq!(restart_delay(1), Duration::from_millis(250));
+        assert_eq!(restart_delay(2), Duration::from_millis(500));
+        assert_eq!(restart_delay(10), Duration::from_secs(4));
+    }
+}
