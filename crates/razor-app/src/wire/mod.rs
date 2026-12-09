@@ -7,6 +7,7 @@ pub mod ai;
 pub mod gpu;
 pub mod hooks;
 pub mod monitor;
+pub mod perf;
 pub mod render;
 pub mod script;
 pub mod visuals;

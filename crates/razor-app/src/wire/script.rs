@@ -16,6 +16,8 @@
 //!   message: `get_project`, `split` at that time, then `look` there (the JPEG is written next
 //!   to the screenshot as `<shot>.look.jpg`).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
+//! - `RAZOR_SHOT_PERF=<folder of clips>`: the UI benchmark (`perf.rs`): a 200 item, 10 track
+//!   timeline from those clips, then zoom, pan, scrub and play with p50/p95/max frame times.
 
 use crate::app::RazorApp;
 use crate::panels::hooks::{ExportRequest, ExportWhere, JobState};
@@ -42,6 +44,7 @@ enum Step {
     Holding(Instant),
     Ai(f64),
     AiWait(std::sync::mpsc::Receiver<String>),
+    Perf(Box<super::perf::Bench>),
 }
 
 pub struct Script {
@@ -82,6 +85,9 @@ impl Script {
         }
         if let Some(out) = env("RAZOR_SHOT_EXPORT") {
             steps.push_back(Step::Export(PathBuf::from(out), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into())));
+        }
+        if let Some(dir) = env("RAZOR_SHOT_PERF") {
+            steps.push_back(Step::Perf(Box::new(super::perf::Bench::new(PathBuf::from(dir)))));
         }
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
@@ -256,6 +262,12 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 }
                 Err(e) => eprintln!("script: Ask AI self-test died: {e}"),
             },
+            Step::Perf(mut b) => {
+                if !b.tick(app, ctx) {
+                    s.steps.push_front(Step::Perf(b));
+                    return false;
+                }
+            }
             Step::Hold(t) => {
                 s.steps.push_front(Step::Holding(Instant::now() + Duration::from_secs_f64(t)));
                 return false;

@@ -108,6 +108,12 @@ impl Visuals {
         }
     }
 
+    /// Thumbnail and waveform jobs not finished yet.
+    pub fn pending(&self) -> usize {
+        let g = self.inner.lock();
+        g.thumbs.values().filter(|s| matches!(s, ThumbState::Pending)).count() + g.waves.values().filter(|s| matches!(s, WaveState::Pending)).count()
+    }
+
     fn tile(&self, media: MediaId, t: Time) -> Option<(egui::TextureId, [u32; 2])> {
         let mut g = self.inner.lock();
         let (i, img) = match g.thumbs.get(&media)? {

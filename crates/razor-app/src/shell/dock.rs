@@ -93,6 +93,21 @@ impl egui_dock::TabViewer for DockViewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut String) {
+        if crate::profile::enabled() {
+            let name = format!("tab {tab}");
+            crate::profile::scope(|| name, || self.tab_ui(ui, tab));
+        } else {
+            self.tab_ui(ui, tab);
+        }
+    }
+
+    fn scroll_bars(&self, tab: &String) -> [bool; 2] {
+        if pages::BUILT_IN.contains(&tab.as_str()) { [false, false] } else { [true, true] }
+    }
+}
+
+impl DockViewer<'_> {
+    fn tab_ui(&mut self, ui: &mut egui::Ui, tab: &mut String) {
         let clicked_here = ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed());
         match tab.as_str() {
             TIMELINE => {
@@ -129,10 +144,6 @@ impl egui_dock::TabViewer for DockViewer<'_> {
                 }
             }
         }
-    }
-
-    fn scroll_bars(&self, tab: &String) -> [bool; 2] {
-        if pages::BUILT_IN.contains(&tab.as_str()) { [false, false] } else { [true, true] }
     }
 }
 
