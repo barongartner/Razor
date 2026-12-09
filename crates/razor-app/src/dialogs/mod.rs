@@ -78,10 +78,9 @@ pub fn menu_entries(ui: &mut Ui) {
     });
     item(ui, "Offload Card...", Open::OffloadCard);
     item(ui, "Project Manager...", Open::ProjectManager);
-    item(ui, "Jobs", Open::Jobs);
 }
 
-/// The panels this module adds (Window > Jobs).
+/// The panels this module adds (Window > Jobs; the Window menu lists every panel).
 pub fn panels() -> Vec<Box<dyn Panel>> {
     vec![Box::new(jobs::JobsPanel::default())]
 }

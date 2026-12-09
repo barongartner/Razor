@@ -8,7 +8,7 @@
 //!   merges into the open project, else it opens as a new one) and wait for the report.
 //! - `RAZOR_SHOT_MANAGER=copy|archive|missing|unused|space`: open the Project Manager on a tab
 //!   (`RAZOR_SHOT_MANAGER_PRESS=estimate,collect` presses those buttons in order; also `clean`,
-//!   `preview`, `remove-unused`).
+//!   `preview`, `remove-unused`, `archive`).
 //! - `RAZOR_SHOT_WORDS=<words.json>`: give the first media item that transcript (as if
 //!   razor-analysis made it), so transcript search can be checked without the helper.
 //! - `RAZOR_SHOT_SEARCH=<query>`: footage search in the media bin (`RAZOR_SHOT_SEARCH_OPEN=1`

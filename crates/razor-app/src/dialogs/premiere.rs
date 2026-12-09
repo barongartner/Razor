@@ -418,6 +418,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A real Premiere project (py-premiere corpus, see tests/fixtures/prproj/README.md): its
+    /// media paths are another PC's, so they're found next to the project and relinked, and
+    /// the result merges into an open project.
+    #[test]
+    fn real_project_imports_and_finds_its_media() {
+        let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prproj/minimal/07_transitions.prproj");
+        let mut cur = Project::new("Mine");
+        let imp = import(&f, cur.ids().peek(), &mut |_| {}, &|| false).unwrap();
+        imp.project.validate().unwrap();
+        assert_eq!(imp.project.media.len(), 2);
+        assert_eq!(imp.relinked.found_nearby, 2, "{:?}", imp.relinked);
+        assert_eq!(imp.relinked.missing, 0);
+        assert!(imp.project.media.iter().all(|m| !m.offline && Path::new(&m.path).exists()));
+        assert_eq!(imp.report.counts.media_offline, 0);
+        assert!(imp.report.warnings.iter().any(|w| w.code == "media_relinked"));
+        let seqs = imp.project.sequences.len();
+        let n = cur.sequences.len();
+        let r = cur.absorb_project(imp.project, "Premiere: 07_transitions").unwrap();
+        assert_eq!(cur.sequences.len(), n + seqs);
+        assert_eq!(r.media.len(), 2);
+        cur.validate().unwrap();
+    }
+
     #[test]
     fn found_media_turn_into_notes() {
         let mut r = ImportReport::default();

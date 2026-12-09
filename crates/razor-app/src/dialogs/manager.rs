@@ -252,6 +252,9 @@ impl ProjectManager {
         if let Some(s) = &self.space {
             v.push(format!("media {}, regenerable {}", bytes(s.media.bytes), bytes(s.regenerable())));
         }
+        if let Some(a) = &self.archived {
+            v.push(format!("archived {} files, {} to {}", a.files, bytes(a.bytes), a.target.display()));
+        }
         if let Some(c) = &self.cleaned {
             v.push(format!("{} {} in {} files", if c.dry_run { "would free" } else { "freed" }, bytes(c.freed), c.deleted.len()));
         }
@@ -268,7 +271,7 @@ impl ProjectManager {
         self.busy() || !self.pending.is_empty()
     }
     /// Press a button on the next frames (screenshot script): "estimate", "collect" (or
-    /// "consolidate"), "clean", "preview", "remove-unused".
+    /// "consolidate"), "clean", "preview", "remove-unused", "archive".
     pub fn press(&mut self, what: &str) {
         let a = match what {
             "estimate" => Act::Plan,
@@ -276,6 +279,7 @@ impl ProjectManager {
             "clean" => Act::Clean(false),
             "preview" => Act::Clean(true),
             "remove-unused" => Act::RemoveUnused,
+            "archive" => Act::Archive,
             _ => return,
         };
         self.pending.push(a);
