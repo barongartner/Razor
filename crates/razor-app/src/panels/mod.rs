@@ -23,6 +23,7 @@ mod color;
 pub(crate) mod dialogs;
 mod edit;
 mod effects_browser;
+pub mod fx_catalog;
 mod export;
 mod history;
 mod inspector;
@@ -87,8 +88,6 @@ pub struct EffectDrag {
     pub effect_kind: EffectKind,
 }
 
-/// Default length for things dropped without a length (transitions, generators).
-pub const DEFAULT_TRANSITION: Time = Time(705_600_000);
 
 /// One of every panel, in the order the shell's default workspace lists them.
 pub fn all() -> Vec<Box<dyn Panel>> {

@@ -9,7 +9,7 @@
 //!   Razor.exe gpus                        list GPUs and the one Razor would pick
 //!
 //! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
-//! shell/shot.rs) render screenshots and benchmarks.
+//! shell/shot.rs) render screenshots and benchmarks; RAZOR_SHOT_SIZE=<w>x<h> sizes the screenshot window.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -230,7 +230,12 @@ fn main() {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app/razor-256.png")) {
         viewport = viewport.with_icon(Arc::new(icon));
     }
-    viewport = if shot.is_some() { viewport.with_inner_size([1904.0, 1150.0]).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
+    // Screenshots: 1904x1150 unless RAZOR_SHOT_SIZE=<w>x<h> asks for another window size.
+    let shot_size = std::env::var("RAZOR_SHOT_SIZE").ok().and_then(|v| {
+        let (w, h) = v.trim().split_once('x')?;
+        Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?])
+    });
+    viewport = if shot.is_some() { viewport.with_inner_size(shot_size.unwrap_or([1904.0, 1150.0])).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
     let settings_dir = shell::paths::settings_dir();
     let _ = std::fs::create_dir_all(&settings_dir);
     let gpu_ctx = wire::gpu::open();

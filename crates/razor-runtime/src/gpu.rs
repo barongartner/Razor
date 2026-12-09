@@ -168,13 +168,16 @@ pub struct GpuCompositor {
 }
 
 impl GpuCompositor {
-    /// A compositor on `gpu` with every razor-fx and razor-color pass registered.
+    /// A compositor on `gpu` with every razor-fx, razor-fx-extra and razor-color pass registered.
     pub fn new(gpu: &Gpu) -> GpuCompositor {
         let mut renderer = Renderer::new(gpu);
         renderer.add_video_passes(razor_fx::passes(gpu));
         renderer.add_video_passes(razor_color::passes(gpu));
         renderer.add_transitions(razor_fx::transitions(gpu));
         renderer.add_generators(razor_fx::generators(gpu));
+        renderer.add_video_passes(razor_fx_extra::passes(gpu));
+        renderer.add_transitions(razor_fx_extra::transitions(gpu));
+        renderer.add_generators(razor_fx_extra::generators(gpu));
         let (back_tx, back_rx) = unbounded();
         GpuCompositor {
             gpu: gpu.clone(),

@@ -24,6 +24,22 @@ pub enum Picture {
     Unavailable,
 }
 
+/// A registry entry's preview in the Effects browser: a strip of `frames` pictures side by
+/// side in one texture (frame `i` is the `i`-th slice from the left).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Strip {
+    Ready { texture: egui::TextureId, frames: u32 },
+    Pending,
+    Unavailable,
+}
+
+/// Preview thumbnails of effects, transitions and generators, rendered by razor-render on a
+/// built-in sample picture (`wire/previews.rs`). Asking queues the render; `&self` like
+/// `FrameSource`.
+pub trait EffectPreviews {
+    fn preview(&self, id: &'static str) -> Strip;
+}
+
 /// Decoded frames for thumbnails and multicam angles. Takes `&self` because panels ask while
 /// drawing from a shared borrow: keep the cache and request queue behind a `Mutex`.
 pub trait FrameSource {
@@ -285,4 +301,5 @@ pub struct Hooks {
     pub transcripts: Option<Box<dyn TranscriptSource>>,
     pub analysis: Option<Box<dyn AnalysisJobs>>,
     pub fonts: Option<Box<dyn FontList>>,
+    pub previews: Option<Box<dyn EffectPreviews>>,
 }

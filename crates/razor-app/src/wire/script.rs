@@ -32,7 +32,10 @@
 //!   (run a menu item), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
 //!   `select+:V1@<secs>` (add to the selection), `sleep:<secs>` (wait mid-walk for xdotool)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
-//!   `<shot>.<name>.png` without closing). Also `fxdrop:<effects browser id>` (drop it on V1 at
+//!   `<shot>.<name>.png` without closing). Steps in fx-ui's word form also work:
+//!   `fx <registry id> <secs>` applies an effect, transition or generator the way a drop from
+//!   the Effects browser does and selects what it added, `select <secs>` selects the V1 clip
+//!   there, `seek <secs>` moves the playhead. Also `fxdrop:<effects browser id>` (drop it on V1 at
 //!   the playhead; `razor.shape.rect|ellipse|line` for shapes), `shape:fill=#rrggbb,
 //!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
 //!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
@@ -480,6 +483,11 @@ pub fn dump_state(app: &RazorApp, label: &str) {
 
 /// One `RAZOR_SHOT_DO` step. Returns a step to run next when this one has to wait.
 fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
+    // fx-ui's word form (`fx razor.blur.gaussian 2.5`) has spaces and no colon.
+    if !d.contains(':') && d.contains(' ') {
+        do_words(app, d);
+        return None;
+    }
     let (verb, arg) = d.split_once(':').unwrap_or((d, ""));
     let rate = app.cx.rate();
     match verb {
@@ -719,4 +727,81 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
         },
     }
     Some(Step::Wait(2))
+}
+
+/// A `RAZOR_SHOT_DO` action in fx-ui's word form (`fx <registry id> <secs>`, `select <secs>`,
+/// `seek <secs>`): `fx` applies an effect, transition or generator the way a drop from the
+/// Effects browser does and selects what it added. `run_do` sends steps without a colon here.
+fn do_words(app: &mut RazorApp, action: &str) {
+    use crate::panels::DropTarget;
+    use razor_core::TrackKind;
+    use razor_core::registry::{self, EffectKind};
+    let words: Vec<&str> = action.split_whitespace().collect();
+    let at = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok()).map(|t| Time::from_secs(t).round_frame(app.cx.rate()));
+    match words.first().copied() {
+        Some("seek") => {
+            if let Some(t) = at(1) {
+                app.seek(t);
+                eprintln!("script: seek {:.3} s", t.secs());
+            }
+        }
+        Some("select") => {
+            let Some(t) = at(1) else { return };
+            let s = app.cx.sequence();
+            let item = s.video_tracks.first().and_then(|tr| tr.item_at(t).map(|i| tr.items[i].id));
+            app.cx.selection.items = item.into_iter().collect();
+            app.cx.selection.transition = None;
+            app.cx.selection.effect = None;
+            eprintln!("script: select {item:?}");
+        }
+        Some("fx") => {
+            let (Some(id), Some(t)) = (words.get(1).copied(), at(2)) else {
+                eprintln!("script: fx needs an id and a time: {action:?}");
+                return;
+            };
+            let Some(d) = registry::get(id) else {
+                eprintln!("script: no registry entry {id}");
+                return;
+            };
+            let s = app.cx.sequence();
+            let kind = if matches!(d.kind, EffectKind::Audio | EffectKind::AudioTransition) { TrackKind::Audio } else { TrackKind::Video };
+            let Some(track) = s.tracks().find(|tr| tr.kind == kind) else { return };
+            let tid = track.id;
+            let item = track.item_at(t).map(|i| track.items[i].id);
+            let target = match (d.kind, item) {
+                (EffectKind::Video | EffectKind::Audio, Some(i)) => DropTarget::Item(i),
+                _ => DropTarget::Track { track: tid, at: t },
+            };
+            let before: Vec<razor_core::TransitionId> = s.tracks().flat_map(|tr| tr.transitions.iter().map(|x| x.id)).collect();
+            let ok = crate::panels::drop_effect(&mut app.cx, id, target);
+            let s = app.cx.sequence();
+            match d.kind {
+                EffectKind::Video | EffectKind::Audio => {
+                    if let (true, Some(i)) = (ok, item) {
+                        let e = s.item(i).and_then(|it| it.effects.iter().rev().find(|e| e.kind == id)).map(|e| e.id);
+                        app.cx.selection.items = vec![i];
+                        app.cx.selection.transition = None;
+                        app.cx.selection.effect = e.map(|e| (i, e));
+                    }
+                }
+                EffectKind::Transition | EffectKind::AudioTransition => {
+                    let new = s.tracks().flat_map(|tr| tr.transitions.iter()).find(|x| !before.contains(&x.id) || (x.kind == id && ok));
+                    if let Some(x) = new {
+                        eprintln!("script: {} at {:.3} s, {:?}, {} frames", x.kind, x.at.secs(), x.align, x.duration.frame_round(app.cx.rate()));
+                        app.cx.selection.transition = Some(x.id);
+                        app.cx.selection.items.clear();
+                        app.cx.selection.effect = None;
+                    }
+                }
+                EffectKind::Generator => {
+                    let it = s.video_tracks.iter().flat_map(|tr| tr.items.iter()).find(|it| it.start == t && matches!(&it.kind, razor_core::ItemKind::Generator(g) if g.kind == id)).map(|it| it.id);
+                    app.cx.selection.items = it.into_iter().collect();
+                    app.cx.selection.transition = None;
+                    app.cx.selection.effect = None;
+                }
+            }
+            eprintln!("script: fx {id} at {:.3} s: {}; undo top {:?}", t.secs(), if ok { "applied" } else { "refused" }, app.cx.history.undo_label());
+        }
+        _ => eprintln!("script: unknown action {action:?}"),
+    }
 }
