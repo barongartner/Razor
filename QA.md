@@ -28,7 +28,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 
 | Feature | Tier | Status | Evidence | Round 2 (cloud/qa-2) | Round 3 (cloud/qa-3) |
 |---|---|---|---|---|---|
-| Source and program monitor, mark in and out | Core | works (fixed) | Double-click opens a clip in Source; I/O on both monitors set marks; GoToIn/Out move. Fixed: source marks weren't undoable (Undo in Source undid a timeline edit) and were lost on reopening the clip. | fixed: both monitors drew a gamma too dark (egui 0.38 wants Rgba8Unorm native textures); now equal to the export pixel for pixel | works with real keys: L, K, I, L, K, O, period cut seven shots. Program monitor shows a stale frame for a moment after an overwrite moves the playhead to the end (not fixed) |
+| Source and program monitor, mark in and out | Core | works (fixed) | Double-click opens a clip in Source; I/O on both monitors set marks; GoToIn/Out move. Fixed: source marks weren't undoable (Undo in Source undid a timeline edit) and were lost on reopening the clip. | fixed: both monitors drew a gamma too dark (egui 0.38 wants Rgba8Unorm native textures); now equal to the export pixel for pixel | works with real keys: L, K, I, L, K, O, period cut seven shots. After an overwrite at the end the program monitor showed the new clip's first frame (fixed: seek after the engine has the edit) |
 | Undo/redo of in and out marks | Core | works (fixed) | Sequence marks: Undo, Undo, Redo, Redo restored 2.000/4.033 exactly. Source marks now undo, redo and persist in the project. | not re-run | works: Mark In, Mark Out, undo, redo, Clear In/Out/Both all undo |
 | Timeline with any number of video and audio tracks | Core | works | Sequence menu Add Video/Audio Track; Type tool put a title on V2. | not re-run | not re-run |
 | Track targeting, lock, mute, solo, hide | Core | works (fixed) | Fixed: the track name area sat over the header buttons and ate every click. Now lock (drag on locked V1 changes nothing), eye, M and S toggle and undo. | not re-run | not re-run |
@@ -97,7 +97,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 |---|---|---|---|---|---|
 | Presets | Core | works | YouTube 1080p/4K, Instagram Reel, TikTok, Square, 4:5, ProRes, H.265, AV1, WAV/MP3/AAC, PNG still/sequence, GIF. | works: instagram_reel h264 1080x1920 30 fps AAC, 60.400 s | works: changed CRF to 21, Save Preset as "Mustangs Reel" under My Presets, saved over it with no duplicate (Settings/presets.json) |
 | H.264 / HEVC / ProRes / AV1 in MP4, MOV, MKV | Core | works (H.264 MP4 checked) | instagram_reel export: h264 1080x1920 30 fps, AAC, 20.000 s; frames at 2 s and 9 s match the timeline (rotation kept, talk at its 1 s frame). | works (H.264 MP4) | works: H.264 1080x1920 30 fps AAC, 29.567 s, Verify after export said Done, checked |
-| Export on the helper or here | Core | works (here) | "This PC (full power)" path ran; helper unreachable. | not re-run | This PC works; Render helper fails with a clear message ("10.0.0.9 isn't answering: start it, or pick This PC"). The Render on row sits below the fold of the settings |
+| Export on the helper or here | Core | works (here) | "This PC (full power)" path ran; helper unreachable. | not re-run | This PC works; Render helper fails with a clear message ("10.0.0.9 isn't answering: start it, or pick This PC"). Fixed: the footer warns before queueing on a helper that's down. The Render on row sits below the fold of the settings |
 | Export queue | Core | works | Job queued and finished ("Done"); queue list on the Export page. | not re-run | works; the "Saved ... under My Presets" note never cleared (fixed: 6 s or the next change) |
 | Export captions SRT, stills PNG, EDL, FCPXML, OTIO | Core | works (cloud/gap-captions) | File > Export > Timeline: EDL, FCPXML, Final Cut XML, OTIO; File > Import > Timeline reads them back as a new sequence. A cut, two-clip project came back with the same cuts and source ins from all four, and a second export of each import matched the first except for the sequence name. Result toast lists what a format couldn't carry (EDL: captions). | not re-run | not re-run |
 | Every export checked against the preview | Core | untested | | works after the monitor fix: frames at 2, 5, 12, 22, 25 s match the timeline (same source frames, title, captions, flare spot, look) | not re-run |
@@ -232,14 +232,15 @@ Built `razor-app` from cloud/app-next (about 35 branches merged) on Linux, `RAZO
 13. "1 cues", "1 markers", "A1 (1 clips)" in Captions, Markers, Auto Duck and Delete Track.
 14. Media bin search hint cut to "Search na..." at the default width.
 15. Shot script `drop:<files>` step (a window drop through the real path).
+16. Export: "Ready" and Queue on Helper showed with the helper down and the job failed in the queue; the footer now warns "Helper 10.0.0.9 isn't answering: start it or pick This PC" (nothing switches to this PC on its own). Test.
+17. After an overwrite at the end the program monitor showed the new clip's first frame: the seek reached the engine before the edited project and was clamped to the old end. Insert, overwrite and Cut page edits now seek after the engine has the edit.
 
 ### Still rough (ranked)
 
 1. Lengthening a ramped clip freezes its last frame: `Speed::map` holds the last remap key, so Claude replaced the ramp with a constant 0.32x to make the slow-mo longer. Extending past a ramp should keep the last speed. Not changed here (razor-core contract, frame holds may rely on it).
-2. Right after an overwrite moves the playhead to the end, the program monitor shows the new clip's first frame instead of black until the next seek (a revision/seek race in the engine).
-3. The Export page's "Render on" (helper or this PC) is below the fold of the settings; the button says "Queue on Helper" even when Preferences already knows 10.0.0.9 isn't reachable, and the job then fails.
-4. Preferences shows the project's stored cache folder (F:\Space\Razor\Cache) even when Razor uses another root; on Baron's PC they're the same.
-5. After an import every new bin item stays selected, so the first bin drag drags all of them.
-6. Ask AI's tool lines show internal ids ("trim c35 tail by +3.00s").
-7. Caption text here rendered in a fallback font with wide gaps and dark digits; this container has none of SF Pro, Segoe UI or Arial, so likely not on Baron's PC, but not proven.
-8. File > Import and Save As dialogs can't be tried in this container.
+2. The Export page's "Render on" (helper or this PC) is below the fold of the settings (the footer now warns when the helper is down).
+3. Preferences shows the project's stored cache folder (F:\Space\Razor\Cache) even when Razor uses another root; on Baron's PC they're the same.
+4. After an import every new bin item stays selected, so the first bin drag drags all of them.
+5. Ask AI's tool lines show internal ids ("trim c35 tail by +3.00s").
+6. Caption text here rendered in a fallback font with wide gaps and dark digits; this container has none of SF Pro, Segoe UI or Arial, so likely not on Baron's PC, but not proven.
+7. File > Import and Save As dialogs can't be tried in this container.
