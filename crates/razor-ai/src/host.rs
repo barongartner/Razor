@@ -68,6 +68,18 @@ pub trait EditorHost: Send + Sync + 'static {
         let p = PathBuf::from(project.media(media)?.analysis_done(kind)?);
         Some(if p.is_absolute() { p } else { Path::new(&project.settings.cache_dir).join(p) })
     }
+
+    /// Helper-backed jobs (voiceover, footage search, AI masks, reframe detection, AI audio).
+    /// Default: the crates' real job APIs on the render helper.
+    fn services(&self) -> Arc<dyn crate::services::Services> {
+        crate::services::helper()
+    }
+
+    /// Source audio for measuring the mix (normalize_loudness): the engine's decoder for
+    /// `project`. None means the host can't decode audio, and loudness tools say so.
+    fn audio_provider(&self, _project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {
+        None
+    }
 }
 
 /// Lets Stop cut off AI edits cleanly: `close` waits for an edit in progress to finish and
