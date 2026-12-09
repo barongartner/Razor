@@ -182,7 +182,7 @@ Segments are 2 px tall with 1 px gaps. Meters are 6 px wide per channel in track
 | `body` | 12 / 16 | Regular | SF Pro Text | Default: menus, buttons, fields, Ask AI messages |
 | `strong` | 12 / 16 | Semibold | SF Pro Text | Primary buttons, active panel tab |
 | `title` | 13 / 18 | Semibold | SF Pro Text | Panel titles, inspector section headers |
-| `heading` | 15 / 20 | Semibold | SF Pro Text | Dialog titles, page tabs (Media, Edit, Color, Audio, Export) |
+| `heading` | 15 / 20 | Semibold | SF Pro Text | Dialog titles, page tabs (Media, Cut, Edit, Color, Audio, Export) |
 | `display` | 22 / 28 | Semibold | SF Pro Display | Empty states, welcome screen |
 | `tc.large` | 18 / 22 | SemiBold | Cascadia Mono | Monitor timecodes; the program monitor's live timecode is `accent` |
 | `tc.small` | 11 / 14 | Regular | Cascadia Mono | Timeline readout, durations in lists, the inspector's time fields |
@@ -208,7 +208,7 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 | Gutter between panels | 2 px of `bg.app` |
 | Panel padding | 8 px |
 | Panel header and tab strip | 28 px tall |
-| Page tabs (Media, Edit, Color, Audio, Export) | 36 px bar |
+| Page tabs (Media, Cut, Edit, Color, Audio, Export) | 36 px bar |
 | Control heights | compact 22, default 26, large 32 |
 | Button padding | 8 px sides, 4 px top and bottom |
 | Item spacing (egui `item_spacing`) | 6 x 4 |
@@ -284,6 +284,8 @@ Behavior:
 Tools: `tool-selection`, `tool-track-select`, `tool-ripple`, `tool-roll`, `tool-rate-stretch`, `tool-razor`, `tool-slip`, `tool-slide`, `tool-hand`, `tool-zoom`, `tool-text`.
 
 UI: `play`, `pause`, `step-back`, `step-forward`, `loop`, `mark-in`, `mark-out`, `marker`, `marker-filled`, `lock`, `eye`, `mute`, `volume`, `solo`, `target`, `sync-lock`, `keyframe`, `keyframe-empty`, `stopwatch`, `add`, `remove`, `settings`, `search`, `ai-spark`, `snap`, `link`, `record`.
+
+Cut page edits: `edit-smart-insert`, `edit-append`, `edit-ripple-overwrite`, `edit-close-up`, `edit-place-on-top`, `ripple-delete`, `source-tape`. Same language as the tools: a clip is a solid bar, the track a 1 px line, motion a solid arrowhead.
 
 Rules for drawing new ones:
 

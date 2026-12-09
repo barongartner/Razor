@@ -26,6 +26,9 @@ pub const EXPECTED: &[&str] = &[MEDIA, INSPECTOR, EFFECTS, ASK_AI, MIXER, SCOPES
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Page {
     Media,
+    /// The fast cutting page: one viewer, a media strip and the two-level timeline. Drawn by
+    /// `crate::cut` instead of a dock layout.
+    Cut,
     Edit,
     Color,
     Audio,
@@ -33,10 +36,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Media, Page::Edit, Page::Color, Page::Audio, Page::Export];
+    pub const ALL: [Page; 6] = [Page::Media, Page::Cut, Page::Edit, Page::Color, Page::Audio, Page::Export];
     pub fn label(self) -> &'static str {
         match self {
             Page::Media => "Media",
+            Page::Cut => "Cut",
             Page::Edit => "Edit",
             Page::Color => "Color",
             Page::Audio => "Audio",
@@ -46,6 +50,7 @@ impl Page {
     pub fn key(self) -> &'static str {
         match self {
             Page::Media => "media",
+            Page::Cut => "cut",
             Page::Edit => "edit",
             Page::Color => "color",
             Page::Audio => "audio",
@@ -58,6 +63,7 @@ impl Page {
     pub fn action(self) -> Action {
         match self {
             Page::Media => Action::PageMedia,
+            Page::Cut => Action::PageCut,
             Page::Edit => Action::PageEdit,
             Page::Color => Action::PageColor,
             Page::Audio => Action::PageAudio,
@@ -87,6 +93,9 @@ pub fn default_layout(page: Page) -> DockState<String> {
             s.split_right(NodeIndex::root(), 0.80, tabs(&[ASK_AI, CAPTIONS]));
             d
         }
+        // The Cut page draws its own fixed layout (`crate::cut`); this dock only shows if
+        // something asks for one, so it holds the program monitor.
+        Page::Cut => DockState::new(tabs(&[PROGRAM])),
         Page::Media => {
             let mut d = DockState::new(tabs(&[MEDIA]));
             let s = d.main_surface_mut();
@@ -134,6 +143,7 @@ mod tests {
             let want: &[&str] = match p {
                 Page::Edit => &[TIMELINE, PROGRAM, SOURCE, MEDIA, INSPECTOR, ASK_AI],
                 Page::Media => &[MEDIA, SOURCE],
+                Page::Cut => &[PROGRAM],
                 Page::Color => &[PROGRAM, SCOPES, COLOR, TIMELINE],
                 Page::Audio => &[TIMELINE, MIXER, PROGRAM],
                 Page::Export => &[EXPORT, PROGRAM, TIMELINE],

@@ -33,6 +33,7 @@ impl RazorApp {
                 continue;
             }
             if let Some(a) = self.keymap.lookup(key, physical, mods) {
+                let a = if self.page == Page::Cut { crate::cut::remap(a) } else { a };
                 if repeat && !a.repeats() {
                     continue;
                 }
@@ -79,6 +80,9 @@ impl RazorApp {
         }
         if let Some(p) = Page::from_action(a) {
             self.set_page(p);
+            return;
+        }
+        if crate::cut::run_action(self, a) {
             return;
         }
         let src = self.source_focus();

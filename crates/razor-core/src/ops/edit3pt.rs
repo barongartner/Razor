@@ -192,7 +192,7 @@ impl Project {
     }
 
     /// The clip parts an edit makes (picture item, sound items), laid on `plan`.
-    fn source_parts(&self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan) -> EditResult<(Option<Item>, Vec<Item>)> {
+    pub(crate) fn source_parts(&self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan) -> EditResult<(Option<Item>, Vec<Item>)> {
         let at = plan.sequence.start;
         let (mut v, mut a) = match src.source {
             EditSource::Media(m) => self.make_clip(m, Some(plan.source), at, src.video, src.audio)?,
@@ -278,7 +278,7 @@ impl Project {
         self.edit_with_plan(seq, src, &plan, mode)
     }
 
-    fn edit_with_plan(&mut self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan, mode: PlaceMode) -> EditResult<Vec<ItemId>> {
+    pub(crate) fn edit_with_plan(&mut self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan, mode: PlaceMode) -> EditResult<Vec<ItemId>> {
         let (v, a) = self.source_parts(seq, src, plan)?;
         let (vt, ats) = self.edit_targets(seq)?;
         let mut parts = Vec::new();

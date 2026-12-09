@@ -8,6 +8,7 @@
 //! the sequence taken when the drag starts, so what you see is exactly what the op does, and the
 //! whole drag is one undo step.
 
+pub mod chrome;
 pub mod edit;
 pub mod geom;
 pub mod icons;
@@ -165,6 +166,8 @@ enum Drag {
     TrackHeight { track: TrackId, h0: f32, y0: f32 },
     Marker { id: MarkerId, t0: Time, origin_x: f32, now: Time },
     NavThumb { x0: f32, scroll0: f64 },
+    /// Follow mode: pulling the lanes or ruler moves the playhead under a fixed center.
+    Tape { x0: f32, t0: Time },
     NavEdge { left: bool },
     VScroll { y0: f32, scroll0: f32 },
 }
@@ -191,6 +194,8 @@ pub struct TimelineView {
     pub last_ms: f32,
     /// Scripted interaction (benchmark, screenshots).
     pub script: Option<script::Script>,
+    /// What to show and how drags behave (the Cut page's timelines turn things off).
+    pub chrome: chrome::Chrome,
     drag: Option<Drag>,
     snaps: SnapSet,
     snap_at: Option<Time>,
@@ -225,6 +230,7 @@ impl Default for TimelineView {
             last: None,
             last_ms: 0.0,
             script: None,
+            chrome: chrome::Chrome::default(),
             drag: None,
             snaps: SnapSet::default(),
             snap_at: None,
@@ -262,14 +268,14 @@ struct Regions {
 }
 
 impl Regions {
-    fn new(all: Rect) -> Regions {
+    fn new(all: Rect, c: &chrome::Chrome) -> Regions {
         let l = all.left();
         let t = all.top();
-        let hx = l + TOOLBAR_W;
-        let tx = hx + HEADER_W;
-        let r = (all.right() - VSCROLL_W).max(tx + 10.0);
-        let body_top = t + RULER_H;
-        let body_bot = (all.bottom() - NAV_H).max(body_top + 10.0);
+        let hx = l + if c.tools { TOOLBAR_W } else { 0.0 };
+        let tx = hx + if c.headers { HEADER_W } else { 0.0 };
+        let r = (all.right() - if c.vscroll { VSCROLL_W } else { 0.0 }).max(tx + 10.0);
+        let body_top = t + c.ruler_h;
+        let body_bot = (all.bottom() - if c.nav { NAV_H } else { 0.0 }).max(body_top + 10.0);
         Regions {
             all,
             tools: Rect::from_min_max(pos2(l, t), pos2(hx, all.bottom())),
@@ -335,7 +341,7 @@ impl TimelineView {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, keymap: &Keymap, vis: &mut dyn ClipVisuals) {
         let started = std::time::Instant::now();
-        let reg = Regions::new(ui.available_rect_before_wrap());
+        let reg = Regions::new(ui.available_rect_before_wrap(), &self.chrome);
         ui.allocate_rect(reg.all, Sense::hover());
         if self.seq_seen != Some(cx.seq) {
             self.seq_seen = Some(cx.seq);
@@ -352,7 +358,7 @@ impl TimelineView {
         self.hl.extend(cx.highlight.iter().copied());
 
         let width = reg.tracks.width().max(1.0);
-        if self.fit_pending {
+        if self.fit_pending || self.chrome.fit_always {
             self.fit_pending = false;
             let (pps, scroll) = geom::fit(cx.sequence().duration(), width);
             self.pps = pps;
@@ -373,7 +379,7 @@ impl TimelineView {
                 self.scroll = (s - visible * 0.1).max(0.0);
             }
         }
-        if cx.playing && self.drag.is_none() {
+        if cx.playing && self.drag.is_none() && !self.chrome.follow {
             // Page-scroll to follow playback, like Premiere.
             let s = cx.playhead.secs();
             if s > self.scroll + visible * 0.98 || s < self.scroll {
@@ -381,23 +387,36 @@ impl TimelineView {
             }
         }
 
-        self.wheel(ui, &reg);
+        self.wheel(ui, cx, &reg);
+        if self.chrome.follow && matches!(self.drag, None | Some(Drag::Tape { .. })) {
+            // The playhead sits in the middle; negative scroll shows lead-in before zero.
+            self.scroll = cx.playhead.secs() - visible / 2.0;
+        }
         self.run_script(ui, cx, &reg, rate);
         let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
         self.last = Some(Geometry { tracks: reg.tracks, map });
 
         let id = ui.scope_id().with("timeline");
-        self.tools_ui(ui, &reg, keymap, id);
+        if self.chrome.tools {
+            self.tools_ui(ui, &reg, keymap, id);
+        }
         ui.painter().rect_filled(reg.all, 0.0, theme::BG1);
-        ui.painter().rect_filled(reg.corner, 0.0, theme::BG2);
-        self.corner_ui(ui, cx, &reg, id, rate);
-        self.headers_ui(ui, cx, &reg, id);
+        if self.chrome.headers {
+            ui.painter().rect_filled(reg.corner, 0.0, theme::BG2);
+            self.corner_ui(ui, cx, &reg, id, rate);
+            self.headers_ui(ui, cx, &reg, id);
+        }
         self.ruler_ui(ui, cx, &reg, map, id, rate);
         let tracks_resp = ui.interact(reg.tracks, id.with("tracks"), Sense::click_and_drag());
         self.tracks_ui(ui, cx, &reg, map, &tracks_resp, rate);
-        self.nav_ui(ui, cx, &reg, id);
-        self.zoom_ui(ui, &reg, id);
-        self.vscroll_ui(ui, &reg, id);
+        if self.chrome.nav {
+            self.nav_ui(ui, cx, &reg, id);
+            self.zoom_ui(ui, &reg, id);
+        }
+        if self.chrome.vscroll {
+            self.vscroll_ui(ui, &reg, id);
+        }
+        self.tape_ui(ui, cx, &reg);
 
         // The map may have changed (zoom box, hand tool): paint with the current one.
         let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
@@ -407,9 +426,9 @@ impl TimelineView {
         self.last_ms = started.elapsed().as_secs_f32() * 1000.0;
     }
 
-    fn wheel(&mut self, ui: &egui::Ui, reg: &Regions) {
+    fn wheel(&mut self, ui: &egui::Ui, cx: &mut AppCtx, reg: &Regions) {
         let over = ui.rect_contains_pointer(reg.all);
-        if !over {
+        if !over || self.chrome.fit_always {
             return;
         }
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -438,6 +457,15 @@ impl TimelineView {
                 self.scroll = scroll;
             } else if m.shift {
                 self.scroll_y = (self.scroll_y - d.y - d.x).max(0.0);
+            } else if self.chrome.follow {
+                // The wheel pulls the tape: the playhead moves, a frame at a time at least.
+                let px = if d.x.abs() > d.y.abs() { d.x } else { d.y };
+                let rate = cx.rate();
+                let step = Time::from_secs(-(px as f64) / self.pps);
+                let step = if step.abs() < rate.frame_duration() { Time(rate.frame_duration().0 * step.0.signum()) } else { step };
+                let t = (cx.playhead + step).max(Time::ZERO).round_frame(rate);
+                cx.commands.push(Command::Seek(t));
+                cx.playhead = t;
             } else {
                 // Premiere: the wheel scrolls time.
                 let px = if d.x.abs() > d.y.abs() { d.x } else { d.y };
@@ -600,6 +628,9 @@ impl TimelineView {
                     let t0 = cx.sequence().markers.iter().find(|k| k.id == m).map(|k| k.time).unwrap_or(Time::ZERO);
                     self.drag = Some(Drag::Marker { id: m, t0, origin_x: p.x, now: t0 });
                     self.build_snaps(cx, &[], true);
+                } else if self.chrome.follow {
+                    self.drag = Some(Drag::Tape { x0: p.x, t0: cx.playhead });
+                    cx.commands.push(Command::Pause);
                 } else {
                     self.drag = Some(Drag::Scrub);
                     cx.commands.push(Command::Pause);
@@ -949,7 +980,8 @@ impl TimelineView {
             }
             (Tool::Selection, Hit::Item { item, zone, .. }) => {
                 let edge = if zone == Zone::Head { Edge::Head } else { Edge::Tail };
-                self.start_live(cx, item, Live::Trim { edge, mode: TrimMode::Normal }, p, mods);
+                let mode = if self.chrome.ripple_trims { TrimMode::Ripple } else { TrimMode::Normal };
+                self.start_live(cx, item, Live::Trim { edge, mode }, p, mods);
             }
             (Tool::Ripple | Tool::Roll | Tool::RateStretch, Hit::Item { item, zone, .. }) => {
                 let edge = match zone {
@@ -970,6 +1002,10 @@ impl TimelineView {
             }
             (Tool::Slip, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slip, p, mods),
             (Tool::Slide, Hit::Item { item, .. }) => self.start_live(cx, item, Live::Slide, p, mods),
+            (_, Hit::Empty { .. }) if self.chrome.follow && self.tool == Tool::Selection && !(mods.shift || mods.ctrl) => {
+                self.drag = Some(Drag::Tape { x0: p.x, t0: cx.playhead });
+                cx.commands.push(Command::Pause);
+            }
             (_, Hit::Empty { .. }) | (_, Hit::Transition { .. }) => {
                 if matches!(self.tool, Tool::Selection | Tool::TrackSelect) {
                     self.drag = Some(Drag::Marquee { start: p, additive: mods.shift || mods.ctrl });
@@ -1154,6 +1190,14 @@ impl TimelineView {
                     return;
                 }
                 let ids: Vec<ItemId> = items.iter().map(|m| m.item).collect();
+                if self.chrome.swap_moves && dtrack == 0 && !mods.alt {
+                    if let Some((a, b)) = self.swap_pair(cx, reg, &items) {
+                        if cx.edit("Swap Clips", |p| p.swap_items(seq, a, b)).is_some() {
+                            cx.selection.items.clear();
+                        }
+                        return;
+                    }
+                }
                 let insert = mods.ctrl || mods.command;
                 let mode = if insert { PlaceMode::Insert } else { PlaceMode::Overwrite };
                 let at = items.iter().map(|m| m.start).min().unwrap_or(Time::ZERO) + delta;
@@ -1282,6 +1326,38 @@ impl TimelineView {
             }
             Tool::Hand | Tool::TrackSelect => {}
         }
+    }
+
+    /// Swap moves: the grabbed clip and the clip of the same track under the drop point.
+    fn swap_pair(&self, cx: &AppCtx, reg: &Regions, items: &[Moving]) -> Option<(ItemId, ItemId)> {
+        let p = self.last_pointer?;
+        let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
+        let Hit::Item { item: target, track, .. } = self.hit(cx, &map, reg.tracks, p) else { return None };
+        if items.iter().any(|m| m.item == target) {
+            return None;
+        }
+        let s = cx.sequence();
+        let grab = items.iter().find(|m| s.track_of(m.item).map(|t| t.id) == Some(track))?;
+        Some((grab.item, target))
+    }
+
+    /// Follow mode tape drags: the playhead moves against the pointer, so the clips travel with
+    /// it.
+    fn tape_ui(&mut self, ui: &egui::Ui, cx: &mut AppCtx, reg: &Regions) {
+        let Some(Drag::Tape { x0, t0 }) = self.drag else { return };
+        if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+            let rate = cx.rate();
+            let t = (t0 - Time::from_secs((p.x - x0) as f64 / self.pps)).max(Time::ZERO).round_frame(rate);
+            if t != cx.playhead {
+                cx.commands.push(Command::Seek(t));
+                cx.playhead = t;
+            }
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.drag = None;
+        }
+        let _ = reg;
     }
 
     fn razor_snap(&self, cx: &AppCtx, t: Time, map: &TimeMap) -> Option<Time> {

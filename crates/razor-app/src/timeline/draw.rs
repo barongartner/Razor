@@ -47,18 +47,35 @@ impl TimelineView {
             sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x, y - 6.0), pos2(x + 5.0, y)], theme::SNAP, Stroke::NONE));
         }
 
-        self.paint_headers(&painter.with_clip_rect(reg.headers), cx, reg);
+        let c = self.chrome;
+        if c.headers {
+            self.paint_headers(&painter.with_clip_rect(reg.headers), cx, reg);
+        }
         self.paint_ruler(&painter.with_clip_rect(reg.ruler), cx, reg, map, rate);
-        self.paint_corner(ui, &painter, reg);
-        self.paint_tools(ui, &painter, reg);
-        self.paint_nav(&painter, cx, reg);
-        self.paint_zoom(&painter, reg);
-        self.paint_vscroll(&painter, reg);
+        if c.headers {
+            self.paint_corner(ui, &painter, reg);
+        }
+        if c.tools {
+            self.paint_tools(ui, &painter, reg);
+        }
+        if c.nav {
+            self.paint_nav(&painter, cx, reg);
+            self.paint_zoom(&painter, reg);
+        }
+        if c.vscroll {
+            self.paint_vscroll(&painter, reg);
+        }
         // Panel edges.
         painter.hline(reg.all.x_range(), reg.ruler.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
-        painter.vline(reg.headers.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
-        painter.vline(reg.tools.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
-        painter.hline(reg.all.x_range(), reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
+        if c.headers {
+            painter.vline(reg.headers.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
+        }
+        if c.tools {
+            painter.vline(reg.tools.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
+        }
+        if c.nav {
+            painter.hline(reg.all.x_range(), reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
+        }
     }
 
     fn paint_rows_bg(&self, p: &Painter, cx: &AppCtx, reg: &Regions) {
@@ -213,7 +230,8 @@ impl TimelineView {
                 ItemKind::Media { media, stream: Stream::Audio { index }, .. } if !offline => {
                     self.paint_wave(&cp, map, it, *media, *index, content, reg, base, vis);
                 }
-                ItemKind::Title(t) if content.height() >= 14.0 => {
+                // Short lanes show the name instead (the two would overlap).
+                ItemKind::Title(t) if tall && content.height() >= 14.0 => {
                     let x = r.left().max(reg.tracks.left()) + 6.0;
                     cp.text(pos2(x, content.center().y), Align2::LEFT_CENTER, t.text.lines().next().unwrap_or(""), theme::semibold(11.5), theme::alpha(theme::TEXT, 0.75));
                 }
@@ -257,7 +275,7 @@ impl TimelineView {
                 let color = if it.enabled { theme::TEXT_ON_CLIP } else { theme::TEXT_FAINT };
                 np.text(pos2(x, strip.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), color);
             }
-        } else if r.width() > 24.0 {
+        } else if r.width() > 24.0 && r.height() >= 13.0 {
             let x = r.left().max(reg.tracks.left()) + 4.0;
             p.with_clip_rect(vis_rect.shrink2(vec2(2.0, 0.0))).text(pos2(x, r.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP);
         }
@@ -351,6 +369,25 @@ impl TimelineView {
         match &self.drag {
             Some(Drag::Move { items, delta, dtrack, .. }) => {
                 let insert = mods.ctrl || mods.command;
+                // Swap moves: the clip it would trade places with lights up instead of a ghost.
+                let swap = if self.chrome.swap_moves && *dtrack == 0 && !mods.alt { self.swap_pair(cx, reg, items) } else { None };
+                if let Some((_, target)) = swap {
+                    let s = cx.sequence();
+                    let partners = cx.project.expand_linked(cx.seq, &[target]);
+                    for id in partners {
+                        let (Some(it), Some(tr)) = (s.item(id), s.track_of(id)) else { continue };
+                        let Some(row) = self.rows.of_track(tr.id) else { continue };
+                        let rr = row_rect(reg, row, self.scroll_y);
+                        let r = Rect::from_min_max(pos2(map.x(it.start), rr.top() + 1.0), pos2(map.x(it.end()), rr.bottom() - 2.0));
+                        p.rect_filled(r, CornerRadius::same(3), theme::alpha(theme::ACCENT, 0.18));
+                        p.rect_stroke(r, CornerRadius::same(3), Stroke::new(2.0, theme::ACCENT), StrokeKind::Inside);
+                    }
+                    if let Some(pt) = ptr {
+                        let name = s.item(target).map(|i| i.name.as_str()).unwrap_or("clip");
+                        drag_label(p, pt, &format!("Swap with {name}"));
+                    }
+                    return;
+                }
                 for m in items {
                     let idx = m.index as i32 + dtrack;
                     let Some(row) = self.rows.of_index(m.kind, idx.max(0) as usize) else { continue };

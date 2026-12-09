@@ -132,7 +132,8 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 
 | Feature | Tier | Done |
 |---|---|---|
-| Pages like Resolve: Media, Edit, Color, Audio, Export | Core | |
+| Pages like Resolve: Media, Cut, Edit, Color, Audio, Export | Core | |
+| Cut page: one viewer (source, source tape of the whole bin, or timeline), media strip, overview timeline that always fits plus a detail timeline that follows the playhead; smart insert, append, ripple overwrite, close up, place on top, blade, ripple delete (Delete ripples there), ripple trims, swap by dragging | Core | |
 | Dockable, resizable panels and saved workspaces | Core | |
 | Flat dark theme | Core | |
 | Opens in under a second, 60 fps timeline, smooth playback (targets in Plan.md) | Core | |

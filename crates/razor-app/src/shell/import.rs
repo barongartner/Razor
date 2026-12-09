@@ -61,7 +61,8 @@ impl FfprobeProber {
             }
         }
         let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path).map(|d| d.join("ffprobe.exe")).find(|p| p.is_file()).map(|exe| FfprobeProber { exe })
+        // `ffprobe` too, for test runs on Linux.
+        std::env::split_paths(&path).flat_map(|d| [d.join("ffprobe.exe"), d.join("ffprobe")]).find(|p| p.is_file()).map(|exe| FfprobeProber { exe })
     }
 }
 
