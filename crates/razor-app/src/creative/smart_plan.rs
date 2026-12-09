@@ -357,7 +357,14 @@ fn beat_cut(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
     let Some(grid) = cache.beats(p, media) else {
         return Preview { missing: vec![missing(p, media, AnalysisKind::Beats)], ..Default::default() };
     };
-    let grid = grid.on_timeline(music);
+    let mut grid = grid.on_timeline(music);
+    // Cuts can only sit on frames: a beat between two frames would put the cut there.
+    let rate = s.settings.rate;
+    for t in grid.beats.iter_mut().chain(grid.downbeats.iter_mut()) {
+        *t = t.round_frame(rate);
+    }
+    grid.beats.dedup();
+    grid.downbeats.dedup();
     if grid.beats.is_empty() {
         return Preview::problem("The song has no beats where it sits on the timeline.");
     }
