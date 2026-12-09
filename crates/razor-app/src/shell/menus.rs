@@ -905,6 +905,30 @@ mod tests {
         }
     }
 
+    /// Merged branches each added menu entries; none may show up twice in one menu.
+    #[test]
+    fn no_menu_lists_an_item_twice() {
+        fn walk(path: &str, nodes: &[Node]) {
+            let mut seen = std::collections::HashSet::new();
+            for n in nodes {
+                match n {
+                    Node::Item(i) => assert!(seen.insert(i.label.clone()), "{path} lists \"{}\" twice", i.label),
+                    Node::Sub { label, kids } => {
+                        assert!(seen.insert(label.clone()), "{path} lists \"{label}\" twice");
+                        walk(&format!("{path} > {label}"), kids);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let cx = AppCtx::new(Project::new("t"));
+        let km = Keymap::default();
+        let panels: Vec<(String, bool)> = crate::panels::all().iter().map(|p| (p.title().to_string(), false)).collect();
+        for m in MENUS {
+            walk(m, &build(m, &cx, &km, &st(&panels)));
+        }
+    }
+
     #[test]
     fn search_finds_menu_items_and_commands() {
         let cx = AppCtx::new(Project::new("t"));
