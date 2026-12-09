@@ -418,44 +418,10 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
         if !want_render {
             continue;
         }
-        // Render one block.
-        let n = BLOCK_FRAMES;
-        let step_samples = tr.rate;
-        let silent = tr.rate.abs() > MAX_SHUTTLE_AUDIO || tr.rate == 0.0;
-        if silent {
-            block[..n * channels].fill(0.0);
-        } else if tr.rate == 1.0 {
-            let t0 = tr.pos.round() as i64;
-            mixer.render(&*provider, t0, n, &mut block[..n * channels]);
-        } else {
-            // Shuttle: render the timeline span at normal speed and resample it to one block
-            // (pitch moves with speed, like tape). Reverse reads the span backwards.
-            let m = ((n as f64 * tr.rate.abs()).round() as usize).clamp(2, shuttle_cap - 2);
-            let start = if tr.rate > 0.0 { tr.pos.floor() as i64 } else { tr.pos.floor() as i64 - m as i64 };
-            mixer.render(&*provider, start, m + 1, &mut shuttle[..(m + 1) * channels]);
-            for i in 0..n {
-                let x = i as f64 * (m as f64 / n as f64);
-                let x = if tr.rate > 0.0 { x } else { m as f64 - x };
-                let j = (x.floor() as usize).min(m - 1);
-                let fr = (x - j as f64) as f32;
-                for c in 0..channels {
-                    let a = shuttle[j * channels + c];
-                    let b = shuttle[(j + 1) * channels + c];
-                    block[i * channels + c] = a + (b - a) * fr;
-                }
-            }
-        }
+        let header = transport_block(&mut tr, &mut mixer, &*provider, rate, channels, &mut shuttle, &mut block, seq);
+        let n = header.frames as usize;
         meters.on_block(&mut mixer, &block[..n * channels]);
         meters.publish(&sh.meters, seq);
-        let header = BlockHeader {
-            epoch: tr.epoch,
-            seq,
-            time: (tr.pos * FLICKS_PER_SECOND as f64 / rate as f64).round() as i64,
-            step: step_samples * FLICKS_PER_SECOND as f64 / rate as f64,
-            frames: n as u32,
-            channels: channels as u32,
-            rate,
-        };
         // Safe: this thread is the only producer.
         if let Some(slot) = unsafe { sh.ring.write_slot() } {
             slot.header = header;
@@ -463,18 +429,70 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
             unsafe { sh.ring.push() };
         }
         seq += 1;
-        tr.pos += n as f64 * tr.rate;
-        if tr.pos < 0.0 && tr.rate < 0.0 {
-            // Reverse shuttle hit the start: stop there.
-            tr.pos = 0.0;
-            tr.active = false;
-        }
-        if let Some(u) = tr.until {
-            if tr.pos >= u {
-                tr.active = false;
+    }
+}
+
+/// Render the transport's next block into `block` (interleaved, `channels`), move the
+/// transport past it, and return the block's header (stamped with where the block starts).
+#[allow(clippy::too_many_arguments)]
+fn transport_block(
+    tr: &mut Transport,
+    mixer: &mut Mixer,
+    provider: &dyn AudioProvider,
+    rate: u32,
+    channels: usize,
+    shuttle: &mut [f32],
+    block: &mut [f32],
+    seq: u64,
+) -> BlockHeader {
+    let n = BLOCK_FRAMES;
+    let shuttle_cap = shuttle.len() / BLOCK_CHANNELS;
+    let step_samples = tr.rate;
+    let silent = tr.rate.abs() > MAX_SHUTTLE_AUDIO || tr.rate == 0.0;
+    if silent {
+        block[..n * channels].fill(0.0);
+    } else if tr.rate == 1.0 {
+        let t0 = tr.pos.round() as i64;
+        mixer.render(provider, t0, n, &mut block[..n * channels]);
+    } else {
+        // Shuttle: render the timeline span at normal speed and resample it to one block
+        // (pitch moves with speed, like tape). Reverse reads the span backwards.
+        let m = ((n as f64 * tr.rate.abs()).round() as usize).clamp(2, shuttle_cap - 2);
+        let start = if tr.rate > 0.0 { tr.pos.floor() as i64 } else { tr.pos.floor() as i64 - m as i64 };
+        mixer.render(provider, start, m + 1, &mut shuttle[..(m + 1) * channels]);
+        for i in 0..n {
+            let x = i as f64 * (m as f64 / n as f64);
+            let x = if tr.rate > 0.0 { x } else { m as f64 - x };
+            let j = (x.floor() as usize).min(m - 1);
+            let fr = (x - j as f64) as f32;
+            for c in 0..channels {
+                let a = shuttle[j * channels + c];
+                let b = shuttle[(j + 1) * channels + c];
+                block[i * channels + c] = a + (b - a) * fr;
             }
         }
     }
+    let header = BlockHeader {
+        epoch: tr.epoch,
+        seq,
+        time: (tr.pos * FLICKS_PER_SECOND as f64 / rate as f64).round() as i64,
+        step: step_samples * FLICKS_PER_SECOND as f64 / rate as f64,
+        frames: n as u32,
+        channels: channels as u32,
+        rate,
+    };
+    tr.pos += n as f64 * tr.rate;
+    if tr.pos < 0.0 && tr.rate < 0.0 {
+        // Reverse shuttle hit the start: stop there.
+        tr.pos = 0.0;
+        tr.active = false;
+    }
+    if let Some(u) = tr.until {
+        if tr.pos >= u {
+            tr.active = false;
+        }
+    }
+    header
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1034,5 +1052,126 @@ mod tests {
         out.pause();
         println!("status: {:?}", out.status());
         assert_eq!(out.status().underruns, 0);
+    }
+
+    /// Media recorded at 44.1 kHz, delivered by an ideal resampler at whatever rate the mixer
+    /// asks for. Each sample's value encodes its exact source time (a 4 s sawtooth from 0 to
+    /// 0.5, under the master safety limiter).
+    struct Media44k;
+
+    impl AudioProvider for Media44k {
+        fn read(&self, _s: &razor_core::AudioSource, t: Time, frames: usize, rate: u32, ch: u16, out: &mut [f32]) -> usize {
+            let step = Time::from_samples(1, rate).0;
+            for i in 0..frames {
+                let flicks = t.0 + i as i64 * step;
+                // Native 44.1 kHz position (flicks are exact at 44.1 kHz: 16000 per sample).
+                let native = flicks as f64 / 16000.0;
+                let v = ((native / 44100.0).rem_euclid(4.0) / 8.0) as f32;
+                for c in 0..ch as usize {
+                    out[i * ch as usize + c] = v;
+                }
+            }
+            frames
+        }
+    }
+
+    /// An hour of playback through the transport, the mixer, the ring and the device callback,
+    /// on 23.976 and 29.97 fps timelines cut every 7 frames from all over a 44.1 kHz source:
+    /// every sample at the speakers is the right source sample (within the half sample a
+    /// non-integer frame boundary allows), the error doesn't grow, and the clock reports
+    /// exactly the timeline instant being heard.
+    #[test]
+    fn an_hour_of_playback_does_not_drift() {
+        for fps in [razor_core::Rate::FPS_23_976, razor_core::Rate::FPS_29_97] {
+            let rate = 48000u32;
+            let spf = fps.frame_duration().0 as f64 * rate as f64 / FLICKS_PER_SECOND as f64;
+            let hour_frames = (3600.0 * fps.fps()).ceil() as i64 + 30;
+            let clip_frames = 7i64;
+            let mut segs = Vec::new();
+            let mut clips = Vec::new();
+            let mut f = 0;
+            let mut k = 0u64;
+            while f < hour_frames {
+                let mut s = seg(k + 1, 1, 0.0, 0.0, 0.0);
+                s.start = Time::from_frames(f, fps);
+                s.duration = Time::from_frames(f + clip_frames, fps) - s.start;
+                let src_frame = 100 + (k as i64 * 37) % 5000;
+                s.source_in = Time::from_frames(src_frame, fps);
+                clips.push((f as f64 * spf, src_frame as f64 * spf));
+                segs.push(s);
+                f += clip_frames;
+                k += 1;
+            }
+            let mut g = graph_with(segs, vec![]);
+            g.channels = 1;
+            let mut mixer = Mixer::new(rate, 1);
+            mixer.set_graph(&g);
+            let start = Time::from_frames(11, fps);
+            let mut tr = Transport { active: true, pos: start.0 as f64 * rate as f64 / FLICKS_PER_SECOND as f64, rate: 1.0, epoch: 1, until: None };
+            let sh = shared();
+            let mut cb = Callback::new(sh.clone(), rate, 1);
+            let mut shuttle = vec![0.0f32; (BLOCK_FRAMES as f64 * MAX_SHUTTLE_AUDIO) as usize * BLOCK_CHANNELS + 8];
+            let mut block = vec![0.0f32; BLOCK_FRAMES * BLOCK_CHANNELS];
+            let latency = Duration::from_millis(10);
+            let lat_frames = 480i64;
+            let mut out = vec![0.0f32; 480];
+            // The full hour in release builds (about 15 s per frame rate); ten minutes in debug.
+            let secs = if cfg!(debug_assertions) { 600 } else { 3600 };
+            let total = secs * rate as i64;
+            let mut heard = 0i64;
+            let mut seq = 0u64;
+            let (mut worst, mut first_min, mut last_min) = (0.0f64, (0.0f64, 0usize), (0.0f64, 0usize));
+            // Playback starts on the timeline sample nearest the (between-samples) start frame.
+            let start_s = (start.0 as f64 * rate as f64 / FLICKS_PER_SECOND as f64).round();
+            while heard < total {
+                let h = transport_block(&mut tr, &mut mixer, &Media44k, rate, 1, &mut shuttle, &mut block, seq);
+                seq += 1;
+                let slot = unsafe { sh.ring.write_slot() }.unwrap();
+                slot.header = h;
+                slot.samples[..BLOCK_FRAMES].copy_from_slice(&block[..BLOCK_FRAMES]);
+                unsafe { sh.ring.push() };
+                while sh.ring.len() >= 3 {
+                    let written = cb.written as i64;
+                    cb.fill(&mut out, latency, 0);
+                    // The clock names the timeline instant of the frame at the speakers.
+                    let (t, fps_now, _, valid) = sh.clock.read();
+                    let audible = written - lat_frames;
+                    if audible >= 0 {
+                        assert!(valid);
+                        assert_eq!(t, start.0 + audible * Time::from_samples(1, rate).0, "{fps:?}: clock off after {audible} frames");
+                        assert_eq!(fps_now, FLICKS_PER_SECOND as f64);
+                    }
+                    // Each output frame plays the source sample its timeline instant maps to.
+                    for (i, v) in out.iter().enumerate() {
+                        let ts = start_s + (written + i as i64) as f64;
+                        let c = clips.partition_point(|(cs, _)| *cs <= ts) - 1;
+                        let want = clips[c].1 + (ts - clips[c].0);
+                        let period = 4.0 * rate as f64;
+                        let got = *v as f64 * 2.0 * period;
+                        let mut err = (got - want).rem_euclid(period);
+                        if err > period / 2.0 {
+                            err -= period;
+                        }
+                        // Skip the sawtooth's wrap, where the encoding itself jumps.
+                        let phase = want.rem_euclid(period);
+                        if phase < 2.0 || phase > period - 2.0 {
+                            continue;
+                        }
+                        worst = worst.max(err.abs());
+                        let n = written + i as i64;
+                        if n < 60 * rate as i64 {
+                            first_min = (first_min.0 + err, first_min.1 + 1);
+                        } else if n >= total - 60 * rate as i64 {
+                            last_min = (last_min.0 + err, last_min.1 + 1);
+                        }
+                    }
+                    heard = written + 480;
+                }
+            }
+            let drift = last_min.0 / last_min.1 as f64 - first_min.0 / first_min.1 as f64;
+            println!("{fps:?}: worst error {worst:.3} samples, mean error drift over the hour {drift:.4} samples");
+            assert!(worst <= 0.52, "{fps:?}: a sample played {worst} samples away from its source position");
+            assert!(drift.abs() < 0.01, "{fps:?}: audio drifted {drift} samples in an hour");
+        }
     }
 }
