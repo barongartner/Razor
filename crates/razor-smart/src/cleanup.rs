@@ -125,7 +125,22 @@ impl Default for SpeechTrimOptions {
 pub fn speech_trims(items: &[(&Item, &[Word])], opts: &SpeechTrimOptions) -> (Vec<ItemTrim>, Vec<ItemId>) {
     let mut trims = Vec::new();
     let mut silent = Vec::new();
+    // The plan trims linked partners along with each item, so a shot handed over as both its
+    // picture clip and its sound clip gets one trim, not one per clip (which cut twice as much
+    // and ate the first and last words).
+    let mut seen_links = Vec::new();
+    let mut seen_items = Vec::new();
     for (it, words) in items {
+        if seen_items.contains(&it.id) {
+            continue;
+        }
+        seen_items.push(it.id);
+        if let Some(l) = it.link {
+            if seen_links.contains(&l) {
+                continue;
+            }
+            seen_links.push(l);
+        }
         let shown = |w: &Word| source_range_to_timeline(it, TimeRange::new(w.start, w.end.max(w.start + Time(1)))).is_some();
         let visible: Vec<&Word> = words.iter().filter(|w| shown(w)).collect();
         let (Some(first), Some(last)) = (visible.iter().map(|w| w.start).min(), visible.iter().map(|w| w.end).max()) else {

@@ -392,7 +392,11 @@ fn add_reactions(
     opts: &SwitchOptions,
 ) -> Vec<SwitchShot> {
     let rl = opts.reaction_len;
-    let ms = opts.min_shot;
+    // A reaction with no length is no reaction (and would leave empty shots behind).
+    if rl <= Time::ZERO {
+        return shots;
+    }
+    let ms = opts.min_shot.max(Time::ZERO);
     let idx = |t: Time| (((t - range.start).0 / hop.0).max(0) as usize).min(rel[0].len().saturating_sub(1));
     let spk_index = |a: u32| speakers.iter().position(|s| s.0 == a);
     let mean_rel = |k: usize, r: TimeRange| -> f32 {
@@ -446,10 +450,17 @@ fn add_reactions(
         let mut extra: Vec<(Time, u32)> = Vec::new();
         for (a, b) in bounds {
             let g = b - a;
-            if g <= opts.reaction_after {
+            // 0 (or less) turns the evenly spaced reactions off; it used to divide by zero.
+            if opts.reaction_after <= Time::ZERO {
                 continue;
             }
-            let k = (g.0 + opts.reaction_after.0 - 1) / opts.reaction_after.0 - 1;
+            // Never closer together than a reaction and the shots around it are long, so a
+            // tiny value can't ask for millions of them.
+            let after = opts.reaction_after.max(rl + ms + ms).max(hop);
+            if g <= after {
+                continue;
+            }
+            let k = (g.0 + after.0 - 1) / after.0 - 1;
             let slot = Time(g.0 / (k + 1));
             let mut prev_end = a;
             for j in 1..=k {

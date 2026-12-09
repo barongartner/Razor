@@ -78,6 +78,21 @@ impl History {
         project: &mut Project,
         f: impl FnOnce(&mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
+        if self.depth > 0 {
+            // Inside a bigger transaction (one Ask AI message, many tool calls): a failed call
+            // takes back only its own half-done work. The outer transaction stays open with
+            // everything done before it, and still commits as one undo step.
+            let before = project.clone();
+            return match f(project) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let high = project.ids().peek();
+                    *project = before;
+                    project.ids().bump_to(high);
+                    Err(e)
+                }
+            };
+        }
         self.begin(label, project);
         match f(project) {
             Ok(v) => {
