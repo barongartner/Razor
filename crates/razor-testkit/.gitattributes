@@ -1,0 +1,4 @@
+# Truth JSON is compiled in and compared byte for byte with the library copy, and the
+# generator runs under bash on the helper: keep both LF on every checkout.
+*.sh text eol=lf
+*.json text eol=lf

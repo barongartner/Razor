@@ -1,0 +1,71 @@
+{
+  "id": "before-after",
+  "name": "Before and After Labels",
+  "category": "callout",
+  "description": "Labels for a split-screen comparison, drawn like Razor's clip name strips: steel for the outgoing Before, amber for the incoming After, with a divider down the middle (across the middle on vertical video).",
+  "tags": ["before", "after", "compare", "split", "comparison", "grade", "edit"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 5,
+  "min_duration": 1.5,
+  "preview_at": 2.5,
+  "fields": [
+    {"id": "before", "label": "Left / Top", "type": "text", "default": "Before"},
+    {"id": "after", "label": "Right / Bottom", "type": "text", "default": "After"},
+    {"id": "before_color", "label": "Before Strip", "type": "color", "default": "#E6E8EC"},
+    {"id": "after_color", "label": "After Strip", "type": "color", "default": "#F2A93B"},
+    {"id": "ink", "label": "Text", "type": "color", "default": "#16181D"}
+  ],
+  "layers": [
+    {
+      "id": "divider", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#FFFFFF@0.92"},
+      "layout": {"area": "frame", "anchor": "center", "size": [4, "100%"]},
+      "aspect": {"9:16": {"hidden": true}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow_y", "dur": 0.55},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "divider_across", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#FFFFFF@0.92"},
+      "layout": {"area": "frame", "anchor": "center", "size": ["100%", 4], "hidden": true},
+      "aspect": {"9:16": {"hidden": false}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow_x", "dur": 0.55},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "before_strip", "type": "shape",
+      "shape": {"kind": "rect", "radius": 4, "fill": "{before_color}"},
+      "layout": {"rel": "before_label", "size": ["100%+42", "100%+30"]},
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.2},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "after_strip", "type": "shape",
+      "shape": {"kind": "rect", "radius": 4, "fill": "{after_color}"},
+      "layout": {"rel": "after_label", "size": ["100%+42", "100%+30"]},
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.32},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "before_label", "type": "title", "text": "{before}",
+      "style": {"font": "SF Pro Text", "size": 32, "weight": 700, "color": "{ink}", "uppercase": true, "tracking": 180},
+      "layout": {"anchor": "top_left", "origin": [0, 0], "at": [21, 15], "max_width": "40%"},
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.24},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "after_label", "type": "title", "text": "{after}",
+      "style": {"font": "SF Pro Text", "size": 32, "weight": 700, "color": "{ink}", "uppercase": true, "tracking": 180},
+      "layout": {"area": "frame", "anchor": "top", "origin": [0, 0], "at": [53, 79], "max_width": "40%"},
+      "aspect": {
+        "9:16": {"area": "frame", "anchor": "left", "origin": [0, 0], "at": [85, 47]},
+        "1:1": {"at": [53, 79]},
+        "4:5": {"at": [53, 87]}
+      },
+      "enter": {"preset": "wipe_right", "dur": 0.45, "delay": 0.36},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

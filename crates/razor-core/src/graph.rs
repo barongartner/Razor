@@ -110,6 +110,9 @@ pub struct CaptionDraw {
     pub words: Vec<(String, bool)>,
     /// 0..1 through the cue.
     pub progress: f64,
+    /// Time since the word being spoken started (the last word in `words` marked spoken).
+    /// Drives the word pop animation. None without word timings or before the first word.
+    pub current_word_age: Option<Time>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -181,12 +184,12 @@ fn resolve_mask(m: &Mask, local: Time) -> ResolvedMask {
 
 /// Build the layer for `item` at absolute sequence time `t`. Works past the item's ends too
 /// (transitions read handles).
-fn layer_for(p: &Project, item: &Item, track: TrackId, t: Time, depth: u32) -> Option<Layer> {
+fn layer_for(p: &Project, item: &Item, track: TrackId, t: Time, frame: Time, depth: u32) -> Option<Layer> {
     let local = t - item.start;
     let source = match &item.kind {
         ItemKind::Media { media, speed, .. } => LayerSource::Media {
             media: *media,
-            time: item.source_time(local)?.max(Time::ZERO),
+            time: item.frame_source_time(local, frame)?.max(Time::ZERO),
             blend: speed.frame_blend,
             rate: if speed.remap.is_empty() { speed.rate } else { 1.0 },
         },
@@ -194,13 +197,20 @@ fn layer_for(p: &Project, item: &Item, track: TrackId, t: Time, depth: u32) -> O
             if depth >= MAX_NEST_DEPTH {
                 return None;
             }
-            let g = resolve_frame_depth(p, *sequence, item.source_time(local)?, depth + 1)?;
+            let g = resolve_frame_depth(p, *sequence, item.frame_source_time(local, frame)?, depth + 1)?;
             LayerSource::Nested { graph: Box::new(g) }
         }
         ItemKind::Multicam { multicam, source_in, angle, .. } => {
             let mc = p.multicam(*multicam)?;
             let a = mc.angles.get(*angle as usize)?;
-            LayerSource::Media { media: a.media, time: (*source_in + local + a.offset).max(Time::ZERO), blend: FrameBlend::Nearest, rate: 1.0 }
+            let time = *source_in + local + a.offset;
+            // An angle whose camera wasn't rolling at this moment shows nothing (not a frozen
+            // first or last frame).
+            let len = p.media(a.media).map(|m| m.info.duration).unwrap_or(Time::MAX);
+            if time < Time::ZERO || time >= len {
+                return None;
+            }
+            LayerSource::Media { media: a.media, time, blend: FrameBlend::Nearest, rate: 1.0 }
         }
         ItemKind::Title(title) => LayerSource::Title { title: title.clone(), local, duration: item.duration },
         ItemKind::Shape(shape) => LayerSource::Shape { shape: shape.clone() },
@@ -217,19 +227,20 @@ pub fn resolve_frame(p: &Project, seq: SequenceId, t: Time) -> Option<FrameGraph
 fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Option<FrameGraph> {
     let s = p.sequence(seq)?;
     let mut layers = Vec::new();
+    let frame = s.settings.rate.frame_duration();
     for track in &s.video_tracks {
         if track.hidden {
             continue;
         }
-        let trans = track.transitions.iter().find(|x| x.range().contains(t));
+        let trans = track.transitions.iter().find(|x| track.transition_range(x).contains(t));
         if let Some(x) = trans {
             let from = track.items.iter().find(|i| i.end() == x.at && i.enabled);
             let to = track.items.iter().find(|i| i.start == x.at && i.enabled);
             if from.is_some() || to.is_some() {
-                let r = x.range();
+                let r = track.transition_range(x);
                 let progress = ((t - r.start).0 as f64 / r.duration().0.max(1) as f64).clamp(0.0, 1.0);
-                let from_l = from.and_then(|i| layer_for(p, i, track.id, t, depth)).map(Box::new);
-                let to_l = to.and_then(|i| layer_for(p, i, track.id, t, depth)).map(Box::new);
+                let from_l = from.and_then(|i| layer_for(p, i, track.id, t, frame, depth)).map(Box::new);
+                let to_l = to.and_then(|i| layer_for(p, i, track.id, t, frame, depth)).map(Box::new);
                 let main = to.or(from).unwrap();
                 layers.push(Layer {
                     item: main.id,
@@ -251,7 +262,7 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
         if let Some(i) = track.item_at(t) {
             let item = &track.items[i];
             if item.enabled {
-                if let Some(l) = layer_for(p, item, track.id, t, depth) {
+                if let Some(l) = layer_for(p, item, track.id, t, frame, depth) {
                     layers.push(l);
                 }
             }
@@ -272,6 +283,7 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
                 text: q.text.clone(),
                 words: q.words.iter().map(|w| (w.text.clone(), w.start <= t)).collect(),
                 progress: (t - q.start).0 as f64 / (q.end - q.start).0.max(1) as f64,
+                current_word_age: q.words.iter().rev().find(|w| w.start <= t).map(|w| t - w.start),
             });
         }
     }
@@ -351,7 +363,7 @@ pub fn resolve_audio(p: &Project, seq: SequenceId, range: TimeRange) -> Option<A
     let mut fades = Vec::new();
     for track in &s.audio_tracks {
         for x in &track.transitions {
-            let r = x.range();
+            let r = track.transition_range(x);
             if r.overlaps(range) {
                 fades.push(AudioFade {
                     track: track.id,

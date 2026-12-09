@@ -167,6 +167,19 @@ impl Track {
     pub fn end(&self) -> Time {
         self.items.last().map(|i| i.end()).unwrap_or(Time::ZERO)
     }
+    /// Where a transition on this track plays. On a cut with a clip each side that is
+    /// `Transition::range`. With a clip on one side only (a fade from or to black) it always
+    /// sits inside that clip, whatever its alignment: a fade in starts at the clip's head and a
+    /// fade out ends at its tail. Centred, half of it would play before the clip exists.
+    pub fn transition_range(&self, x: &Transition) -> TimeRange {
+        let from = self.items.iter().any(|i| i.end() == x.at);
+        let to = self.items.iter().any(|i| i.start == x.at);
+        match (from, to) {
+            (false, true) => TimeRange::at(x.at, x.duration),
+            (true, false) => TimeRange::at(x.at - x.duration, x.duration),
+            _ => x.range(),
+        }
+    }
 }
 
 /// Something on a track.
@@ -240,6 +253,20 @@ impl Item {
         let source_in = self.source_in()?;
         let speed = self.speed().cloned().unwrap_or_default();
         Some(speed.map(source_in, local, self.duration))
+    }
+    /// Source time of the picture drawn for the output frame that starts at item-local `local`
+    /// and lasts `frame`. Playing forward that is the source time at the frame's start. Playing
+    /// backwards (reverse, or a time remap running down) the frame covers source from
+    /// `source_time(local + frame)` up to `source_time(local)`, so it is the low end: a reversed
+    /// clip opens on the last frame of its range and closes on the first, never on the frame
+    /// past its out point. Use this for pictures; sound keeps `source_time`.
+    pub fn frame_source_time(&self, local: Time, frame: Time) -> Option<Time> {
+        let a = self.source_time(local)?;
+        let backwards = self.speed().map(|s| s.reverse || !s.remap.is_empty()).unwrap_or(false);
+        if !backwards || frame <= Time::ZERO {
+            return Some(a);
+        }
+        Some(a.min(self.source_time(local + frame)?))
     }
     /// Source span used by the item (how much media it consumes).
     pub fn source_span(&self) -> Time {
@@ -425,6 +452,34 @@ pub struct MaskShape {
     /// AI object mask: path to the per-frame matte sequence in the cache.
     #[serde(default)]
     pub matte: Option<String>,
+    /// AI masks: what the matte was made from (kind, clicks, frame, source range), so it can
+    /// be re-run. Set together with `matte` by `Project::add_matte_mask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte_prompt: Option<crate::matte::MattePrompt>,
+    /// AI masks: clean-up already baked into the `matte` files.
+    #[serde(default, skip_serializing_if = "crate::matte::MatteRefine::is_identity")]
+    pub matte_refine: crate::matte::MatteRefine,
+}
+
+impl MaskShape {
+    /// A shape that uses an AI matte folder. Live feather and expansion start at 0, opacity at
+    /// 100 (the matte carries its own refinement).
+    pub fn matte(path: impl Into<String>, prompt: crate::matte::MattePrompt, refine: crate::matte::MatteRefine) -> MaskShape {
+        MaskShape {
+            kind: MaskKind::Matte,
+            rect: Param::new(Value::Points(Vec::new())),
+            points: Param::new(Value::Points(Vec::new())),
+            feather: Param::new(Value::Float(0.0)),
+            expansion: Param::new(Value::Float(0.0)),
+            opacity: Param::new(Value::Float(100.0)),
+            invert: false,
+            mode: MaskMode::Add,
+            track: Vec::new(),
+            matte: Some(path.into()),
+            matte_prompt: Some(prompt),
+            matte_refine: refine,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

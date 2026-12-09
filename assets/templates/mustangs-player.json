@@ -1,0 +1,65 @@
+{
+  "id": "mustangs-player",
+  "name": "Mustangs: Player Lower Third",
+  "category": "mustangs",
+  "description": "McKnight Mustangs player name bar: the number in black on an orange block, an off-white slash, the name in Anton on black and the position in orange underneath. For clips of one player.",
+  "tags": ["mustangs", "mcknight", "hockey", "player", "name", "lower third", "number"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 5,
+  "min_duration": 2,
+  "preview_at": 2.5,
+  "fields": [
+    {"id": "number", "label": "Number", "type": "text", "default": "9"},
+    {"id": "name", "label": "Name", "type": "text", "default": "Baron Gartner"},
+    {"id": "position", "label": "Position", "type": "text", "default": "Forward"}
+  ],
+  "layers": [
+    {
+      "id": "plate", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#0A0A0C@0.94"},
+      "layout": {"rel": "block,name,position", "anchor": "left", "origin": [0, 0.5], "size": ["100%+48", "100%"]},
+      "enter": {"preset": "wipe_right", "dur": 0.55, "delay": 0.1},
+      "exit": {"preset": "wipe_right", "dur": 0.4}
+    },
+    {
+      "id": "block", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#E25A28"},
+      "layout": {"anchor": "bottom_left", "origin": [0, 1], "at": [0, -24], "size": [150, 150]},
+      "aspect": {"9:16": {"size": [160, 160]}},
+      "enter": {"preset": "wipe_up", "dur": 0.4},
+      "exit": {"preset": "wipe_right", "dur": 0.4, "delay": 0.1}
+    },
+    {
+      "id": "number", "type": "title", "text": "{number}",
+      "style": {"font": "Anton", "size": 112, "weight": 400, "color": "#0A0A0C", "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 60},
+      "layout": {"rel": "block", "anchor": "center", "max_width": 134},
+      "enter": {"preset": "wipe_up", "dur": 0.4, "delay": 0.06},
+      "exit": {"preset": "wipe_right", "dur": 0.4, "delay": 0.1}
+    },
+    {
+      "id": "slash", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#F7F5F0"},
+      "layout": {"rel": "block", "anchor": "right", "at": [0, 0], "size": [12, 182]},
+      "rotate": 18, "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow_y", "dur": 0.3, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.2}
+    },
+    {
+      "id": "name", "type": "title", "text": "{name}",
+      "style": {"font": "Anton", "size": 80, "weight": 400, "color": "#F7F5F0", "uppercase": true, "tracking": 10},
+      "shrink": {"max_lines": 1, "min_size": 48},
+      "layout": {"rel": "block", "anchor": "right", "origin": [0, 1], "at": [50, 8], "max_width": "72%"},
+      "enter": {"preset": "wipe_right", "dur": 0.55, "delay": 0.22},
+      "exit": {"preset": "wipe_right", "dur": 0.4}
+    },
+    {
+      "id": "position", "type": "title", "text": "{position}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 36, "weight": 600, "color": "#E25A28", "uppercase": true, "tracking": 180},
+      "shrink": {"max_lines": 1, "min_size": 24},
+      "layout": {"rel": "name", "anchor": "bottom_left", "origin": [0, 0], "at": [3, 18], "max_width": "72%"},
+      "enter": {"preset": "fade", "dur": 0.35, "delay": 0.42},
+      "exit": {"preset": "wipe_right", "dur": 0.4}
+    }
+  ]
+}

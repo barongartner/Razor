@@ -1,0 +1,22 @@
+[package]
+name = "razor-cli"
+edition.workspace = true
+version.workspace = true
+description = "Headless Razor for the render helper: GPU bring-up, frame renders, exports and analysis jobs, driven from the Windows app over SSH with JSON-lines progress."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "razor-cli"
+path = "src/main.rs"
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+wgpu = "30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+ffmpeg-next = "9.1"

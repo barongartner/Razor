@@ -1,0 +1,652 @@
+{
+ "version": 1,
+ "model": "sapi-truth",
+ "language": "en",
+ "language_prob": 1.0,
+ "duration": 50.211,
+ "segments": [
+  {
+   "start": 1.1,
+   "end": 5.8,
+   "text": " And the puck drops. Mustangs win the faceoff and move it back to the point.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 1.1,
+     "end": 1.22,
+     "text": "And",
+     "prob": 1.0
+    },
+    {
+     "start": 1.224,
+     "end": 1.3,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 1.3,
+     "end": 1.52,
+     "text": "puck",
+     "prob": 1.0
+    },
+    {
+     "start": 1.584,
+     "end": 2.15,
+     "text": "drops.",
+     "prob": 1.0
+    },
+    {
+     "start": 3.014,
+     "end": 3.59,
+     "text": "Mustangs",
+     "prob": 1.0
+    },
+    {
+     "start": 3.59,
+     "end": 3.77,
+     "text": "win",
+     "prob": 1.0
+    },
+    {
+     "start": 3.774,
+     "end": 3.854,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 3.854,
+     "end": 4.36,
+     "text": "faceoff",
+     "prob": 1.0
+    },
+    {
+     "start": 4.414,
+     "end": 4.54,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 4.544,
+     "end": 4.77,
+     "text": "move",
+     "prob": 1.0
+    },
+    {
+     "start": 4.774,
+     "end": 4.87,
+     "text": "it",
+     "prob": 1.0
+    },
+    {
+     "start": 4.894,
+     "end": 5.12,
+     "text": "back",
+     "prob": 1.0
+    },
+    {
+     "start": 5.174,
+     "end": 5.28,
+     "text": "to",
+     "prob": 1.0
+    },
+    {
+     "start": 5.28,
+     "end": 5.36,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 5.36,
+     "end": 5.8,
+     "text": "point.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 7.569,
+   "end": 11.529,
+   "text": " Quick pass across, one timer, and it's stopped by the goalie.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 7.569,
+     "end": 7.739,
+     "text": "Quick",
+     "prob": 1.0
+    },
+    {
+     "start": 7.803,
+     "end": 8.149,
+     "text": "pass",
+     "prob": 1.0
+    },
+    {
+     "start": 8.153,
+     "end": 8.7,
+     "text": "across,",
+     "prob": 1.0
+    },
+    {
+     "start": 9.12,
+     "end": 9.34,
+     "text": "one",
+     "prob": 1.0
+    },
+    {
+     "start": 9.344,
+     "end": 9.8,
+     "text": "timer,",
+     "prob": 1.0
+    },
+    {
+     "start": 10.213,
+     "end": 10.329,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 10.329,
+     "end": 10.509,
+     "text": "it's",
+     "prob": 1.0
+    },
+    {
+     "start": 10.509,
+     "end": 10.86,
+     "text": "stopped",
+     "prob": 1.0
+    },
+    {
+     "start": 10.873,
+     "end": 11.04,
+     "text": "by",
+     "prob": 1.0
+    },
+    {
+     "start": 11.043,
+     "end": 11.139,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 11.143,
+     "end": 11.52,
+     "text": "goalie.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 13.984,
+   "end": 17.954,
+   "text": " Rebound is loose in front. Scramble at the side of the net.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 13.984,
+     "end": 14.454,
+     "text": "Rebound",
+     "prob": 1.0
+    },
+    {
+     "start": 14.458,
+     "end": 14.584,
+     "text": "is",
+     "prob": 1.0
+    },
+    {
+     "start": 14.618,
+     "end": 14.904,
+     "text": "loose",
+     "prob": 1.0
+    },
+    {
+     "start": 14.904,
+     "end": 15.024,
+     "text": "in",
+     "prob": 1.0
+    },
+    {
+     "start": 15.028,
+     "end": 15.424,
+     "text": "front.",
+     "prob": 1.0
+    },
+    {
+     "start": 16.308,
+     "end": 16.884,
+     "text": "Scramble",
+     "prob": 1.0
+    },
+    {
+     "start": 16.888,
+     "end": 16.974,
+     "text": "at",
+     "prob": 1.0
+    },
+    {
+     "start": 17.004,
+     "end": 17.084,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 17.088,
+     "end": 17.424,
+     "text": "side",
+     "prob": 1.0
+    },
+    {
+     "start": 17.424,
+     "end": 17.524,
+     "text": "of",
+     "prob": 1.0
+    },
+    {
+     "start": 17.524,
+     "end": 17.604,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 17.608,
+     "end": 17.954,
+     "text": "net.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 19.329,
+   "end": 24.369,
+   "text": " He scores! The Mustangs take the lead with four minutes left in the second period.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 19.329,
+     "end": 19.489,
+     "text": "He",
+     "prob": 1.0
+    },
+    {
+     "start": 19.489,
+     "end": 20.088,
+     "text": "scores!",
+     "prob": 1.0
+    },
+    {
+     "start": 20.953,
+     "end": 21.032,
+     "text": "The",
+     "prob": 1.0
+    },
+    {
+     "start": 21.032,
+     "end": 21.619,
+     "text": "Mustangs",
+     "prob": 1.0
+    },
+    {
+     "start": 21.633,
+     "end": 21.838,
+     "text": "take",
+     "prob": 1.0
+    },
+    {
+     "start": 21.898,
+     "end": 22.009,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 22.009,
+     "end": 22.259,
+     "text": "lead",
+     "prob": 1.0
+    },
+    {
+     "start": 22.262,
+     "end": 22.378,
+     "text": "with",
+     "prob": 1.0
+    },
+    {
+     "start": 22.413,
+     "end": 22.659,
+     "text": "four",
+     "prob": 1.0
+    },
+    {
+     "start": 22.659,
+     "end": 23.038,
+     "text": "minutes",
+     "prob": 1.0
+    },
+    {
+     "start": 23.069,
+     "end": 23.319,
+     "text": "left",
+     "prob": 1.0
+    },
+    {
+     "start": 23.319,
+     "end": 23.419,
+     "text": "in",
+     "prob": 1.0
+    },
+    {
+     "start": 23.419,
+     "end": 23.489,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 23.489,
+     "end": 23.889,
+     "text": "second",
+     "prob": 1.0
+    },
+    {
+     "start": 23.902,
+     "end": 24.369,
+     "text": "period.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 27.458,
+   "end": 31.778,
+   "text": " Line change on the fly. Fresh legs coming out for both teams.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 27.458,
+     "end": 27.748,
+     "text": "Line",
+     "prob": 1.0
+    },
+    {
+     "start": 27.748,
+     "end": 28.118,
+     "text": "change",
+     "prob": 1.0
+    },
+    {
+     "start": 28.122,
+     "end": 28.258,
+     "text": "on",
+     "prob": 1.0
+    },
+    {
+     "start": 28.262,
+     "end": 28.338,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 28.338,
+     "end": 28.738,
+     "text": "fly.",
+     "prob": 1.0
+    },
+    {
+     "start": 29.582,
+     "end": 29.928,
+     "text": "Fresh",
+     "prob": 1.0
+    },
+    {
+     "start": 29.952,
+     "end": 30.228,
+     "text": "legs",
+     "prob": 1.0
+    },
+    {
+     "start": 30.232,
+     "end": 30.598,
+     "text": "coming",
+     "prob": 1.0
+    },
+    {
+     "start": 30.602,
+     "end": 30.768,
+     "text": "out",
+     "prob": 1.0
+    },
+    {
+     "start": 30.808,
+     "end": 30.948,
+     "text": "for",
+     "prob": 1.0
+    },
+    {
+     "start": 30.952,
+     "end": 31.188,
+     "text": "both",
+     "prob": 1.0
+    },
+    {
+     "start": 31.278,
+     "end": 31.778,
+     "text": "teams.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 33.742,
+   "end": 36.672,
+   "text": " Big hit along the boards, and the crowd is loving it.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 33.742,
+     "end": 33.922,
+     "text": "Big",
+     "prob": 1.0
+    },
+    {
+     "start": 33.932,
+     "end": 34.122,
+     "text": "hit",
+     "prob": 1.0
+    },
+    {
+     "start": 34.127,
+     "end": 34.472,
+     "text": "along",
+     "prob": 1.0
+    },
+    {
+     "start": 34.477,
+     "end": 34.556,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 34.556,
+     "end": 35.002,
+     "text": "boards,",
+     "prob": 1.0
+    },
+    {
+     "start": 35.416,
+     "end": 35.523,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 35.523,
+     "end": 35.602,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 35.606,
+     "end": 35.992,
+     "text": "crowd",
+     "prob": 1.0
+    },
+    {
+     "start": 35.996,
+     "end": 36.122,
+     "text": "is",
+     "prob": 1.0
+    },
+    {
+     "start": 36.157,
+     "end": 36.492,
+     "text": "loving",
+     "prob": 1.0
+    },
+    {
+     "start": 36.496,
+     "end": 36.672,
+     "text": "it.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 38.942,
+   "end": 43.502,
+   "text": " Breakaway! He dekes, he shoots, off the post and out.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 38.942,
+     "end": 39.532,
+     "text": "Breakaway!",
+     "prob": 1.0
+    },
+    {
+     "start": 40.376,
+     "end": 40.512,
+     "text": "He",
+     "prob": 1.0
+    },
+    {
+     "start": 40.516,
+     "end": 40.932,
+     "text": "dekes,",
+     "prob": 1.0
+    },
+    {
+     "start": 41.352,
+     "end": 41.512,
+     "text": "he",
+     "prob": 1.0
+    },
+    {
+     "start": 41.512,
+     "end": 41.972,
+     "text": "shoots,",
+     "prob": 1.0
+    },
+    {
+     "start": 42.382,
+     "end": 42.532,
+     "text": "off",
+     "prob": 1.0
+    },
+    {
+     "start": 42.586,
+     "end": 42.672,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 42.676,
+     "end": 43.072,
+     "text": "post",
+     "prob": 1.0
+    },
+    {
+     "start": 43.076,
+     "end": 43.202,
+     "text": "and",
+     "prob": 1.0
+    },
+    {
+     "start": 43.206,
+     "end": 43.502,
+     "text": "out.",
+     "prob": 1.0
+    }
+   ]
+  },
+  {
+   "start": 46.372,
+   "end": 48.431,
+   "text": " That is the closest they have come all night.",
+   "no_speech_prob": 0.0,
+   "avg_logprob": 0.0,
+   "words": [
+    {
+     "start": 46.372,
+     "end": 46.542,
+     "text": "That",
+     "prob": 1.0
+    },
+    {
+     "start": 46.546,
+     "end": 46.662,
+     "text": "is",
+     "prob": 1.0
+    },
+    {
+     "start": 46.686,
+     "end": 46.782,
+     "text": "the",
+     "prob": 1.0
+    },
+    {
+     "start": 46.782,
+     "end": 47.262,
+     "text": "closest",
+     "prob": 1.0
+    },
+    {
+     "start": 47.322,
+     "end": 47.442,
+     "text": "they",
+     "prob": 1.0
+    },
+    {
+     "start": 47.446,
+     "end": 47.582,
+     "text": "have",
+     "prob": 1.0
+    },
+    {
+     "start": 47.616,
+     "end": 47.862,
+     "text": "come",
+     "prob": 1.0
+    },
+    {
+     "start": 47.862,
+     "end": 48.042,
+     "text": "all",
+     "prob": 1.0
+    },
+    {
+     "start": 48.046,
+     "end": 48.431,
+     "text": "night.",
+     "prob": 1.0
+    }
+   ]
+  }
+ ],
+ "elapsed": 0.0
+}

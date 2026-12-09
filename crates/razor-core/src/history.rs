@@ -63,8 +63,10 @@ impl History {
     pub fn abort(&mut self, project: &mut Project) {
         if let Some(entry) = self.pending.take() {
             let rev = project.revision + 1;
+            let high = project.ids().peek();
             *project = entry.before;
             project.revision = rev;
+            project.ids().bump_to(high);
         }
         self.depth = 0;
     }
@@ -76,6 +78,21 @@ impl History {
         project: &mut Project,
         f: impl FnOnce(&mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
+        if self.depth > 0 {
+            // Inside a bigger transaction (one Ask AI message, many tool calls): a failed call
+            // takes back only its own half-done work. The outer transaction stays open with
+            // everything done before it, and still commits as one undo step.
+            let before = project.clone();
+            return match f(project) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let high = project.ids().peek();
+                    *project = before;
+                    project.ids().bump_to(high);
+                    Err(e)
+                }
+            };
+        }
         self.begin(label, project);
         match f(project) {
             Ok(v) => {
@@ -113,11 +130,15 @@ impl History {
         self.redo.iter().rev().map(|e| e.label.as_str())
     }
 
+    // Undo, redo and abort keep the id counter's high-water mark: an id that existed in any
+    // state the user or Claude has seen is never handed out again for something else.
     pub fn undo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.undo.pop() else { return false };
         let rev = project.revision + 1;
+        let high = project.ids().peek();
         let now = std::mem::replace(project, e.before);
         project.revision = rev;
+        project.ids().bump_to(high);
         self.redo.push(Entry { label: e.label, before: now });
         true
     }
@@ -125,8 +146,10 @@ impl History {
     pub fn redo(&mut self, project: &mut Project) -> bool {
         let Some(e) = self.redo.pop() else { return false };
         let rev = project.revision + 1;
+        let high = project.ids().peek();
         let now = std::mem::replace(project, e.before);
         project.revision = rev;
+        project.ids().bump_to(high);
         self.undo.push(Entry { label: e.label, before: now });
         true
     }

@@ -1,0 +1,3544 @@
+{
+  "version": 1,
+  "generated": "2026-12-09",
+  "note": "Razor test media. Built by crates/razor-testkit/gen/generate.sh on the render helper; checked and written by testkit-manifest. `expected` is what each file was built to be (checked against ffprobe), `media_info` is what a correct importer should read.",
+  "total_bytes": 427676403,
+  "assets": [
+    {
+      "id": "iphone_hevc_4k_vertical",
+      "file": "video/iPhone HEVC 4K Vertical.mov",
+      "what": "iPhone-style 4K HEVC Main 10 with HLG tags, 30 fps, shot vertical: stored 3840x2160 landscape with a -90 display matrix, so it shows 2160x3840. Apple metadata keys (make, model, location, creation date). A red TOP label marks the upright top; frame number and time are burned in.",
+      "kind": "video",
+      "tags": [
+        "phone",
+        "iphone",
+        "hevc",
+        "10bit",
+        "4k",
+        "vertical",
+        "rotation",
+        "hlg",
+        "proxy-needed"
+      ],
+      "container": "mov",
+      "size_bytes": 33431723,
+      "duration": 10.0,
+      "video": {
+        "index": 0,
+        "codec": "hevc",
+        "profile": "Main 10",
+        "pix_fmt": "yuv420p10le",
+        "bit_depth": 10,
+        "width": 3840,
+        "height": 2160,
+        "display_width": 2160,
+        "display_height": 3840,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 300,
+        "rotation": 90,
+        "has_alpha": false,
+        "color_primaries": "bt2020",
+        "color_transfer": "arib-std-b67",
+        "color_matrix": "bt2020nc",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": "2026-11-20T02:15:00.000000Z",
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "duration": 10.0,
+        "kind": "video",
+        "video": {
+          "bit_depth": 10,
+          "codec": "hevc",
+          "color_matrix": "bt2020nc",
+          "color_primaries": "bt2020",
+          "color_transfer": "arib-std-b67",
+          "display_height": 3840,
+          "display_width": 2160,
+          "fps": "30/1",
+          "frames": 300,
+          "height": 2160,
+          "pix_fmt": "yuv420p10le",
+          "profile": "Main 10",
+          "rotation": 90,
+          "vfr": false,
+          "width": 3840
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 7056000000,
+        "video": {
+          "width": 3840,
+          "height": 2160,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 90,
+          "codec": "hevc",
+          "pix_fmt": "yuv420p10le",
+          "bit_depth": 10,
+          "has_alpha": false,
+          "color_primaries": "bt2020",
+          "color_transfer": "arib-std-b67",
+          "color_matrix": "bt2020nc",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mov",
+        "creation_time": "2026-11-20T02:15:00.000000Z",
+        "timecode": null,
+        "file_size": 33431723
+      }
+    },
+    {
+      "id": "iphone_h264_1080p60",
+      "file": "video/iPhone H264 1080p60.mov",
+      "what": "iPhone-style 1080p60 H.264 High, landscape, no B-frames, Apple metadata. A/V sync check: a white SYNC box shows for the first 0.1 s of every second while a 1 kHz beep plays.",
+      "kind": "video",
+      "tags": [
+        "phone",
+        "iphone",
+        "h264",
+        "1080p",
+        "60fps",
+        "landscape",
+        "av-sync"
+      ],
+      "container": "mov",
+      "size_bytes": 13528267,
+      "duration": 8.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "60/1",
+        "fps_value": 60.0,
+        "avg_fps": 60.0,
+        "vfr": false,
+        "frames": 480,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt709",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": "2026-11-20T02:15:00.000000Z",
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "design": {
+          "sync_beeps": "1 kHz for 0.1 s at every whole second, with the SYNC box on screen for the same frames (0 to 5 of each second)"
+        },
+        "duration": 8.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "60/1",
+          "frames": 480,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "profile": "High",
+          "rotation": 0,
+          "vfr": false,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 5644800000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 60,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt709",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mov",
+        "creation_time": "2026-11-20T02:15:00.000000Z",
+        "timecode": null,
+        "file_size": 13528267
+      }
+    },
+    {
+      "id": "phone_vfr",
+      "file": "video/Phone VFR.mp4",
+      "what": "Variable frame rate phone clip, 1080x1920 upright: 60 fps for 0 to 3 s, 30 fps for 3 to 6 s, 20 fps for 6 to 8 s, random drops after. The burned number is the 60 fps source frame and its time; every real timestamp is in truth.",
+      "kind": "video",
+      "tags": [
+        "phone",
+        "h264",
+        "vfr",
+        "vertical"
+      ],
+      "container": "mp4",
+      "size_bytes": 8902593,
+      "duration": 10.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1080,
+        "height": 1920,
+        "display_width": 1080,
+        "display_height": 1920,
+        "sar": "1:1",
+        "fps": "60/1",
+        "fps_value": 60.0,
+        "avg_fps": 36.923,
+        "vfr": true,
+        "frames": 368,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "60/1",
+          "height": 1920,
+          "rotation": 0,
+          "vfr": true,
+          "width": 1080
+        }
+      },
+      "truth": [
+        "truth/Phone VFR.timestamps.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 7056000000,
+        "video": {
+          "width": 1080,
+          "height": 1920,
+          "rate": {
+            "num": 36923,
+            "den": 1000
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 8902593
+      }
+    },
+    {
+      "id": "film_23976_tc",
+      "file": "video/Film 23.976 TC 01h.mov",
+      "what": "23.976 fps H.264 with a QuickTime timecode track starting 01:00:00:00 (burned in big at the bottom), 16-bit PCM audio.",
+      "kind": "video",
+      "tags": [
+        "camera",
+        "h264",
+        "23.976",
+        "timecode"
+      ],
+      "container": "mov",
+      "size_bytes": 9063217,
+      "duration": 10.01,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "24000/1001",
+        "fps_value": 23.976023976023978,
+        "avg_fps": 23.976,
+        "vfr": false,
+        "frames": 240,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "pcm_s16le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "mono",
+          "sample_fmt": "s16",
+          "title": ""
+        }
+      ],
+      "timecode": "01:00:00:00",
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "pcm_s16le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "kind": "video",
+        "timecode": "01:00:00:00",
+        "video": {
+          "codec": "h264",
+          "fps": "24000/1001",
+          "frames": 240,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 7063056000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 24000,
+            "den": 1001
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s16le"
+          }
+        ],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": "01:00:00:00",
+        "file_size": 9063217
+      }
+    },
+    {
+      "id": "broadcast_2997_df",
+      "file": "video/Broadcast 29.97 DF TC.mov",
+      "what": "29.97 fps H.264 with drop-frame timecode from 00:00:58;00, so it crosses the minute where frame numbers ;00 and ;01 are skipped (00:00:59;29 is followed by 00:01:00;02). Timecode burned in.",
+      "kind": "video",
+      "tags": [
+        "camera",
+        "h264",
+        "29.97",
+        "timecode",
+        "drop-frame"
+      ],
+      "container": "mov",
+      "size_bytes": 5985612,
+      "duration": 6.006,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30000/1001",
+        "fps_value": 29.97002997002997,
+        "avg_fps": 29.97,
+        "vfr": false,
+        "frames": 180,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "pcm_s16le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "mono",
+          "sample_fmt": "s16",
+          "title": ""
+        }
+      ],
+      "timecode": "00:00:58;00",
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "pcm_s16le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "design": {
+          "drop_frame": true,
+          "minute_crossing_frame": 60
+        },
+        "kind": "video",
+        "timecode": "00:00:58;00",
+        "video": {
+          "codec": "h264",
+          "fps": "30000/1001",
+          "frames": 180,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 4237833600,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30000,
+            "den": 1001
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s16le"
+          }
+        ],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": "00:00:58;00",
+        "file_size": 5985612
+      }
+    },
+    {
+      "id": "prores_422",
+      "file": "video/ProRes 422 1080p25.mov",
+      "what": "ProRes 422 (standard) 10-bit 4:2:2 at 25 fps: HD bars with a moving white box, 24-bit PCM, timecode 10:00:00:00.",
+      "kind": "video",
+      "tags": [
+        "intermediate",
+        "prores",
+        "422",
+        "10bit",
+        "25fps",
+        "timecode"
+      ],
+      "container": "mov",
+      "size_bytes": 11445263,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "prores",
+        "profile": "Standard",
+        "pix_fmt": "yuv422p10le",
+        "bit_depth": 10,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 100,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt470bg",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "pcm_s24le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "mono",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": "10:00:00:00",
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "pcm_s24le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "duration": 4.0,
+        "kind": "video",
+        "timecode": "10:00:00:00",
+        "video": {
+          "codec": "prores",
+          "fps": "25/1",
+          "frames": 100,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 25,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "prores",
+          "pix_fmt": "yuv422p10le",
+          "bit_depth": 10,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt470bg",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s24le"
+          }
+        ],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": "10:00:00:00",
+        "file_size": 11445263
+      }
+    },
+    {
+      "id": "dnxhr_hq",
+      "file": "video/DNxHR HQ 1080p24.mov",
+      "what": "DNxHR HQ 8-bit 4:2:2 at 24 fps in MOV with 24-bit PCM.",
+      "kind": "video",
+      "tags": [
+        "intermediate",
+        "dnxhr",
+        "422",
+        "24fps"
+      ],
+      "container": "mov",
+      "size_bytes": 88658598,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "dnxhd",
+        "profile": "DNXHR HQ",
+        "pix_fmt": "yuv422p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "24/1",
+        "fps_value": 24.0,
+        "avg_fps": 24.0,
+        "vfr": false,
+        "frames": 96,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt709",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "pcm_s24le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "mono",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "pcm_s24le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mov",
+        "duration": 4.0,
+        "kind": "video",
+        "video": {
+          "codec": "dnxhd",
+          "fps": "24/1",
+          "frames": 96,
+          "height": 1080,
+          "pix_fmt": "yuv422p",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 24,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "dnxhd",
+          "pix_fmt": "yuv422p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt709",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s24le"
+          }
+        ],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 88658598
+      }
+    },
+    {
+      "id": "dnxhr_sq_mxf",
+      "file": "video/DNxHR SQ 1080p24.mxf",
+      "what": "DNxHR SQ in MXF OP1a, the way Resolve and Avid hand media around.",
+      "kind": "video",
+      "tags": [
+        "intermediate",
+        "dnxhr",
+        "mxf",
+        "24fps"
+      ],
+      "container": "mxf",
+      "size_bytes": 44170285,
+      "duration": 3.0,
+      "video": {
+        "index": 0,
+        "codec": "dnxhd",
+        "profile": "DNXHR SQ",
+        "pix_fmt": "yuv422p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "24/1",
+        "fps_value": 24.0,
+        "avg_fps": 24.0,
+        "vfr": false,
+        "frames": 72,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt709",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "pcm_s24le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": "00:00:00:00",
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "codec": "pcm_s24le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mxf",
+        "kind": "video",
+        "video": {
+          "codec": "dnxhd",
+          "fps": "24/1",
+          "frames": 72,
+          "height": 1080,
+          "pix_fmt": "yuv422p",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2116800000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 24,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "dnxhd",
+          "pix_fmt": "yuv422p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt709",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s24le"
+          }
+        ],
+        "container": "mxf",
+        "creation_time": null,
+        "timecode": "00:00:00:00",
+        "file_size": 44170285
+      }
+    },
+    {
+      "id": "av1_mkv",
+      "file": "video/AV1 1080p30.mkv",
+      "what": "AV1 (SVT-AV1) 1080p30 in Matroska with Opus audio.",
+      "kind": "video",
+      "tags": [
+        "av1",
+        "mkv",
+        "opus"
+      ],
+      "container": "mkv",
+      "size_bytes": 4997122,
+      "duration": 6.008,
+      "video": {
+        "index": 0,
+        "codec": "av1",
+        "profile": "Main",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 180,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "opus",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "opus",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mkv",
+        "kind": "video",
+        "video": {
+          "codec": "av1",
+          "fps": "30/1",
+          "frames": 180,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 4239244800,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "av1",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "opus"
+          }
+        ],
+        "container": "mkv",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 4997122
+      }
+    },
+    {
+      "id": "vp9_webm",
+      "file": "video/VP9 1080p30.webm",
+      "what": "VP9 1080p30 in WebM with Opus audio.",
+      "kind": "video",
+      "tags": [
+        "vp9",
+        "webm",
+        "opus"
+      ],
+      "container": "webm",
+      "size_bytes": 2301543,
+      "duration": 6.008,
+      "video": {
+        "index": 0,
+        "codec": "vp9",
+        "profile": "Profile 0",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 180,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "opus",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "opus",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "webm",
+        "kind": "video",
+        "video": {
+          "codec": "vp9",
+          "fps": "30/1",
+          "frames": 180,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 4239244800,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "vp9",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "opus"
+          }
+        ],
+        "container": "webm",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 2301543
+      }
+    },
+    {
+      "id": "alpha_prores_4444",
+      "file": "video/Alpha ProRes 4444.mov",
+      "what": "ProRes 4444 with 16-bit alpha: a blue lower third slides in from the left on a transparent background, a 50% white box (alpha 0.5) sits top right, an opaque label box top left. Everything else is fully transparent.",
+      "kind": "video",
+      "tags": [
+        "alpha",
+        "prores",
+        "4444",
+        "overlay"
+      ],
+      "container": "mov",
+      "size_bytes": 19709970,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "prores",
+        "profile": "4444",
+        "pix_fmt": "yuva444p12le",
+        "bit_depth": 12,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 120,
+        "rotation": 0,
+        "has_alpha": true,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mov",
+        "duration": 4.0,
+        "kind": "video",
+        "video": {
+          "codec": "prores",
+          "fps": "30/1",
+          "frames": 120,
+          "has_alpha": true,
+          "height": 1080,
+          "pix_fmt": "yuva444p12le",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "prores",
+          "pix_fmt": "yuva444p12le",
+          "bit_depth": 12,
+          "has_alpha": true,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 19709970
+      }
+    },
+    {
+      "id": "alpha_png_mov",
+      "file": "video/Alpha PNG 720p.mov",
+      "what": "The same alpha graphic as PNG frames in MOV (RGBA), 1280x720.",
+      "kind": "video",
+      "tags": [
+        "alpha",
+        "png",
+        "overlay"
+      ],
+      "container": "mov",
+      "size_bytes": 2381134,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "png",
+        "profile": "",
+        "pix_fmt": "rgba",
+        "bit_depth": 8,
+        "width": 1280,
+        "height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 120,
+        "rotation": 0,
+        "has_alpha": true,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "gbr",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mov",
+        "kind": "video",
+        "video": {
+          "codec": "png",
+          "frames": 120,
+          "has_alpha": true,
+          "height": 720,
+          "pix_fmt": "rgba",
+          "width": 1280
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "png",
+          "pix_fmt": "rgba",
+          "bit_depth": 8,
+          "has_alpha": true,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "gbr",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 2381134
+      }
+    },
+    {
+      "id": "alpha_vp9_webm",
+      "file": "video/Alpha VP9 720p.webm",
+      "what": "The same alpha graphic as VP9 with alpha in WebM (alpha_mode 1; ffmpeg's native VP9 decoder drops the alpha, libvpx keeps it).",
+      "kind": "video",
+      "tags": [
+        "alpha",
+        "vp9",
+        "webm",
+        "overlay"
+      ],
+      "container": "webm",
+      "size_bytes": 541694,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "vp9",
+        "profile": "Profile 0",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1280,
+        "height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 120,
+        "rotation": 0,
+        "has_alpha": true,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "webm",
+        "kind": "video",
+        "video": {
+          "codec": "vp9",
+          "has_alpha": true,
+          "height": 720,
+          "width": 1280
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "vp9",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": true,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "webm",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 541694
+      }
+    },
+    {
+      "id": "talking_head",
+      "file": "video/Talking Head.mp4",
+      "what": "Vertical talking-head stand-in: a moving gradient with the voice's waveform, and a SAPI voice (Microsoft David) reading a reel walkthrough with deliberate dead air (pauses up to 4 s) and filler words (um, uh). The transcript truth is in razor-analysis's transcript.json format.",
+      "kind": "video",
+      "tags": [
+        "speech",
+        "captions",
+        "silences",
+        "fillers",
+        "vertical",
+        "h264"
+      ],
+      "container": "mp4",
+      "size_bytes": 12202534,
+      "duration": 70.675,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1080,
+        "height": 1920,
+        "display_width": 1080,
+        "display_height": 1920,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 2120,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 1920,
+          "rotation": 0,
+          "width": 1080
+        }
+      },
+      "truth": [
+        "truth/Talking Head.transcript.json",
+        "truth/Talking Head.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 49868280000,
+        "video": {
+          "width": 1080,
+          "height": 1920,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 12202534
+      }
+    },
+    {
+      "id": "green_screen",
+      "file": "video/Green Screen.mp4",
+      "what": "A person-shaped subject (skin-tone head, red shirt with a 4) walks left to right across pure green (#00FF00), bobbing, with soft 1.5 px edges. 4:2:0 H.264 like a phone or camera would give you. The exact matte is green_screen_matte.",
+      "kind": "video",
+      "tags": [
+        "chroma-key",
+        "green-screen",
+        "h264"
+      ],
+      "container": "mp4",
+      "size_bytes": 278902,
+      "duration": 6.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 180,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mp4",
+        "duration": 6.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "frames": 180,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 4233600000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 278902
+      }
+    },
+    {
+      "id": "green_screen_matte",
+      "file": "video/Green Screen Matte.mkv",
+      "what": "Lossless (FFV1 gray) truth matte for green_screen: white where the subject is (and the burned label box), black where a perfect key removes everything.",
+      "kind": "video",
+      "tags": [
+        "chroma-key",
+        "matte",
+        "truth",
+        "ffv1",
+        "lossless"
+      ],
+      "container": "mkv",
+      "size_bytes": 1497345,
+      "duration": 6.0,
+      "video": {
+        "index": 0,
+        "codec": "ffv1",
+        "profile": "",
+        "pix_fmt": "gray",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 180,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mkv",
+        "kind": "video",
+        "video": {
+          "codec": "ffv1",
+          "frames": 180,
+          "height": 1080,
+          "pix_fmt": "gray",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 4233600000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "ffv1",
+          "pix_fmt": "gray",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mkv",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 1497345
+      }
+    },
+    {
+      "id": "shaky_handheld",
+      "file": "video/Shaky Handheld.mp4",
+      "what": "Synthetic handheld shake on a detailed still (Mandelbrot, grid, markers): a slow 50 px/s pan right plus layered-sine jitter up to about 70 px and up to 1.2 degrees of roll. The frame number is painted into the scene so it shakes with it. Truth has the exact crop and rotation of every frame.",
+      "kind": "video",
+      "tags": [
+        "stabilize",
+        "shake",
+        "h264"
+      ],
+      "container": "mp4",
+      "size_bytes": 8811115,
+      "duration": 8.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 240,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mp4",
+        "duration": 8.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "frames": 240,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [
+        "truth/Shaky Handheld.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 5644800000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 8811115
+      }
+    },
+    {
+      "id": "scene_cuts",
+      "file": "video/Scene Cuts.mp4",
+      "what": "20 s of nine shots with hard cuts at frames 60, 105, 180, 195, 300, 401 and 510, a 1 s dissolve (frames 420 to 450) and a 3-frame white flash at 555 that are not cuts. No audio.",
+      "kind": "video",
+      "tags": [
+        "scenes",
+        "cuts",
+        "h264",
+        "no-audio"
+      ],
+      "container": "mp4",
+      "size_bytes": 12883644,
+      "duration": 20.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 600,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [],
+        "container": "mp4",
+        "duration": 20.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "frames": 600,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [
+        "truth/Scene Cuts.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 14112000000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 12883644
+      }
+    },
+    {
+      "id": "long_gop",
+      "file": "video/Long GOP 1080p30 60s.mp4",
+      "what": "60 s of 1080p30 H.264 with a keyframe only every 300 frames (10 s) and B-frames, the frame number huge in the middle. Worst case for frame-accurate seeking and the scrub target. Music bed underneath.",
+      "kind": "video",
+      "tags": [
+        "seek",
+        "scrub",
+        "long-gop",
+        "h264",
+        "bench"
+      ],
+      "container": "mp4",
+      "size_bytes": 29801511,
+      "duration": 60.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 1800,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mp4",
+        "design": {
+          "b_frames": 3,
+          "keyframe_interval": 300
+        },
+        "duration": 60.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "frames": 1800,
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 42336000000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 29801511
+      }
+    },
+    {
+      "id": "hdv_anamorphic",
+      "file": "video/HDV Anamorphic 1440x1080.mp4",
+      "what": "HDV-style anamorphic: stored 1440x1080 with a 4:3 sample aspect ratio, so it displays 1920x1080. The white box is stored 300x400 and must look square.",
+      "kind": "video",
+      "tags": [
+        "anamorphic",
+        "sar",
+        "h264",
+        "25fps"
+      ],
+      "container": "mp4",
+      "size_bytes": 2622337,
+      "duration": 4.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1440,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "4:3",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 100,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "mp4",
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "display_height": 1080,
+          "display_width": 1920,
+          "fps": "25/1",
+          "frames": 100,
+          "height": 1080,
+          "sar": "4:3",
+          "width": 1440
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 2822400000,
+        "video": {
+          "width": 1440,
+          "height": 1080,
+          "rate": {
+            "num": 25,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 2622337
+      }
+    },
+    {
+      "id": "two_audio_streams",
+      "file": "video/Two Audio Streams.mov",
+      "what": "720p H.264 with two audio streams: stream 1 the talking head voice (\"Lav Mic\", mono), stream 2 the 120 BPM music (\"Music\", stereo).",
+      "kind": "video",
+      "tags": [
+        "multi-audio",
+        "h264"
+      ],
+      "container": "mov",
+      "size_bytes": 3317813,
+      "duration": 8.0,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1280,
+        "height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.0,
+        "vfr": false,
+        "frames": 240,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "mono",
+          "sample_fmt": "fltp",
+          "title": "Lav Mic"
+        },
+        {
+          "index": 2,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": "Music"
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "aac",
+            "title": "Lav Mic"
+          },
+          {
+            "channels": 2,
+            "codec": "aac",
+            "title": "Music"
+          }
+        ],
+        "container": "mov",
+        "duration": 8.0,
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 720,
+          "width": 1280
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "video",
+        "duration": 5644800000,
+        "video": {
+          "width": 1280,
+          "height": 720,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "aac"
+          },
+          {
+            "stream_index": 2,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mov",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 3317813
+      }
+    },
+    {
+      "id": "multicam_a_wide",
+      "file": "multicam/Cam A Wide.mp4",
+      "what": "Multicam angle A: the whole 2560x1440 event scaled to 1080p. Starts at event time 0. Event audio (commentary, crowd, claps at 2.0, 13.7 and 27.35 s with white flashes) plus its own noise.",
+      "kind": "video",
+      "tags": [
+        "multicam",
+        "h264",
+        "sync"
+      ],
+      "container": "mp4",
+      "size_bytes": 34014292,
+      "duration": 50.2,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.02,
+        "vfr": false,
+        "frames": 1506,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "design": {
+          "event_start": 0.0
+        },
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [
+        "truth/Multicam Event.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 35421120000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 34014292
+      }
+    },
+    {
+      "id": "multicam_b_left",
+      "file": "multicam/Cam B Left Close.mp4",
+      "what": "Multicam angle B: left close-up crop, started 1.5 s after A (event frame 45), ends 2 s early, audio -4 dB.",
+      "kind": "video",
+      "tags": [
+        "multicam",
+        "h264",
+        "sync"
+      ],
+      "container": "mp4",
+      "size_bytes": 8865395,
+      "duration": 46.7,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.021,
+        "vfr": false,
+        "frames": 1401,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "design": {
+          "event_start": 1.5
+        },
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [
+        "truth/Multicam Event.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 32951520000,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 8865395
+      }
+    },
+    {
+      "id": "multicam_c_right",
+      "file": "multicam/Cam C Right Close.mp4",
+      "what": "Multicam angle C: right close-up crop, started at event frame 98 (3.2667 s), audio -8 dB through a 3 kHz lowpass (a distant mic).",
+      "kind": "video",
+      "tags": [
+        "multicam",
+        "h264",
+        "sync"
+      ],
+      "container": "mp4",
+      "size_bytes": 11306923,
+      "duration": 46.933,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.022,
+        "vfr": false,
+        "frames": 1408,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "design": {
+          "event_start": 3.266667
+        },
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [
+        "truth/Multicam Event.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 33115924800,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 11306923
+      }
+    },
+    {
+      "id": "multicam_d_phone",
+      "file": "multicam/Cam D Phone Vertical.mp4",
+      "what": "Multicam angle D: a vertical phone at the side (810x1440 crop scaled to 1080x1920), started at event frame 21 (0.7 s), ends 1 s early, audio -2 dB through a 300 Hz highpass.",
+      "kind": "video",
+      "tags": [
+        "multicam",
+        "h264",
+        "sync",
+        "vertical"
+      ],
+      "container": "mp4",
+      "size_bytes": 22745497,
+      "duration": 48.5,
+      "video": {
+        "index": 0,
+        "codec": "h264",
+        "profile": "High",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1080,
+        "height": 1920,
+        "display_width": 1080,
+        "display_height": 1920,
+        "sar": "1:1",
+        "fps": "30/1",
+        "fps_value": 30.0,
+        "avg_fps": 30.02,
+        "vfr": false,
+        "frames": 1455,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [
+        {
+          "index": 1,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "mp4",
+        "design": {
+          "event_start": 0.7
+        },
+        "kind": "video",
+        "video": {
+          "codec": "h264",
+          "fps": "30/1",
+          "height": 1920,
+          "width": 1080
+        }
+      },
+      "truth": [
+        "truth/Multicam Event.truth.json"
+      ],
+      "media_info": {
+        "kind": "video",
+        "duration": 34221600000,
+        "video": {
+          "width": 1080,
+          "height": 1920,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "h264",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [
+          {
+            "stream_index": 1,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "mp4",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 22745497
+      }
+    },
+    {
+      "id": "still_4k_png",
+      "file": "stills/Still 4K.png",
+      "what": "3840x2160 RGB PNG test pattern.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "png",
+        "4k"
+      ],
+      "container": "png",
+      "size_bytes": 862421,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "png",
+        "profile": "",
+        "pix_fmt": "rgb24",
+        "bit_depth": 8,
+        "width": 3840,
+        "height": 2160,
+        "display_width": 3840,
+        "display_height": 2160,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "gbr",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "png",
+        "kind": "image",
+        "video": {
+          "codec": "png",
+          "has_alpha": false,
+          "height": 2160,
+          "width": 3840
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 3840,
+          "height": 2160,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "png",
+          "pix_fmt": "rgb24",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "gbr",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "png",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 862421
+      }
+    },
+    {
+      "id": "still_vertical_jpg",
+      "file": "stills/Still Vertical 1080x1920.jpg",
+      "what": "1080x1920 JPEG, TOP label at the top.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "jpeg",
+        "vertical"
+      ],
+      "container": "jpg",
+      "size_bytes": 84487,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "mjpeg",
+        "profile": "Baseline",
+        "pix_fmt": "yuvj420p",
+        "bit_depth": 8,
+        "width": 1080,
+        "height": 1920,
+        "display_width": 1080,
+        "display_height": 1920,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt470bg",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "jpg",
+        "kind": "image",
+        "video": {
+          "codec": "mjpeg",
+          "height": 1920,
+          "rotation": 0,
+          "width": 1080
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 1080,
+          "height": 1920,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "mjpeg",
+          "pix_fmt": "yuvj420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt470bg",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "jpg",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 84487
+      }
+    },
+    {
+      "id": "still_alpha_png",
+      "file": "stills/Still Alpha.png",
+      "what": "Frame 60 of the alpha graphic as an RGBA PNG.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "png",
+        "alpha",
+        "overlay"
+      ],
+      "container": "png",
+      "size_bytes": 29796,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "png",
+        "profile": "",
+        "pix_fmt": "rgba",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": true,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "gbr",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "png",
+        "kind": "image",
+        "video": {
+          "codec": "png",
+          "has_alpha": true,
+          "height": 1080,
+          "pix_fmt": "rgba",
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "png",
+          "pix_fmt": "rgba",
+          "bit_depth": 8,
+          "has_alpha": true,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "gbr",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "png",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 29796
+      }
+    },
+    {
+      "id": "still_webp",
+      "file": "stills/Still 1080p.webp",
+      "what": "1920x1080 lossy WebP.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "webp"
+      ],
+      "container": "webp",
+      "size_bytes": 66626,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "webp",
+        "profile": "",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt470bg",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "webp",
+        "kind": "image",
+        "video": {
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "webp",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt470bg",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "webp",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 66626
+      }
+    },
+    {
+      "id": "still_avif",
+      "file": "stills/Still 1080p.avif",
+      "what": "1920x1080 AVIF still (AV1 intra).",
+      "kind": "image",
+      "tags": [
+        "still",
+        "avif",
+        "av1"
+      ],
+      "container": "avif",
+      "size_bytes": 32045,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "av1",
+        "profile": "Main",
+        "pix_fmt": "yuv420p",
+        "bit_depth": 8,
+        "width": 1920,
+        "height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "sar": "1:1",
+        "fps": "1/1",
+        "fps_value": 1.0,
+        "avg_fps": 1.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "",
+        "full_range": false
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "avif",
+        "kind": "image",
+        "video": {
+          "codec": "av1",
+          "height": 1080,
+          "width": 1920
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "av1",
+          "pix_fmt": "yuv420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "",
+          "full_range": false,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "avif",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 32045
+      }
+    },
+    {
+      "id": "photo_heic",
+      "file": "stills/Photo 12MP.heic",
+      "what": "iPhone-size 12 MP HEIC (4032x3024, single HEVC image written with pillow-heif): a noisy gradient photo with a PHOTO 12MP label, landscape.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "heic",
+        "hevc",
+        "phone"
+      ],
+      "container": "heic",
+      "size_bytes": 5906821,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "hevc",
+        "profile": "Main Still Picture",
+        "pix_fmt": "yuvj420p",
+        "bit_depth": 8,
+        "width": 4032,
+        "height": 3024,
+        "display_width": 4032,
+        "display_height": 3024,
+        "sar": "1:1",
+        "fps": "1/25",
+        "fps_value": 0.04,
+        "avg_fps": 1.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 0,
+        "has_alpha": false,
+        "color_primaries": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_matrix": "smpte170m",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "heic",
+        "kind": "image"
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 4032,
+          "height": 3024,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 0,
+          "codec": "hevc",
+          "pix_fmt": "yuvj420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "bt709",
+          "color_transfer": "iec61966-2-1",
+          "color_matrix": "smpte170m",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "heic",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 5906821
+      }
+    },
+    {
+      "id": "photo_exif_rotated",
+      "file": "stills/Photo EXIF Rotated.jpg",
+      "what": "Phone photo stored landscape 4032x3024 with EXIF orientation 6, so it shows upright as 3024x4032 portrait (TOP label at the top). Tests still rotation.",
+      "kind": "image",
+      "tags": [
+        "still",
+        "jpeg",
+        "exif",
+        "rotation",
+        "phone"
+      ],
+      "container": "jpg",
+      "size_bytes": 1015087,
+      "duration": 0.0,
+      "video": {
+        "index": 0,
+        "codec": "mjpeg",
+        "profile": "Baseline",
+        "pix_fmt": "yuvj420p",
+        "bit_depth": 8,
+        "width": 4032,
+        "height": 3024,
+        "display_width": 3024,
+        "display_height": 4032,
+        "sar": "1:1",
+        "fps": "25/1",
+        "fps_value": 25.0,
+        "avg_fps": 25.0,
+        "vfr": false,
+        "frames": 1,
+        "rotation": 90,
+        "has_alpha": false,
+        "color_primaries": "",
+        "color_transfer": "",
+        "color_matrix": "bt470bg",
+        "full_range": true
+      },
+      "audio": [],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "container": "jpg",
+        "design": {
+          "exif_orientation": 6
+        },
+        "kind": "image",
+        "video": {
+          "codec": "mjpeg",
+          "display_height": 4032,
+          "display_width": 3024,
+          "height": 3024,
+          "rotation": 90,
+          "width": 4032
+        }
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "image",
+        "duration": 2305843009213693951,
+        "video": {
+          "width": 4032,
+          "height": 3024,
+          "rate": {
+            "num": 30,
+            "den": 1
+          },
+          "rotation": 90,
+          "codec": "mjpeg",
+          "pix_fmt": "yuvj420p",
+          "bit_depth": 8,
+          "has_alpha": false,
+          "color_primaries": "",
+          "color_transfer": "",
+          "color_matrix": "bt470bg",
+          "full_range": true,
+          "stream_index": 0
+        },
+        "audio": [],
+        "container": "jpg",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 1015087
+      }
+    },
+    {
+      "id": "talking_head_voice",
+      "file": "audio/Talking Head Voice.wav",
+      "what": "The talking head's voice alone: 48 kHz 16-bit mono WAV, same timing as the video.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "wav",
+        "speech",
+        "silences",
+        "fillers"
+      ],
+      "container": "wav",
+      "size_bytes": 6784844,
+      "duration": 70.675,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "pcm_s16le",
+          "sample_rate": 48000,
+          "channels": 1,
+          "layout": "",
+          "sample_fmt": "s16",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 1,
+            "codec": "pcm_s16le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "wav",
+        "kind": "audio"
+      },
+      "truth": [
+        "truth/Talking Head.transcript.json",
+        "truth/Talking Head.truth.json"
+      ],
+      "media_info": {
+        "kind": "audio",
+        "duration": 49868280000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 1,
+            "codec": "pcm_s16le"
+          }
+        ],
+        "container": "wav",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 6784844
+      }
+    },
+    {
+      "id": "music_120_wav",
+      "file": "audio/Music 120 BPM.wav",
+      "what": "Synth track at exactly 120 BPM: kick on every beat, snare on 2 and 4, hats on eighths, bass and pad changing every bar. First beat at 0.5 s, 64 beats (16 bars). 48 kHz 24-bit stereo, peaks at -1 dBFS.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "wav",
+        "music",
+        "beats",
+        "24bit"
+      ],
+      "container": "wav",
+      "size_bytes": 9792044,
+      "duration": 34.0,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "pcm_s24le",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "pcm_s24le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "wav",
+        "design": {
+          "beats": 64,
+          "bpm": 120,
+          "first_beat": 0.5
+        },
+        "kind": "audio"
+      },
+      "truth": [
+        "truth/Music 120 BPM.beats.json"
+      ],
+      "media_info": {
+        "kind": "audio",
+        "duration": 23990400000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "pcm_s24le"
+          }
+        ],
+        "container": "wav",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 9792044
+      }
+    },
+    {
+      "id": "music_120_mp3",
+      "file": "audio/Music 120 BPM.mp3",
+      "what": "The 120 BPM track as 192 kbps MP3 at 44.1 kHz (resampling and encoder delay).",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "mp3",
+        "music",
+        "beats",
+        "44.1k"
+      ],
+      "container": "mp3",
+      "size_bytes": 817571,
+      "duration": 34.0,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "mp3",
+          "sample_rate": 44100,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "mp3",
+            "sample_rate": 44100
+          }
+        ],
+        "container": "mp3",
+        "design": {
+          "beats": 64,
+          "bpm": 120,
+          "first_beat": 0.5
+        },
+        "kind": "audio"
+      },
+      "truth": [
+        "truth/Music 120 BPM.beats.json"
+      ],
+      "media_info": {
+        "kind": "audio",
+        "duration": 23990400000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 44100,
+            "channels": 2,
+            "codec": "mp3"
+          }
+        ],
+        "container": "mp3",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 817571
+      }
+    },
+    {
+      "id": "music_120_flac",
+      "file": "audio/Music 120 BPM.flac",
+      "what": "The 120 BPM track as 24-bit FLAC.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "flac",
+        "music",
+        "beats"
+      ],
+      "container": "flac",
+      "size_bytes": 4074228,
+      "duration": 34.0,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "flac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "flac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "flac",
+        "design": {
+          "beats": 64,
+          "bpm": 120,
+          "first_beat": 0.5
+        },
+        "kind": "audio"
+      },
+      "truth": [
+        "truth/Music 120 BPM.beats.json"
+      ],
+      "media_info": {
+        "kind": "audio",
+        "duration": 23990400000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "flac"
+          }
+        ],
+        "container": "flac",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 4074228
+      }
+    },
+    {
+      "id": "music_128_m4a",
+      "file": "audio/Music 128 BPM.m4a",
+      "what": "A second track at 128 BPM (beat every 0.46875 s), first beat at 0.25 s, 64 beats, as 256 kbps AAC.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "aac",
+        "m4a",
+        "music",
+        "beats"
+      ],
+      "container": "m4a",
+      "size_bytes": 999651,
+      "duration": 31.75,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "m4a",
+        "design": {
+          "beats": 64,
+          "bpm": 128,
+          "first_beat": 0.25
+        },
+        "kind": "audio"
+      },
+      "truth": [
+        "truth/Music 128 BPM.beats.json"
+      ],
+      "media_info": {
+        "kind": "audio",
+        "duration": 22402800000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "aac"
+          }
+        ],
+        "container": "m4a",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 999651
+      }
+    },
+    {
+      "id": "reference_tones",
+      "file": "audio/Reference Tones 48k 24-bit.wav",
+      "what": "Meter and pan reference, 48 kHz 24-bit stereo: 0 to 2 s 1 kHz at -20 dBFS both sides, 2 to 3 s digital silence, 3 to 5 s 440 Hz left only at -12 dBFS, 5 to 7 s 880 Hz right only at -12 dBFS, 7 to 10 s white noise peaking at -20 dBFS, 10 to 12 s 1 kHz at -6 dBFS.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "wav",
+        "24bit",
+        "meters",
+        "pan"
+      ],
+      "container": "wav",
+      "size_bytes": 3456102,
+      "duration": 12.0,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "pcm_s24le",
+          "sample_rate": 48000,
+          "channels": 2,
+          "layout": "stereo",
+          "sample_fmt": "s32",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "pcm_s24le",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "wav",
+        "design": {
+          "segments": [
+            {
+              "from": 0,
+              "left": "1 kHz -20 dBFS peak",
+              "right": "1 kHz -20 dBFS peak",
+              "to": 2
+            },
+            {
+              "from": 2,
+              "left": "silence",
+              "right": "silence",
+              "to": 3
+            },
+            {
+              "from": 3,
+              "left": "440 Hz -12 dBFS peak",
+              "right": "silence",
+              "to": 5
+            },
+            {
+              "from": 5,
+              "left": "silence",
+              "right": "880 Hz -12 dBFS peak",
+              "to": 7
+            },
+            {
+              "from": 7,
+              "left": "white noise, peak -20 dBFS, RMS about -24.8 dBFS",
+              "right": "independent white noise, same level",
+              "to": 10
+            },
+            {
+              "from": 10,
+              "left": "1 kHz -6 dBFS peak",
+              "right": "1 kHz -6 dBFS peak",
+              "to": 12
+            }
+          ]
+        },
+        "duration": 12.0,
+        "kind": "audio"
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "audio",
+        "duration": 8467200000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 2,
+            "codec": "pcm_s24le"
+          }
+        ],
+        "container": "wav",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 3456102
+      }
+    },
+    {
+      "id": "surround_51",
+      "file": "audio/Surround 5.1.m4a",
+      "what": "5.1 (side) AAC with one tone per channel to check channel order: FL 300, FR 400, FC 500, LFE 60, SL 700, SR 800 Hz, all -20 dBFS peak.",
+      "kind": "audio",
+      "tags": [
+        "audio",
+        "aac",
+        "surround",
+        "5.1"
+      ],
+      "container": "m4a",
+      "size_bytes": 290351,
+      "duration": 6.0,
+      "video": null,
+      "audio": [
+        {
+          "index": 0,
+          "codec": "aac",
+          "sample_rate": 48000,
+          "channels": 6,
+          "layout": "",
+          "sample_fmt": "fltp",
+          "title": ""
+        }
+      ],
+      "timecode": null,
+      "creation_time": null,
+      "expected": {
+        "audio": [
+          {
+            "channels": 6,
+            "codec": "aac",
+            "sample_rate": 48000
+          }
+        ],
+        "container": "m4a",
+        "design": {
+          "channel_hz": {
+            "FC": 500,
+            "FL": 300,
+            "FR": 400,
+            "LFE": 60,
+            "SL": 700,
+            "SR": 800
+          }
+        },
+        "kind": "audio"
+      },
+      "truth": [],
+      "media_info": {
+        "kind": "audio",
+        "duration": 4233600000,
+        "video": null,
+        "audio": [
+          {
+            "stream_index": 0,
+            "sample_rate": 48000,
+            "channels": 6,
+            "codec": "aac"
+          }
+        ],
+        "container": "m4a",
+        "creation_time": null,
+        "timecode": null,
+        "file_size": 290351
+      }
+    }
+  ]
+}

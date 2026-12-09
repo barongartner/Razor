@@ -1,6 +1,6 @@
-//! Whole-parameter edits (value plus keyframes) for item effects, transitions and generators,
-//! the master fader, and saved title styles. The inspector and the keyframe editor use the
-//! whole-parameter form so a drag or a keyframe move is exactly one undo step.
+//! Whole-parameter edits (value plus keyframes) for item effects, transitions and generator
+//! items. The inspector and the keyframe editor use the whole-parameter form so a drag or a
+//! keyframe move is exactly one undo step.
 
 use super::effects::check_value;
 use crate::ids::*;
@@ -74,34 +74,6 @@ impl Project {
         g.params.insert(name.to_string(), p);
         Ok(())
     }
-
-    /// Master bus fader in dB (-96 is silence).
-    pub fn set_master_volume(&mut self, seq: SequenceId, db: f32) -> EditResult<()> {
-        if !db.is_finite() {
-            return Err(EditError::Invalid("volume must be a number".into()));
-        }
-        self.seq_mut(seq)?.master_volume_db = db.clamp(-96.0, 12.0);
-        Ok(())
-    }
-
-    /// Save a title style under a name (replaces one with the same name).
-    pub fn save_title_style(&mut self, name: &str, style: TextStyle) -> EditResult<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(EditError::Invalid("style needs a name".into()));
-        }
-        match self.title_styles.iter_mut().find(|(n, _)| n == name) {
-            Some(slot) => slot.1 = style,
-            None => self.title_styles.push((name.to_string(), style)),
-        }
-        Ok(())
-    }
-
-    pub fn remove_title_style(&mut self, name: &str) -> EditResult<()> {
-        let n = self.title_styles.len();
-        self.title_styles.retain(|(s, _)| s != name);
-        if n == self.title_styles.len() { Err(not_found(format!("style {name}"))) } else { Ok(()) }
-    }
 }
 
 #[cfg(test)]
@@ -167,18 +139,5 @@ mod tests {
         let v1 = p.sequence(seq).unwrap().video_tracks[0].id;
         p.update_track(seq, v1, |t| t.locked = true).unwrap();
         assert_eq!(p.set_param_full(seq, id, op, "opacity", Param::new(Value::Float(5.0))), Err(EditError::Locked));
-    }
-
-    #[test]
-    fn title_styles_save_and_replace() {
-        let mut p = Project::new("t");
-        p.save_title_style("Lower third", TextStyle::default()).unwrap();
-        let mut s = TextStyle::default();
-        s.size = 40.0;
-        p.save_title_style("Lower third", s).unwrap();
-        assert_eq!(p.title_styles.len(), 1);
-        assert_eq!(p.title_styles[0].1.size, 40.0);
-        p.remove_title_style("Lower third").unwrap();
-        assert!(p.title_styles.is_empty());
     }
 }

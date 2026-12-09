@@ -1,25 +1,84 @@
 //! Edit operations. Each is a `Project` method that changes the project and returns the ids it
-//! made, or an `EditError` and leaves the project as it was (callers wrap edits in a `History`
-//! transaction, which rolls back on error).
+//! made, or an `EditError`. Callers wrap edits in a `History` transaction, which rolls back on
+//! error, so a failed op never leaves a half-done edit behind.
 //!
 //! The same methods back the UI, keyboard shortcuts and the Ask AI tools, so every edit Claude
-//! can make is one a person can make, and the other way round.
+//! can make is one a person can make, and the other way round. Every op leaves a project that
+//! passes `Project::validate` (see `validate.rs` and the randomized test in `tests/`).
 //!
-//! Files (one owner each, so parallel work never collides):
+//! Files:
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
-//!   rate stretch, speed, gaps, add clip
-//! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
-//! - `bins.rs`: bins, smart bins, clip name, label, rating and notes
-//! - `params.rs`: whole-parameter edits (inspector drags, keyframe editor), master fader,
-//!   saved title styles
-//! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
-//!   `lib.rs` docs as they arrive
+//!   rate stretch, speed, freeze frame, gaps, add clip
+//! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks, links
+//! - `captions.rs`: caption tracks and cues, readable cues from transcript words
+//! - `speed.rs`: speed ramps, reverse, time remap keys, source-to-timeline mapping
+//! - `textedit.rs`: cut by deleting transcript words, remove silences and filler words
+//! - `sync.rs`: sync a camera clip with separately recorded sound, merge, replace audio
+//! - `edit3pt.rs`: three- and four-point edits, insert, overwrite, replace, fit to fill,
+//!   append, lift, extract, match frame
+//! - `nest.rs`: nest clips into a sequence (compound clips) and break them apart
+//! - `items.rs`: titles, shapes, generators, mattes, adjustment layers, copy/paste/duplicate,
+//!   enable, rename, label, groups, clip markers, title styles
+//! - `multicam.rs`: multicam clips, live angle switching, flatten
+//! - `scenes.rs`: split clips at scene cuts
+//! - `media.rs`: import, bins, smart bins, search, relink, ratings, labels, notes, media
+//!   markers, subclips
+//! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
+//! - `common.rs`: shared helpers (not public)
+//! - `params.rs`: whole-parameter edits (inspector drags and the keyframe editor make one undo
+//!   step per gesture) for item effects, transitions and generator items
+//! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
+//!   track with its words as the transcript, plus optional captions
+//! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
+//!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
+//!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
+//! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
+//! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
+//! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
+//! - `ingest.rs`: files copied off a phone, camera or card (razor-import) into date bins with
+//!   an "Original" marker holding the device path; says which need proxies and transcripts
+//! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
+//!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
+//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
+//! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
+//!   out again for a new canvas
 
-mod bins;
+pub(crate) mod common;
+mod captions;
+mod edit3pt;
+mod audio;
+mod ai_audio;
 mod effects;
+mod items;
+mod manage;
+mod media;
+mod multicam;
+mod nest;
 mod params;
+mod scenes;
+mod sequences;
+mod speed;
+mod sync;
+mod textedit;
+pub mod smart;
+mod segment;
+mod reframe;
+mod ingest;
+mod templates;
 mod timeline;
+mod voiceover;
 
-pub use bins::contains_ignore_case;
-
+pub use captions::*;
+pub use edit3pt::*;
+pub use ingest::*;
+pub use items::*;
+pub use manage::*;
+pub use media::*;
+pub use nest::*;
+pub use sequences::*;
+pub use speed::*;
+pub use templates::*;
+pub use textedit::*;
+pub use audio::Bus;
 pub use timeline::*;
+pub use voiceover::*;
