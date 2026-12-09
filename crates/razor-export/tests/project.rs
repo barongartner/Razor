@@ -268,8 +268,8 @@ fn trimming_iphone_hevc_keeps_rotation_and_audio() {
 fn used_media_follows_speed_nesting_and_transitions() {
     let mut p = Project::new("Used");
     let seq = p.active_sequence.unwrap();
-    let dir = out_dir("smart");
-    let src = dir.join("Smart Source.mp4");
+    // Its own file: the smart tests rewrite theirs while running in parallel.
+    let src = out_dir("used").join("Used Source.mp4");
     if !src.exists() {
         make_source(&src, 6.0, &smart_preset());
     }
@@ -296,6 +296,46 @@ fn used_media_follows_speed_nesting_and_transitions() {
     assert_eq!(used[&m], TimeRange::new(Time::from_secs(1.5), Time::from_secs(3.5)));
     // Clip b at 2x: timeline 1.5..3.0 is local -0.5..1.0, source 0.5-1.0 .. 0.5+2.0.
     assert_eq!(used[&n], TimeRange::new(Time::from_secs(-0.5), Time::from_secs(2.5)));
+}
+
+#[test]
+fn helper_copy_only_references_shipped_media() {
+    let src = out_dir("used").join("Used Source.mp4");
+    if !src.exists() {
+        make_source(&src, 6.0, &smart_preset());
+    }
+    let mut p = Project::new("Prune");
+    let seq = p.active_sequence.unwrap();
+    let inside = import(&mut p, &src);
+    let outside = import(&mut p, &src);
+    let disabled = import(&mut p, &src);
+    let hidden = import(&mut p, &src);
+    let a = clip(&mut p, inside, Time::ZERO, Time::from_secs(2.0), Time::ZERO);
+    let b = clip(&mut p, outside, Time::from_secs(5.0), Time::from_secs(1.0), Time::ZERO);
+    let mut c = clip(&mut p, disabled, Time::from_secs(2.0), Time::from_secs(1.0), Time::ZERO);
+    c.enabled = false;
+    let d = clip(&mut p, hidden, Time::ZERO, Time::from_secs(1.0), Time::ZERO);
+    let other = p.add_sequence("Unused", SequenceSettings::default());
+    let s = p.sequence_mut(seq).unwrap();
+    s.video_tracks[0].items = vec![a, c, b];
+    s.video_tracks[1].items = vec![d];
+    s.video_tracks[1].hidden = true;
+    let range = TimeRange::new(Time::ZERO, Time::from_secs(3.0));
+    let u = helper::usage(&p, seq, range);
+    assert_eq!(u.media.keys().copied().collect::<Vec<_>>(), vec![inside]);
+    let mut copy = p.clone();
+    helper::prune(&mut copy, &u);
+    assert!(copy.sequence(other).is_none());
+    let s = copy.sequence(seq).unwrap();
+    assert_eq!(s.video_tracks[0].items.len(), 1);
+    assert!(s.video_tracks[1].items.is_empty());
+    assert_eq!(copy.media.iter().map(|m| m.id).collect::<Vec<_>>(), vec![inside]);
+    // Every media id the copy's items use is in the copy.
+    for it in copy.sequences.iter().flat_map(|s| s.items()) {
+        if let Some(m) = it.media() {
+            assert!(copy.media(m).is_some());
+        }
+    }
 }
 
 #[test]
@@ -348,6 +388,40 @@ fn srt_sidecar_written_next_to_the_export() {
     let srt = dir.join("With Captions.srt");
     assert!(r.files.iter().any(|f| f.ends_with("With Captions.srt")));
     assert_eq!(std::fs::read_to_string(srt).unwrap(), "1\n00:00:00,500 --> 00:00:01,500\nHello there\n\n");
+}
+
+/// Real footage from Baron's PC (read only): a ReLive game clip, cut twice and exported as an
+/// Instagram Reel (16:10 letterboxed into 9:16). Ignored by default because the clip only exists
+/// on his machine.
+#[test]
+#[ignore]
+fn real_footage_reel_export() {
+    let src = PathBuf::from(r"C:\Users\Baron\Videos\Clips\Revolver Snipe.mp4");
+    assert!(src.exists());
+    let mut p = Project::new("Real Footage");
+    let seq = p.active_sequence.unwrap();
+    let m = import(&mut p, &src);
+    let a = clip(&mut p, m, Time::ZERO, Time::from_secs(1.0), Time::from_secs(0.2));
+    let b = clip(&mut p, m, Time::from_secs(1.0), Time::from_secs(1.0), Time::from_secs(1.5));
+    let s = p.sequence_mut(seq).unwrap();
+    s.settings.width = 1920;
+    s.settings.height = 1200;
+    s.settings.rate = Rate::FPS_30;
+    s.video_tracks[0].items = vec![a, b];
+    let mut pr = preset::find(&preset::builtin(), "instagram_reel").unwrap().clone();
+    pr.video.as_mut().unwrap().speed = Some("veryfast".into());
+    let out = out_dir("real").join("Revolver Snipe Reel.mp4");
+    let mut spec = ExportSpec::new(pr, &out);
+    spec.sequence = Some(seq);
+    let mut v = CutsRenderer::new(p.clone(), seq);
+    let mut au = ToneRenderer::sine(48000, 2);
+    let r = export_sequence(&p, &spec, Some(&mut v), Some(&mut au), &CancelToken::new(), &mut |_| {}).unwrap();
+    let ver = r.verify.unwrap();
+    for c in &ver.checks {
+        eprintln!("frame {} psnr {:.1}", c.frame, c.psnr);
+    }
+    assert!(ver.ok, "{:?}", ver.problems);
+    assert_eq!((r.width, r.height, r.frames), (1080, 1920, 60));
 }
 
 /// Ships a project to the real render helper and back, with a stand-in razor-cli (a bash script

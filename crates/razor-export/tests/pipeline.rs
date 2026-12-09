@@ -350,3 +350,41 @@ fn bitrate_mode_and_keyframe_interval() {
     let kbps = size * 8.0 / 2.0 / 1000.0;
     assert!(kbps < 1300.0, "{kbps} kbps");
 }
+
+#[test]
+fn other_containers_mkv_and_mov() {
+    for (id, container, vcodec) in [
+        ("youtube_1080p", Container::Mkv, "h264"),
+        ("prores_422_hq", Container::Mkv, "prores"),
+        ("h265_hq", Container::Mkv, "hevc"),
+        ("youtube_1080p", Container::Mov, "h264"),
+    ] {
+        let mut p = fast(id);
+        p.container = container;
+        p.faststart = false;
+        p.video.as_mut().unwrap().tag = None;
+        p.id = format!("{id}_{}", container.extension());
+        let req = request(p.clone(), &format!("Container {}", p.id), 0.5);
+        let mut v = TestPattern::new(Rate::FPS_30);
+        let mut a = ToneRenderer::sine(48000, 2);
+        let r = run(&req, &mut v, Some(&mut a));
+        let ver = r.verify.unwrap();
+        assert!(ver.ok, "{}: {:?}", p.id, ver.problems);
+        assert_eq!(ver.probe.video().unwrap().codec, vcodec);
+        assert!(ver.probe.audio().is_some());
+    }
+}
+
+#[test]
+fn amf_is_never_opened_while_freecast_runs() {
+    let mut warnings = Vec::new();
+    let (name, codec) = razor_export::encode::pick_video_encoder(VideoCodec::H264Amf, &mut warnings).unwrap();
+    if razor_export::encode::freecast_running() {
+        assert_eq!((name, codec), ("libx264", VideoCodec::H264));
+        assert!(warnings[0].contains("FreeCast"));
+    } else if razor_export::ff::has_encoder("h264_amf") {
+        assert_eq!(name, "h264_amf");
+    }
+    // Plain H.264 is always x264.
+    assert_eq!(razor_export::encode::pick_video_encoder(VideoCodec::H264, &mut warnings).unwrap().0, "libx264");
+}
