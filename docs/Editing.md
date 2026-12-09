@@ -39,7 +39,7 @@ Each track has:
 | U | Slide | Moves a clip between its neighbours, trimming them to make room. |
 | H | Hand | Drags the timeline view around. |
 | Z | Zoom | Click to zoom in, Alt+click to zoom out. |
-| T | Text | Click the viewer to add a title. |
+| T | Type | Click the viewer to add a title. |
 
 ## Trims, explained
 
@@ -170,7 +170,7 @@ When the marks don't fit the media you get "not enough media before the out mark
 
 **Mark Clip (X)** sets the sequence in and out to the clip under the playhead.
 
-**Match Frame (F)** opens the source of the clip under the playhead in the source monitor at the same frame. It picks the topmost visible video clip, then audio. It follows nested sequences down to find the real file.
+**Match Frame** opens the source of the clip under the playhead in the source monitor at the same frame. It picks the topmost visible video clip, then audio. It follows nested sequences down to find the real file.
 
 ## Markers
 

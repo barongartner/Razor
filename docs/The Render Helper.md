@@ -106,8 +106,8 @@ bash ~/razor/vsearch/setup.sh
 | `razor-cli info` | Lists the GPUs it can see, which one it'd use, FFmpeg's encoders, and free RAM. |
 | `razor-cli test-frame out.png` | Draws a test pattern on the GPU and checks it pixel by pixel. |
 | `razor-cli bench` | Renders frames as fast as it can and reports fps. |
-| `razor-cli demo out.razor` | Writes a small test project with known colors. |
-| `razor-cli render-frame project.razor 3.0 out.png` | Renders one frame of a project. |
+| `razor-cli demo out.razorproj` | Writes a small test project with known colors. |
+| `razor-cli render-frame project.razorproj 3.0 out.png` | Renders one frame of a project. |
 | `razor-cli export job.json` | Runs an export job. |
 | `razor-cli analyze <kind> <media>` | Runs one analysis (transcript, silences, scenes, beats, loudness, waveform, thumbnails, stabilize, color_stats, subject). |
 
