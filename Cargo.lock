@@ -2947,6 +2947,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-prproj"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "quick-xml 0.42.0",
+ "razor-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "razor-render"
 version = "0.1.0"
 dependencies = [
@@ -2962,18 +2974,6 @@ dependencies = [
  "razor-fx",
  "razor-gpu",
  "wgpu",
-]
-
-[[package]]
-name = "razor-segment"
-version = "0.1.0"
-dependencies = [
- "png",
- "razor-core",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -1,0 +1,24 @@
+# Talking Head script. Spoken by Microsoft David with SAPI (speech.ps1), joined with the
+# pauses below by generate.sh. Fillers (um, uh) and the long pauses are deliberate: they are
+# the dead air and filler words the "cut the dead air" tests must find.
+[pause 0.6]
+Hey, welcome back. Today I'm going to show you how I edit a reel in Razor.
+[pause 1.2]
+So, um, the first thing you do is drop your clips on the timeline.
+[pause 0.6]
+Uh, then you trim the dead air out, like this part right here.
+[pause 3.0]
+Okay. Um, where was I. Right, the captions.
+[pause 0.8]
+Razor makes captions from the transcript, so every word lines up with the audio.
+[pause 2.0]
+Uh, you can change the font, the color, and the size, and, um, it updates live.
+[pause 1.5]
+The music ducks under my voice automatically.
+[pause 4.0]
+Sorry, uh, lost my train of thought there.
+[pause 0.7]
+Last thing. Export goes to the helper, so your computer stays fast.
+[pause 1.0]
+That's it. Um, thanks for watching, and I'll see you in the next one.
+[pause 1.5]

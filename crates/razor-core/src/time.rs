@@ -29,17 +29,26 @@ impl Time {
     pub fn millis(self) -> i64 {
         self.0 / (FLICKS_PER_SECOND / 1000)
     }
+    /// Start of frame `n`. Exact at every standard rate. At a rate that doesn't divide flicks
+    /// (a 58.3 fps screen recording) it rounds up to the first flick inside the frame, so
+    /// `from_frames(n, rate).frame(rate) == n` always holds; rounding down would land in the
+    /// frame before.
     pub fn from_frames(n: i64, rate: Rate) -> Time {
-        Time(((n as i128 * FLICKS_PER_SECOND as i128 * rate.den as i128) / rate.num as i128) as i64)
+        let rate = rate.usable();
+        let num = n as i128 * FLICKS_PER_SECOND as i128 * rate.den as i128;
+        let den = rate.num as i128;
+        Time((-((-num).div_euclid(den))) as i64)
     }
     /// Frame index containing this time (floor).
     pub fn frame(self, rate: Rate) -> i64 {
+        let rate = rate.usable();
         let n = self.0 as i128 * rate.num as i128;
         let d = FLICKS_PER_SECOND as i128 * rate.den as i128;
         n.div_euclid(d) as i64
     }
     /// Nearest frame index.
     pub fn frame_round(self, rate: Rate) -> i64 {
+        let rate = rate.usable();
         let n = self.0 as i128 * rate.num as i128;
         let d = FLICKS_PER_SECOND as i128 * rate.den as i128;
         (n + d / 2).div_euclid(d) as i64
@@ -144,6 +153,11 @@ impl Rate {
     pub const FPS_59_94: Rate = Rate::new(60000, 1001);
     pub const FPS_60: Rate = Rate::new(60, 1);
 
+    /// This rate, or 30 fps when it has a zero in it (a file whose frame rate FFmpeg couldn't
+    /// read probes as 0 fps). Frame math divides by both halves, so a zero used to panic.
+    pub fn usable(self) -> Rate {
+        if self.num == 0 || self.den == 0 { Rate::FPS_30 } else { self }
+    }
     pub fn fps(self) -> f64 {
         self.num as f64 / self.den as f64
     }
@@ -171,6 +185,10 @@ impl Rate {
         let best = std.iter().min_by(|a, b| (a.fps() - fps).abs().total_cmp(&(b.fps() - fps).abs())).copied().unwrap();
         if (best.fps() - fps).abs() < 0.006 * best.fps() {
             return best;
+        }
+        // No rate at all (0, negative, NaN from a broken probe): 30, never a rate of zero.
+        if !(fps * 1000.0 >= 1.0 && fps.is_finite()) {
+            return Rate::FPS_30;
         }
         Rate::new((fps * 1000.0).round() as u32, 1000)
     }

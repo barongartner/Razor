@@ -1,0 +1,324 @@
+{
+ "duration": 50.211,
+ "sample_rate": 48000,
+ "claps": [
+  2.0,
+  13.7,
+  27.35
+ ],
+ "horn": {
+  "start": 20.4,
+  "seconds": 0.8
+ },
+ "note": "Event time. Every angle is a crop of one 2560x1440 event render; angle time = event time - event_start. In razor_core::Angle terms offset = -event_start. Claps are also white flashes on screen (3 frames).",
+ "speech": {
+  "voice": "Microsoft Zira Desktop",
+  "sample_rate": 48000,
+  "duration": 50.211,
+  "note": "Word starts come from SAPI SpeakProgress (corrected for its 16 kHz position bug), ends from the audio envelope; expect +-50 ms. Silences: under -40 dBFS for 300 ms or more.",
+  "phrases": [
+   {
+    "phrase": 1,
+    "text": "And the puck drops. Mustangs win the faceoff and move it back to the point.",
+    "start": 1.11,
+    "end": 5.8
+   },
+   {
+    "phrase": 2,
+    "text": "Quick pass across, one timer, and it's stopped by the goalie.",
+    "start": 7.59,
+    "end": 11.529
+   },
+   {
+    "phrase": 3,
+    "text": "Rebound is loose in front. Scramble at the side of the net.",
+    "start": 13.984,
+    "end": 17.954
+   },
+   {
+    "phrase": 4,
+    "text": "He scores! The Mustangs take the lead with four minutes left in the second period.",
+    "start": 19.358,
+    "end": 24.369
+   },
+   {
+    "phrase": 5,
+    "text": "Line change on the fly. Fresh legs coming out for both teams.",
+    "start": 27.468,
+    "end": 31.778
+   },
+   {
+    "phrase": 6,
+    "text": "Big hit along the boards, and the crowd is loving it.",
+    "start": 33.773,
+    "end": 36.672
+   },
+   {
+    "phrase": 7,
+    "text": "Breakaway! He dekes, he shoots, off the post and out.",
+    "start": 39.002,
+    "end": 43.502
+   },
+   {
+    "phrase": 8,
+    "text": "That is the closest they have come all night.",
+    "start": 46.402,
+    "end": 48.431
+   }
+  ],
+  "pauses_designed": [
+   {
+    "after_phrase": 0,
+    "start": 0.0,
+    "seconds": 1.0
+   },
+   {
+    "after_phrase": 1,
+    "start": 6.5695,
+    "seconds": 0.9
+   },
+   {
+    "after_phrase": 2,
+    "start": 12.284,
+    "seconds": 1.6
+   },
+   {
+    "after_phrase": 3,
+    "start": 18.7285,
+    "seconds": 0.5
+   },
+   {
+    "after_phrase": 4,
+    "start": 25.158,
+    "seconds": 2.2
+   },
+   {
+    "after_phrase": 5,
+    "start": 32.5425,
+    "seconds": 1.1
+   },
+   {
+    "after_phrase": 6,
+    "start": 37.442,
+    "seconds": 1.4
+   },
+   {
+    "after_phrase": 7,
+    "start": 44.2715,
+    "seconds": 2.0
+   },
+   {
+    "after_phrase": 8,
+    "start": 49.211,
+    "seconds": 1.0
+   }
+  ],
+  "silences": [
+   {
+    "start": 0.0,
+    "end": 1.11,
+    "seconds": 1.11
+   },
+   {
+    "start": 2.15,
+    "end": 3.03,
+    "seconds": 0.88
+   },
+   {
+    "start": 5.8,
+    "end": 7.59,
+    "seconds": 1.79
+   },
+   {
+    "start": 8.7,
+    "end": 9.13,
+    "seconds": 0.43
+   },
+   {
+    "start": 9.8,
+    "end": 10.22,
+    "seconds": 0.42
+   },
+   {
+    "start": 11.53,
+    "end": 13.99,
+    "seconds": 2.46
+   },
+   {
+    "start": 15.43,
+    "end": 16.33,
+    "seconds": 0.9
+   },
+   {
+    "start": 17.95,
+    "end": 19.36,
+    "seconds": 1.41
+   },
+   {
+    "start": 20.09,
+    "end": 20.98,
+    "seconds": 0.89
+   },
+   {
+    "start": 24.37,
+    "end": 27.47,
+    "seconds": 3.1
+   },
+   {
+    "start": 28.74,
+    "end": 29.68,
+    "seconds": 0.94
+   },
+   {
+    "start": 31.78,
+    "end": 33.77,
+    "seconds": 1.99
+   },
+   {
+    "start": 35.01,
+    "end": 35.42,
+    "seconds": 0.41
+   },
+   {
+    "start": 36.67,
+    "end": 39.0,
+    "seconds": 2.33
+   },
+   {
+    "start": 39.54,
+    "end": 40.41,
+    "seconds": 0.87
+   },
+   {
+    "start": 40.94,
+    "end": 41.43,
+    "seconds": 0.49
+   },
+   {
+    "start": 41.97,
+    "end": 42.38,
+    "seconds": 0.41
+   },
+   {
+    "start": 43.5,
+    "end": 46.4,
+    "seconds": 2.9
+   },
+   {
+    "start": 48.44,
+    "end": 50.211,
+    "seconds": 1.771
+   }
+  ],
+  "silences_over_1s": [
+   {
+    "start": 0.0,
+    "end": 1.11,
+    "seconds": 1.11
+   },
+   {
+    "start": 5.8,
+    "end": 7.59,
+    "seconds": 1.79
+   },
+   {
+    "start": 11.53,
+    "end": 13.99,
+    "seconds": 2.46
+   },
+   {
+    "start": 17.95,
+    "end": 19.36,
+    "seconds": 1.41
+   },
+   {
+    "start": 24.37,
+    "end": 27.47,
+    "seconds": 3.1
+   },
+   {
+    "start": 31.78,
+    "end": 33.77,
+    "seconds": 1.99
+   },
+   {
+    "start": 36.67,
+    "end": 39.0,
+    "seconds": 2.33
+   },
+   {
+    "start": 43.5,
+    "end": 46.4,
+    "seconds": 2.9
+   },
+   {
+    "start": 48.44,
+    "end": 50.211,
+    "seconds": 1.771
+   }
+  ],
+  "fillers": [],
+  "word_count": 95
+ },
+ "angles": [
+  {
+   "file": "multicam/Cam A Wide.mp4",
+   "event_start_frame": 0,
+   "event_start": 0.0,
+   "offset": -0.0,
+   "frames": 1506,
+   "duration": 50.2,
+   "crop": "full frame",
+   "audio": "0 dB",
+   "claps_in_angle_time": [
+    2.0,
+    13.7,
+    27.35
+   ]
+  },
+  {
+   "file": "multicam/Cam B Left Close.mp4",
+   "event_start_frame": 45,
+   "event_start": 1.5,
+   "offset": -1.5,
+   "frames": 1401,
+   "duration": 46.7,
+   "crop": "crop 1280x720 at 0,360",
+   "audio": "-4 dB",
+   "claps_in_angle_time": [
+    0.5,
+    12.2,
+    25.85
+   ]
+  },
+  {
+   "file": "multicam/Cam C Right Close.mp4",
+   "event_start_frame": 98,
+   "event_start": 3.266667,
+   "offset": -3.266667,
+   "frames": 1408,
+   "duration": 46.933333,
+   "crop": "crop 1280x720 at 1280,0",
+   "audio": "-8 dB, lowpass 3 kHz",
+   "claps_in_angle_time": [
+    10.433333,
+    24.083333
+   ]
+  },
+  {
+   "file": "multicam/Cam D Phone Vertical.mp4",
+   "event_start_frame": 21,
+   "event_start": 0.7,
+   "offset": -0.7,
+   "frames": 1455,
+   "duration": 48.5,
+   "crop": "crop 810x1440 at 875,0, 1080x1920",
+   "audio": "-2 dB, highpass 300 Hz",
+   "claps_in_angle_time": [
+    1.3,
+    13.0,
+    26.65
+   ]
+  }
+ ]
+}
