@@ -245,12 +245,7 @@ fn fcpxml_project(rate: Rate) -> Fx {
     let mut fx = cut_project(rate);
     let fps = rate.nominal_fps() as i64;
     let seq = fx.seq;
-    // FCPXML crossfades V1's own audio with the dissolve; it has no separate A1 transitions.
-    let a1 = fx.a[0];
-    let xs: Vec<TransitionId> = fx.p.sequence(seq).unwrap().track(a1).unwrap().transitions.iter().map(|x| x.id).collect();
-    for x in xs {
-        fx.p.remove_transition(seq, x).unwrap();
-    }
+    // The A1 crossfade under the V1 dissolve rides in the dissolve (filter-audio).
     let t = place_title(&mut fx, 1, fps, 2 * fps, "Hello & <goodbye>");
     fx.set(t, "razor.opacity", "opacity", Value::Float(50.0));
     let ids = fx.clip(2, 0, 2 * fps, 5 * fps, Some(1), None);
@@ -1046,4 +1041,155 @@ fn fcpxml_rich_round_trip() {
         let ItemKind::Title(t) = &s.items().find(|i| matches!(i.kind, ItemKind::Title(_))).unwrap().kind else { unreachable!() };
         assert_eq!(t.anim_in, TextAnim::SlideUp);
     }
+}
+
+/// Transitions FCPXML only holds in connected storylines: a dissolve and fades on V2, an
+/// audio-only crossfade between two music clips on A2, and an A1 crossfade with no V1 dissolve
+/// above it (so that A1 audio is written as connected clips instead of riding in V1).
+#[test]
+fn fcpxml_storyline_transitions_round_trip() {
+    for rate in RATES {
+        let mut fx = Fx::new(rate, 1920, 1080);
+        let fps = rate.nominal_fps() as i64;
+        let seq = fx.seq;
+        let (v1, v2, a1, a2) = (fx.v[0], fx.v[1], fx.a[0], fx.a[1]);
+        fx.clip(0, 0, 3 * fps, 0, Some(0), Some(0));
+        fx.clip(1, 0, 3 * fps, 3 * fps, Some(0), Some(0));
+        // A1 crossfade at the plain V1 cut.
+        fx.p.add_transition(seq, a1, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
+        // V2: two touching clips with a dip to black between, fade in and fade out.
+        fx.clip(2, 0, 2 * fps, fps, Some(1), None);
+        fx.clip(2, 10 * fps, 2 * fps, 3 * fps, Some(1), None);
+        fx.p.add_transition(seq, v2, fx.f(3 * fps), "razor.transition.dip_to_black", fx.f(12), TransitionAlign::Center).unwrap();
+        fx.p.add_transition(seq, v2, fx.f(fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::StartAtCut).unwrap();
+        fx.p.add_transition(seq, v2, fx.f(5 * fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::EndAtCut).unwrap();
+        // A2: two music clips crossfading.
+        fx.clip(3, 0, 3 * fps, 0, None, Some(1));
+        fx.clip(3, 20 * fps, 3 * fps, 3 * fps, None, Some(1));
+        fx.p.add_transition(seq, a2, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(16), TransitionAlign::Center).unwrap();
+        let _ = v1;
+        let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert!(out.text.contains("<spine lane=\"1\""), "{}", out.text);
+        assert!(out.text.contains("<spine lane=\"-2\""), "{}", out.text);
+        assert!(out.text.contains("name=\"Dip to Black\""), "{}", out.text);
+        assert!(out.text.contains("uid=\"FFAudioTransition\""), "{}", out.text);
+        let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+    }
+}
+
+/// What Final Cut Pro itself writes for captions, multicam, its Custom solid, keyframes (with
+/// a fade handle Razor doesn't have) and a title from a template other than Basic Title.
+#[test]
+fn fcpxml_final_cut_extras() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+  <resources>
+    <format id="r1" name="FFVideoFormat1080p30" frameDuration="100/3000s" width="1920" height="1080"/>
+    <asset id="r2" name="CamA" start="0s" duration="60s" hasVideo="1" hasAudio="1" format="r1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" src="file:///Volumes/Shoot/CamA.mov"/>
+    </asset>
+    <asset id="r3" name="CamB" start="0s" duration="60s" hasVideo="1" hasAudio="1" format="r1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" src="file:///Volumes/Shoot/CamB.mov"/>
+    </asset>
+    <effect id="r4" name="Custom" uid=".../Generators.localized/Solids.localized/Custom.localized/Custom.motn"/>
+    <effect id="r5" name="Lower Third" uid=".../Titles.localized/Lower Thirds.localized/Lower Third.localized/Lower Third.moti"/>
+    <media id="r6" name="Interview MC">
+      <multicam format="r1" tcStart="0s">
+        <mc-angle name="Cam A" angleID="vx767AypQ4KHHxVD6YFRdg">
+          <asset-clip ref="r2" offset="0s" name="CamA" duration="60s"/>
+        </mc-angle>
+        <mc-angle name="Cam B" angleID="Qn2fLgB1Rm6pZ0e9x7aWkA">
+          <gap name="Gap" offset="0s" start="3600s" duration="2s"/>
+          <asset-clip ref="r3" offset="2s" name="CamB" duration="58s"/>
+        </mc-angle>
+      </multicam>
+    </media>
+  </resources>
+  <library>
+    <event name="Shoot">
+      <project name="Extras">
+        <sequence format="r1" duration="20s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+            <asset-clip ref="r2" offset="0s" name="Open" start="10s" duration="5s" format="r1" tcFormat="NDF" audioRole="dialogue">
+              <adjust-transform>
+                <param name="position">
+                  <keyframeAnimation>
+                    <keyframe time="10s" value="0 0"/>
+                    <keyframe time="12s" value="17.777778 -10" interp="easeOut" curve="smooth"/>
+                  </keyframeAnimation>
+                </param>
+              </adjust-transform>
+              <adjust-volume>
+                <param name="amount">
+                  <fadeOut type="easeIn" duration="1s"/>
+                  <keyframeAnimation>
+                    <keyframe time="10s" value="0dB"/>
+                    <keyframe time="11s" value="-3dB"/>
+                  </keyframeAnimation>
+                </param>
+              </adjust-volume>
+              <caption lane="1" offset="11s" name="Hi" start="3600s" duration="2s" role="iTT?captionFormat=ITT.en">
+                <text placement="bottom"><text-style ref="ts1">Hi there</text-style></text>
+                <text-style-def id="ts1"><text-style font=".AppleSystemUIFont" fontSize="13" fontFace="Regular" fontColor="1 1 1 1" backgroundColor="0 0 0 1"/></text-style-def>
+              </caption>
+              <title ref="r5" lane="1" offset="12s" name="Name Key" start="3600s" duration="2s">
+                <text><text-style ref="ts2">Jane Doe</text-style></text>
+                <text><text-style ref="ts2">Director</text-style></text>
+                <text-style-def id="ts2"><text-style font="Helvetica" fontSize="50" fontColor="1 1 1 1"/></text-style-def>
+              </title>
+            </asset-clip>
+            <mc-clip ref="r6" offset="5s" name="Interview MC" start="4s" duration="10s">
+              <mc-source angleID="Qn2fLgB1Rm6pZ0e9x7aWkA" srcEnable="video"/>
+              <mc-source angleID="vx767AypQ4KHHxVD6YFRdg" srcEnable="audio"/>
+            </mc-clip>
+            <video ref="r4" offset="15s" name="Blue" start="3600s" duration="5s">
+              <param name="Color" key="9999/10008/10006/2/1/1" value="0.1 0.2 0.8"/>
+            </video>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>"#;
+    let mut q = Project::new("x");
+    let rep = import_timeline(doc, Format::Fcpxml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    let rate = Rate::FPS_30;
+    let f = |n: i64| Time::from_frames(n, rate);
+    let v1 = &s.video_tracks[0].items;
+    assert_eq!(v1.len(), 3);
+    // Keyframed position: 17.777778% of the height right is 0.1 of the width.
+    let tr = v1[0].effect("razor.transform").unwrap().param("position").unwrap();
+    assert_eq!(tr.keys.len(), 2);
+    assert_eq!(tr.keys[1].t, f(60));
+    let p = tr.keys[1].v.as_vec2();
+    assert!((p[0] - 0.6).abs() < 1e-6 && (p[1] - 0.6).abs() < 1e-9, "{p:?}");
+    assert_eq!(tr.keys[1].interp, Interp::EaseOut);
+    let vol = s.audio_tracks[0].items[0].effect("razor.volume").unwrap().param("level").unwrap();
+    assert_eq!(vol.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(0), 0.0), (f(30), -3.0)]);
+    // Multicam: picture from Cam B, sound from Cam A, multicam time 4 s.
+    let ItemKind::Multicam { multicam, source_in, angle, .. } = &v1[1].kind else { panic!("{:?}", v1[1].kind) };
+    assert_eq!((*source_in, *angle), (f(120), 1));
+    let mc = q.multicam(*multicam).unwrap();
+    assert_eq!(mc.angles.iter().map(|a| (a.name.as_str(), a.offset)).collect::<Vec<_>>(), vec![("Cam A", Time::ZERO), ("Cam B", -f(60))]);
+    let audio_mc = s.audio_tracks[0].items.iter().find(|i| matches!(i.kind, ItemKind::Multicam { .. })).unwrap();
+    assert!(matches!(audio_mc.kind, ItemKind::Multicam { audio_angle: Some(0), .. }));
+    assert_eq!(audio_mc.link, v1[1].link);
+    // The Custom solid.
+    let ItemKind::Generator(g) = &v1[2].kind else { panic!() };
+    assert_eq!(g.kind, "razor.gen.solid");
+    assert_eq!(g.get("color", Time::ZERO).unwrap().as_color(), Rgba::rgb(0.1, 0.2, 0.8));
+    // The lower third keeps both lines of text.
+    let t = s.video_tracks[1].items.iter().find_map(|i| if let ItemKind::Title(t) = &i.kind { Some(t) } else { None }).unwrap();
+    assert_eq!(t.text, "Jane Doe\nDirector");
+    assert!(rep.warnings.iter().any(|w| w.contains("Lower Third")), "{:?}", rep.warnings);
+    // The caption.
+    assert_eq!(s.captions.len(), 1);
+    let c = &s.captions[0];
+    assert_eq!(c.language, "en");
+    assert_eq!(c.cues.iter().map(|q| (q.start, q.end, q.text.as_str())).collect::<Vec<_>>(), vec![(f(30), f(90), "Hi there")]);
 }
