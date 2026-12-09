@@ -252,10 +252,17 @@ pub fn edit_source(cx: &mut AppCtx, overwrite: bool) {
         (None, Some(o)) => (o - (end - start)).max(Time::ZERO),
         (None, None) => cx.playhead,
     };
+    // Whole sequence frames, as the Cut page and three-point edits do (razor-core snap_plan):
+    // the start on the nearest frame, the length down to whole frames, the source shortened to
+    // match. Marks on a 240 fps clip in a 30 fps sequence otherwise end between frames and push
+    // every later cut off the grid.
+    let rate = cx.rate();
+    let at = at.round_frame(rate);
+    let len = Time::from_frames((end - start).frame(rate).max(1), rate);
     let v = targeted(cx, TrackKind::Video).first().copied();
     let a = targeted(cx, TrackKind::Audio).first().copied();
     let mode = if overwrite { PlaceMode::Overwrite } else { PlaceMode::Insert };
-    let range = TimeRange::new(start, end);
+    let range = TimeRange::at(start, len);
     let label = if overwrite { "Overwrite" } else { "Insert" };
     if let Some(ids) = cx.edit(label, |p| p.add_clip(seq, media, Some(range), at, v, a, mode)) {
         if ids.is_empty() {
@@ -913,6 +920,28 @@ mod tests {
         set_speed(&mut c, &[ids[0]], 50.0, false, true);
         assert_eq!(c.sequence().item(ids[0]).unwrap().duration, s(8.0));
         assert_eq!(c.sequence().item(ids[2]).unwrap().start, s(8.0));
+    }
+
+    #[test]
+    fn source_edits_land_on_sequence_frames() {
+        let (mut c, _, m) = cx();
+        let fps240 = Rate::new(240, 1);
+        // Marks on 240 fps frames: 0.9375 s to 3.854 s (2.917 s, 87.5 sequence frames).
+        c.source = Some((m, Some(Time::from_frames(225, fps240)), Some(Time::from_frames(925, fps240))));
+        c.playhead = s(2.0);
+        edit_source(&mut c, true);
+        let rate = c.rate();
+        let id = c.selection.items[0];
+        let it = c.sequence().item(id).unwrap();
+        assert_eq!(it.start, s(2.0));
+        assert_eq!(it.end(), it.end().round_frame(rate), "ends on a frame");
+        assert_eq!(it.duration, Time::from_frames(87, rate));
+        assert_eq!(c.playhead, it.end());
+        // An off-frame playhead rounds to the nearest frame.
+        c.playhead = s(20.0) + Time(7);
+        edit_source(&mut c, false);
+        let it = c.sequence().item(c.selection.items[0]).unwrap();
+        assert_eq!(it.start, s(20.0));
     }
 
     #[test]
