@@ -340,7 +340,7 @@ fn build(name: &str) -> Eval {
     analysis(&mut bed, AnalysisKind::Loudness, &dir, "bed.loudness.json", curve(120.0, |t| if (40.0..80.0).contains(&t) { -9.0 } else { -16.0 }));
     // Background analysis finds the song's quiet bars too; tagging knows it's music.
     analysis(&mut bed, AnalysisKind::Silences, &dir, "bed.silences.json", json!({"silences": [{"start": 0.0, "end": 1.8}, {"start": 19.0, "end": 20.5}]}));
-    bed.audio_role = Some(AudioRole::Music);
+    bed.audio_role = Some(AudioRole::music());
     let bed_id = bed.id;
     p.media.push(bed);
 

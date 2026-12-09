@@ -7,6 +7,7 @@ use super::media::{load, load_transcript};
 use super::*;
 use crate::analysis;
 use razor_core::ops::smart::{SmartEdit, SmartPlan};
+use razor_core::RoleKind;
 use razor_smart::{BeatGrid, Envelope};
 
 fn t(s: f64) -> Time {
@@ -191,14 +192,15 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
     for id in &ids {
         let it = s.item(*id).expect("checked");
         let Some(media) = it.media() else { continue };
-        let role = p.media(media).and_then(|m| m.audio_role);
-        if !explicit && role == Some(AudioRole::Music) {
+        // The role kind decides; a subrole ("Music: Score") doesn't change it.
+        let role = p.media(media).and_then(|m| m.audio_role.as_ref()).map(|r| r.role.clone());
+        if !explicit && role == Some(RoleKind::Music) {
             continue;
         }
         let words = words_of(ctx, &p, media)?;
         let sil = silences_of(ctx, &p, media)?;
         // Unasked, only speech: a song's quiet bars are not dead air.
-        if !explicit && words.is_empty() && role != Some(AudioRole::Dialogue) {
+        if !explicit && words.is_empty() && role != Some(RoleKind::Dialogue) {
             continue;
         }
         if words.is_empty() && sil.is_none() {
@@ -644,7 +646,7 @@ pub(crate) fn trim_to_speech(ctx: &Ctx, args: J) -> Result<Op, String> {
         let it = s.item(id).expect("checked");
         let Some(m) = it.media() else { continue };
         // Lyrics are not speech to trim to.
-        if a.items.is_none() && p.media(m).and_then(|x| x.audio_role) == Some(AudioRole::Music) {
+        if a.items.is_none() && p.media(m).and_then(|x| x.audio_role.as_ref()).is_some_and(|r| r.role == RoleKind::Music) {
             continue;
         }
         if load(ctx, &p, m, AnalysisKind::Transcript)?.is_none() {
