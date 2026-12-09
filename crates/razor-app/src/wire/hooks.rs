@@ -159,59 +159,82 @@ impl ScopeSource for Scopes {
 
 // ---- export -------------------------------------------------------------------------------
 
-fn panel_preset(p: &razor_export::Preset) -> ExportPreset {
-    use razor_export::preset::OutputSize;
-    let (mut width, mut height, mut rate, mut video_codec, mut video_kbps) = (0, 0, None, String::new(), 0);
-    if let Some(v) = &p.video {
-        video_codec = format!("{:?}", v.codec).to_lowercase();
-        if let OutputSize::Exact { width: w, height: h } = v.size {
-            (width, height) = (w, h);
-        }
-        rate = v.rate;
-        if let razor_export::preset::RateControl::Crf { max_kbps, .. } = &v.rate_control {
-            video_kbps = max_kbps.unwrap_or(0);
-        }
-    }
-    let (mut audio_codec, mut audio_kbps, mut sample_rate) = (String::new(), 0, 48000);
-    if let Some(a) = &p.audio {
-        audio_codec = format!("{:?}", a.codec).to_lowercase();
-        audio_kbps = a.bitrate_kbps.unwrap_or(0);
-        sample_rate = a.sample_rate.unwrap_or(48000);
-    }
-    ExportPreset {
-        id: p.id.clone(),
-        name: p.name.clone(),
-        group: p.group.clone(),
-        container: p.container.extension().to_string(),
-        video_codec,
-        width,
-        height,
-        rate,
-        video_kbps,
-        audio_codec,
-        audio_kbps,
-        sample_rate,
+/// Where the preset list lives: razor-export's `presets.json` next to the app settings. Built-in
+/// presets are written there the first time; "My Presets" are saved into the same file.
+/// `RAZOR_PRESETS` moves it (screenshots and tests use a scratch copy).
+pub fn presets_path() -> PathBuf {
+    match std::env::var_os("RAZOR_PRESETS") {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => crate::shell::paths::settings_dir().join("presets.json"),
     }
 }
 
-/// razor-export's queue. Every job renders here for now: helper export (razor-cli on the
-/// render helper through `razor_export::helper`) is the next step, so a job asked for the
-/// helper says it ran on this PC.
+/// The project as the export should see it: caption tracks burned in or not, per the request.
+pub fn export_project(project: &Project, req: &ExportRequest) -> Project {
+    let mut p = project.clone();
+    if let (Some(burn), Some(s)) = (req.captions.burn_in, p.sequence_mut(req.sequence)) {
+        for c in &mut s.captions {
+            c.burn_in = burn;
+        }
+    }
+    p
+}
+
+/// The razor-export spec for a request.
+pub fn export_spec(req: &ExportRequest) -> razor_export::ExportSpec {
+    use razor_export::CaptionExport;
+    razor_export::ExportSpec {
+        sequence: Some(req.sequence),
+        preset: req.preset.clone(),
+        range: Some(req.range),
+        output: req.output.clone(),
+        verify: req.verify.then(Default::default),
+        captions: if req.captions.sidecar { CaptionExport::All } else { CaptionExport::None },
+    }
+}
+
+/// razor-export's queue. Jobs for the render helper go through `razor_export::helper` (razor-cli
+/// on the helper renders, the file comes back and is probed here); "This PC" jobs render here
+/// with the offline renderer and the mixer.
 pub struct Export {
     queue: razor_export::ExportQueue,
     presets: Vec<razor_export::Preset>,
+    path: PathBuf,
     shown: Vec<ExportPreset>,
     jobs: Vec<ExportJob>,
-    outputs: HashMap<u64, PathBuf>,
+    info: HashMap<u64, (PathBuf, ExportWhere, String, bool)>,
     gpu: Gpu,
     ctx: egui::Context,
 }
 
 impl Export {
     pub fn new(gpu: &Gpu, ctx: egui::Context) -> Export {
-        let presets: Vec<razor_export::Preset> = razor_export::preset::builtin().into_iter().filter(|p| p.validate().is_ok()).collect();
-        let shown = presets.iter().map(panel_preset).collect();
-        Export { queue: razor_export::ExportQueue::new(), presets, shown, jobs: Vec::new(), outputs: HashMap::new(), gpu: gpu.clone(), ctx }
+        let path = presets_path();
+        let presets = match razor_export::preset::load_or_init(&path) {
+            Ok(list) => list,
+            Err(e) => {
+                eprintln!("Razor: export presets at {} didn't load ({e}); using the built-in list", path.display());
+                razor_export::preset::builtin()
+            }
+        };
+        let mut e = Export { queue: razor_export::ExportQueue::new(), presets, path, shown: Vec::new(), jobs: Vec::new(), info: HashMap::new(), gpu: gpu.clone(), ctx };
+        e.reshow();
+        e
+    }
+
+    /// Rebuild the panel's list: My Presets first, then the built-in groups; invalid presets
+    /// (a hand edit gone wrong) are left out.
+    fn reshow(&mut self) {
+        let valid: Vec<&razor_export::Preset> = self.presets.iter().filter(|p| p.validate().is_ok()).collect();
+        let mine = valid.iter().filter(|p| razor_export::custom::is_user(p));
+        let rest = valid.iter().filter(|p| !razor_export::custom::is_user(p));
+        self.shown = mine.chain(rest).map(|p| ExportPreset::new(p)).collect();
+    }
+
+    fn store(&mut self) -> Result<(), String> {
+        razor_export::preset::save(&self.path, &self.presets).map_err(|e| format!("saving {}: {e}", self.path.display()))?;
+        self.reshow();
+        Ok(())
     }
 
     fn refresh(&mut self) {
@@ -221,18 +244,23 @@ impl Export {
             .queue
             .jobs()
             .into_iter()
-            .map(|j| ExportJob {
-                id: j.id,
-                name: j.name.clone(),
-                output: self.outputs.get(&j.id).cloned().unwrap_or_default(),
-                location: ExportWhere::Local,
-                state: match j.state {
-                    Q::Queued => JobState::Queued,
-                    Q::Running => JobState::Running { progress: j.progress.as_ref().map(|p| p.fraction() as f32).unwrap_or(0.0), eta_secs: j.progress.as_ref().and_then(|p| p.eta_secs).map(|e| e as f32) },
-                    Q::Done => JobState::Done,
-                    Q::Failed => JobState::Failed(j.error.clone().unwrap_or_else(|| "failed".into())),
-                    Q::Cancelled => JobState::Cancelled,
-                },
+            .map(|j| {
+                let (output, location, summary, verify) = self.info.get(&j.id).cloned().unwrap_or((PathBuf::new(), ExportWhere::Local, String::new(), true));
+                ExportJob {
+                    id: j.id,
+                    name: j.name.clone(),
+                    output,
+                    location,
+                    summary,
+                    verify,
+                    state: match j.state {
+                        Q::Queued => JobState::Queued,
+                        Q::Running => JobState::Running { progress: j.progress.as_ref().map(|p| p.fraction() as f32).unwrap_or(0.0), eta_secs: j.progress.as_ref().and_then(|p| p.eta_secs).map(|e| e as f32) },
+                        Q::Done => JobState::Done,
+                        Q::Failed => JobState::Failed(j.error.clone().unwrap_or_else(|| "failed".into())),
+                        Q::Cancelled => JobState::Cancelled,
+                    },
+                }
             })
             .collect();
         if busy {
@@ -241,13 +269,20 @@ impl Export {
     }
 }
 
+/// Is the render helper's ssh port answering? (A quick check before shipping a job.)
+fn helper_reachable(cfg: &razor_export::helper::HelperConfig) -> bool {
+    use std::net::ToSocketAddrs;
+    let Ok(mut addrs) = (cfg.host.as_str(), 22).to_socket_addrs() else { return false };
+    addrs.next().map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(2000)).is_ok()).unwrap_or(false)
+}
+
 impl ExportQueue for Export {
     fn presets(&self) -> &[ExportPreset] {
         &self.shown
     }
 
     fn add(&mut self, project: &Project, req: ExportRequest) -> Result<u64, String> {
-        let preset = self.presets.iter().find(|p| p.id == req.preset).cloned().ok_or_else(|| format!("no preset {:?}", req.preset))?;
+        req.preset.validate().map_err(|e| e.to_string())?;
         if req.output.as_os_str().is_empty() {
             return Err("choose an output file".into());
         }
@@ -255,36 +290,46 @@ impl ExportQueue for Export {
             let _ = std::fs::create_dir_all(d);
         }
         let seq = req.sequence;
-        let project = Arc::new(project.clone());
-        let spec = razor_export::ExportSpec { sequence: Some(seq), preset, range: Some(req.range), output: req.output.clone(), verify: Some(Default::default()), captions: Default::default() };
-        let gpu = self.gpu.clone();
+        let spec = export_spec(&req);
+        let snapshot = export_project(project, &req);
         let ctx = self.ctx.clone();
-        let mut name = req.output.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Export".into());
-        if req.location == ExportWhere::Helper {
-            name.push_str(" (rendered here: helper export comes next)");
-        }
-        let id = self.queue.push(
-            name,
-            Box::new(move |cancel, progress| {
-                let mut frames = ExportFrames(Offline::new(&gpu, project.clone(), seq));
-                let mut audio = ExportAudio::new(project.clone(), seq);
-                let mut tick = |p: &razor_export::Progress| {
-                    progress(p);
+        let name = req.output.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Export".into());
+        let job: razor_export::queue::JobFn = match req.location {
+            ExportWhere::Helper => {
+                let cfg = razor_export::helper::HelperConfig::default();
+                Box::new(move |cancel, progress| {
+                    // Never fall back to this PC: Baron's rule is that encodes run on the helper
+                    // unless he picks full power.
+                    if !helper_reachable(&cfg) {
+                        anyhow::bail!("the render helper ({}) isn't answering: start it, or pick This PC to render here", cfg.host);
+                    }
+                    let mut tick = |p: &razor_export::Progress| {
+                        progress(p);
+                        ctx.request_repaint();
+                    };
+                    let r = razor_export::helper::export_on_helper(&cfg, &snapshot, &spec, cancel, &mut tick);
                     ctx.request_repaint();
-                };
-                let r = razor_export::export_sequence(
-                    &project,
-                    &spec,
-                    Some(&mut frames),
-                    audio.as_mut().map(|a| a as &mut dyn razor_export::AudioRenderer),
-                    cancel,
-                    &mut tick,
-                );
-                ctx.request_repaint();
-                r
-            }),
-        );
-        self.outputs.insert(id, req.output);
+                    r
+                })
+            }
+            ExportWhere::Local => {
+                let gpu = self.gpu.clone();
+                let project = Arc::new(snapshot);
+                Box::new(move |cancel, progress| {
+                    let mut frames = ExportFrames(Offline::new(&gpu, project.clone(), seq));
+                    let mut audio = ExportAudio::new(project.clone(), seq);
+                    let mut tick = |p: &razor_export::Progress| {
+                        progress(p);
+                        ctx.request_repaint();
+                    };
+                    let r = razor_export::export_sequence(&project, &spec, Some(&mut frames), audio.as_mut().map(|a| a as &mut dyn razor_export::AudioRenderer), cancel, &mut tick);
+                    ctx.request_repaint();
+                    r
+                })
+            }
+        };
+        let id = self.queue.push(name, job);
+        self.info.insert(id, (req.output, req.location, req.summary, req.verify));
         self.refresh();
         Ok(id)
     }
@@ -305,6 +350,22 @@ impl ExportQueue for Export {
 
     fn poll(&mut self) {
         self.refresh();
+    }
+
+    fn save_preset(&mut self, preset: &razor_export::Preset, name: &str) -> Result<String, String> {
+        let id = razor_export::custom::save_user(&mut self.presets, preset, name)?;
+        self.store()?;
+        Ok(id)
+    }
+
+    fn rename_preset(&mut self, id: &str, name: &str) -> Result<(), String> {
+        razor_export::custom::rename_user(&mut self.presets, id, name)?;
+        self.store()
+    }
+
+    fn delete_preset(&mut self, id: &str) -> Result<(), String> {
+        razor_export::custom::delete_user(&mut self.presets, id)?;
+        self.store()
     }
 }
 
