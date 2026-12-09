@@ -8,6 +8,7 @@
 pub mod channels;
 pub mod normalize;
 pub mod prefs;
+pub mod previews;
 pub mod rename;
 pub mod script;
 pub mod still;
@@ -28,6 +29,8 @@ pub enum Cmd {
     Normalize,
     FrameAsImage,
     Preferences,
+    RenderPreviews,
+    DeleteRenderFiles,
 }
 
 #[derive(Default)]
@@ -37,6 +40,8 @@ pub struct Items {
     pub normalize: normalize::State,
     pub still: still::State,
     pub prefs: prefs::State,
+    /// Render Previews was started and hasn't reported done yet.
+    pub previews_started: bool,
 }
 
 pub fn menu(app: &mut RazorApp, _ctx: &egui::Context, c: Cmd) {
@@ -51,6 +56,8 @@ pub fn menu(app: &mut RazorApp, _ctx: &egui::Context, c: Cmd) {
         Cmd::Normalize => normalize::open(app),
         Cmd::FrameAsImage => still::open(app),
         Cmd::Preferences => prefs::open(app),
+        Cmd::RenderPreviews => previews::render(app),
+        Cmd::DeleteRenderFiles => previews::delete(app),
         Cmd::ScaleToFrame(on) => {
             let (seq, sel) = (app.cx.seq, app.cx.selection.items.clone());
             if let Some(n) = app.cx.edit("Scale to Frame Size", |p| p.scale_to_frame_size(seq, &sel, on)) {
@@ -82,6 +89,7 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     normalize::frame(app, ctx);
     still::frame(app, ctx);
     prefs::frame(app, ctx);
+    previews::frame(app, ctx);
 }
 
 /// Clip menu state for Scale to Frame Size: (any selected clip has a picture, all of those are

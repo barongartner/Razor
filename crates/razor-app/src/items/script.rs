@@ -10,6 +10,7 @@
 //!   until the file is written)
 //! - `prefs:<key>=<value>,...`: change the open Preferences dialog (autosave, versions, still,
 //!   cache, proxies, helper, host, width, height, res, device) and press OK
+//! - `bar`: print the render bar (and the engine's heavy and rendered ranges)
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -111,6 +112,14 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
             }
             let msg = prefs::apply(app, d);
             eprintln!("script: prefs: {msg}");
+        }
+        "bar" => {
+            let f = |v: &[razor_core::TimeRange]| v.iter().map(|r| format!("{:.2}..{:.2}", r.start.secs(), r.end.secs())).collect::<Vec<_>>().join(" ");
+            if let Some(w) = &app.wire {
+                eprintln!("script: heavy [{}] rendered [{}] progress {:?} preview frames played {}", f(&w.rt.program().heavy_ranges()), f(&w.rt.program().rendered_ranges()), w.rt.program().stats().preview_progress, w.rt.program().stats().preview_frames);
+            }
+            let bar: Vec<String> = app.timeline.render_bar.iter().map(|(r, c)| format!("{:.2}..{:.2} {}", r.start.secs(), r.end.secs(), if *c == crate::theme::OK { "green" } else if *c == crate::theme::DANGER { "red" } else { "yellow" })).collect();
+            eprintln!("script: render bar [{}]", bar.join(", "));
         }
         "rename-target" => {
             let s = app.cx.sequence();

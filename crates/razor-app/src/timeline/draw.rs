@@ -670,13 +670,22 @@ impl TimelineView {
             f += step;
             guard += 1;
         }
+        // Render bar.
+        for (tr, c) in &self.render_bar {
+            let (a, b) = (map.x(tr.start).max(r.left() - 2.0), map.x(tr.end).min(r.right() + 2.0));
+            if b > a {
+                p.rect_filled(Rect::from_min_max(pos2(a, r.bottom() - 3.0), pos2(b, r.bottom())), CornerRadius::ZERO, *c);
+            }
+        }
         // In/out bar.
         let s = cx.sequence();
         if s.mark_in.is_some() || s.mark_out.is_some() {
             let a = s.mark_in.map(|t| map.x(t)).unwrap_or(r.left() - 5.0).max(r.left() - 5.0);
             let b = s.mark_out.map(|t| map.x(t)).unwrap_or(r.right() + 5.0).min(r.right() + 5.0);
             if b > a {
-                p.rect_filled(Rect::from_min_max(pos2(a, r.bottom() - 5.0), pos2(b, r.bottom())), CornerRadius::ZERO, theme::alpha(theme::ACCENT, 0.55));
+                // Above the render bar when there is one, so both read.
+                let lift = if self.render_bar.is_empty() { 0.0 } else { 3.0 };
+                p.rect_filled(Rect::from_min_max(pos2(a, r.bottom() - 5.0 - lift), pos2(b, r.bottom() - lift)), CornerRadius::ZERO, theme::alpha(theme::ACCENT, 0.55));
             }
             let st = Stroke::new(1.5, theme::ACCENT);
             if let Some(t) = s.mark_in {
