@@ -43,7 +43,9 @@
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
 //!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
 //!   `save:<file>` (File > Save to that path), `gap:<step>` (version history, workspaces,
-//!   compare, auto duck, voiceover recording: see `gaps/script.rs`),
+//!   compare, auto duck, voiceover recording: see `gaps/script.rs`), `item:<step>` (Rename,
+//!   Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto Captions:
+//!   see `items/script.rs`),
 //!   `menu:<Menu>/<Item>` or `menu:<Menu>/<Sub>/<Item>`
 //!   (run a menu item), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
 //!   `select+:V1@<secs>` (add to the selection), `sleep:<secs>` (wait mid-walk for xdotool)
@@ -820,6 +822,12 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 return Some(Step::Do(again));
             }
         }
+        // `item:<step>`: the menu items in `crate::items` (see `items/script.rs`).
+        "item" => {
+            if let Some(again) = crate::items::script::run(app, arg, ctx) {
+                return Some(Step::Do(again));
+            }
+        }
         // `menu:Clip/Video Options/Add Frame Hold`: run a menu item by its labels, the way a
         // click on it does (disabled items are reported, not run).
         "menu" => {
@@ -830,6 +838,8 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 page: app.page,
                 snapping: app.timeline.snapping,
                 linked: app.timeline.linked_selection,
+                waveforms: app.timeline.show_waveforms,
+                thumbnails: app.timeline.show_thumbnails,
                 safe_margins: false,
                 loop_playback: app.cx.loop_playback,
                 fullscreen: false,

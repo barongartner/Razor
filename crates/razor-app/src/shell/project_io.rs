@@ -44,6 +44,12 @@ pub struct Settings {
     /// The workspace picked last ("" is the built-in Default).
     #[serde(default)]
     pub workspace: String,
+    /// View > Show Waveforms: audio clips draw their waveform.
+    #[serde(default = "yes")]
+    pub show_waveforms: bool,
+    /// View > Show Thumbnails: video clips draw picture thumbnails.
+    #[serde(default = "yes")]
+    pub show_thumbnails: bool,
 }
 
 impl Default for Settings {
@@ -58,6 +64,8 @@ impl Default for Settings {
             safe_margins: false,
             workspaces: BTreeMap::new(),
             workspace: String::new(),
+            show_waveforms: true,
+            show_thumbnails: true,
         }
     }
 }
@@ -306,6 +314,20 @@ mod tests {
         // Missing or broken files give defaults.
         std::fs::write(&f, "not json").unwrap();
         assert_eq!(Settings::load_from(&f).page, "edit");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn view_toggles_default_on_and_persist() {
+        // Settings written before the toggles existed show both.
+        let old: Settings = serde_json::from_str(r#"{"recent":[],"page":"edit"}"#).unwrap();
+        assert!(old.show_waveforms && old.show_thumbnails);
+        let d = scratch("view-toggles");
+        let f = d.join("Settings.json");
+        let s = Settings { show_waveforms: false, show_thumbnails: false, ..Settings::default() };
+        s.save_to(&f).unwrap();
+        let back = Settings::load_from(&f);
+        assert!(!back.show_waveforms && !back.show_thumbnails);
         let _ = std::fs::remove_dir_all(&d);
     }
 

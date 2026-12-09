@@ -78,7 +78,7 @@ pub struct RazorApp {
     /// View > Developer > Show Frame Times: UI and timeline frame times in the status bar.
     pub show_frame_times: bool,
     title_shown: String,
-    settings_dirty: bool,
+    pub(crate) settings_dirty: bool,
     fullscreen: bool,
     quit_confirmed: bool,
     shooter: Option<Shooter>,
@@ -97,6 +97,9 @@ pub struct RazorApp {
     pub gaps: crate::gaps::Gaps,
     /// File > Import / Export of captions and timelines, and their result toast.
     pub interchange: crate::shell::interchange::Interchange,
+    /// Rename, Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto
+    /// Captions (items/).
+    pub items: crate::items::Items,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -130,6 +133,8 @@ impl RazorApp {
         let mut timeline = TimelineView::default();
         timeline.snapping = settings.snapping;
         timeline.linked_selection = settings.linked_selection;
+        timeline.show_waveforms = settings.show_waveforms;
+        timeline.show_thumbnails = settings.show_thumbnails;
         let mut program = MonitorView::new(MonitorKind::Program);
         program.safe_margins = settings.safe_margins;
         let page = shot.as_ref().and_then(|s| s.page).or_else(|| Page::from_key(&settings.page)).unwrap_or(Page::Edit);
@@ -182,6 +187,7 @@ impl RazorApp {
             dialogs: Default::default(),
             gaps: Default::default(),
             interchange: Default::default(),
+            items: Default::default(),
         };
         app.panels.extend(crate::dialogs::panels());
         crate::wire::install(&mut app, cc, gpu_ctx);
@@ -909,6 +915,8 @@ impl RazorApp {
         self.settings.keymap = self.keymap.to_saved();
         self.settings.snapping = self.timeline.snapping;
         self.settings.linked_selection = self.timeline.linked_selection;
+        self.settings.show_waveforms = self.timeline.show_waveforms;
+        self.settings.show_thumbnails = self.timeline.show_thumbnails;
         self.settings.safe_margins = self.program.safe_margins;
         self.settings.layouts.clear();
         for (p, d) in &self.docks {
@@ -1229,6 +1237,8 @@ impl eframe::App for RazorApp {
                         page: self.page,
                         snapping: self.timeline.snapping,
                         linked: self.timeline.linked_selection,
+                        waveforms: self.timeline.show_waveforms,
+                        thumbnails: self.timeline.show_thumbnails,
                         safe_margins: self.program.safe_margins,
                         loop_playback: self.cx.loop_playback,
                         fullscreen: self.fullscreen,
@@ -1316,6 +1326,7 @@ impl eframe::App for RazorApp {
         self.dialogs(&ctx);
         crate::dialogs::frame(self, &ctx);
         crate::gaps::frame(self, &ctx);
+        crate::items::frame(self, &ctx);
         self.interchange.frame(&ctx, &mut self.cx, self.prober.as_ref());
         self.run_commands(&ctx);
         if self.cx.project.revision != rev_before {
