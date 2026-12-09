@@ -42,6 +42,7 @@
 //! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 //! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
 //!   out again for a new canvas
+//! - `source_marks.rs`: source monitor in and out marks per media file
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 
 pub(crate) mod common;
@@ -58,6 +59,7 @@ mod nest;
 mod params;
 mod scenes;
 mod sequences;
+mod source_marks;
 mod speed;
 mod sync;
 mod textedit;

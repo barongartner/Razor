@@ -397,7 +397,8 @@ impl RazorApp {
                 }
                 Command::OpenSource(m) => {
                     if self.cx.source.map(|s| s.0) != Some(m) {
-                        self.cx.source = Some((m, None, None));
+                        let (i, o) = self.cx.project.source_marks(m);
+                        self.cx.source = Some((m, i, o));
                         self.cx.source_time = Time::ZERO;
                         self.source.playing = false;
                     }
@@ -439,6 +440,7 @@ impl RazorApp {
         let label = self.cx.history.undo_label().map(|s| s.to_string());
         if self.cx.history.undo(&mut self.cx.project) {
             self.cx.prune_selection();
+            self.sync_source_marks();
             self.status.set(format!("Undo {}", label.unwrap_or_default()));
         }
     }
@@ -450,6 +452,7 @@ impl RazorApp {
         let label = self.cx.history.redo_label().map(|s| s.to_string());
         if self.cx.history.redo(&mut self.cx.project) {
             self.cx.prune_selection();
+            self.sync_source_marks();
             self.status.set(format!("Redo {}", label.unwrap_or_default()));
         }
     }

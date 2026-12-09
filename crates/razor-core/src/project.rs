@@ -112,6 +112,10 @@ pub struct Project {
     /// so they keep working when the template library changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<crate::template::Template>,
+    /// Source monitor in and out marks per media file, so they come back when the clip is
+    /// opened again and undo like any other mark (`ops/source_marks.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_marks: std::collections::BTreeMap<MediaId, (Option<Time>, Option<Time>)>,
 }
 
 impl Project {
@@ -131,6 +135,7 @@ impl Project {
             title_styles: Vec::new(),
             subclips: Vec::new(),
             templates: Vec::new(),
+            source_marks: Default::default(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);

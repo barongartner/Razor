@@ -72,6 +72,27 @@ impl RazorApp {
         self.timeline.reveal(t);
     }
 
+    /// Source monitor marks go through History (they undo with everything else) and stay with
+    /// the media file, so reopening the clip brings them back.
+    pub fn set_source_marks(&mut self, label: &str, m: MediaId, i: Option<Time>, o: Option<Time>) {
+        if self.cx.history.in_transaction() {
+            if let Some(s) = &mut self.cx.source {
+                (s.1, s.2) = (i, o);
+            }
+            return;
+        }
+        if self.cx.edit(label, |p| p.set_source_marks(m, i, o)).is_some() {
+            self.sync_source_marks();
+        }
+    }
+
+    /// The source monitor's marks from the project (after an undo, redo or reopen).
+    pub fn sync_source_marks(&mut self) {
+        if let Some(s) = &mut self.cx.source {
+            (s.1, s.2) = self.cx.project.source_marks(s.0);
+        }
+    }
+
     pub fn run_action(&mut self, ctx: &egui::Context, a: Action) {
         if let Some(t) = Tool::from_action(a) {
             self.timeline.tool = t;
@@ -140,11 +161,9 @@ impl RazorApp {
             Action::ToggleLoop => self.cx.loop_playback = !self.cx.loop_playback,
             Action::MarkIn => {
                 if src {
-                    if let Some(s) = &mut self.cx.source {
-                        s.1 = Some(self.cx.source_time);
-                        if s.2.map(|o| o <= self.cx.source_time).unwrap_or(false) {
-                            s.2 = None;
-                        }
+                    if let Some((m, _, o)) = self.cx.source {
+                        let t = self.cx.source_time;
+                        self.set_source_marks("Mark In", m, Some(t), o.filter(|o| *o > t));
                     }
                 } else {
                     edit::mark_in(&mut self.cx);
@@ -153,11 +172,8 @@ impl RazorApp {
             Action::MarkOut => {
                 if src {
                     let t = self.cx.source_time + rate.frame_duration();
-                    if let Some(s) = &mut self.cx.source {
-                        s.2 = Some(t);
-                        if s.1.map(|i| i >= t).unwrap_or(false) {
-                            s.1 = None;
-                        }
+                    if let Some((m, i, _)) = self.cx.source {
+                        self.set_source_marks("Mark Out", m, i.filter(|i| *i < t), Some(t));
                     }
                 } else {
                     edit::mark_out(&mut self.cx);
@@ -183,9 +199,8 @@ impl RazorApp {
             }
             Action::ClearInOut => {
                 if src {
-                    if let Some(s) = &mut self.cx.source {
-                        s.1 = None;
-                        s.2 = None;
+                    if let Some((m, _, _)) = self.cx.source {
+                        self.set_source_marks("Clear In and Out", m, None, None);
                     }
                 } else {
                     edit::clear_in_out(&mut self.cx);
