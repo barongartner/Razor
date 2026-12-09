@@ -1,0 +1,128 @@
+name: Windows build
+
+# Builds Razor.exe on a Windows runner so Baron's PC doesn't have to, and uploads a
+# portable Razor folder (exe, FFmpeg DLLs, assets) as an artifact.
+# MSVC target on the runner (the PC builds with GNU). The CRT is linked statically, so
+# the exe needs no VC++ redistributable. One job, no matrix: Windows minutes count double.
+
+on:
+  push:
+    branches: [main, cloud/app, cloud/windows-build, "wip/**"]
+    paths-ignore:
+      - "**.md"
+      - "helper/**"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to build (empty: the branch this runs on)"
+        required: false
+        default: ""
+
+concurrency:
+  group: windows-build-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TARGET: x86_64-pc-windows-msvc
+  # Only applies to the target (build scripts and proc macros are host builds), since
+  # cargo gets an explicit --target.
+  RUSTFLAGS: -C target-feature=+crt-static
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Names
+        id: names
+        run: |
+          ref='${{ inputs.ref || github.ref_name }}'
+          ref="${ref#refs/heads/}"
+          sha=$(git rev-parse --short=7 HEAD)
+          echo "artifact=Razor-${ref//\//-}-$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-msvc
+          cache-on-failure: true
+          # Only main and this branch write the cache (not dispatches of another ref); others read it.
+          save-if: ${{ !inputs.ref && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/windows-build') }}
+
+      - name: FFmpeg 8.1 (BtbN shared)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"
+          7z x -y -o"$RUNNER_TEMP" "$RUNNER_TEMP/ffmpeg.zip" > /dev/null
+          dir=$(ls -d "$RUNNER_TEMP"/ffmpeg-n8.1-*-shared-8.1 | head -1)
+          ls "$dir/lib" "$dir/bin"
+          echo "FFMPEG_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
+          echo "FFMPEG_BIN=$dir/bin" >> "$GITHUB_ENV"
+          echo "$(cygpath -w "$dir/bin")" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          # --bin applies to every -p, so name both binaries.
+          bins=(-p razor-app --bin Razor)
+          if grep -q 'name = "razor-mcp"' crates/razor-ai/Cargo.toml 2>/dev/null; then
+            bins+=(-p razor-ai --bin razor-mcp)
+          fi
+          cargo build --release --locked --target "$TARGET" "${bins[@]}"
+
+      - name: Package
+        run: |
+          rel="target/$TARGET/release"
+          out="dist/Razor"
+          mkdir -p "$out"
+          cp "$rel/Razor.exe" "$out/"
+          [ -f "$rel/razor-mcp.exe" ] && cp "$rel/razor-mcp.exe" "$out/"
+          cp -r assets "$out/assets"
+          [ -f packaging/install.ps1 ] && cp packaging/install.ps1 packaging/uninstall.ps1 "$out/"
+
+          # Copy the FFmpeg DLLs the exes import, following their own imports.
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin=$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | tr -d '\r' | tail -1)
+          dumpbin=$(cygpath -u "$dumpbin")
+          echo "dumpbin: $dumpbin"
+          # No .rsrc section means build.rs could not run rc.exe: no icon, no version info.
+          "$dumpbin" -nologo -headers "$out/Razor.exe" > "$RUNNER_TEMP/headers.txt"
+          grep -q '\.rsrc' "$RUNNER_TEMP/headers.txt" || { echo "::error::Razor.exe has no resources (icon, version)"; exit 1; }
+          deps() { "$dumpbin" -nologo -dependents "$1" | tr -d '\r' | sed -n 's/^ \{4\}\([^ ].*\.[dD][lL][lL]\)$/\1/p'; }
+          queue=("$out"/*.exe); declare -A seen=(); missing=()
+          while [ ${#queue[@]} -gt 0 ]; do
+            f="${queue[0]}"; queue=("${queue[@]:1}")
+            echo "$(basename "$f") imports:"
+            while read -r dll; do
+              [ -n "$dll" ] || continue
+              echo "  $dll"
+              key="${dll,,}"; [ -n "${seen[$key]:-}" ] && continue; seen[$key]=1
+              case "$key" in api-ms-win-*|ext-ms-*) continue ;; esac
+              if [ -f "$FFMPEG_BIN/$dll" ]; then cp "$FFMPEG_BIN/$dll" "$out/"; queue+=("$out/$dll")
+              elif [ -f "/c/Windows/System32/$dll" ]; then :
+              else missing+=("$dll (needed by $(basename "$f"))"); fi
+            done < <(deps "$f")
+          done
+          case "${!seen[*]}" in *vcruntime*|*msvcp*) echo "::warning::Razor.exe needs the VC++ runtime";; esac
+          if [ ${#missing[@]} -gt 0 ]; then printf '::error::not found: %s\n' "${missing[@]}"; exit 1; fi
+          ls -l "$out"
+          du -sh "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: dist
+          retention-days: 7
+          compression-level: 6
