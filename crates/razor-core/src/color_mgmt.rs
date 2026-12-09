@@ -25,12 +25,13 @@ pub enum WorkingSpace {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToneMapper {
-    /// Razor's default: BT.2390 roll-off on a hue-preserving norm, highlight desaturation and
-    /// gamut compression. Leaves skin and midtones alone, rolls highlights off smoothly (what
-    /// Resolve's DaVinci tone mapping looks like).
+    /// Razor's default: the ITU-R BT.2390 roll-off per channel after a luminance-preserving
+    /// gamut compression. Leaves skin and midtones alone, rolls highlights off smoothly, bright
+    /// yellows stay yellow (what Resolve's DaVinci tone mapping looks like).
     #[default]
     Razor,
-    /// ITU-R BT.2390 EETF, plain (no highlight desaturation).
+    /// BT.2390 on max(R,G,B) with exact hue: bright saturated colors come out darker and
+    /// deeper (bright yellows lean amber).
     Bt2390,
     /// John Hable's filmic curve (Uncharted 2): punchier, darker mids, soft shoulder.
     Hable,
@@ -80,8 +81,8 @@ pub enum HdrMode {
     /// Display P3, still gets converted to Rec.709).
     #[default]
     Auto,
-    /// Always Razor's tone mapper for this clip, whatever the sequence picks (handy when the
-    /// sequence is set to `Clip`).
+    /// Always tone map this clip: the sequence's curve, or Razor's when the sequence is set to
+    /// `Clip` (so one clip can roll off while the rest clip).
     ToneMap,
     /// No roll-off for this clip: reference white to SDR white, brighter clips.
     Clip,
