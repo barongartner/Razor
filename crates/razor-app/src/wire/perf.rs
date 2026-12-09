@@ -8,6 +8,8 @@
 //! Make the clips with `bash crates/razor-app/bench/make-clips.sh <folder>`.
 //!
 //! - `RAZOR_SHOT_PERF_FRAMES=<n>`: frames per phase (default 240).
+//! - `RAZOR_SHOT_PERF_CLIPS=<n>`: linked clips per track pair (default 20, so 200 items; 190
+//!   makes a 1900 item timeline).
 //! - `RAZOR_SHOT_PERF_OUT=<file>`: where the report goes (default `<shot>.perf.txt`).
 //!
 //! The numbers per frame: "UI" is the app's own update (everything `RazorApp::ui` does on the
@@ -22,8 +24,10 @@ use razor_core::{ops, Time, TimeRange, TrackKind};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Linked clips per video/audio track pair; 5 pairs make 200 items.
-const CLIPS_PER_PAIR: usize = 20;
+/// Linked clips per video/audio track pair (5 pairs: 20 make 200 items).
+fn clips_per_pair() -> usize {
+    std::env::var("RAZOR_SHOT_PERF_CLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(20usize).max(1)
+}
 const PAIRS: usize = 5;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -217,6 +221,7 @@ fn place(app: &mut RazorApp) {
         eprintln!("perf: no clips with both picture and sound");
         return;
     }
+    let per_pair = clips_per_pair();
     app.cx.edit("Build Benchmark Timeline", |p| {
         for kind in [TrackKind::Video, TrackKind::Audio] {
             loop {
@@ -232,8 +237,8 @@ fn place(app: &mut RazorApp) {
         let pairs: Vec<_> = (0..PAIRS).map(|k| (s.video_tracks[k].id, s.audio_tracks[k].id)).collect();
         for (k, (v, a)) in pairs.into_iter().enumerate() {
             let mut at = Time::from_secs(k as f64 * 0.4);
-            for i in 0..CLIPS_PER_PAIR {
-                let (m, dur) = media[(k * CLIPS_PER_PAIR + i) % media.len()];
+            for i in 0..per_pair {
+                let (m, dur) = media[(k * per_pair + i) % media.len()];
                 let start = Time::from_secs((i % 3) as f64 * 0.5);
                 let len = Time::from_secs(2.0 + (i % 4) as f64 * 0.5).min(dur - start);
                 p.add_clip(seq, m, Some(TimeRange::new(start, start + len)), at, Some(v), Some(a), ops::PlaceMode::Overwrite)?;
