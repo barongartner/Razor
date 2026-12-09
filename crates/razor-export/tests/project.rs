@@ -14,7 +14,8 @@ use razor_export::{CaptionExport, helper};
 use std::path::{Path, PathBuf};
 
 fn out_dir(name: &str) -> PathBuf {
-    let d = PathBuf::from(r"F:\Space\Razor\TestMedia\export").join(name);
+    let root = std::env::var("RAZOR_TEST_MEDIA").unwrap_or_else(|_| r"F:\Space\Razor\TestMedia".into());
+    let d = PathBuf::from(root).join("export").join(name);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
