@@ -206,7 +206,11 @@ impl Project {
     /// Atomic save: write a temp file next to it, then rename over.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let tmp = path.with_extension("razor.tmp");
-        std::fs::write(&tmp, self.to_json())?;
+        // Streamed straight to the file (same bytes as `to_json`), so a long project never
+        // sits in memory twice.
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        serde_json::to_writer_pretty(&mut w, self).map_err(std::io::Error::other)?;
+        w.into_inner().map_err(|e| e.into_error())?;
         std::fs::rename(&tmp, path)
     }
     pub fn load(path: &Path) -> std::io::Result<Project> {
