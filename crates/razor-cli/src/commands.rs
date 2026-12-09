@@ -500,6 +500,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: Vec::new(),
+            audio_role: None,
         };
         item_media.info.video.as_mut().unwrap().rate = razor_core::Rate::FPS_30;
         p.media.push(item_media);

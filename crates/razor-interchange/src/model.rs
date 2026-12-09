@@ -895,6 +895,7 @@ impl Timeline {
                 analysis: Default::default(),
                 offline: !exists,
                 markers: Vec::new(),
+                audio_role: None,
             });
             ids.push(id);
             rep.media_added.push(id);

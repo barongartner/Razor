@@ -370,12 +370,14 @@ mod tests {
 
     #[test]
     fn every_registered_audio_effect_is_implemented() {
-        for d in registry::of_kind(EffectKind::Audio) {
+        // Pre-rendered AI effects (razor-enhance) are swapped in at the source stage instead.
+        for d in registry::of_kind(EffectKind::Audio).filter(|d| !registry::is_prerendered_audio(d.id)) {
             assert!(IMPLEMENTED.contains(&d.id), "{} has no implementation", d.id);
             assert!(make(d.id, 48000.0, 2, 512).is_some(), "{} make failed", d.id);
         }
         for id in IMPLEMENTED {
             assert!(registry::get(id).is_some(), "{id} not registered");
+            assert!(!registry::is_prerendered_audio(id), "{id} is pre-rendered by razor-enhance; don't also process it live");
         }
     }
 

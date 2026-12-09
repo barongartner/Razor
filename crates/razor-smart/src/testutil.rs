@@ -38,6 +38,7 @@ pub fn add_media(p: &mut Project, len: f64, video: bool, audio: bool) -> MediaId
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     });
     id
 }
