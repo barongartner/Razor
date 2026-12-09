@@ -3054,6 +3054,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-fx-extra"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "naga",
+ "png",
+ "pollster",
+ "razor-core",
+ "razor-gpu",
+ "wgpu",
+]
+
+[[package]]
 name = "razor-gpu"
 version = "0.1.0"
 dependencies = [
