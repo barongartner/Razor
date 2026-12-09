@@ -110,6 +110,9 @@ pub struct CaptionDraw {
     pub words: Vec<(String, bool)>,
     /// 0..1 through the cue.
     pub progress: f64,
+    /// Time since the word being spoken started (the last word in `words` marked spoken).
+    /// Drives the word pop animation. None without word timings or before the first word.
+    pub current_word_age: Option<Time>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -272,6 +275,7 @@ fn resolve_frame_depth(p: &Project, seq: SequenceId, t: Time, depth: u32) -> Opt
                 text: q.text.clone(),
                 words: q.words.iter().map(|w| (w.text.clone(), w.start <= t)).collect(),
                 progress: (t - q.start).0 as f64 / (q.end - q.start).0.max(1) as f64,
+                current_word_age: q.words.iter().rev().find(|w| w.start <= t).map(|w| t - w.start),
             });
         }
     }
