@@ -43,38 +43,34 @@ pub fn parse_pts(text: &str, start: f64) -> Vec<f64> {
     v.into_iter().map(|t| t - start).collect()
 }
 
-/// Smooth camera path: at each frame, a straight line fitted to the path around it with
-/// Gaussian weights, evaluated at that frame. In the middle of a clip that is exactly a
-/// Gaussian blur; near the ends, where half the window is missing, the line follows the
-/// local trend instead of being dragged towards the interior (a pan stays a straight pan,
-/// shake at the first and last frames is still removed). Padding by mirroring or point
-/// reflection both failed one case on the synthetic shake test: mirroring at a steep part of
-/// the shake, reflection at a peak.
+/// Smooth camera path: a Gaussian blur of the path. Near the first and last `3 sigma` frames
+/// the window is cut off at the clip edge and renormalised, so the smooth path there is the
+/// weighted mean of the frames that exist. Shake at the edges is removed as well as in the
+/// middle; a pan that runs into the edge lags by up to about 0.8 sigma frames of its motion
+/// there, which the clip's zoom then covers.
+///
+/// Tried and dropped on the synthetic shake test (40 px at 1.3 Hz plus 25 px at 0.7 Hz):
+/// mirror padding (wrong when the clip starts mid-swing), point reflection (wrong when it ends
+/// on a peak), a Gaussian-weighted local line fit (follows the shake at the edges) and linear
+/// extrapolation of the smooth path (runs away on slow sway: 60 px off, zoom 1.23).
 fn gaussian_smooth(v: &[f64], sigma: f64) -> Vec<f64> {
-    if sigma <= 0.0 || v.len() < 3 {
+    let n = v.len();
+    if sigma <= 0.0 || n < 3 {
         return v.to_vec();
     }
-    let r = (sigma * 3.0).ceil() as i64;
-    let k: Vec<f64> = (-r..=r).map(|i| (-0.5 * (i as f64 / sigma).powi(2)).exp()).collect();
-    let n = v.len() as i64;
+    let r = (sigma * 3.0).ceil() as usize;
+    let k: Vec<f64> = (0..=2 * r).map(|j| (-0.5 * ((j as f64 - r as f64) / sigma).powi(2)).exp()).collect();
     (0..n)
         .map(|i| {
-            let (mut s0, mut s1, mut s2, mut t0, mut t1) = (0.0, 0.0, 0.0, 0.0, 0.0);
-            for (j, w) in k.iter().enumerate() {
-                let idx = i + j as i64 - r;
-                if idx < 0 || idx >= n {
-                    continue;
+            let (mut s, mut w) = (0.0, 0.0);
+            for (j, kw) in k.iter().enumerate() {
+                let idx = i as i64 + j as i64 - r as i64;
+                if idx >= 0 && (idx as usize) < n {
+                    s += kw * v[idx as usize];
+                    w += kw;
                 }
-                let d = (idx - i) as f64;
-                let x = v[idx as usize];
-                s0 += w;
-                s1 += w * d;
-                s2 += w * d * d;
-                t0 += w * x;
-                t1 += w * d * x;
             }
-            let det = s0 * s2 - s1 * s1;
-            if det.abs() < 1e-9 { t0 / s0 } else { (s2 * t0 - s1 * t1) / det }
+            s / w
         })
         .collect()
 }
@@ -175,11 +171,17 @@ mod tests {
     }
 
     #[test]
-    fn pure_pan_needs_no_correction_even_at_the_ends() {
+    fn pure_pan_is_left_alone() {
+        // A steady pan (3 px right, 1 px up a frame) needs no correction away from the clip
+        // edges, and at the edges lags by at most 0.8 sigma frames of its motion.
         let m: Vec<Motion> = (0..90).map(|i| Motion { x: if i == 0 { 0.0 } else { 3.0 }, y: -1.0, alpha: 0.0 }).collect();
         let c = corrections(&m, &[], 30.0, 960, 540, 960, 540, 0.33, 1.3);
-        for f in &c {
-            assert!(f.dx.abs() < 0.02 && f.dy.abs() < 0.02, "{f:?}");
+        let sigma = 0.33 * 30.0;
+        for (i, f) in c.iter().enumerate() {
+            if (30..60).contains(&i) {
+                assert!(f.dx.abs() < 0.02 && f.dy.abs() < 0.02, "frame {i}: {f:?}");
+            }
+            assert!(f.dx.abs() <= 3.0 * 0.8 * sigma + 0.5 && f.dy.abs() <= 0.8 * sigma + 0.5, "frame {i}: {f:?}");
         }
     }
 

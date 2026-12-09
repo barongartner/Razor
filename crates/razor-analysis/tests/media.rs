@@ -372,6 +372,16 @@ fn helper_stabilize_known_shake() {
     }
     eprintln!("worst correction error vs ground truth: {worst:.2} px");
     assert!(worst < 2.0, "{worst}");
+    // What the viewer sees: the camera path after correction moves smoothly on every frame,
+    // edges included (the shake moves it up to 11 px a frame).
+    let p0 = win(0.0);
+    let seen: Vec<(f64, f64)> = (0..180).map(|i| {
+        let w = win(i as f64 / 30.0);
+        (w.0 - p0.0 - got[i].dx, w.1 - p0.1 - got[i].dy)
+    }).collect();
+    let jerk = seen.windows(2).map(|w| (w[1].0 - w[0].0).abs().max((w[1].1 - w[0].1).abs())).fold(0.0, f64::max);
+    eprintln!("largest frame-to-frame move after correction: {jerk:.2} px");
+    assert!(jerk < 2.5, "{jerk}");
     assert!(got[90].zoom > 1.0 && got[90].zoom < 1.3);
 }
 
