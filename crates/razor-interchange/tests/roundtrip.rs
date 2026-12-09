@@ -836,3 +836,179 @@ fn real_media_is_found_and_relinked() {
         assert_same(&before, &got, fmt, &moved);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The rich project: keyframes, a nested sequence with several tracks, a multicam clip,
+// generators, a shape, an adjustment layer with an effect, captions and colored markers.
+
+fn key(fx: &mut Fx, item: ItemId, kind: &str, name: &str, at: i64, v: Value, interp: Interp) {
+    let e = fx.effect_id(item, kind);
+    let t = fx.f(at);
+    fx.p.set_keyframe(fx.seq, item, e, name, t, v, interp).unwrap();
+}
+
+fn gen_item(fx: &Fx, kind: ItemKind, at: i64, len: i64, name: &str) -> Item {
+    Item {
+        id: ItemId(0),
+        name: name.into(),
+        start: fx.f(at),
+        duration: fx.f(len),
+        kind,
+        effects: fx.p.intrinsic_effects(true, false),
+        enabled: true,
+        link: None,
+        group: None,
+        label: Label::None,
+        markers: vec![],
+    }
+}
+
+fn place(fx: &mut Fx, track: TrackId, mut item: Item) -> ItemId {
+    item.id = fx.p.alloc();
+    let seq = fx.seq;
+    fx.p.place_item(seq, track, item, PlaceMode::Overwrite).unwrap()
+}
+
+struct Rich {
+    fx: Fx,
+    inner: SequenceId,
+}
+
+fn rich_project(rate: Rate) -> Rich {
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let fps = rate.nominal_fps() as i64;
+    let seq = fx.seq;
+    // V1/A1: a keyframed clip.
+    let a = fx.clip(0, 2 * fps, 3 * fps, 0, Some(0), Some(0));
+    key(&mut fx, a[0], "razor.opacity", "opacity", 0, Value::Float(0.0), Interp::EaseInOut);
+    key(&mut fx, a[0], "razor.opacity", "opacity", fps, Value::Float(100.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "position", 0, Value::Vec2([0.5, 0.5]), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "position", 2 * fps, Value::Vec2([0.25, 0.625]), Interp::EaseOut);
+    key(&mut fx, a[0], "razor.transform", "scale", 0, Value::Float(100.0), Interp::EaseIn);
+    key(&mut fx, a[0], "razor.transform", "scale", 2 * fps, Value::Float(150.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "rotation", 0, Value::Float(0.0), Interp::Linear);
+    key(&mut fx, a[0], "razor.transform", "rotation", 2 * fps, Value::Float(15.0), Interp::Linear);
+    key(&mut fx, a[1], "razor.volume", "level", 0, Value::Float(-12.0), Interp::Linear);
+    key(&mut fx, a[1], "razor.volume", "level", fps, Value::Float(0.0), Interp::Linear);
+    fx.p.update_item(seq, a[0], |it| {
+        it.markers.push(Marker { id: MarkerId(999_997), time: Time::from_frames(5, rate), duration: Time::ZERO, name: "flash".into(), note: String::new(), color: Label::Green, kind: MarkerKind::Standard });
+    })
+    .unwrap();
+
+    // A nested sequence with two video tracks and audio, on V1/A1 at 3 s, linked.
+    let inner = fx.p.add_sequence("Inner", SequenceSettings { width: 1920, height: 1080, rate, ..Default::default() });
+    let (iv1, ia1) = {
+        let s = fx.p.sequence(inner).unwrap();
+        (s.video_tracks[0].id, s.audio_tracks[0].id)
+    };
+    let m1 = fx.m[1];
+    let f = |n: i64| Time::from_frames(n, rate);
+    fx.p.add_clip(inner, m1, Some(TimeRange::at(f(10 * fps), f(3 * fps))), Time::ZERO, Some(iv1), Some(ia1), PlaceMode::Overwrite).unwrap();
+    let iv2 = fx.p.add_track(inner, TrackKind::Video, None).unwrap();
+    let m2 = fx.m[2];
+    fx.p.add_clip(inner, m2, Some(TimeRange::at(f(fps), f(fps))), f(fps / 2), Some(iv2), None, PlaceMode::Overwrite).unwrap();
+    let link: LinkId = fx.p.alloc();
+    let mut nv = gen_item(&fx, ItemKind::Nested { sequence: inner, source_in: f(fps / 2), speed: Speed::default() }, 3 * fps, 2 * fps, "Inner");
+    nv.link = Some(link);
+    let mut na = nv.clone();
+    na.effects = fx.p.intrinsic_effects(false, true);
+    let (v1, a1) = (fx.v[0], fx.a[0]);
+    place(&mut fx, v1, nv);
+    place(&mut fx, a1, na);
+
+    // A multicam clip at 5 s: picture from angle 1, sound from angle 0.
+    let (m0, m2) = (fx.m[0], fx.m[2]);
+    let mc = fx.p.create_multicam("Cams", vec![(m0, Time::ZERO), (m2, f(fps))]).unwrap();
+    fx.p.rename_angle(mc, 1, "Wide").unwrap();
+    fx.p.add_multicam_clip(seq, mc, Some(TimeRange::at(f(2 * fps), f(2 * fps))), f(5 * fps), Some(v1), Some(a1), 1, Some(0), PlaceMode::Overwrite).unwrap();
+
+    // V2: a gradient, a shape and an adjustment layer with a blur.
+    let v2 = fx.v[1];
+    let mut g = fx.p.new_effect("razor.gen.linear_gradient").unwrap();
+    g.params.get_mut("start_color").unwrap().value = Value::Color(Rgba::rgb(1.0, 0.5, 0.0));
+    let gi = gen_item(&fx, ItemKind::Generator(g), 0, fps, "Gradient");
+    place(&mut fx, v2, gi);
+    let shape = Shape { kind: ShapeKind::Rect { corner_radius: 12.0 }, rect: [0.1, 0.2, 0.3, 0.4], fill: Some(Rgba::rgb(0.0, 0.0, 1.0)), stroke: None };
+    let si = gen_item(&fx, ItemKind::Shape(shape), fps, fps, "Box");
+    place(&mut fx, v2, si);
+    let ai = gen_item(&fx, ItemKind::Adjustment, 2 * fps, fps, "Blur Layer");
+    let adj = place(&mut fx, v2, ai);
+    fx.p.add_effect(seq, adj, "razor.blur.gaussian", None).unwrap();
+    // A title with Razor-only animation.
+    let t = place_title(&mut fx, 1, 4 * fps, 2 * fps, "Lower third");
+    fx.p.update_item(seq, t, |it| {
+        if let ItemKind::Title(t) = &mut it.kind {
+            t.anim_in = TextAnim::SlideUp;
+            t.style.background = Some((Rgba::rgb(0.1, 0.1, 0.1), 12.0));
+        }
+    })
+    .unwrap();
+
+    // A2: music with a volume ramp.
+    let mu = fx.clip(3, 0, 7 * fps, 0, None, Some(1))[0];
+    key(&mut fx, mu, "razor.volume", "level", 0, Value::Float(-30.0), Interp::Linear);
+    key(&mut fx, mu, "razor.volume", "level", 2 * fps, Value::Float(-6.0), Interp::Linear);
+
+    fx.p.add_marker(seq, fx.f(fps), "Intro", MarkerKind::Chapter, Label::Red).unwrap();
+    fx.p.add_marker(seq, fx.f(4 * fps), "fix", MarkerKind::Todo, Label::Blue).unwrap();
+    let ct = fx.p.add_caption_track(seq, "English", "en").unwrap();
+    fx.p.add_cue(seq, ct, fx.f(fps / 2), fx.f(2 * fps), "Hello there").unwrap();
+    fx.p.add_cue(seq, ct, fx.f(5 * fps / 2), fx.f(4 * fps), "Second line & more").unwrap();
+    Rich { fx, inner }
+}
+
+/// Effects of every item in track order, ids cleared, for exact comparison.
+fn effect_stacks(p: &Project, seq: SequenceId) -> Vec<String> {
+    let s = p.sequence(seq).unwrap();
+    let mut out = vec![];
+    for t in s.video_tracks.iter().chain(s.audio_tracks.iter()) {
+        for it in &t.items {
+            let mut fx = it.effects.clone();
+            for e in &mut fx {
+                e.id = EffectId(0);
+            }
+            out.push(format!("{} {}", it.name, serde_json::to_string(&fx).unwrap()));
+        }
+    }
+    out
+}
+
+fn captions_of(p: &Project, seq: SequenceId) -> Vec<String> {
+    p.sequence(seq).unwrap().captions.iter().map(|c| {
+        let mut c = c.clone();
+        c.id = CaptionTrackId(0);
+        for q in &mut c.cues {
+            q.id = CueId(0);
+        }
+        serde_json::to_string(&c).unwrap()
+    }).collect()
+}
+
+#[test]
+fn otio_rich_round_trip_is_exact() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = otio::export(&fx.p, fx.seq).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let (q, rep) = import(&out.text, Format::Otio, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Otio, &out.text);
+        assert_eq!(effect_stacks(&fx.p, fx.seq), effect_stacks(&q, rep.sequences[0]));
+        assert_eq!(captions_of(&fx.p, fx.seq), captions_of(&q, rep.sequences[0]));
+        // The nested sequence came back as a sequence of its own with every track.
+        assert_eq!(rep.nested.len(), 1);
+        assert_eq!(effect_stacks(&fx.p, r.inner), effect_stacks(&q, rep.nested[0]));
+        assert_eq!(q.multicams.len(), 1);
+        assert_eq!(q.multicams[0].angles[1].name, "Wide");
+    }
+}
+
+#[test]
+fn rich_summary_shows_everything() {
+    let r = rich_project(Rate::FPS_30);
+    let s = model::summary(&r.fx.timeline()).join("\n");
+    for want in ["nested 0 \"Inner\"", "multicam 0 angle=1 audio=Some(0)", "generator razor.gen.linear_gradient", "shape ", "adjustment", "opacity{", "pos{", "scale{", "rot{", "vol{", "compound 0: V3", "multicam 0 angle \"Wide\"", "cue ", "Green", "Chapter", "title \"Lower third\""] {
+        assert!(s.contains(want), "missing {want}:\n{s}");
+    }
+}
