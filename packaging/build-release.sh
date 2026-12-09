@@ -38,7 +38,15 @@ MINGWBIN='/f/Space/WinLibs/mingw64/bin'
 
 if [ "$BUILD" = 1 ]; then
     echo "Building Razor.exe ($PROFILE) into $CARGO_TARGET_DIR"
-    (cd "$REPO" && bash /f/Space/Razor/Toolchain/lowcargo.sh build -p razor-app --profile "$PROFILE" -j 2)
+    # lowcargo.sh runs cargo through `cmd start /wait`, which always exits 0, so a failed
+    # build would otherwise ship the last good exe. Judge it by cargo's own output.
+    LOG="$TARGET_DIR/build-release.log"
+    mkdir -p "$TARGET_DIR"
+    (cd "$REPO" && bash /f/Space/Razor/Toolchain/lowcargo.sh build -p razor-app --profile "$PROFILE" -j 2) 2>&1 | tee "$LOG"
+    if grep -q '^error' "$LOG" || ! grep -q 'Finished' "$LOG"; then
+        echo "Build failed (see $(cygpath -w "$LOG")). Nothing was packaged."
+        exit 1
+    fi
 fi
 EXE="$TARGET_DIR/$SUBDIR/Razor.exe"
 [ -f "$EXE" ] || { echo "No $EXE. The build failed or was never run."; exit 1; }
