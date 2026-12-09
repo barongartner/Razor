@@ -55,7 +55,8 @@ struct Slot {
     channels: u16,
     /// Sample index (at `rate`) the next read returns.
     next: i64,
-    used: Instant,
+    /// Last read (None: opened ahead of time, never read).
+    used: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -157,14 +158,20 @@ impl MediaAudio {
         for &(media, stream) in keys {
             let Some((path, file_stream)) = audio_file(&p, media, stream) else { continue };
             let entry = self.streams.lock().entry((media, stream)).or_default().clone();
+            let have = |s: &Streams| {
+                s.slots.iter().any(|x| x.path == path && x.rate == rate && x.channels == channels)
+                    || s.failed.as_ref().is_some_and(|(fp, r)| *fp == path && *r == rev)
+            };
+            if have(&entry.lock()) {
+                continue;
+            }
+            // Open without holding the lock: the mixer may be reading this stream right now.
+            let opened = self.open(&path, file_stream, rate, channels);
             let mut s = entry.lock();
-            if s.slots.iter().any(|x| x.path == path && x.rate == rate && x.channels == channels) {
+            if have(&s) {
                 continue;
             }
-            if s.failed.as_ref().is_some_and(|(fp, r)| *fp == path && *r == rev) {
-                continue;
-            }
-            match self.open(&path, file_stream, rate, channels) {
+            match opened {
                 Some(slot) => s.slots.push(slot),
                 None => s.failed = Some((path, rev)),
             }
@@ -175,7 +182,7 @@ impl MediaAudio {
         match AudioDecoder::open(Path::new(path), Some(stream), rate, channels) {
             Ok(dec) => {
                 self.counters.opens.fetch_add(1, Ordering::Relaxed);
-                Some(Slot { dec, path: path.to_string(), stream, rate, channels, next: 0, used: Instant::now() })
+                Some(Slot { dec, path: path.to_string(), stream, rate, channels, next: 0, used: None })
             }
             Err(_) => {
                 self.counters.failures.fetch_add(1, Ordering::Relaxed);
@@ -196,7 +203,7 @@ impl MediaAudio {
         let idx = match s.slots.iter().position(|x| x.next == pos) {
             Some(i) => i,
             None => {
-                let all_busy = s.slots.iter().all(|x| now.duration_since(x.used) < BUSY);
+                let all_busy = s.slots.iter().all(|x| x.used.is_some_and(|u| now.duration_since(u) < BUSY));
                 if s.slots.len() < MAX_DECODERS_PER_STREAM && all_busy {
                     if s.failed.as_ref().is_some_and(|(fp, r)| *fp == path && *r == rev) {
                         return 0;
@@ -215,7 +222,7 @@ impl MediaAudio {
                 }
             }
         };
-        s.slots[idx].used = now;
+        s.slots[idx].used = Some(now);
         if s.slots[idx].next != pos {
             self.counters.seeks.fetch_add(1, Ordering::Relaxed);
             if s.slots[idx].dec.seek(Time::from_samples(pos, rate)).is_err() {
