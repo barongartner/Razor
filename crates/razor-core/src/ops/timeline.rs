@@ -412,7 +412,11 @@ impl Project {
         };
         let reversed = it.speed().map(|s| s.reverse).unwrap_or(false);
         // Extending the head (negative delta) needs earlier source; reversed clips swap ends.
-        let (head_room, tail_room) = if reversed { (src_after, src_before) } else { (src_before, src_after) };
+        let (head_room, mut tail_room) = if reversed { (src_after, src_before) } else { (src_before, src_after) };
+        if it.speed().map(|s| !s.remap.is_empty()).unwrap_or(false) {
+            // A ramped clip's tail plays on at the speed it ended on until the media runs out.
+            tail_room = tail_room_of(self, it);
+        }
 
         let mut d = delta;
         match (edge, mode) {
@@ -878,7 +882,29 @@ fn tail_room_of(p: &Project, it: &Item) -> Time {
             }
         }
         (Some(sin), None) if len < Time::MAX => (len - sin - it.duration).max(Time::ZERO),
+        // Time remapped: past the last key the clip plays on at the speed it ended on, so it
+        // can extend until that runs out of media (a hold can extend without limit).
+        (Some(sin), Some(sp)) if !sp.remap.is_empty() && len < Time::MAX => {
+            let r = sp.remap_end_rate();
+            let end = sp.map(sin, it.duration, it.duration);
+            if r > 0.0 {
+                (len - end).max(Time::ZERO).scale(1.0 / r)
+            } else if r < 0.0 {
+                end.max(Time::ZERO).scale(1.0 / -r)
+            } else {
+                Time::MAX
+            }
+        }
         _ => Time::MAX,
+    }
+}
+
+impl Project {
+    /// Media handles of an item in sequence time: how far its head could extend earlier and
+    /// its tail later before running out of source media. `Time::MAX` where there's no limit
+    /// (stills, titles, generators, adjustment items, remapped speed).
+    pub fn handles(&self, it: &Item) -> (Time, Time) {
+        (head_room_of(self, it), tail_room_of(self, it))
     }
 }
 

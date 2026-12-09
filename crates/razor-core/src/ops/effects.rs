@@ -316,7 +316,7 @@ fn is_auto_name(n: &str) -> bool {
 }
 
 /// Coerce and range-check a value against the registry descriptor.
-fn check_value(kind: &str, name: &str, v: Value) -> EditResult<Value> {
+pub(crate) fn check_value(kind: &str, name: &str, v: Value) -> EditResult<Value> {
     let Some(d) = registry::get(kind) else { return Ok(v) };
     let Some(pd) = d.param_desc(name) else {
         return Err(EditError::NotFound(format!("{kind} has no parameter {name}")));

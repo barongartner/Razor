@@ -15,6 +15,49 @@ use crate::value::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Render helper preferences the app sets (Edit > Preferences): an address that wins over
+/// `helper.conf`, and whether Razor may use the helper at all. Every crate that finds the
+/// helper (`helper.conf` readers) asks [`helper_host_override`] first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HelperPrefs {
+    /// Empty: use `helper.conf` (helper.sh keeps the box's current address there).
+    pub host: String,
+    pub enabled: bool,
+}
+
+impl Default for HelperPrefs {
+    fn default() -> Self {
+        HelperPrefs { host: String::new(), enabled: true }
+    }
+}
+
+fn helper_prefs_cell() -> &'static std::sync::RwLock<HelperPrefs> {
+    static P: std::sync::OnceLock<std::sync::RwLock<HelperPrefs>> = std::sync::OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+pub fn set_helper_prefs(p: HelperPrefs) {
+    if let Ok(mut g) = helper_prefs_cell().write() {
+        *g = p;
+    }
+}
+
+pub fn helper_prefs() -> HelperPrefs {
+    helper_prefs_cell().read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// The address set in Preferences, when one is.
+pub fn helper_host_override() -> Option<String> {
+    let h = helper_prefs().host;
+    let h = h.trim();
+    (!h.is_empty()).then(|| h.to_string())
+}
+
+/// False when the helper is turned off in Preferences: nothing is sent to it.
+pub fn helper_enabled() -> bool {
+    helper_prefs().enabled
+}
+
 /// Prefix rules, `[[windows_prefix, helper_prefix], ...]` on the wire.
 ///
 /// Matching ignores case and treats `\` and `/` the same (Windows paths), and only matches
@@ -235,7 +278,7 @@ impl Project {
 /// The job file for `razor-cli export <job.json>`:
 ///
 /// ```json
-/// {"project": "/home/baron/razor/jobs/x/Reel.razor",
+/// {"project": "/home/baron/razor/jobs/x/Reel.razorproj",
 ///  "remap": [["C:\\Users\\Baron\\Videos", "/home/baron/razor/media/x"]],
 ///  "preset": {"...": "razor-export's preset, passed through untouched"},
 ///  "range": [0.0, 30.0],
@@ -451,11 +494,11 @@ mod tests {
     #[test]
     fn job_and_events_round_trip() {
         let j: HelperExportJob = serde_json::from_str(
-            r#"{"project":"C:\\p\\a.razor","remap":[["C:\\p","/h/p"]],"preset":{"codec":"h264"},"range":[1.5,3],"output":"C:\\p\\out.mp4"}"#,
+            r#"{"project":"C:\\p\\a.razorproj","remap":[["C:\\p","/h/p"]],"preset":{"codec":"h264"},"range":[1.5,3],"output":"C:\\p\\out.mp4"}"#,
         )
         .unwrap();
         assert_eq!(j.range, Some([1.5, 3.0]));
-        assert_eq!(j.remap.apply(&j.project), "/h/p/a.razor");
+        assert_eq!(j.remap.apply(&j.project), "/h/p/a.razorproj");
         assert_eq!(j.sequence, None);
         let j2: HelperExportJob = serde_json::from_str(r#"{"project":"a","preset":null,"range":null,"output":"b"}"#).unwrap();
         assert!(j2.remap.is_empty() && j2.range.is_none());

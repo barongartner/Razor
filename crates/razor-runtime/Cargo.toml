@@ -6,7 +6,7 @@ description = "Wires the real crates into the playback engine: decode pool, audi
 
 [features]
 # GpuCompositor (razor-render), GpuFrame and Runtime::with_gpu. Off: CPU fallback only.
-gpu = ["dep:razor-gpu", "dep:razor-render", "dep:razor-fx", "dep:razor-color"]
+gpu = ["dep:razor-gpu", "dep:razor-render", "dep:razor-fx", "dep:razor-fx-extra", "dep:razor-color"]
 
 [dependencies]
 razor-core = { path = "../razor-core" }
@@ -16,9 +16,12 @@ razor-audio = { path = "../razor-audio" }
 razor-audio-extra = { path = "../razor-audio-extra" }
 razor-interchange = { path = "../razor-interchange" }
 razor-import = { path = "../razor-import" }
+# Enhance Speech / Isolate Voice: cached AI audio swapped in for a clip's source (audio.rs).
+razor-enhance = { path = "../razor-enhance" }
 razor-gpu = { path = "../razor-gpu", optional = true }
 razor-render = { path = "../razor-render", optional = true }
 razor-fx = { path = "../razor-fx", optional = true }
+razor-fx-extra = { path = "../razor-fx-extra", optional = true }
 razor-color = { path = "../razor-color", optional = true }
 ffmpeg-next = "9.1"
 crossbeam-channel = "0.5"
@@ -28,3 +31,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 
 [dev-dependencies]
 razor-testkit = { path = "../razor-testkit" }
+
+[[example]]
+name = "monitor_bench"
+required-features = ["gpu"]

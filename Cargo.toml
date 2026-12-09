@@ -19,3 +19,6 @@ codegen-units = 4
 
 [patch.crates-io]
 ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
+egui_dock = { path = "vendor/egui_dock" }
+# Patched so a lost GPU device skips frames instead of panicking (vendor/egui-wgpu/RAZOR.md).
+egui-wgpu = { path = "vendor/egui-wgpu" }

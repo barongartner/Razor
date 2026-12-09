@@ -30,7 +30,7 @@ razor-cli: headless Razor for the render helper
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
   razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
                   [--sequence ID] [--remap FROM=TO]...
-  razor-cli demo <out.razor> [--with-media PATH]
+  razor-cli demo <out.razorproj> [--with-media PATH]
 
 SPEC: auto (default), vulkan, gl, cpu, #N from `info`, or part of the adapter name.
 Env: RAZOR_ADAPTER (default SPEC), RAZOR_QUIET=1 (no stderr echo), WGPU_* (wgpu's own).
@@ -495,7 +495,7 @@ fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
 
 fn demo_cmd<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
     let a = args::parse(argv, &Spec { values: &["with-media"], flags: &[] })?;
-    let pos = a.positionals(1, "razor-cli demo <out.razor> [--with-media PATH]")?;
+    let pos = a.positionals(1, "razor-cli demo <out.razorproj> [--with-media PATH]")?;
     let path = PathBuf::from(&pos[0]);
     out.start("demo", json!({}));
     mkparent(&path)?;
@@ -535,7 +535,7 @@ mod tests {
         let (r, l) = run_cmd(&["frobnicate"]);
         assert_eq!(r.as_ref().unwrap_err().exit_code(), 2);
         assert_eq!(l.last().unwrap()["kind"], "usage");
-        let (r, _) = run_cmd(&["render-frame", "a.razor"]);
+        let (r, _) = run_cmd(&["render-frame", "a.razorproj"]);
         assert!(matches!(r, Err(CliError::Usage(_))));
         let (r, _) = run_cmd(&["analyze", "vibes", "x.mov"]);
         assert!(matches!(r, Err(CliError::Usage(m)) if m.contains("transcript")));
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn demo_then_export_dry_run() {
-        let proj = tmp("demo.razor");
+        let proj = tmp("demo.razorproj");
         let (r, l) = run_cmd(&["demo", proj.to_str().unwrap()]);
         r.unwrap();
         assert_eq!(l[0]["event"], "start");
@@ -555,7 +555,7 @@ mod tests {
         std::fs::write(
             &job,
             serde_json::to_string(&json!({
-                "project": r"C:\Users\Baron\Documents\Razor Jobs\demo.razor",
+                "project": r"C:\Users\Baron\Documents\Razor Jobs\demo.razorproj",
                 "remap": [[r"C:\Users\Baron\Documents\Razor Jobs", dir]],
                 "preset": {"name": "Instagram Reel"},
                 "range": [1.0, 3.0],
@@ -607,7 +607,7 @@ mod tests {
         let s = p.active_sequence.unwrap();
         let v2 = p.seq(s).unwrap().video_tracks[1].id;
         p.add_clip(s, id, None, razor_core::Time::from_secs(10.0), Some(v2), None, razor_core::ops::PlaceMode::Overwrite).unwrap();
-        let proj = tmp("missing.razor");
+        let proj = tmp("missing.razorproj");
         p.save(&proj).unwrap();
         let job = tmp("missing.json");
         std::fs::write(&job, serde_json::to_string(&json!({"project": proj, "output": tmp("x.mp4"), "remap": [[r"C:\Users\Baron\Videos", "/nowhere"]]})).unwrap()).unwrap();
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn render_frame_cpu_draws_the_demo_without_a_gpu() {
-        let proj = tmp("demo-cpu.razor");
+        let proj = tmp("demo-cpu.razorproj");
         run_cmd(&["demo", proj.to_str().unwrap()]).0.unwrap();
         let out = tmp("demo-cpu {n}.png");
         let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1,3,7", out.to_str().unwrap(), "--width", "108", "--renderer", "cpu"]);
@@ -656,7 +656,7 @@ mod tests {
         let item = p.seq(s).unwrap().video_tracks[0].items[0].id;
         let blur = p.add_effect(s, item, "razor.blur.gaussian", None).unwrap();
         let _ = blur;
-        let proj = tmp("blur.razor");
+        let proj = tmp("blur.razorproj");
         p.save(&proj).unwrap();
         let (r, l) = run_cmd(&["render-frame", proj.to_str().unwrap(), "1", tmp("blur.png").to_str().unwrap(), "--size", "54x96", "--renderer", "cpu"]);
         assert!(matches!(&r, Err(CliError::Unsupported(w)) if w[0].contains("razor.blur.gaussian")), "{r:?}");

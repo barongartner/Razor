@@ -11,7 +11,7 @@ use super::timeline::{locate, PlaceMode, MIN_DURATION};
 use crate::ids::*;
 use crate::project::Project;
 use crate::sequence::*;
-use crate::time::{Time, TimeRange};
+use crate::time::{Rate, Time, TimeRange};
 use crate::EditResult;
 use serde::{Deserialize, Serialize};
 
@@ -158,6 +158,24 @@ pub fn plan_three_point(
     Ok(EditPlan { source: src, sequence: seq, speed })
 }
 
+/// Put an edit on whole sequence frames. Source marks are on source frames, so a 25 fps clip
+/// marked 0 to 6 s (out inclusive: 6.04 s) cut into a 30 fps sequence would end between frames
+/// and push every later cut off the frame grid. The start rounds to the nearest frame and the
+/// length rounds down to whole frames (never less than one), so the edit never needs media past
+/// the out mark; at 1x the source range shortens to match, fit to fill keeps its source range
+/// and adjusts the speed.
+pub fn snap_plan(plan: &EditPlan, rate: Rate) -> EditPlan {
+    let start = plan.sequence.start.round_frame(rate);
+    let frames = plan.sequence.duration().frame(rate);
+    let len = Time::from_frames(frames.max(1), rate);
+    let sequence = TimeRange::at(start, len);
+    if (plan.speed - 1.0).abs() < 1e-9 {
+        EditPlan { source: TimeRange::at(plan.source.start, len), sequence, speed: 1.0 }
+    } else {
+        EditPlan { source: plan.source, sequence, speed: plan.source.duration().0 as f64 / len.0 as f64 }
+    }
+}
+
 /// What match frame found under a clip.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -192,7 +210,7 @@ impl Project {
     }
 
     /// The clip parts an edit makes (picture item, sound items), laid on `plan`.
-    fn source_parts(&self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan) -> EditResult<(Option<Item>, Vec<Item>)> {
+    pub(crate) fn source_parts(&self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan) -> EditResult<(Option<Item>, Vec<Item>)> {
         let at = plan.sequence.start;
         let (mut v, mut a) = match src.source {
             EditSource::Media(m) => self.make_clip(m, Some(plan.source), at, src.video, src.audio)?,
@@ -278,7 +296,8 @@ impl Project {
         self.edit_with_plan(seq, src, &plan, mode)
     }
 
-    fn edit_with_plan(&mut self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan, mode: PlaceMode) -> EditResult<Vec<ItemId>> {
+    pub(crate) fn edit_with_plan(&mut self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan, mode: PlaceMode) -> EditResult<Vec<ItemId>> {
+        let plan = &snap_plan(plan, self.seq(seq)?.settings.rate);
         let (v, a) = self.source_parts(seq, src, plan)?;
         let (vt, ats) = self.edit_targets(seq)?;
         let mut parts = Vec::new();
@@ -516,6 +535,28 @@ mod tests {
 
     fn plan(si: Option<f64>, so: Option<f64>, qi: Option<f64>, qo: Option<f64>, four: FourPoint) -> EditResult<EditPlan> {
         plan_three_point(TimeRange::new(Time::ZERO, secs(20.0)), si.map(secs), so.map(secs), qi.map(secs), qo.map(secs), secs(7.0), four, secs(5.0))
+    }
+
+    #[test]
+    fn edits_land_on_sequence_frames() {
+        // A 25 fps clip marked 0 to 6 s, out inclusive (151 frames = 6.04 s), into 30 fps.
+        let p = EditPlan { source: TimeRange::new(Time::ZERO, Time::from_frames(151, Rate::FPS_25)), sequence: TimeRange::at(secs(9.0), Time::from_frames(151, Rate::FPS_25)), speed: 1.0 };
+        let s = snap_plan(&p, Rate::FPS_30);
+        assert_eq!(s.sequence.start, secs(9.0));
+        assert_eq!(s.sequence.duration(), Time::from_frames(181, Rate::FPS_30));
+        assert_eq!(s.sequence.end, s.sequence.end.round_frame(Rate::FPS_30));
+        assert_eq!(s.source.duration(), s.sequence.duration());
+        assert!(s.source.end <= p.source.end);
+        // An off-frame start rounds to the nearest frame; whole frames stay as they are.
+        let p = EditPlan { source: TimeRange::new(Time::ZERO, secs(2.0)), sequence: TimeRange::at(Time::from_frames(453, Rate::FPS_30) + Time(5), secs(2.0)), speed: 1.0 };
+        let s = snap_plan(&p, Rate::FPS_30);
+        assert_eq!(s.sequence, TimeRange::at(Time::from_frames(453, Rate::FPS_30), secs(2.0)));
+        assert_eq!(s.source, p.source);
+        // Fit to fill keeps the source range and adjusts the speed.
+        let p = EditPlan { source: TimeRange::new(Time::ZERO, secs(4.0)), sequence: TimeRange::at(Time::ZERO, Time::from_frames(151, Rate::FPS_25)), speed: 4.0 / 6.04 };
+        let s = snap_plan(&p, Rate::FPS_30);
+        assert_eq!(s.source, p.source);
+        assert!((s.speed - 4.0 / s.sequence.duration().secs()).abs() < 1e-9);
     }
 
     #[test]

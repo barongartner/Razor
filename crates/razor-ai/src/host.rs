@@ -46,6 +46,53 @@ pub struct Applied {
 /// host may simply call it.
 pub type EditFn = Box<dyn FnOnce(&mut Project) -> Result<Applied, String> + Send>;
 
+/// Export settings from `queue_export`, already checked for shape and ranges by razor-ai.
+/// Names are razor-export's: containers mp4, mov, mkv, webm, gif, png, wav, mp3, m4a, flac;
+/// video codecs h264, h265, prores, dnxhr, vp9, av1, gif, png; audio codecs aac, mp3, opus,
+/// pcm16, pcm24, flac. The host starts from `preset` (or its default H.264 preset), applies
+/// each field that is set, validates the result with razor-export and queues it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ExportSpec {
+    pub sequence: SequenceId,
+    /// None: the whole sequence.
+    pub range: Option<TimeRange>,
+    pub preset: Option<String>,
+    /// None: the export folder with the sequence name.
+    pub output: Option<PathBuf>,
+    pub container: Option<String>,
+    pub video_codec: Option<String>,
+    /// Exact output size (both set), or None for the sequence size.
+    pub size: Option<(u32, u32)>,
+    /// letterbox, fill or stretch, for an exact size of another shape.
+    pub fit: Option<String>,
+    pub fps: Option<f64>,
+    pub crf: Option<f64>,
+    pub video_kbps: Option<u32>,
+    /// "none" drops the sound.
+    pub audio_codec: Option<String>,
+    pub audio_kbps: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u16>,
+    /// Normalize the mix to this integrated loudness.
+    pub loudness_lufs: Option<f64>,
+    /// Render on this PC instead of the render helper (only when the person asked for it).
+    pub local: bool,
+    /// Some(true) burns every caption track in, Some(false) none, None keeps each track's own.
+    pub burn_in_captions: Option<bool>,
+    /// Write an SRT beside the file.
+    pub caption_sidecar: bool,
+}
+
+/// A queued export.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct QueuedExport {
+    pub job: u64,
+    pub output: PathBuf,
+    /// One line: "H.265 1280x720 30 fps CRF 26, AAC 320k, MKV".
+    pub summary: String,
+    pub warnings: Vec<String>,
+}
+
 /// What Razor gives the AI tools. Methods are called from the tool server's worker threads,
 /// never from the UI thread, and may block.
 pub trait EditorHost: Send + Sync + 'static {
@@ -67,6 +114,36 @@ pub trait EditorHost: Send + Sync + 'static {
     fn analysis_path(&self, project: &Project, media: MediaId, kind: AnalysisKind) -> Option<PathBuf> {
         let p = PathBuf::from(project.media(media)?.analysis_done(kind)?);
         Some(if p.is_absolute() { p } else { Path::new(&project.settings.cache_dir).join(p) })
+    }
+
+    /// Helper-backed jobs (voiceover, footage search, AI masks, reframe detection, AI audio).
+    /// Default: the crates' real job APIs on the render helper.
+    fn services(&self) -> Arc<dyn crate::services::Services> {
+        crate::services::helper()
+    }
+
+    /// Frames for auto_color and match_color (clips drawn alone, media frames) of `project`.
+    /// None means the host can't decode pictures, and the color tools say so.
+    fn color_frames(&self, _project: Arc<Project>) -> Option<Box<dyn razor_color::auto::FrameSource + Send>> {
+        None
+    }
+
+    /// Source audio for measuring the mix (normalize_loudness): the engine's decoder for
+    /// `project`. None means the host can't decode audio, and loudness tools say so.
+    fn audio_provider(&self, _project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {
+        None
+    }
+
+    /// Queue a render with these settings on the app's export queue (the Export page's
+    /// queue). Validation errors come back as plain messages for Claude.
+    fn queue_export(&self, _spec: ExportSpec) -> Result<QueuedExport, String> {
+        Err("the export queue isn't connected in this editor".into())
+    }
+
+    /// The export presets ({id, name, group, summary}) and the queue's jobs ({id, name,
+    /// output, state, summary}) as JSON, for Claude to read.
+    fn export_queue(&self) -> Result<serde_json::Value, String> {
+        Err("the export queue isn't connected in this editor".into())
     }
 }
 

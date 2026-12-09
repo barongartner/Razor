@@ -4,7 +4,7 @@
 //! | Engine or library trait | Implemented here by | On top of |
 //! |---|---|---|
 //! | `razor_engine::DecodeService` | [`MediaDecoder`] (one per engine, from a shared [`DecodeHub`]) | `razor_media::DecodePool` + `FrameCache` |
-//! | `razor_engine::AudioOut` | [`ProgramAudio`] | `razor_audio::AudioOutput` |
+//! | `razor_engine::AudioOut` | [`AudioPort`] per engine, on one shared [`ProgramAudio`] | `razor_audio::AudioOutput` |
 //! | `razor_audio::AudioProvider` | [`MediaAudio`] | `razor_media::AudioDecoder`, child `Mixer`s for nested sequences |
 //! | `razor_engine::Compositor` | [`CompositorSlot`] holding [`GpuCompositor`] (razor-render) or [`CpuCompositor`] (headless fallback) | `razor_render::Renderer` + `Uploader`; `razor_media::RgbaConverter` |
 //! | `razor_engine::FrameHandle` | [`Shared<T>`](Shared): [`GpuFrame`] (pooled texture), [`CpuFrame`] (RGBA image) | an `Arc` around the picture |
@@ -29,8 +29,9 @@
 //! file's upright size. Proxy frames (`video.from_proxy`) are smaller; the GPU compositor
 //! hands razor-render that size as `FrameSources::native_size` so they line up.
 //!
-//! Threads: the decode pool's workers plus one reply forwarder; per audio output a mixer
-//! thread, a device thread and a decoder pre-opener; the render thread; one thread per engine.
+//! Threads: the decode pool's workers plus one reply forwarder; for the one audio output a
+//! mixer thread, a device thread and a decoder pre-opener; the render thread; one thread per
+//! engine.
 //!
 //! Sound in tests: `RuntimeConfig::mute` decodes and mixes for real but sends the device
 //! silence (see [`Muted`]); `audio: None` runs without any audio device.
@@ -45,7 +46,7 @@ pub mod probe;
 pub mod runtime;
 mod timer;
 
-pub use audio::{AudioStats, MediaAudio, Muted, ProgramAudio, silent_graph, source_graph};
+pub use audio::{AudioPort, AudioStats, MediaAudio, Muted, ProgramAudio, silent_graph, source_graph};
 pub use cpu::CpuCompositor;
 pub use decode::{DecodeHub, MediaDecoder, MediaFrame, file_media_id, shows_at};
 #[cfg(feature = "gpu")]

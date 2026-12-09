@@ -681,6 +681,7 @@ fn salvage_project(v: &Value, version: u32, dropped: &mut Vec<String>) -> Projec
     p.multicams = list(o.get("multicams"), "multicam", "", dropped);
     p.subclips = list(o.get("subclips"), "subclip", "", dropped);
     p.title_styles = list(o.get("title_styles"), "title style", "", dropped);
+    p.adjustment_layers = list(o.get("adjustment_layers"), "adjustment layer", "", dropped);
     p.active_sequence = o.get("active_sequence").and_then(|a| read(a).ok()).flatten();
     p
 }

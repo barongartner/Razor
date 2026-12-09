@@ -913,3 +913,20 @@ fn report_groups_repeats() {
     assert!(s.contains("Not imported: effect 'Glow' isn't imported (2 times)"), "{s}");
     assert!(s.contains("Changed: centered"));
 }
+
+#[test]
+fn import_for_merges_into_an_existing_project() {
+    let b = basic();
+    let _ = &b.m;
+    let xml = b.b.finish();
+    let mut into = Project::new("Mine");
+    let info = MediaInfo { kind: MediaKind::Image, duration: Time::MAX, video: None, audio: vec![], container: String::new(), creation_time: None, timecode: None, file_size: 0 };
+    into.import_media("/x/mine.png", info, None).unwrap();
+    let (p, _) = crate::import_xml_ids(&xml, None, false, into.ids().peek()).expect("imports");
+    p.validate().unwrap();
+    let before = into.media.len();
+    let got = into.absorb_project(p, "Premiere: Basic").expect("merges");
+    assert_eq!(into.media.len(), before + got.media.len());
+    assert!(!got.media.is_empty());
+    into.validate().unwrap();
+}

@@ -185,7 +185,7 @@ pub(crate) struct EditTitle {
     style: Style,
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ShapeArg {
     Rect,
@@ -279,6 +279,51 @@ pub(crate) struct AddCaptions {
     sequence: Option<String>,
 }
 
+impl LookArg {
+    pub(crate) fn core(self) -> CaptionLook {
+        match self {
+            LookArg::Subtitle => CaptionLook::Subtitle,
+            LookArg::Highlight => CaptionLook::Highlight,
+            LookArg::WordPop => CaptionLook::WordPop,
+        }
+    }
+}
+
+/// A caption look's defaults: cue size, text style, highlight color and position.
+pub(crate) struct LookPreset {
+    pub max_words: usize,
+    pub max_chars: usize,
+    pub style: TextStyle,
+    pub highlight: Option<Rgba>,
+    pub position: [f64; 2],
+}
+
+pub(crate) fn look_preset(look: LookArg, vertical: bool) -> LookPreset {
+    let (max_words, max_chars, size) = match (look, vertical) {
+        (LookArg::Subtitle, true) => (7, 32, 40.0),
+        (LookArg::Subtitle, false) => (8, 42, 48.0),
+        (LookArg::Highlight, true) => (4, 18, 56.0),
+        (LookArg::Highlight, false) => (5, 24, 64.0),
+        (LookArg::WordPop, true) => (1, 40, 80.0),
+        (LookArg::WordPop, false) => (1, 40, 90.0),
+    };
+    let mut style = TextStyle { size, ..TextStyle::default() };
+    match look {
+        LookArg::Subtitle => {
+            style.weight = 600;
+            style.background = Some((Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, 12.0));
+        }
+        LookArg::Highlight | LookArg::WordPop => {
+            style.weight = 800;
+            style.stroke = Some((Rgba::BLACK, 6.0));
+            style.uppercase = true;
+        }
+    }
+    let highlight = if look == LookArg::Highlight { Rgba::hex("#ffd60a") } else { None };
+    let position = if vertical { [0.5, 0.72] } else { [0.5, 0.86] };
+    LookPreset { max_words, max_chars, style, highlight, position }
+}
+
 fn title_item(p: &Project, text: &str, start: Time, dur: Time, title: Title) -> Item {
     let name: String = text.lines().next().unwrap_or("").chars().take(40).collect();
     Item {
@@ -297,7 +342,7 @@ fn title_item(p: &Project, text: &str, start: Time, dur: Time, title: Title) -> 
 }
 
 /// Lowest unlocked video track above V1 with nothing in `r`; a new track on top otherwise.
-fn free_video_track(p: &mut Project, seq: SequenceId, r: TimeRange) -> Result<TrackId, String> {
+pub(crate) fn free_video_track(p: &mut Project, seq: SequenceId, r: TimeRange) -> Result<TrackId, String> {
     let s = p.seq(seq).map_err(e2s)?;
     for t in s.video_tracks.iter().skip(1) {
         if !t.locked && !t.items.iter().any(|i| i.range().overlaps(r)) {
@@ -361,51 +406,165 @@ pub(crate) fn edit_title(_ctx: &Ctx, args: J) -> Result<Op, String> {
     }))
 }
 
+fn check_rect(r: [f64; 4], line: bool) -> Result<(), String> {
+    if r.iter().any(|x| !x.is_finite() || x.abs() > 4.0) {
+        return Err("rect must be [x, y, w, h] in 0..1 frame coordinates".into());
+    }
+    if !line && (r[2] <= 0.0 || r[3] <= 0.0) {
+        return Err("rect width and height must be above 0".into());
+    }
+    if line && r[2] == 0.0 && r[3] == 0.0 {
+        return Err("a line needs a length (w or h not 0)".into());
+    }
+    Ok(())
+}
+
+fn check_width(w: Option<f64>) -> Result<(), String> {
+    match w {
+        Some(w) if !(w > 0.0 && w <= 200.0) => Err("stroke_width must be above 0 and at most 200 px".into()),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn add_shape(_ctx: &Ctx, args: J) -> Result<Op, String> {
     let a: AddShape = parse("add_shape", args)?;
+    check_rect(a.rect, a.shape == ShapeArg::Line)?;
+    check_width(a.stroke_width)?;
+    if a.corner_radius.map(|r| !(r >= 0.0 && r <= 2000.0)).unwrap_or(false) {
+        return Err("corner_radius must be 0 to 2000 px".into());
+    }
+    if a.corner_radius.is_some() && a.shape != ShapeArg::Rect {
+        return Err("corner_radius is for rect".into());
+    }
+    let fill = match (&a.fill, a.shape) {
+        (Some(_), ShapeArg::Line) => return Err("a line has no fill; use stroke".into()),
+        (Some(c), _) => Some(color(c)?),
+        (None, ShapeArg::Line) => None,
+        (None, _) if a.stroke.is_some() => None,
+        (None, _) => Some(Rgba::WHITE),
+    };
+    let stroke = match (&a.stroke, a.shape) {
+        (Some(c), _) => Some((color(c)?, a.stroke_width.unwrap_or(6.0))),
+        (None, ShapeArg::Line) => Some((Rgba::WHITE, a.stroke_width.unwrap_or(6.0))),
+        _ => None,
+    };
     Ok(Box::new(move |p: &mut Project| {
         let seq = seq_of(p, a.sequence.as_deref())?;
         let start = at(p, seq, a.start)?;
         let dur = length(p, seq, a.duration.unwrap_or(3.0))?;
         let kind = match a.shape {
-            ShapeArg::Rect => ShapeKind::Rect { corner_radius: a.corner_radius.unwrap_or(0.0).max(0.0) },
+            ShapeArg::Rect => ShapeKind::Rect { corner_radius: a.corner_radius.unwrap_or(0.0) },
             ShapeArg::Ellipse => ShapeKind::Ellipse,
             ShapeArg::Line => ShapeKind::Line,
-        };
-        let fill = match (&a.fill, a.shape) {
-            (Some(c), _) => Some(color(c)?),
-            (None, ShapeArg::Line) => None,
-            (None, _) if a.stroke.is_some() => None,
-            (None, _) => Some(Rgba::WHITE),
-        };
-        let stroke = match (&a.stroke, a.shape) {
-            (Some(c), _) => Some((color(c)?, a.stroke_width.unwrap_or(6.0))),
-            (None, ShapeArg::Line) => Some((Rgba::WHITE, a.stroke_width.unwrap_or(6.0))),
-            _ => None,
         };
         let track = match &a.track {
             Some(t) => track_ref(p, seq, t, true)?,
             None => free_video_track(p, seq, TimeRange::at(start, dur))?,
         };
-        let item = Item {
-            id: p.alloc(),
-            name: match a.shape {
-                ShapeArg::Rect => "Rectangle".into(),
-                ShapeArg::Ellipse => "Ellipse".into(),
-                ShapeArg::Line => "Line".into(),
-            },
-            start,
-            duration: dur,
-            kind: ItemKind::Shape(Shape { kind, rect: a.rect, fill, stroke }),
-            effects: p.intrinsic_effects(true, false),
-            enabled: true,
-            link: None,
-            group: None,
-            label: Label::None,
-            markers: Vec::new(),
-        };
-        let id = p.place_item(seq, track, item, PlaceMode::Overwrite).map_err(e2s)?;
+        let id = p.add_shape(seq, track, start, dur, Shape { kind, rect: a.rect, fill, stroke }).map_err(e2s)?;
         Ok(Done::new(seq, format!("shape at {:.2}s", start.secs())).touch([id]).with("new", json!(id.to_string())))
+    }))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditShape {
+    /// The shape item.
+    item: String,
+    /// Change to rect, ellipse or line.
+    #[serde(default)]
+    shape: Option<ShapeArg>,
+    /// [x, y, w, h] in 0..1 frame coordinates.
+    #[serde(default)]
+    rect: Option<[f64; 4]>,
+    /// "#rrggbb(aa)", or "none" to remove.
+    #[serde(default)]
+    fill: Option<String>,
+    /// "#rrggbb(aa)", or "none" to remove.
+    #[serde(default)]
+    stroke: Option<String>,
+    /// px at 1080 px height.
+    #[serde(default)]
+    stroke_width: Option<f64>,
+    /// rect corner radius, px.
+    #[serde(default)]
+    corner_radius: Option<f64>,
+}
+
+fn color_or_none(c: &str) -> Result<Option<Rgba>, String> {
+    if c.trim().eq_ignore_ascii_case("none") { Ok(None) } else { color(c).map(Some) }
+}
+
+pub(crate) fn edit_shape(_ctx: &Ctx, args: J) -> Result<Op, String> {
+    let a: EditShape = parse("edit_shape", args)?;
+    if a.shape.is_none() && a.rect.is_none() && a.fill.is_none() && a.stroke.is_none() && a.stroke_width.is_none() && a.corner_radius.is_none() {
+        return Err("nothing to change".into());
+    }
+    check_width(a.stroke_width)?;
+    if a.corner_radius.map(|r| !(r >= 0.0 && r <= 2000.0)).unwrap_or(false) {
+        return Err("corner_radius must be 0 to 2000 px".into());
+    }
+    let fill = a.fill.as_deref().map(color_or_none).transpose()?;
+    let stroke = a.stroke.as_deref().map(color_or_none).transpose()?;
+    Ok(Box::new(move |p: &mut Project| {
+        let id = parse_item(&a.item)?;
+        let seq = seq_with_item(p, None, id)?;
+        let mut sh = match &super::edit::item_ref(p, seq, id)?.kind {
+            ItemKind::Shape(s) => s.clone(),
+            _ => return Err(format!("{id} is not a shape (edit_title is for titles)")),
+        };
+        if let Some(k) = a.shape {
+            let r = match sh.kind {
+                ShapeKind::Rect { corner_radius } => corner_radius,
+                _ => 0.0,
+            };
+            sh.kind = match k {
+                ShapeArg::Rect => ShapeKind::Rect { corner_radius: r },
+                ShapeArg::Ellipse => ShapeKind::Ellipse,
+                ShapeArg::Line => ShapeKind::Line,
+            };
+        }
+        if let Some(r) = a.corner_radius {
+            match &mut sh.kind {
+                ShapeKind::Rect { corner_radius } => *corner_radius = r,
+                _ => return Err("corner_radius is for rect".into()),
+            }
+        }
+        if let Some(r) = a.rect {
+            sh.rect = r;
+        }
+        let line = matches!(sh.kind, ShapeKind::Line);
+        check_rect(sh.rect, line)?;
+        if let Some(f) = fill {
+            if line && f.is_some() {
+                return Err("a line has no fill; use stroke".into());
+            }
+            sh.fill = f;
+        }
+        if line {
+            sh.fill = None;
+        }
+        if let Some(st) = stroke {
+            let w = a.stroke_width.or(sh.stroke.map(|s| s.1)).unwrap_or(6.0);
+            sh.stroke = st.map(|c| (c, w));
+        } else if let Some(w) = a.stroke_width {
+            let c = sh.stroke.map(|s| s.0).unwrap_or(Rgba::WHITE);
+            sh.stroke = Some((c, w));
+        }
+        if sh.fill.is_none() && sh.stroke.is_none() {
+            return Err("that would leave the shape with no fill and no stroke".into());
+        }
+        let name = match sh.kind {
+            ShapeKind::Rect { .. } => "Rectangle",
+            ShapeKind::Ellipse => "Ellipse",
+            ShapeKind::Line => "Line",
+        };
+        let kind_changed = a.shape.is_some();
+        p.update_shape(seq, id, |s| *s = sh).map_err(e2s)?;
+        if kind_changed {
+            p.rename_item(seq, id, name).map_err(e2s)?;
+        }
+        Ok(Done::new(seq, format!("edited shape {id}")).touch([id]))
     }))
 }
 
@@ -471,45 +630,29 @@ pub(crate) fn add_captions(ctx: &Ctx, args: J) -> Result<Op, String> {
     }
     let look = a.look.unwrap_or(LookArg::Subtitle);
     let vertical = s.settings.height > s.settings.width;
-    let (def_words, def_chars, def_size) = match (look, vertical) {
-        (LookArg::Subtitle, true) => (7, 32, 40.0),
-        (LookArg::Subtitle, false) => (8, 42, 48.0),
-        (LookArg::Highlight, true) => (4, 18, 56.0),
-        (LookArg::Highlight, false) => (5, 24, 64.0),
-        (LookArg::WordPop, true) => (1, 40, 80.0),
-        (LookArg::WordPop, false) => (1, 40, 90.0),
-    };
-    let max_words = a.max_words.unwrap_or(def_words).max(1);
-    let max_chars = a.max_chars.unwrap_or(def_chars).max(4);
+    let pre = look_preset(look, vertical);
+    let max_words = a.max_words.unwrap_or(pre.max_words).max(1);
+    let max_chars = a.max_chars.unwrap_or(pre.max_chars).max(4);
     let cues: Vec<(f64, f64, Vec<(f64, f64, String)>)> =
         make_cues(&words, max_words, max_chars).into_iter().map(|(s0, e0, ws)| (s0, e0, ws.iter().map(|w| (w.start, w.end, w.text.clone())).collect())).collect();
-    let mut style = TextStyle { size: a.size.unwrap_or(def_size), ..TextStyle::default() };
+    let mut style = pre.style;
+    if let Some(sz) = a.size {
+        style.size = sz;
+    }
     if let Some(f) = &a.font {
         style.font = f.clone();
     }
     if let Some(c) = &a.color {
         style.color = color(c)?;
     }
-    match look {
-        LookArg::Subtitle => {
-            style.weight = 600;
-            style.background = Some((Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, 12.0));
-        }
-        LookArg::Highlight | LookArg::WordPop => {
-            style.weight = 800;
-            style.stroke = Some((Rgba::BLACK, 6.0));
-            style.uppercase = true;
-        }
-    }
     if let Some(u) = a.uppercase {
         style.uppercase = u;
     }
-    let highlight = match (&a.highlight_color, look) {
-        (Some(c), _) => Some(color(c)?),
-        (None, LookArg::Highlight) => Rgba::hex("#ffd60a"),
-        _ => None,
+    let highlight = match &a.highlight_color {
+        Some(c) => Some(color(c)?),
+        None => pre.highlight,
     };
-    let position = a.position.unwrap_or(if vertical { [0.5, 0.72] } else { [0.5, 0.86] });
+    let position = a.position.unwrap_or(pre.position);
     let name = a.name.clone().unwrap_or_else(|| "Captions".into());
     let burn_in = a.burn_in.unwrap_or(true);
     let n_cues = cues.len();
@@ -536,11 +679,7 @@ pub(crate) fn add_captions(ctx: &Ctx, args: J) -> Result<Op, String> {
             name: name.clone(),
             language: "en".into(),
             style: style.clone(),
-            look: match look {
-                LookArg::Subtitle => CaptionLook::Subtitle,
-                LookArg::Highlight => CaptionLook::Highlight,
-                LookArg::WordPop => CaptionLook::WordPop,
-            },
+            look: look.core(),
             highlight,
             position,
             cues: list,

@@ -3,9 +3,11 @@
 //! matters), and stale ones stop mid-decode.
 //!
 //! Each worker borrows an open decoder for the file it needs. A file has at most one decoder
-//! busy at a time, so requests for one clip run in order on the same decoder and sequential
-//! playback never re-seeks. Idle decoders stay open (up to `max_decoders`, least recently used
-//! closed first).
+//! busy at a time per decoder group (`FrameRequest::group`), so requests for one clip run in
+//! order on the same decoder and sequential playback never re-seeks. Two groups reading one file
+//! (the source monitor playing a clip the program monitor shows paused) get a decoder each
+//! instead of dragging one back and forth. Idle decoders stay open (up to `max_decoders`, least
+//! recently used closed first).
 
 use crate::cache::FrameCache;
 use crate::frame::VideoFrame;
@@ -42,6 +44,9 @@ pub struct FrameRequest {
     pub lane: u64,
     /// Higher runs first; equal priorities run in request order.
     pub priority: i32,
+    /// Decoder group: requests for one file in one group share a decoder (in order); another
+    /// group gets its own. 0 for anything that doesn't care.
+    pub group: u64,
 }
 
 pub type RequestId = u64;
@@ -76,7 +81,7 @@ impl Default for PoolConfig {
     }
 }
 
-type DecKey = (PathBuf, bool);
+type DecKey = (PathBuf, bool, u64);
 
 /// A pool-owned decoder; releases its hardware slot when dropped.
 struct Pooled {
@@ -134,6 +139,7 @@ struct Shared {
     cfg: PoolConfig,
     next_id: AtomicU64,
     decoded: AtomicU64,
+    seeks: AtomicU64,
     hw_open: Arc<AtomicUsize>,
 }
 
@@ -160,6 +166,7 @@ impl DecodePool {
             cfg,
             next_id: AtomicU64::new(1),
             decoded: AtomicU64::new(0),
+            seeks: AtomicU64::new(0),
             hw_open: Arc::new(AtomicUsize::new(0)),
         });
         let threads = (0..workers)
@@ -228,6 +235,11 @@ impl DecodePool {
         self.shared.decoded.load(Ordering::Relaxed)
     }
 
+    /// Container seeks the pool's decoders made so far (playback in order makes none).
+    pub fn seeks(&self) -> u64 {
+        self.shared.seeks.load(Ordering::Relaxed)
+    }
+
     /// Open decoders (busy and idle).
     pub fn open_decoders(&self) -> usize {
         self.shared.state.lock().open
@@ -277,7 +289,7 @@ fn make_reply(id: RequestId, req: &FrameRequest, result: Result<VideoFrame, Stri
 fn pick(st: &State) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, j) in st.queue.iter().enumerate() {
-        if st.busy.iter().any(|(k, n)| *n > 0 && k.1 == j.req.proxy && k.0 == j.req.path) {
+        if st.busy.iter().any(|(k, n)| *n > 0 && k.1 == j.req.proxy && k.2 == j.req.group && k.0 == j.req.path) {
             continue;
         }
         best = match best {
@@ -289,6 +301,12 @@ fn pick(st: &State) -> Option<usize> {
         };
     }
     best
+}
+
+/// `RAZOR_DECODE_LOG=1`: print when each request starts and ends on a worker.
+fn pool_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RAZOR_DECODE_LOG").is_some())
 }
 
 fn worker(s: Arc<Shared>) {
@@ -306,7 +324,7 @@ fn worker(s: Arc<Shared>) {
                 s.cv.wait(&mut st);
             };
             let job = st.queue.remove(idx);
-            let key: DecKey = (job.req.path.clone(), job.req.proxy);
+            let key: DecKey = (job.req.path.clone(), job.req.proxy, job.req.group);
             *st.busy.entry(key.clone()).or_insert(0) += 1;
             st.running.push((job.id, job.req.lane, job.cancel.clone()));
             let dec = st.idle.iter().position(|i| i.key == key).map(|p| st.idle.swap_remove(p).dec);
@@ -323,8 +341,16 @@ fn worker(s: Arc<Shared>) {
         };
         evicted.clear();
 
-        let key: DecKey = (job.req.path.clone(), job.req.proxy);
+        let key: DecKey = (job.req.path.clone(), job.req.proxy, job.req.group);
+        let log = pool_log();
+        let t0 = std::time::Instant::now();
+        if log {
+            eprintln!("pool: lane {} starts at {:.3} s on {} decoder (group {})", job.req.lane, job.req.time.secs(), if dec.is_some() { "an open" } else { "a new" }, job.req.group);
+        }
         let dec = run_job(&s, &job, dec);
+        if log {
+            eprintln!("pool: lane {} done in {:.1} ms{}", job.req.lane, t0.elapsed().as_secs_f64() * 1000.0, if job.cancel.load(Ordering::Relaxed) { " (cancelled)" } else { "" });
+        }
 
         let mut st = s.state.lock();
         if let Some(c) = st.busy.get_mut(&key) {
@@ -399,13 +425,14 @@ fn run_job(s: &Shared, job: &Job, dec: Option<Pooled>) -> Option<Pooled> {
 /// Run the decode on `dec`. False when the decoder broke and should be closed.
 fn decode_with(s: &Shared, job: &Job, dec: &mut VideoDecoder) -> bool {
     let req = &job.req;
-    let before = dec.stats().frames_decoded;
+    let (before, seeks) = (dec.stats().frames_decoded, dec.stats().seeks);
     let cancel = || job.cancel.load(Ordering::Relaxed);
     let result = match req.accuracy {
         Accuracy::Exact => dec.seek_to_cancellable(req.time, &cancel),
         Accuracy::Fast => dec.seek_fast(req.time).map(Some),
     };
     s.decoded.fetch_add(dec.stats().frames_decoded - before, Ordering::Relaxed);
+    s.seeks.fetch_add(dec.stats().seeks - seeks, Ordering::Relaxed);
     match result {
         Ok(Some(f)) => {
             s.cache.insert(req.media, f.clone());

@@ -39,6 +39,9 @@ impl Helper {
                 }
             }
         }
+        if let Some(h) = razor_core::helper::helper_host_override() {
+            host = h;
+        }
         let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| r"C:\Users\Baron".into());
         let ssh = [r"C:\Program Files\Git\usr\bin\ssh.exe", "/usr/bin/ssh"].iter().map(PathBuf::from).find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("ssh"));
         Helper { host, user, key: PathBuf::from(home).join(".ssh").join("render_helper"), ssh, poll: Duration::from_millis(1500) }

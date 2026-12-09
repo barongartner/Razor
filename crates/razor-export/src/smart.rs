@@ -40,6 +40,9 @@ pub fn applies(p: &Preset) -> bool {
         && v.pix_fmt.is_yuv()
         && v.size == OutputSize::Sequence
         && v.rate.is_none()
+        // Copied stretches can't take a second pass or a loudness gain.
+        && !matches!(v.rate_control, crate::preset::RateControl::TwoPass { .. })
+        && p.audio.as_ref().map(|a| a.normalize.is_none()).unwrap_or(true)
 }
 
 // ---------------------------------------------------------------- bitstream helpers
@@ -554,7 +557,7 @@ fn try_smart(
     if rate != req.source.rate {
         return Ok(Err("output rate differs from the sequence".into()));
     }
-    let out_sr = p.audio.as_ref().and_then(|a| a.sample_rate).unwrap_or(req.source.sample_rate);
+    let out_sr = p.audio.as_ref().map(|a| a.output_rate(req.source.sample_rate)).unwrap_or(req.source.sample_rate);
     let timing = Timing::new(req.range, rate, out_sr, true);
     let layout = export::render_layout(p, r);
     let audio_in = if p.audio.is_some() { audio.as_deref().map(|a| (a.sample_rate(), a.channels())) } else { None };

@@ -135,6 +135,18 @@ pub(crate) fn delete_extras(s: &mut Sequence, range: TimeRange) {
     }
 }
 
+/// `range` was trimmed off a clip and everything after it moved back: caption cues are cut the
+/// same way the picture was, and markers inside the range land on the new edit (a trim never
+/// deletes a marker).
+pub(crate) fn trim_extras(s: &mut Sequence, range: TimeRange) {
+    for m in &mut s.markers {
+        m.time = ripple_time(m.time, range);
+    }
+    for c in &mut s.captions {
+        ripple_cues(&mut c.cues, range);
+    }
+}
+
 /// Map a time through a ripple delete of `r`: inside collapses to `r.start`, after moves back.
 pub(crate) fn ripple_time(t: Time, r: TimeRange) -> Time {
     if t <= r.start {

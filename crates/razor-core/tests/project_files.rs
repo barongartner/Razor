@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 #[ignore]
 fn write_fixtures() {
     let p = rich();
-    let path = fixtures_dir().join(format!("project-v{PROJECT_VERSION}-full.razor"));
+    let path = fixtures_dir().join(format!("project-v{PROJECT_VERSION}-full.razorproj"));
     assert!(!path.exists(), "{} exists; fixtures are never rewritten", path.display());
     std::fs::write(path, p.to_json()).unwrap();
 }
@@ -24,7 +24,7 @@ fn fixture_names() -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(fixtures_dir())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".razor"))
+        .filter(|n| n.ends_with(".razorproj"))
         .collect();
     v.sort();
     v
@@ -33,8 +33,8 @@ fn fixture_names() -> Vec<String> {
 #[test]
 fn every_fixture_loads_forever() {
     let names = fixture_names();
-    assert!(names.iter().any(|n| n == "project-v1-full.razor"), "{names:?}");
-    assert!(names.iter().any(|n| n == "project-v1-minimal.razor"), "{names:?}");
+    assert!(names.iter().any(|n| n == "project-v1-full.razorproj"), "{names:?}");
+    assert!(names.iter().any(|n| n == "project-v1-minimal.razorproj"), "{names:?}");
     for name in names {
         let text = fixture(&name);
         // Strict and robust both read it, with nothing to report.
@@ -52,7 +52,7 @@ fn every_fixture_loads_forever() {
 
 #[test]
 fn the_full_fixture_has_everything_in_it() {
-    let p = Project::from_json(&fixture("project-v1-full.razor")).unwrap();
+    let p = Project::from_json(&fixture("project-v1-full.razorproj")).unwrap();
     assert_eq!(p.name, "Mustangs Reel");
     assert_eq!(p.media.len(), 4);
     assert_eq!(p.bins.len(), 2);
@@ -77,14 +77,14 @@ fn the_full_fixture_has_everything_in_it() {
 
 #[test]
 fn minimal_old_files_fill_in_defaults() {
-    let p = Project::from_json(&fixture("project-v1-minimal.razor")).unwrap();
+    let p = Project::from_json(&fixture("project-v1-minimal.razorproj")).unwrap();
     let s = p.active().unwrap();
     assert_eq!(s.video_tracks[0].items.len(), 1);
     let t = &s.video_tracks[0];
     assert!(t.sync_lock && !t.locked && t.transitions.is_empty());
     assert!(t.items[0].enabled);
     // No version field at all still opens, as format 1.
-    let mut v: Value = serde_json::from_str(&fixture("project-v1-minimal.razor")).unwrap();
+    let mut v: Value = serde_json::from_str(&fixture("project-v1-minimal.razorproj")).unwrap();
     v.as_object_mut().unwrap().remove("version");
     let (p2, rep) = Project::load_robust(&v.to_string(), &LoadOptions::default()).unwrap();
     assert_eq!(p2, p);
@@ -182,9 +182,9 @@ fn newer_formats_are_refused_or_read_only() {
     assert_eq!(p.version, PROJECT_VERSION + 1);
     assert!(rep.lines()[0].contains("read-only"), "{:?}", rep.lines());
     let dir = scratch("newer");
-    let err = p.save(&dir.join("x.razor")).unwrap_err();
+    let err = p.save(&dir.join("x.razorproj")).unwrap_err();
     assert!(err.to_string().contains("newer Razor"), "{err}");
-    assert!(!dir.join("x.razor").exists());
+    assert!(!dir.join("x.razorproj").exists());
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn repair_breaks_nesting_loops_and_cleans_references() {
 #[test]
 fn open_falls_back_to_the_backup() {
     let dir = scratch("open");
-    let path = dir.join("Reel.razor");
+    let path = dir.join("Reel.razorproj");
     let p = rich();
     p.save(&path).unwrap();
     let mut edited = p.clone();
@@ -339,7 +339,7 @@ fn open_falls_back_to_the_backup() {
     q.validate().unwrap();
 
     // No file and no backup: a plain error.
-    let e = Project::open(&dir.join("missing.razor"), &LoadOptions::default()).unwrap_err();
+    let e = Project::open(&dir.join("missing.razorproj"), &LoadOptions::default()).unwrap_err();
     assert!(matches!(e, LoadError::Io { .. }), "{e}");
     // A byte-order mark from a text editor is fine.
     std::fs::write(&path, format!("\u{feff}{full}")).unwrap();

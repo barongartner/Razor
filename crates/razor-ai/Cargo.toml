@@ -6,6 +6,18 @@ description = "Ask AI: the MCP tool server Claude edits the timeline through, an
 
 [dependencies]
 razor-core = { path = "../razor-core" }
+# The features Ask AI drives. Helper-backed jobs go through `services::Services`.
+razor-templates = { path = "../razor-templates" }
+razor-voice = { path = "../razor-voice" }
+razor-search = { path = "../razor-search" }
+razor-smart = { path = "../razor-smart" }
+razor-reframe = { path = "../razor-reframe" }
+razor-segment = { path = "../razor-segment" }
+razor-enhance = { path = "../razor-enhance" }
+razor-audio = { path = "../razor-audio" }
+razor-interchange = { path = "../razor-interchange" }
+# CPU only: the Auto Color and Match Color solvers, without wgpu.
+razor-color = { path = "../razor-color", default-features = false }
 rmcp = { version = "3.12", features = ["server", "transport-io", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "net", "process", "io-util", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }

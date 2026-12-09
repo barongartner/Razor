@@ -41,10 +41,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $Source 'Razor.exe'))) {
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 $exe = Join-Path $InstallDir 'Razor.exe'
 
-# Must match razor_core::PROJECT_EXT. Blazor uses .razor for its component files too
-# (PowerToys registers a preview handler for it); the installer only sets the default
-# app and leaves anything else under the extension's key alone.
-$Ext = '.razor'
+# Must match razor_core::PROJECT_EXT. The installer only sets the default app and leaves
+# anything else under the extension's key alone.
+$Ext = '.razorproj'
 
 # Never overwrite a running copy.
 $running = Get-Process -Name Razor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }

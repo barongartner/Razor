@@ -126,7 +126,7 @@ pub struct GpuFrameRenderer {
 }
 
 impl GpuFrameRenderer {
-    /// razor-render on the device razor-cli opened, with razor-fx and razor-color registered.
+    /// razor-render on the device razor-cli opened, with razor-fx, razor-fx-extra and razor-color registered.
     pub fn new(ctx: GpuCtx, project: Project, sequence: SequenceId) -> GpuFrameRenderer {
         let gpu = Gpu { device: ctx.device.clone(), queue: ctx.queue.clone(), adapter_info: ctx.info.clone() };
         let mut renderer = Renderer::new(&gpu);
@@ -134,6 +134,9 @@ impl GpuFrameRenderer {
         renderer.add_video_passes(razor_color::passes(&gpu));
         renderer.add_transitions(razor_fx::transitions(&gpu));
         renderer.add_generators(razor_fx::generators(&gpu));
+        renderer.add_video_passes(razor_fx_extra::passes(&gpu));
+        renderer.add_transitions(razor_fx_extra::transitions(&gpu));
+        renderer.add_generators(razor_fx_extra::generators(&gpu));
         // Titles must not come out in a fallback font because the fonts were still loading.
         renderer.wait_fonts();
         let uploader = Uploader::new(&gpu);

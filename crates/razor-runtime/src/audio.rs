@@ -20,6 +20,12 @@
 //!   so the engine runs on the wall clock.
 //! - `position` is None until the first sample of the current `play` is audible, and while
 //!   stopped.
+//!
+//! `AudioPort` (one per engine): the program and source monitors share one `ProgramAudio`, so
+//! one device stream and one mixer thread serve both. The engine that plays (or scrubs) last
+//! owns the output; a port remembers its engine's program and loads it when it takes over.
+//! A port that lost the output reports no position (its engine falls back to the wall clock)
+//! and its `stop` leaves the new owner alone.
 
 use crossbeam_channel::{Sender, unbounded};
 use parking_lot::{Mutex, RwLock};
@@ -35,7 +41,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Open decoders allowed on one (media, stream) at once.
@@ -103,6 +109,11 @@ pub struct MediaAudio {
     streams: Mutex<HashMap<(MediaId, u32), Arc<Mutex<Streams>>>>,
     nested: Mutex<HashMap<SequenceId, Arc<Mutex<Nested>>>>,
     counters: Counters,
+    /// Enhance Speech / Isolate Voice: razor-enhance's cache reader, once the app says where
+    /// the cache is (`set_ai_audio_cache`).
+    ai: Mutex<Option<razor_enhance::Substitute>>,
+    /// Blocks played as the original because their AI audio isn't rendered yet.
+    ai_pending: AtomicU64,
 }
 
 impl Default for MediaAudio {
@@ -113,6 +124,8 @@ impl Default for MediaAudio {
             streams: Mutex::new(HashMap::new()),
             nested: Mutex::new(HashMap::new()),
             counters: Counters::default(),
+            ai: Mutex::new(None),
+            ai_pending: AtomicU64::new(0),
         }
     }
 }
@@ -132,6 +145,24 @@ impl MediaAudio {
         }
         let rev = self.rev.fetch_add(1, Ordering::Relaxed) + 1;
         *g = Some((p, rev));
+    }
+
+    /// Where razor-enhance renders Enhance Speech and Isolate Voice audio (the project cache).
+    /// Until this is set, clips with those effects play their original sound.
+    pub fn set_ai_audio_cache(&self, dir: impl Into<std::path::PathBuf>) {
+        *self.ai.lock() = Some(razor_enhance::Substitute::new(dir));
+    }
+
+    /// Forget open AI audio blocks (after new blocks were rendered).
+    pub fn reset_ai_audio(&self) {
+        if let Some(s) = self.ai.lock().as_mut() {
+            s.reset();
+        }
+    }
+
+    /// Engine blocks so far that had an AI effect but no rendered audio yet.
+    pub fn ai_pending_blocks(&self) -> u64 {
+        self.ai_pending.load(Ordering::Relaxed)
     }
 
     fn snapshot(&self) -> Option<(Arc<Project>, u64)> {
@@ -291,6 +322,29 @@ impl AudioProvider for MediaAudio {
             AudioSource::Media { media, stream } => self.read_media(&p, rev, *media, *stream, source_time, frames, rate, channels, out),
             AudioSource::Nested { sequence } => self.read_nested(&p, rev, *sequence, source_time, frames, rate, channels, out),
         }
+    }
+
+    /// razor-enhance's contract (`razor_enhance::substitute`): the AI effect works on the
+    /// clip's source audio, so the decoded source block is swapped for the cached render here,
+    /// before speed and the clip's other effects. Not rendered yet: the original plays.
+    fn read_segment(&self, seg: &AudioSegment, source_time: Time, frames: usize, rate: u32, channels: u16, out: &mut [f32]) -> usize {
+        let got = self.read(&seg.source, source_time, frames, rate, channels, out);
+        let AudioSource::Media { media, stream } = seg.source else { return got };
+        // The cache is 48 kHz; at other mixer rates the original plays.
+        if got == 0 || rate != 48_000 || razor_enhance::substitute::source_stage(&seg.effects).is_none() {
+            return got;
+        }
+        let Some((p, _)) = self.snapshot() else { return got };
+        let mut ai = self.ai.lock();
+        let Some(sub) = ai.as_mut() else { return got };
+        // Item-local time of this block, for keyframed strength and levels.
+        let local = if seg.speed.is_normal() { (source_time - seg.source_in).max(Time::ZERO) } else { Time::ZERO };
+        let n = got * channels.max(1) as usize;
+        let st = sub.apply(&p, media, stream, &seg.effects, local, source_time.samples(48_000), channels, &mut out[..n]);
+        if st == razor_enhance::Status::Pending {
+            self.ai_pending.fetch_add(1, Ordering::Relaxed);
+        }
+        got
     }
 }
 
@@ -523,6 +577,78 @@ impl AudioOut for ProgramAudio {
     }
 }
 
+/// One engine's handle on a shared `ProgramAudio` (see the module docs).
+pub struct AudioPort {
+    out: Arc<ProgramAudio>,
+    id: u64,
+    owner: Arc<AtomicU64>,
+    program: Mutex<Option<AudioProgram>>,
+    /// This port loaded its program into the output since it last took over.
+    loaded: AtomicBool,
+}
+
+impl AudioPort {
+    /// Ports on one output, one per engine. The first owns the output until another plays.
+    pub fn split(out: Arc<ProgramAudio>, n: usize) -> Vec<Arc<AudioPort>> {
+        let owner = Arc::new(AtomicU64::new(1));
+        (1..=n as u64)
+            .map(|id| Arc::new(AudioPort { out: out.clone(), id, owner: owner.clone(), program: Mutex::new(None), loaded: AtomicBool::new(false) }))
+            .collect()
+    }
+
+    pub fn output(&self) -> &Arc<ProgramAudio> {
+        &self.out
+    }
+
+    /// True while this port's engine has the device.
+    pub fn owns(&self) -> bool {
+        self.owner.load(Ordering::Acquire) == self.id
+    }
+
+    /// Take the output over: load this engine's program if another engine had it.
+    fn take(&self) {
+        let prev = self.owner.swap(self.id, Ordering::AcqRel);
+        if prev != self.id || !self.loaded.load(Ordering::Acquire) {
+            if let Some(p) = self.program.lock().clone() {
+                self.out.set_program(p);
+                self.loaded.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+impl AudioOut for AudioPort {
+    fn set_program(&self, program: AudioProgram) {
+        *self.program.lock() = Some(program.clone());
+        if self.owns() {
+            self.out.set_program(program);
+            self.loaded.store(true, Ordering::Release);
+        } else {
+            self.loaded.store(false, Ordering::Release);
+        }
+    }
+
+    fn play(&self, from: Time, speed: f64) -> bool {
+        self.take();
+        self.out.play(from, speed)
+    }
+
+    fn stop(&self) {
+        if self.owns() {
+            self.out.stop();
+        }
+    }
+
+    fn position(&self) -> Option<Time> {
+        if self.owns() { self.out.position() } else { None }
+    }
+
+    fn scrub(&self, at: Time) {
+        self.take();
+        self.out.scrub(at);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,6 +679,37 @@ mod tests {
         assert_eq!(g.segments[0].duration, Time::from_secs(4.0));
         assert_eq!(media_in(&g, TimeRange::new(Time::from_secs(3.0), Time::from_secs(9.0))), vec![(m, 1)]);
         assert!(media_in(&g, TimeRange::new(Time::from_secs(5.0), Time::from_secs(9.0))).is_empty());
+    }
+
+    #[test]
+    fn ports_hand_the_output_over() {
+        let mut p = Project::new("t");
+        let m = razor_engine::mock::add_test_media(&mut p, "Clip", 4.0, razor_core::Rate::FPS_30);
+        let p = Arc::new(p);
+        let out = Arc::new(ProgramAudio::start(OutputConfig { device: Some("no such device for this test".into()), ..Default::default() }, true));
+        let ports = AudioPort::split(out.clone(), 2);
+        let seq = p.active_sequence.unwrap();
+        ports[0].set_program(AudioProgram::Sequence { project: p.clone(), sequence: seq });
+        ports[1].set_program(AudioProgram::Source { project: p.clone(), media: m });
+        // The program port owns the output first, so its (empty) sequence mix is loaded.
+        assert!(ports[0].owns() && !ports[1].owns());
+        assert!(out.graph.lock().as_ref().is_some_and(|g| g.segments.is_empty()));
+        // The source plays: it takes the device and its clip's audio is what plays.
+        assert!(ports[1].play(Time::ZERO, 1.0));
+        assert!(ports[1].owns() && !ports[0].owns());
+        assert_eq!(out.graph.lock().as_ref().map(|g| g.segments.len()), Some(1));
+        // The program's stop and position don't touch the source's playback.
+        ports[0].stop();
+        assert!(out.st.lock().playing);
+        assert_eq!(ports[0].position(), None);
+        // A new revision for the program while the source plays waits until it plays again.
+        ports[0].set_program(AudioProgram::Sequence { project: p.clone(), sequence: seq });
+        assert_eq!(out.graph.lock().as_ref().map(|g| g.segments.len()), Some(1));
+        ports[1].stop();
+        assert!(!out.st.lock().playing);
+        ports[0].play(Time::ZERO, 1.0);
+        assert!(out.graph.lock().as_ref().is_some_and(|g| g.segments.is_empty()));
+        ports[0].stop();
     }
 
     #[test]

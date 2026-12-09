@@ -11,6 +11,16 @@ use serde::{Deserialize, Serialize};
 pub const SILENT_DB: f64 = -55.0;
 /// Windows whose best score is under this have no clear role.
 pub const MIN_SCORE: f64 = 0.15;
+/// The local heuristic is much cruder than CNN14: one of its windows only counts towards a role
+/// when its best score is at least this. A clip with no sure window stays untagged (talk-like
+/// noise with no pitch, a held test tone) rather than taking a guess that Auto Duck and Smart
+/// Edits would then trust.
+pub const HEURISTIC_SURE: f64 = 0.5;
+/// Heuristic windows this far under the clip's loudest window don't vote on its role.
+pub const HEURISTIC_RANGE_DB: f64 = 20.0;
+/// Share of a clip's sounding windows the heuristic must be sure of, all for one role, to tag
+/// it (dialogue still needs only `DIALOGUE_SHARE`).
+pub const HEURISTIC_CLIP_SHARE: f64 = 0.4;
 /// A clip with dialogue in at least this share of its sounding windows is a dialogue clip, even
 /// when music plays under it: for mixing, a talking clip over a music bed is dialogue.
 pub const DIALOGUE_SHARE: f64 = 0.3;
@@ -110,28 +120,50 @@ pub struct ClipTags {
 }
 
 impl ClipTags {
-    /// Share of sounding windows per role (sums to 1 unless nothing sounds).
+    /// A window's role, as `WindowTag::role`, except that a heuristic-only window needs to be
+    /// sure (`HEURISTIC_SURE`) and within `HEURISTIC_RANGE_DB` of the clip's loudest window:
+    /// the near-silent pauses between a talker's lines are not what the clip is.
+    fn window_role(&self, w: &WindowTag) -> Option<AudioRole> {
+        let r = w.role()?;
+        if self.model != "heuristic" {
+            return Some(r);
+        }
+        let loudest = self.windows.iter().map(|x| x.level_db).fold(f64::MIN, f64::max);
+        (w.scores.best().1 >= HEURISTIC_SURE && w.level_db >= loudest - HEURISTIC_RANGE_DB).then_some(r)
+    }
+
+    /// Share of sounding windows per role (sums to 1 unless nothing sounds). For the local
+    /// heuristic the share is of every window that sounds within `HEURISTIC_RANGE_DB` of the
+    /// loudest, sure or not, so windows it can't call count against every role.
     pub fn shares(&self) -> RoleScores {
         let mut s = RoleScores::default();
-        let roles: Vec<AudioRole> = self.windows.iter().filter_map(|w| w.role()).collect();
+        let roles: Vec<AudioRole> = self.windows.iter().filter_map(|w| self.window_role(w)).collect();
         if roles.is_empty() {
             return s;
         }
+        let total = if self.model == "heuristic" {
+            let loudest = self.windows.iter().map(|x| x.level_db).fold(f64::MIN, f64::max);
+            self.windows.iter().filter(|w| w.level_db >= SILENT_DB && w.level_db >= loudest - HEURISTIC_RANGE_DB).count().max(roles.len())
+        } else {
+            roles.len()
+        };
         for r in &roles {
-            s.set(r, s.get(r) + 1.0 / roles.len() as f64);
+            s.set(r, s.get(r) + 1.0 / total as f64);
         }
         s
     }
 
     /// The clip's role: dialogue if it talks in at least `DIALOGUE_SHARE` of its sounding
-    /// windows, otherwise the role covering the most windows. None for silence.
+    /// windows, otherwise the role covering the most windows. None for silence, and for the
+    /// local heuristic also when no role covers `HEURISTIC_CLIP_SHARE` of it (it isn't sure).
     pub fn dominant(&self) -> Option<AudioRole> {
         let s = self.shares();
         if s.dialogue >= DIALOGUE_SHARE {
             return Some(AudioRole::dialogue());
         }
         let (r, v) = s.best();
-        (v > 0.0).then_some(r)
+        let need = if self.model == "heuristic" { HEURISTIC_CLIP_SHARE } else { f64::MIN_POSITIVE };
+        (v >= need).then_some(r)
     }
 
     /// Role at media time `t`: the window centred nearest to it.
@@ -140,7 +172,7 @@ impl ClipTags {
         self.windows
             .iter()
             .min_by(|a, b| ((a.start + a.end) / 2.0 - s).abs().total_cmp(&((b.start + b.end) / 2.0 - s).abs()))
-            .and_then(|w| w.role())
+            .and_then(|w| self.window_role(w))
     }
 
     /// Runs of the same role over the media, each window owning the hop around its centre.
@@ -148,7 +180,7 @@ impl ClipTags {
         let mut out: Vec<(TimeRange, AudioRole)> = Vec::new();
         let n = self.windows.len();
         for (i, w) in self.windows.iter().enumerate() {
-            let Some(r) = w.role() else { continue };
+            let Some(r) = self.window_role(w) else { continue };
             let c = (w.start + w.end) / 2.0;
             let a = if i == 0 { 0.0 } else { c - self.hop / 2.0 };
             let b = if i + 1 == n { self.duration } else { c + self.hop / 2.0 };

@@ -25,7 +25,7 @@ Plan.md sets six numbers Razor has to hit on Baron's PC, or it isn't done. This 
 Everything comes from `razor-testkit`, so every run uses the same projects and media:
 
 - **Media:** the library at `F:\Space\Razor\TestMedia\Library` (manifest in `manifest.json`). Proxies for the HEVC 4K clip are made on the helper before a run, the same way the app makes them.
-- **Projects:** `razor_testkit::demo(DemoKind::...)`, saved to `F:\Space\Razor\Bench\Projects\<name>.razor` by the harness before each run:
+- **Projects:** `razor_testkit::demo(DemoKind::...)`, saved to `F:\Space\Razor\Bench\Projects\<name>.razorproj` by the harness before each run:
   - `Reel`: 29.4 s vertical reel, 7 clips of mixed codecs (iPhone HEVC 10-bit 4K with rotation, 1080p60 H.264, green screen, talking head, shaky, scene cuts, a 4K still), an alpha ProRes 4444 overlay, three titles, music, transitions, markers.
   - `ThreeLayers`: 30 s at 1080p30 of three multicam angles stacked (full frame, plus two half-size picture-in-picture layers), all 1080p30 H.264, angle A's audio.
   - `Long`: 60 minutes, exactly 3000 items on 3 video and 2 audio tracks, 360 markers, transitions on every 10th cut.
@@ -53,15 +53,15 @@ When `RAZOR_BENCH_LOG=<path>` is set (or `--bench-log <path>` is passed), Razor 
 
 ### 1. Startup under 1 s
 
-1. The harness writes `Demo Reel.razor` and runs one throwaway launch to warm the disk cache.
-2. Ten launches of `Razor.exe --bench-log <log> --bench-exit-after first_frame "<Demo Reel.razor>"`, each with a fresh log.
+1. The harness writes `Demo Reel.razorproj` and runs one throwaway launch to warm the disk cache.
+2. Ten launches of `Razor.exe --bench-log <log> --bench-exit-after first_frame "<Demo Reel.razorproj>"`, each with a fresh log.
 3. Per launch, the `first_frame` `t_ms` is the sample. The harness's own wall time (from just before `spawn` to the log line appearing) is recorded too as a sanity check; it must be within 100 ms of `t_ms`.
 4. `Report`: `Stats` named `startup_first_frame`, `Target::new("startup_first_frame", Metric::P95, 1000.0)`. Also report `window_shown` and `project_loaded` medians, so a miss says which part was slow.
 5. One cold launch after a reboot is logged as a note, not a pass condition (Windows has no way to drop the file cache without admin tools).
 
 ### 2. Timeline at 60 fps with a big project
 
-1. Open `Demo Long Hour.razor`, wait for `first_frame`, then 2 s for thumbnails and waveforms that are already cached.
+1. Open `Demo Long Hour.razorproj`, wait for `first_frame`, then 2 s for thumbnails and waveforms that are already cached.
 2. Script `timeline.json`, 20 s, paused the whole time: zoom from the whole hour down to 1 s per 100 px and back (5 s), scroll the timeline end to end at constant speed (10 s), sweep the mouse over clips so hover highlights change (5 s). Thumbnails and waveforms not yet cached may load in the background; the UI may not wait on them.
 3. Samples: intervals between consecutive `frame` events, fed to `FrameTimes::push_ms` with a 60 fps target. Also `ui_cpu_ms` of each frame as its own `Stats`.
 4. Pass: `fps` 59 or better, `dropped_percent` under 1, interval p99 under 25 ms, and `ui_cpu_ms` p95 under 8 ms (headroom for the GPU on the R7).
@@ -69,7 +69,7 @@ When `RAZOR_BENCH_LOG=<path>` is set (or `--bench-log <path>` is passed), Razor 
 
 ### 3. Three 1080p layers at full rate
 
-1. Open `Demo Three Layers.razor` with proxies off (1080p H.264 plays from the originals on the R7's decoder, per Plan.md).
+1. Open `Demo Three Layers.razorproj` with proxies off (1080p H.264 plays from the originals on the R7's decoder, per Plan.md).
 2. Press play at 0, stop at 30 s (bench script `play30.json`).
 3. From the `present` events after the first 0.5 s: a dropped frame is any `seq_frame` that's skipped or shown twice. Count them, and run the intervals through `FrameTimes` at 30 fps.
 4. A/V drift: `audio_ms` (the audio clock when the frame was presented) minus the frame's own time. Its max absolute value over the run must stay under one frame (33.3 ms).
@@ -77,7 +77,7 @@ When `RAZOR_BENCH_LOG=<path>` is set (or `--bench-log <path>` is passed), Razor 
 
 ### 4. Scrub under 50 ms
 
-1. Open `Demo Reel.razor` with proxies on and built, wait for `first_frame`.
+1. Open `Demo Reel.razorproj` with proxies on and built, wait for `first_frame`.
 2. Script `scrub.json`: 200 seeks to times drawn from a fixed seed, half of them small drags (1 to 10 frames from the last spot), half jumps anywhere in the sequence, 100 ms apart so each one finishes. Seeks land on every clip, so every codec in the reel gets hit, including frames under the alpha overlay and inside dissolves.
 3. Samples: `pair_latencies(events, "scrub_request", "scrub_shown")`.
 4. Pass: p95 under 50 ms. Report the median and max as well.

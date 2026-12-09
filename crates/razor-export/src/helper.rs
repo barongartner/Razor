@@ -7,7 +7,7 @@
 //!    source times to match. Small or mostly-used files go as they are.
 //! 3. Sends each file once into the helper's media cache (`~/razor/media/export/<key>/`), keyed by path,
 //!    size, modification time and trimmed span, so re-exports send nothing.
-//! 4. Writes `project.razor` (paths pointing at the cache) and `job.json` (`job::ExportJob`)
+//! 4. Writes `project.razorproj` (paths pointing at the cache) and `job.json` (`job::ExportJob`)
 //!    into `~/razor/jobs/<name>/`.
 //! 5. Runs `flock ~/razor-helper.lock razor-cli export job.json` detached (a dropped connection
 //!    doesn't kill it), streams its `RAZOR-EVENT` progress lines back, and kills it on cancel.
@@ -99,6 +99,9 @@ impl Default for HelperConfig {
                     c.user = v.trim().into();
                 }
             }
+        }
+        if let Some(h) = razor_core::helper::helper_host_override() {
+            c.host = h;
         }
         c
     }
@@ -800,13 +803,13 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
 
     // Job files.
     let out_name = file_name(&req.output);
-    let mut job = ExportJob::new(&name, format!("{jobdir_abs}/project.razor"), &req.preset, format!("{jobdir_abs}/{out_name}"));
+    let mut job = ExportJob::new(&name, format!("{jobdir_abs}/project.razorproj"), &req.preset, format!("{jobdir_abs}/{out_name}"));
     job.job.sequence = Some(seq.to_string());
     job.job.remap = PathRemap(remap);
     job.set_range(req.range);
     job.verify = req.verify.clone();
     job.captions = spec.captions;
-    let files = [("project.razor", copy.to_json()), ("job.json", serde_json::to_string_pretty(&job)?)];
+    let files = [("project.razorproj", copy.to_json()), ("job.json", serde_json::to_string_pretty(&job)?)];
     for (f, body) in files {
         let mut child = cfg.ssh().arg(format!("cat > \"$HOME\"/{}/{}", sh(&jobdir), f)).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         child.stdin.take().unwrap().write_all(body.as_bytes())?;
@@ -926,7 +929,7 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
             Some((g, r)) => (Some(g), r),
             None => (None, req.source.rate),
         };
-        let sr = req.preset.audio.as_ref().and_then(|a| a.sample_rate).unwrap_or(req.source.sample_rate);
+        let sr = req.preset.audio.as_ref().map(|a| a.output_rate(req.source.sample_rate)).unwrap_or(req.source.sample_rate);
         let t = Timing::new(req.range, rate, sr, geom.is_some());
         let exp = Expected {
             container: req.preset.container,

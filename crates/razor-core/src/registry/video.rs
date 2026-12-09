@@ -108,7 +108,7 @@ pub fn descriptors() -> Vec<EffectDescriptor> {
             "Animated film grain, strongest in the midtones. Adds texture to flat digital footage and hides banding; 10 to 30 is subtle.",
         )
         .param(ParamDescriptor::percent("amount", "Amount", 25.0, 0.0, 100.0))
-        .param(ParamDescriptor::float("size", "Grain Size", 1.5, 0.1, 20.0).soft(0.5, 6.0).unit("px"))
+        .param(ParamDescriptor::float("size", "Grain Size", 1.5, 0.1, 20.0).soft(0.5, 6.0).unit("px").step(0.1))
         .param(ParamDescriptor::percent("color", "Color", 0.0, 0.0, 100.0).help("0 is monochrome grain, 100 is fully colored noise."))
         .param(ParamDescriptor::toggle("animate", "Animate", true).help("New grain every frame; off freezes it."))
         .param(int("seed", "Seed", 0, 0.0, 100000.0).fixed()),

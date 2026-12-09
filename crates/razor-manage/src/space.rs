@@ -431,7 +431,7 @@ mod tests {
         fs::write(cache.join(MATTES).join("m2.part").join("1.png"), vec![0u8; 20]).unwrap();
         fs::write(cache.join(REFRAME).join("k.json"), vec![0u8; 30]).unwrap();
         fs::write(cache.join("Analysis").join("t.json"), vec![0u8; 40]).unwrap();
-        fs::write(cache.join("x.razor.tmp"), vec![0u8; 7]).unwrap();
+        fs::write(cache.join("x.razorproj.tmp"), vec![0u8; 7]).unwrap();
         fs::write(proxies.join("Clip.mp4"), vec![0u8; 300]).unwrap();
 
         let mut p = Project::new("space");
@@ -479,7 +479,7 @@ mod tests {
         assert!(cache.join(MATTES).join("m1").join("1.png").exists(), "finished mattes kept");
         assert!(!cache.join(MATTES).join("m2.part").exists(), "half-made matte gone");
         assert!(!cache.join(REFRAME).join("k.json").exists());
-        assert!(!cache.join("x.razor.tmp").exists());
+        assert!(!cache.join("x.razorproj.tmp").exists());
         assert!(proxies.join("Clip.mp4").exists(), "proxy outside allowed roots kept");
         assert!(media_dir.join("Clip.mov").exists());
         assert!(c.skipped.iter().any(|(p, _)| p.ends_with("Clip.mp4")));

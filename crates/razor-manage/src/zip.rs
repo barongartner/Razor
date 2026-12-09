@@ -420,12 +420,12 @@ mod tests {
             let mut ctl = Ctl::quiet();
             let mut m = Meter::new(Stage::Pack, 0, 0);
             w.add_file("Media/Clip 1.mov", &a, &mut ctl, &mut m).unwrap();
-            w.add_bytes("Équipe.razor", b"{\"x\":1}").unwrap();
+            w.add_bytes("Équipe.razorproj", b"{\"x\":1}").unwrap();
             assert!(w.add_bytes("../evil", b"x").is_err());
             w.finish().unwrap();
             assert!(ZipWriter::create(&z).is_err(), "never overwrites");
             let es = entries(&z).unwrap();
-            assert_eq!(es.iter().map(|e| (e.name.as_str(), e.size)).collect::<Vec<_>>(), vec![("Media/Clip 1.mov", data.len() as u64), ("Équipe.razor", 7)]);
+            assert_eq!(es.iter().map(|e| (e.name.as_str(), e.size)).collect::<Vec<_>>(), vec![("Media/Clip 1.mov", data.len() as u64), ("Équipe.razorproj", 7)]);
             let out = d.join("x");
             let files = extract(&z, &out, &mut ctl, &mut m).unwrap();
             assert_eq!(files.len(), 2);

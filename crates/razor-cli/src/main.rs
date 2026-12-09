@@ -32,7 +32,7 @@
 //!     Render and encode a sequence. Job file (razor_core::helper::HelperExportJob):
 //!       {"project": "/home/baron/razor/jobs/x/Reel.razorproj",
 //!        "remap": [["C:\\Users\\Baron\\Videos", "/home/baron/razor/media/x"]],
-//!        "preset": {...razor-export's preset, passed through untouched...},
+//!        "preset": {...razorproj-export's preset, passed through untouched...},
 //!        "range": [0.0, 30.0] or null,
 //!        "output": "/home/baron/razor/jobs/x/Reel.mp4",
 //!        "sequence": "s3" (optional)}
@@ -65,7 +65,7 @@
 //!     fps and bus MB/s. No project: the demo at t=3, 1080x1920. HD 8570, 2026-12-08: 493 fps
 //!     render only, 85 fps with GPU readback, 22 fps with CPU readback. HD 7670 (GL): 2 fps.
 //!
-//! razor-cli demo <out.razor> [--with-media PATH]
+//! razor-cli demo <out.razorproj> [--with-media PATH]
 //!     Write a small project the fallback can draw fully (see demo.rs), for smoke tests.
 //!     --with-media adds that file (any path, Windows ones too) as a clip at 6 to 9 s, to
 //!     exercise remapping and the missing-media checks.

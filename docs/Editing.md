@@ -39,7 +39,7 @@ Each track has:
 | U | Slide | Moves a clip between its neighbours, trimming them to make room. |
 | H | Hand | Drags the timeline view around. |
 | Z | Zoom | Click to zoom in, Alt+click to zoom out. |
-| T | Text | Click the viewer to add a title. |
+| T | Type | Click the viewer to add a title. |
 
 ## Trims, explained
 
@@ -170,7 +170,7 @@ When the marks don't fit the media you get "not enough media before the out mark
 
 **Mark Clip (X)** sets the sequence in and out to the clip under the playhead.
 
-**Match Frame (F)** opens the source of the clip under the playhead in the source monitor at the same frame. It picks the topmost visible video clip, then audio. It follows nested sequences down to find the real file.
+**Match Frame** opens the source of the clip under the playhead in the source monitor at the same frame. It picks the topmost visible video clip, then audio. It follows nested sequences down to find the real file.
 
 ## Markers
 
@@ -181,6 +181,23 @@ Press M to add a marker at the playhead. Markers can live in three places:
 - **Media markers** on the source file, in source time.
 
 A marker has a name, a note, a color and an optional duration. The kinds are Standard, Chapter, To Do and Beat (beat detection drops these on the music). The colors are Red, Orange, Yellow, Green, Cyan, Blue, Purple, Pink and Gray.
+
+## Title templates
+
+Razor comes with motion graphics templates. Place one, then fill in its fields: a longer name grows its plate, and the whole thing moves and scales as one. Templates live in the project, so they work on another PC.
+
+| Kind | Templates |
+|---|---|
+| Hooks and social | Hook Text: Slam, Hook Text: Creator Boxes, Follow Prompt, Social Caption: Comment Reply |
+| Titles | Chapter Title, Kinetic Word Stack, Split Title: Razor Cut |
+| Lower thirds | Lower Third: Glass, Lower Third: J-Cut, Lower Third: Stick Tape |
+| Callouts | App Feature Callout, Before and After Labels, Callout: Telestrator, Highlight Bar, Quote Card: Text Message |
+| Captions and tags | Date Stamp: Film Camera, Location Tag, Subtitle: Minimal |
+| Sports | Score Bug, Player Card: Name and Number, Countdown: Faceoff |
+| Mustangs | Mustangs: Game Day, Mustangs: Goal, Mustangs: Final Score, Mustangs: Player Lower Third |
+| Endings | End Card: Logo and Handle, Credits Roll |
+
+Fonts: everything installed on Windows, SF Pro, and the bundled Anton and Barlow Condensed.
 
 ## Titles, text and shapes
 
@@ -271,8 +288,41 @@ Bring in a rendered video and Razor splits it back into its shots. Run it first 
 
 Auto reframe turns a wide sequence into vertical or square. It copies the sequence onto the new size, then keys position and scale on each clip so the subject stays in frame. Finding the subject runs on the render helper. The keys are ordinary Transform keyframes: move or delete any of them by hand.
 
+## Voiceover
+
+**Record** a voiceover straight onto the timeline. Razor counts you in (3, 2, 1), records a 32-bit WAV, and names takes `<name> 1.wav`, `<name> 2.wav` and so on. The input meter shows when you clip.
+
+**Generate** one instead: type a script and pick a voice. The render helper speaks it and drops the clip on a free audio track, with word timings, so captions and text editing work on it straight away.
+
+- Voices: Heart (default), Bella, Nicole and Sarah (American female), Michael, Fenrir and Puck (American male), Emma and Isabella (British female), George and Fable (British male).
+- Speed from 0.5x to 2x and pitch up or down 6 semitones. It comes out at -16 LUFS.
+- A blank line in the script is a paragraph pause. `[pause]` is half a second, and `[pause 1.5s]` sets your own (up to 10 seconds). Put `*stars*` around a word to stress it.
+- The first one takes a few minutes while the helper sets up. After that it's quick.
+
+## Smart edits
+
+These are the editing jobs Razor can do for you in one go. Each one shows you a plan first, and applies as one undo step. Ask AI runs most of them from a sentence.
+
+| Smart edit | What it does |
+|---|---|
+| Remove silences and fillers | Cuts pauses over 0.4 s and filler words, keeping a little room around each word. Never cuts mid-word. |
+| Trim to speech | Trims each clip's head and tail to its first and last word, with a quarter second of room. |
+| Remove gaps | Closes every empty stretch. |
+| Split at scene cuts | Splits clips where the shot changes inside the file. |
+| Highlights | Picks the best moments (loud, busy, crowd noise, keywords, your favorites) into a reel of a set length, 30 seconds by default. Opens on the best one if you ask. |
+| Hook | Finds the strongest 1 to 3 seconds and moves it to the very start of a reel, then cuts back to the opening. The reel stays the same length. |
+| Cut to the beat | Moves cuts onto nearby beats, or builds a montage that changes shot every few beats: faster when the music's loud, slower when it's calm. |
+| Remix music | Shortens or lengthens a song to fit, cutting on bar lines with short crossfades so you can't hear the join. |
+| Multicam switch | Cuts to whoever is talking, holds each shot at least 2 seconds, adds a reaction shot now and then, and goes wide when nobody's talking. |
+| Auto chapters | Splits a long talk into topics by what's said, using pauses and scene cuts, and names each chapter from its key words. Writes chapter markers and a YouTube chapter list ("0:00 Intro"). Chapters are at least 30 seconds. |
+| B-roll | Every time a keyword is said ("goal", "drone", a product name), cuts away to footage of it on V2. The picture comes in just before the word while your voice carries on. Shots last 1.5 to 4 seconds, never cover more of the talk than they should, and each piece of footage is used once. |
+| J and L cuts | Finds dialogue cuts that chop a word and rolls just the sound cut so the word finishes (L cut) or starts cleanly (J cut). Also suggests the classic dialogue J, where the next speaker's sound comes in a few frames early. Picture doesn't move. |
+| Pacing | Shows shots per minute over the edit, the average shot length per chapter, and flags long and static shots. **Tighten** trims shots toward a target length, cutting the longest and stillest hardest, and never cuts a word. |
+| Shot match | Groups shots by camera and look and adds Match Color to each group so every camera matches a hero shot. |
+
 ## Undo, saving and versions
 
 - **Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z):** up to 500 steps. A step is one whole action: dragging five clips is one undo, and one Ask AI message is one undo no matter how many edits Claude made.
 - Saves are atomic. Razor writes a temporary file and then swaps it in, so a crash mid-save never leaves you with a half-written project.
-- Version history keeps timestamped copies next to the project, like `Mustangs Reel 2026-12-08 21-14-03-120.razor`. Saving something identical to the last version doesn't add one. Older versions get pruned.
+- Autosave keeps timestamped copies every 2 minutes while there are changes, like `Mustangs Reel 2026-12-08 21-14-03-120.razorproj`, and keeps the last 10. Saving something identical to the last version doesn't add one.
+- After a crash, Razor offers to bring back every edit since your last save. See `Media and Projects.md` for everything that keeps projects safe.

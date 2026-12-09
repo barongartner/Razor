@@ -28,10 +28,17 @@ pub struct ProjectSettings {
     /// Where proxies, analysis and render cache live for this project.
     pub cache_dir: String,
     pub default_sequence: SequenceSettings,
+    /// How long a still image is when it goes on the timeline (Edit > Preferences).
+    #[serde(default = "default_still")]
+    pub still_duration: crate::time::Time,
     /// Per-media color overrides (HDR handling). Missing means defaults. Entries for removed
     /// media are harmless: ids are never reused.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub media_color: std::collections::BTreeMap<MediaId, crate::color_mgmt::MediaColor>,
+}
+
+fn default_still() -> Time {
+    Time::from_secs(5.0)
 }
 
 impl Default for ProjectSettings {
@@ -40,6 +47,7 @@ impl Default for ProjectSettings {
             proxy_mode: ProxyMode::Auto,
             cache_dir: r"F:\Space\Razor\Cache".into(),
             default_sequence: SequenceSettings::default(),
+            still_duration: default_still(),
             media_color: Default::default(),
         }
     }
@@ -62,6 +70,11 @@ impl IdCounter {
     /// existed in an undone state are never reused for something else).
     pub(crate) fn bump_to(&self, v: u64) {
         self.0.fetch_max(v, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// `bump_to` for callers outside razor-core: replacing a whole project with an older copy
+    /// (restoring a version) keeps the current high-water mark so no id is handed out twice.
+    pub fn keep_at_least(&self, v: u64) {
+        self.bump_to(v);
     }
 }
 impl Clone for IdCounter {
@@ -128,6 +141,14 @@ pub struct Project {
     /// Custom audio roles, and the subroles and colors of every role.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_roles: Vec<crate::ops::RoleDef>,
+    /// Source monitor in and out marks per media file, so they come back when the clip is
+    /// opened again and undo like any other mark (`ops/source_marks.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_marks: std::collections::BTreeMap<MediaId, (Option<Time>, Option<Time>)>,
+    /// Adjustment layers made in the bin (File > New > Adjustment Layer), dragged onto a
+    /// track as often as wanted (`ops/bin_extras.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjustment_layers: Vec<crate::ops::AdjustmentLayerDef>,
 }
 
 impl Project {
@@ -152,6 +173,8 @@ impl Project {
             rated_ranges: Vec::new(),
             effect_presets: Vec::new(),
             audio_roles: Vec::new(),
+            source_marks: Default::default(),
+            adjustment_layers: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
@@ -315,7 +338,8 @@ impl Project {
 
     /// Duration a still image gets when dropped on the timeline.
     pub fn default_still_duration(&self) -> Time {
-        Time::from_secs(5.0)
+        let d = self.settings.still_duration;
+        if d > Time::ZERO { d } else { default_still() }
     }
 }
 

@@ -95,7 +95,7 @@ pub(crate) struct LoudnessArgs {
     item: Option<String>,
 }
 
-fn load(ctx: &Ctx, p: &Project, media: MediaId, kind: AnalysisKind) -> Result<Option<Arc<J>>, String> {
+pub(crate) fn load(ctx: &Ctx, p: &Project, media: MediaId, kind: AnalysisKind) -> Result<Option<Arc<J>>, String> {
     match ctx.host.analysis_path(p, media, kind) {
         Some(path) => ctx.json.load(&path).map(Some),
         None => Ok(None),

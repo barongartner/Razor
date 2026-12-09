@@ -111,7 +111,9 @@ pub enum SmartEdit {
         #[serde(default = "overwrite")]
         mode: PlaceMode,
     },
-    /// Roll cuts to new times. With `linked`, the matching cut on linked tracks rolls too.
+    /// Roll cuts to new times. With `linked`, the sound (and anything else) linked to either side
+    /// of a cut moves with it by the same amount; without, only the cut on `track` moves and the
+    /// sound stays (an L or J cut).
     MoveCuts {
         moves: Vec<CutMove>,
         #[serde(default = "yes")]
@@ -411,46 +413,79 @@ impl Project {
             let (Some((l, l_link)), Some((r, r_link))) = (left, right) else {
                 return Err(EditError::Invalid(format!("no cut at {} on {}", m.at, m.track)));
             };
-            // Matching cuts on linked tracks: an item linked to the left side ending here, next
-            // to an item linked to the right side starting here.
-            let mut partners: Vec<ItemId> = Vec::new();
+            // The sound (or other picture) linked to each side of the cut goes to the same new
+            // time, wherever its edge was: the shot changes picture and sound on the beat. Where
+            // both sides' partners meet, that edit rolls; where only one side has one (a still,
+            // a gap, sound shorter than the picture), its edge trims. Rolls and trims never slide
+            // media against the timeline, so a partner that runs short stays in sync.
+            let mut partners: Vec<(ItemId, Edge, TrimMode, Time)> = Vec::new();
             if linked {
-                for ot in s.tracks().filter(|x| x.id != m.track) {
-                    let pl = ot.items.iter().find(|i| i.end() == m.at && i.link.is_some() && i.link == l_link);
-                    let pr = ot.items.iter().find(|i| i.start == m.at && i.link.is_some() && i.link == r_link);
-                    if let (Some(pl), Some(_)) = (pl, pr) {
-                        if !ot.locked {
-                            partners.push(pl.id);
+                for ot in s.tracks().filter(|x| x.id != m.track && !x.locked) {
+                    let find = |link: Option<LinkId>| link.and_then(|k| ot.items.iter().find(|i| i.link == Some(k)));
+                    match (find(l_link), find(r_link)) {
+                        (Some(pl), Some(pr)) if pl.id != pr.id && pl.end() == pr.start => partners.push((pl.id, Edge::Tail, TrimMode::Roll, pl.end())),
+                        (Some(pl), Some(pr)) if pl.id == pr.id => {}
+                        (pl, pr) => {
+                            if let Some(pl) = pl {
+                                partners.push((pl.id, Edge::Tail, TrimMode::Normal, pl.end()));
+                            }
+                            if let Some(pr) = pr {
+                                partners.push((pr.id, Edge::Head, TrimMode::Normal, pr.start));
+                            }
                         }
                     }
                 }
+                // Shrinking edges first, so a growing one finds the room they leave.
+                partners.sort_by_key(|(_, e, _, at)| {
+                    let grows = match e {
+                        Edge::Tail => m.to > *at,
+                        Edge::Head => m.to < *at,
+                    };
+                    grows as u8
+                });
             }
-            let mut d = self.trim(seq, l, Edge::Tail, want, TrimMode::Roll)?;
-            for p in &partners {
-                let got = self.trim(seq, *p, Edge::Tail, d, TrimMode::Roll)?;
-                if got != d {
-                    // The partner had less room: pull everything back to what it managed.
-                    let fix = got - d;
-                    self.trim(seq, l, Edge::Tail, fix, TrimMode::Roll)?;
-                    for q in partners.iter().take_while(|q| *q != p) {
-                        self.trim(seq, *q, Edge::Tail, fix, TrimMode::Roll)?;
-                    }
-                    d = got;
-                }
-            }
+            let d = self.trim(seq, l, Edge::Tail, want, TrimMode::Roll)?;
             if d != want {
                 notes.push(format!("cut at {} moved {} instead of {}", m.at, d, want));
             }
-            if d != Time::ZERO {
+            let cut = m.at + d;
+            let mut moved = d != Time::ZERO;
+            for (p, e, mode, at) in &partners {
+                let got = self.trim(seq, *p, *e, cut - *at, *mode)?;
+                moved |= got != Time::ZERO;
+                if got != cut - *at {
+                    notes.push(format!("linked cut at {} reached {} instead of {}", at, *at + got, cut));
+                }
+            }
+            // A caption that started or ended on the cut (it belongs to one shot) follows it,
+            // like the sound, unless that would run it into its neighbour.
+            if linked && d != Time::ZERO {
+                for c in &mut self.seq_mut(seq)?.captions {
+                    let n = c.cues.len();
+                    for i in 0..n {
+                        let (prev_end, next_start) = (i.checked_sub(1).map(|j| c.cues[j].end), c.cues.get(i + 1).map(|q| q.start));
+                        let q = &mut c.cues[i];
+                        if q.end == m.at && cut > q.start && next_start.is_none_or(|ns| cut <= ns || ns == m.at) {
+                            q.end = cut;
+                        } else if q.start == m.at && cut < q.end && prev_end.is_none_or(|pe| cut >= pe || pe == m.at) {
+                            q.start = cut;
+                        }
+                    }
+                }
+            }
+            if moved {
                 touched.push(l);
                 touched.push(r);
                 let s = self.seq(seq)?;
-                for p in &partners {
+                for (p, e, mode, _) in &partners {
                     touched.push(*p);
-                    if let Some(t) = s.track_of(*p) {
-                        if let Some(n) = t.items.iter().find(|i| i.start == m.at + d) {
-                            touched.push(n.id);
-                        }
+                    if *mode == TrimMode::Roll
+                        && *e == Edge::Tail
+                        && let Some(t) = s.track_of(*p)
+                        && let Some(it) = s.item(*p)
+                        && let Some(n) = t.items.iter().find(|i| i.start == it.end())
+                    {
+                        touched.push(n.id);
                     }
                 }
             }
@@ -798,6 +833,88 @@ mod tests {
         assert_eq!(s.audio_tracks[0].items[1].source_in(), Some(secs(14.5)));
         assert_eq!(r.touched.len(), 4);
         assert_sound(&p, seq);
+    }
+
+    /// Picture `src` at `at` on V1 and its sound `a_src` at `a_at` on A1, linked.
+    fn split_clip(p: &mut Project, seq: SequenceId, m: MediaId, at: f64, src: (f64, f64), a_at: f64, a_src: (f64, f64)) -> (ItemId, ItemId) {
+        let s = p.sequence(seq).unwrap();
+        let (v1, a1) = (s.video_tracks[0].id, s.audio_tracks[0].id);
+        let (v, _) = p.make_clip(m, Some(TimeRange::new(secs(src.0), secs(src.1))), secs(at), true, false).unwrap();
+        let (_, a) = p.make_clip(m, Some(TimeRange::new(secs(a_src.0), secs(a_src.1))), secs(a_at), false, true).unwrap();
+        let vi = p.place_item(seq, v1, v.unwrap(), PlaceMode::Overwrite).unwrap();
+        let ai = p.place_item(seq, a1, a.into_iter().next().unwrap(), PlaceMode::Overwrite).unwrap();
+        p.link_items(seq, &[vi, ai]).unwrap();
+        (vi, ai)
+    }
+
+    /// Picture and sound of a clip still play the same moment of the media.
+    fn in_sync(p: &Project, seq: SequenceId, v: ItemId, a: ItemId) -> bool {
+        let s = p.sequence(seq).unwrap();
+        let (v, a) = (s.item(v).unwrap(), s.item(a).unwrap());
+        v.start - v.source_in().unwrap() == a.start - a.source_in().unwrap()
+    }
+
+    #[test]
+    fn moved_cuts_take_the_sound_whatever_its_edge() {
+        let mv = |at: f64, to: f64, track: TrackId| SmartPlan::new("snap").with(SmartEdit::MoveCuts { moves: vec![CutMove { track, at: secs(at), to: secs(to) }], linked: true });
+
+        // Sound a little shorter than its picture (a phone clip): a's sound ends at 3.8, b's
+        // starts with its picture at 4. Both sound edges land on the new cut.
+        let (mut p, seq, v1, _) = setup();
+        let m = add_media(&mut p, 30.0, true, true);
+        let (a, aa) = split_clip(&mut p, seq, m, 0.0, (2.0, 6.0), 0.0, (2.0, 5.8));
+        let (b, ba) = split_clip(&mut p, seq, m, 4.0, (10.0, 14.0), 4.0, (10.0, 14.0));
+        let r = p.apply_smart_plan(seq, &mv(4.0, 3.5, v1)).unwrap();
+        assert!(r.notes.is_empty(), "{:?}", r.notes);
+        let s = p.sequence(seq).unwrap();
+        assert_eq!(s.item(aa).unwrap().end(), secs(3.5));
+        assert_eq!(s.item(ba).unwrap().start, secs(3.5));
+        assert!(in_sync(&p, seq, a, aa) && in_sync(&p, seq, b, ba));
+
+        // A split edit left by an earlier picture-only snap (a's sound runs 0.5 s under b): the
+        // sound cut lands on the beat with the picture.
+        let (mut p, seq, v1, _) = setup();
+        let m = add_media(&mut p, 30.0, true, true);
+        let (a, aa) = split_clip(&mut p, seq, m, 0.0, (2.0, 6.0), 0.0, (2.0, 6.5));
+        let (b, ba) = split_clip(&mut p, seq, m, 4.0, (10.0, 14.0), 4.5, (10.5, 14.0));
+        p.apply_smart_plan(seq, &mv(4.0, 3.5, v1)).unwrap();
+        let s = p.sequence(seq).unwrap();
+        assert_eq!((s.item(a).unwrap().end(), s.item(aa).unwrap().end(), s.item(ba).unwrap().start), (secs(3.5), secs(3.5), secs(3.5)));
+        assert!(in_sync(&p, seq, a, aa) && in_sync(&p, seq, b, ba));
+
+        // A still after the clip has no sound: a's sound grows into the gap under the still.
+        let (mut p, seq, v1, _) = setup();
+        let m = add_media(&mut p, 30.0, true, true);
+        let still = add_media(&mut p, 30.0, true, false);
+        let (a, aa) = split_clip(&mut p, seq, m, 0.0, (2.0, 6.0), 0.0, (2.0, 6.0));
+        p.add_clip(seq, still, Some(TimeRange::new(secs(0.0), secs(4.0))), secs(4.0), Some(v1), None, PlaceMode::Overwrite).unwrap();
+        p.apply_smart_plan(seq, &mv(4.0, 4.5, v1)).unwrap();
+        let s = p.sequence(seq).unwrap();
+        assert_eq!((s.item(a).unwrap().end(), s.item(aa).unwrap().end()), (secs(4.5), secs(4.5)));
+        assert!(in_sync(&p, seq, a, aa));
+        assert_sound(&p, seq);
+
+        // A caption that ended with shot a follows the cut; one that started with b too.
+        let (mut p, seq, v1, _) = setup();
+        let m = add_media(&mut p, 30.0, true, true);
+        split_clip(&mut p, seq, m, 0.0, (2.0, 6.0), 0.0, (2.0, 6.0));
+        split_clip(&mut p, seq, m, 4.0, (10.0, 14.0), 4.0, (10.0, 14.0));
+        let ct = p.add_caption_track(seq, "caps", "en").unwrap();
+        p.add_cue(seq, ct, secs(2.0), secs(4.0), "end of a").unwrap();
+        p.add_cue(seq, ct, secs(4.0), secs(5.0), "start of b").unwrap();
+        p.apply_smart_plan(seq, &mv(4.0, 3.5, v1)).unwrap();
+        let cues: Vec<(Time, Time)> = p.sequence(seq).unwrap().captions[0].cues.iter().map(|q| (q.start, q.end)).collect();
+        assert_eq!(cues, vec![(secs(2.0), secs(3.5)), (secs(3.5), secs(5.0))]);
+
+        // Picture only: the sound stays where it was.
+        let (mut p, seq, v1, _) = setup();
+        let m = add_media(&mut p, 30.0, true, true);
+        let (_, aa) = split_clip(&mut p, seq, m, 0.0, (2.0, 6.0), 0.0, (2.0, 6.0));
+        let (b, ba) = split_clip(&mut p, seq, m, 4.0, (10.0, 14.0), 4.0, (10.0, 14.0));
+        let plan = SmartPlan::new("snap").with(SmartEdit::MoveCuts { moves: vec![CutMove { track: v1, at: secs(4.0), to: secs(3.5) }], linked: false });
+        p.apply_smart_plan(seq, &plan).unwrap();
+        let s = p.sequence(seq).unwrap();
+        assert_eq!((s.item(b).unwrap().start, s.item(aa).unwrap().end(), s.item(ba).unwrap().start), (secs(3.5), secs(4.0), secs(4.0)));
     }
 
     #[test]

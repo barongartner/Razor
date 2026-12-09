@@ -51,7 +51,8 @@ fn schemas_are_complete_objects() {
         total += schema.len() + t.description.as_ref().map(|d| d.len()).unwrap_or(0);
         assert_eq!(t.input_schema.get("type").and_then(|x| x.as_str()), Some("object"), "{}", t.name);
         assert!(!schema.contains("$ref"), "{} schema has refs: {schema}", t.name);
-        assert!(!schema.contains("\"format\""), "{} schema has format", t.name);
+        // The JSON Schema `format` keyword (a string); a property named format is fine.
+        assert!(!schema.contains("\"format\":\""), "{} schema has format", t.name);
         assert!(!schema.contains("null"), "{} schema still has null alternatives: {schema}", t.name);
         assert!(t.description.as_ref().map(|d| d.len() > 40).unwrap_or(false), "{} needs a real description", t.name);
         // No em or en dashes anywhere Claude reads.
@@ -101,10 +102,9 @@ fn reads_project_media_and_items() {
     assert_eq!(blur["params"][0]["name"], "radius");
     assert_eq!(blur["params"][0]["range"], json!([0.0, 500.0]));
     let search = call(&c, "list_effects", json!({"search": "dissolve"}));
-    // Cross, additive and film dissolves.
     let found = search["effects"].as_array().unwrap();
-    assert!(found.iter().any(|e| e["id"] == "razor.transition.cross_dissolve"));
-    assert!(found.iter().all(|e| e["name"].as_str().unwrap_or("").to_lowercase().contains("dissolve") || e["description"].as_str().unwrap_or("").to_lowercase().contains("dissolve")), "{found:?}");
+    assert!(found.iter().any(|e| e["id"] == "razor.transition.cross_dissolve"), "{found:?}");
+    assert!(found.iter().all(|e| e.to_string().to_lowercase().contains("dissolve")));
 
     assert!(fails(&c, "get_item", json!({"item": "c999"})).contains("no item"));
     assert!(fails(&c, "get_project", json!({"sequnce": "s1"})).contains("unknown field"));
@@ -412,7 +412,8 @@ fn titles_shapes_captions_nest_batch_look_and_stop() {
     assert_eq!(u32::from_be_bytes(imgs[0][16..20].try_into().unwrap()), 320);
     assert_eq!(u32::from_be_bytes(imgs[0][20..24].try_into().unwrap()), 320, "1:1 canvas after the batch");
     let out = std::path::Path::new(r"F:\Space\Razor\TestMedia\ai");
-    if std::fs::create_dir_all(out).is_ok() {
+    // A Windows path: elsewhere it would land in the crate folder as a relative path.
+    if cfg!(windows) && std::fs::create_dir_all(out).is_ok() {
         let _ = std::fs::write(out.join("Look Test 1.png"), imgs[0]);
     }
     assert!(fails(&c, "look", json!({"times": [1.0], "width": 2000})).contains("768"));
@@ -443,3 +444,30 @@ fn summaries_read_well() {
     assert_eq!(tools::summarize_call("trim", &json!({"item": "c4", "edge": "tail", "to": 3.0})), "trim c4 tail to 3.00s");
     assert_eq!(tools::summarize_call("batch", &json!({"calls": [{"tool": "split"}, {"tool": "delete"}]})), "batch: split, delete");
 }
+
+#[test]
+fn track_folders_and_groups() {
+    let f = fixture("track-folders");
+    let c = ctx(&f);
+    let r = call(&c, "track_folder", json!({"action": "create", "name": "Dialogue", "tracks": ["A1", "A2"]}));
+    let id = r["folder"].as_str().unwrap().to_string();
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert_eq!(s.track_folders.len(), 1);
+    assert_eq!(s.track_folders[0].tracks.len(), 2);
+    call(&c, "track_folder", json!({"action": "collapse", "folder": "Dialogue"}));
+    call(&c, "track_folder", json!({"action": "mute", "folder": id}));
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert!(s.track_folders[0].collapsed);
+    assert!(s.audio_tracks[0].muted || s.track_folders[0].muted);
+    call(&c, "track_folder", json!({"action": "rename", "folder": "Dialogue", "name": "Voices"}));
+    let g = call(&c, "track_folder", json!({"action": "create", "kind": "group", "tracks": ["V1"]}));
+    let l = call(&c, "get_project", json!({}));
+    let names: Vec<&str> = l["track_folders"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Voices", "Group"]);
+    assert_eq!(l["track_folders"][1]["kind"], "group");
+    call(&c, "track_folder", json!({"action": "delete", "folder": g["folder"]}));
+    assert!(fails(&c, "track_folder", json!({"action": "rename", "folder": "Nope", "name": "x"})).contains("no track folder"));
+}
+

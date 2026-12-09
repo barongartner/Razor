@@ -32,7 +32,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 
 | Feature | Tier | Done |
 |---|---|---|
-| Source monitor and program monitor, mark in and out | Core | |
+| Source monitor and program monitor, mark in and out | Core | Yes |
 | Timeline with any number of video and audio tracks | Core | |
 | Track targeting, lock, mute, solo, hide | Core | |
 | Insert, overwrite, append, replace, three-point editing | Core | |
@@ -132,7 +132,8 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 
 | Feature | Tier | Done |
 |---|---|---|
-| Pages like Resolve: Media, Edit, Color, Audio, Export | Core | |
+| Pages like Resolve: Media, Cut, Edit, Color, Audio, Export | Core | |
+| Cut page: one viewer (source, source tape of the whole bin, or timeline), media strip, overview timeline that always fits plus a detail timeline that follows the playhead; smart insert, append, ripple overwrite, close up, place on top, blade, ripple delete (Delete ripples there), ripple trims, swap by dragging | Core | |
 | Dockable, resizable panels and saved workspaces | Core | |
 | Flat dark theme | Core | |
 | Opens in under a second, 60 fps timeline, smooth playback (targets in Plan.md) | Core | |

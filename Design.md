@@ -139,7 +139,7 @@ These match `razor_core::Label`. `Swatch` is for chips, bin dots, marker heads a
 |---|---|---|
 | Selected clip | 2 px `accent` border inside the clip, then a 1 px `#0E0F12` line inside that, body mixed 10% toward white | The dark line keeps the border readable on Yellow and Orange clips |
 | Marquee | fill `accent.wash`, 1 px `accent` border | |
-| Playhead | 1 px `accent` line through every track; head on the ruler is an 11 x 14 px pentagon pointing down, `accent` fill | Never animated or faded |
+| Playhead | 2 px `accent` line through every track, centered on a whole pixel, with a 1 px `#0E0F12` at 45% hairline on each side; head on the ruler is a 14 x 20 px pentagon pointing down (the last 7 px taper to the point), `accent` fill with a 1 px `#0E0F12` rim at 60% | Never animated or faded. The monitors' scrub bars and the timeline navigator use the same 2 px line |
 | Skimmer | 1 px `#FFFFFF` at 35% | Hover scrub line, if skimming is on |
 | Snap line | 1 px `#7CD8FF`, full height, with 5 px triangles at the ruler and the bottom | Only while dragging. Ice blue so it can't be mistaken for the playhead or skimmer |
 | In/out on the ruler | band between in and out: `accent` at 30%; in and out marks are 2 px `accent` brackets, 10 px tall | |
@@ -182,7 +182,7 @@ Segments are 2 px tall with 1 px gaps. Meters are 6 px wide per channel in track
 | `body` | 12 / 16 | Regular | SF Pro Text | Default: menus, buttons, fields, Ask AI messages |
 | `strong` | 12 / 16 | Semibold | SF Pro Text | Primary buttons, active panel tab |
 | `title` | 13 / 18 | Semibold | SF Pro Text | Panel titles, inspector section headers |
-| `heading` | 15 / 20 | Semibold | SF Pro Text | Dialog titles, page tabs (Media, Edit, Color, Audio, Export) |
+| `heading` | 15 / 20 | Semibold | SF Pro Text | Dialog titles, page tabs (Media, Cut, Edit, Color, Audio, Export) |
 | `display` | 22 / 28 | Semibold | SF Pro Display | Empty states, welcome screen |
 | `tc.large` | 18 / 22 | SemiBold | Cascadia Mono | Monitor timecodes; the program monitor's live timecode is `accent` |
 | `tc.small` | 11 / 14 | Regular | Cascadia Mono | Timeline readout, durations in lists, the inspector's time fields |
@@ -208,7 +208,7 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 | Gutter between panels | 2 px of `bg.app` |
 | Panel padding | 8 px |
 | Panel header and tab strip | 28 px tall |
-| Page tabs (Media, Edit, Color, Audio, Export) | 36 px bar |
+| Page tabs (Media, Cut, Edit, Color, Audio, Export) | 36 px bar |
 | Control heights | compact 22, default 26, large 32 |
 | Button padding | 8 px sides, 4 px top and bottom |
 | Item spacing (egui `item_spacing`) | 6 x 4 |
@@ -222,7 +222,7 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 | Audio track height | 48 default, 24 collapsed, 160 max |
 | Clip name strip | 16 px |
 | Clip trim handle hit zone | 6 px each side of an edge |
-| Splitter | 2 px drawn, 6 px hit zone |
+| Splitter | 2 px drawn (4 px while hovered or dragged), 6 px hit zone |
 | Scrollbar | 8 px, floating; thumb `#3A3D45`, hover `#4A4E57` |
 
 ## Corner radii
@@ -239,8 +239,44 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 ## Elevation and motion
 
 - Panels are flat. Only things that float over the window get a shadow: menus, popovers, tooltips, dialogs, toasts. Shadow: offset 0, 4; blur 16; `#000000` at 50%. Plus a 1 px `border.default` edge.
-- Hover fades 80 ms. Popovers and menus open in 120 ms. The playhead, scrubbing, trimming and dragging never animate; they follow the pointer on the same frame.
-- The focused panel gets a 1 px `accent` outline at 55%.
+- Hover fades 80 ms. Popovers and menus open in 120 ms. The playhead, scrubbing, trimming, panning and dragging never animate; they follow the pointer on the same frame, from the press (no drag threshold beyond 2 px).
+- Timeline zoom glides: the slider, Ctrl+wheel, = and -, `\` and the Zoom tool set a target and the view eases to it (time constant 40 ms, about 90% there in 100 ms), holding the playhead or the pointer still. The slider's knob jumps straight to the target.
+- The focused panel gets a 1 px `accent` outline at 55%, and its active tab a 2 px `accent` cap along the top.
+- Floating panel windows get the floating shadow, a 1 px frame and 6 px corners; their tab strip is the title bar.
+
+## Docking
+
+Panels dock like Premiere and Resolve. The look lives in `theme::dock_style`; the behavior in the vendored egui_dock (`vendor/egui_dock/RAZOR.md`) and `shell/dock.rs`.
+
+| Thing | Look |
+|---|---|
+| Tab strip | 28 px of `bg.raised`, `border.subtle` hairline along the bottom except under the active tab |
+| Tab | `body` size in medium weight, 12 px padding each side, 72 px minimum, 4 px top corners, 1 px apart |
+| Tab at rest | `bg.raised`, `text.secondary` |
+| Tab hovered | `bg.control`, `text.primary` |
+| Active tab | `bg.panel` (runs into the panel body), `text.primary` |
+| Close button | 20 px slot always reserved; the X (7 px, `text.tertiary`, `text.primary` hovered on a 16 px `bg.hover` square, radius 3) shows only on the active or hovered tab |
+| Overflow button | 24 px at the right of a strip whose tabs don't fit: a double chevron that opens a menu of every tab in the group |
+| Splitter | `bg.app` at rest, `border.strong` hovered, `accent` while dragged |
+| Smallest panel | 180 x 96; monitors 440 x 220; the timeline 420 x 150 |
+
+While a tab is dragged:
+
+| Thing | Look |
+|---|---|
+| Panel under the pointer | 1 px `accent` outline, plus 1 px guides at `accent` 22% splitting it into five zones: a center and four edge bands (30% of the shorter side, 36 to 140 px) |
+| Drop area | The exact area the panel will take (half the panel for an edge, all of it for the center) filled with `accent.wash`, 2 px `accent` border |
+| Drop label | A pill on the drop area (`bg.popover`, 1 px `accent` border, radius 4, `body` medium): Dock Left, Dock Right, Dock Top, Dock Bottom, Add as Tab, Float. It moves clear of the dragged tab |
+| Tab strip slot | The strip filled with `accent.wash`, a ghost tab the dragged tab's width at the slot, and a 2 px `accent` marker with 4 px triangles top and bottom |
+| Float | Ctrl while dragging, or dragging off the dock: a window outline (2 px `accent`, radius 8) where it will open, labelled Float |
+
+Behavior:
+
+- Center adds the panel as a tab; an edge splits the panel in half on that side. Dropping a tab back on its own slot does nothing. The dropped panel takes focus.
+- Splitters follow the pointer and stop at each side's minimum; resizing the window never squeezes a panel below its minimum either (when the window is too small for every minimum, panels share the space in proportion to them). Double-click a splitter to return it to the page's default split.
+- Middle-click a tab to close it. Right-click a tab for Close Panel, Close Other Panels in Group, Float Panel, Undock Panel Group (Dock Panel on a floating one), Maximize Panel and Reset Page Layout.
+- ` (grave) maximizes the panel under the pointer to fill the page, or the focused one; ` again restores. Also in Window.
+- Every page keeps its own layout, floating windows included. Layouts save when they change and come back on restart. Window > Reset Page Layout returns the current page to its default.
 
 ## Icons
 
@@ -248,7 +284,15 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 
 Tools: `tool-selection`, `tool-track-select`, `tool-ripple`, `tool-roll`, `tool-rate-stretch`, `tool-razor`, `tool-slip`, `tool-slide`, `tool-hand`, `tool-zoom`, `tool-text`.
 
-UI: `play`, `pause`, `step-back`, `step-forward`, `loop`, `mark-in`, `mark-out`, `marker`, `marker-filled`, `lock`, `eye`, `mute`, `volume`, `solo`, `target`, `sync-lock`, `keyframe`, `keyframe-empty`, `stopwatch`, `add`, `remove`, `settings`, `search`, `ai-spark`, `snap`, `link`, `record`.
+UI: `play`, `pause`, `stop`, `step-back`, `step-forward`, `go-to-in`, `go-to-out`, `loop`, `mark-in`, `mark-out`, `insert`, `overwrite`, `safe-margins`, `marker`, `marker-filled`, `lock`, `eye`, `eye-off`, `mute`, `volume`, `solo`, `target`, `sync-lock`, `keyframe`, `keyframe-empty`, `caret-left`, `caret-right`, `stopwatch`, `reset`, `add`, `remove`, `trash`, `close`, `check`, `settings`, `search`, `ai-spark`, `snap`, `link`, `record`, `import`, `fx`, `transition`, `generator`, `grip`, `disclosure-right`, `disclosure-down`.
+
+Media bin: `folder` (a bin, drawn solid in the bin color), `folder-smart` (smart and built-in bins), `view-grid`, `view-list`, `media-video`, `media-audio`, `media-image`, `star` (Favorite), `reject` (Reject), `sort-up`, `sort-down` (the sorted column's header).
+
+Pairs that look alike on purpose: `caret-left` / `caret-right` are the previous and next buttons (keyframes, search matches) and `disclosure-right` / `disclosure-down` are the smaller twirl-down triangles on tree rows and section headers. `reject` is the heavy X for a rating, `close` the light one for dismissing or clearing.
+
+The app draws every icon through `crates/razor-app/src/icons.rs` (`icons::draw(painter, rect, "name", tint)`), including the panels and the menu checkmarks. Nothing paints icons out of egui shapes or font glyphs.
+
+Cut page edits: `edit-smart-insert`, `edit-append`, `edit-ripple-overwrite`, `edit-close-up`, `edit-place-on-top`, `ripple-delete`, `source-tape`. Same language as the tools: a clip is a solid bar, the track a 1 px line, motion a solid arrowhead.
 
 Rules for drawing new ones:
 

@@ -55,6 +55,9 @@ impl HelperConfig {
                 }
             }
         }
+        if let Some(h) = razor_core::helper::helper_host_override() {
+            host = h;
+        }
         let ssh = [r"C:\Program Files\Git\usr\bin\ssh.exe", r"C:\Program Files (x86)\Git\usr\bin\ssh.exe"]
             .iter()
             .map(PathBuf::from)

@@ -21,7 +21,7 @@ The `razor-docs-gen` tests fail if you forget, so the page stays in sync.
 - **Range** is what the control accepts. Where it says "(slider)" and "typed", the slider covers the useful range and you can type a bigger value.
 - **Position** values are in frame units: 0, 0 is the top left, 1, 1 is the bottom right, and 0.5, 0.5 is the middle.
 - **Keyframes: yes** means you can animate it. Choices, toggles and files can't be keyframed.
-- **Helper pass** means the effect needs analysis on the render helper before it can draw. Stabilize is the one that does today. Until the analysis lands, the clip plays without the effect. See `The Render Helper.md`.
+- **Helper pass** means the effect needs work on the render helper before it can draw or play. Until that lands, the clip plays without the effect. See `The Render Helper.md`.
 
 ## Where things live
 
@@ -33,6 +33,22 @@ The `razor-docs-gen` tests fail if you forget, so the page stays in sync.
 
 Two names appear twice on purpose. The built-in **Transform** (`razor.transform`) moves the clip itself. The **Transform** effect (`razor.distort.transform`) does the same thing as a stackable effect, which is what you want on an adjustment layer for a zoom or a shake across several clips.
 
+## The packs
+
+- **Reels pack** (`razor.extra.*`): the effects, transitions and generators short-form video uses. Effects like RGB Split, Glitch, VHS, Camera Shake, Zoom Punch, Light Leak, Lens Flare, Duotone, Halftone, Speed Lines, Tilt-Shift, Flash and Strobe. Transitions like Whip Pan, Spin, Shape Wipe (circle, diamond, star, heart), Doors, Ink, Slide Bounce and 3D Flip. Generators like Animated Gradient, Film Grain Overlay, Bokeh and Grid. They all run live on your GPU. Outline Glow needs a clip with transparency, like a keyed shot or an AI cutout.
+- **Audio pack**: Pitch Shift, Multiband Compressor, Transient Shaper, Vocal Enhancer, Telephone / Radio, Loudness Match, Sidechain Ducker, Stereo Width, Mono Maker, Chorus, Flanger, Phaser, Saturation, Bitcrusher, Low and High Shelf, Notch and Room Tone Fill. They all run live on your PC.
+
+## AI audio: Enhance Speech and Isolate Voice
+
+- **Enhance Speech** makes dialogue sound clean and close-miked: noise, hum and room echo go. Use it on talking clips, not music. Strength is 80% to start.
+- **Isolate Voice** splits a clip into voice and everything else, then lets you set each level. Background at -30 dB is the start; -96 removes it. **Fast** quality (default) runs faster than real time. **Best** is slower but cleaner.
+
+Both run on the render helper, working on the clip's source sound before speed and other effects. Until the helper has rendered a section, that section plays the original audio and the clip shows as rendering, so playback never stops. Moving the sliders afterwards is instant: nothing renders again, except changing Isolate Voice's quality. Use one of the two per clip. If a clip has both, only the first one counts.
+
+## Color on a slow GPU
+
+When a clip has several color effects in a row (Basic Correction, Wheels, Curves, a LUT and so on), Razor draws them in one pass instead of one per effect, up to 16 at a time. On the R7 that's the difference between a grade that plays and one that stutters. It's automatic, and it looks the same either way. The first time you use a new combination it takes a moment to prepare in the background, and the effects draw one by one until it's ready.
+
 ## Things that aren't in the registry
 
 These are part of Razor but aren't effects, so they don't appear in the tables:
@@ -41,7 +57,8 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 - **Auto ducking** isn't an effect you add. You pick the music track and the voice track, and Razor writes volume keyframes on the music. You can then move or delete those keyframes like any others. The defaults: the music drops 12 dB, takes 250 ms to go down, 600 ms to come back up, and stays down through pauses shorter than 1.2 seconds so it doesn't bob. With no transcript, Razor finds the talking by listening for activity on the voice track. See `Ask AI.md` for "duck the music".
 - **Speed, reverse and freeze frames** are clip properties, not effects. See `Editing.md`.
 - **Scopes** (waveform, vectorscope, RGB parade, histogram) and the before and after split view are viewers on the Color page, not effects. They never change your picture.
-- **Loudness normalize** measures the clip or the mix and sets its gain to hit a target, -14 LUFS for social by default, without pushing the true peak over the ceiling.
+- **Loudness normalize** measures the clip or the mix and sets its gain to hit a target, -14 LUFS for social by default, without pushing the true peak over the ceiling. The export settings can normalize too: see `Exporting.md`.
+- **Title templates and the Speech Generator** are in `Editing.md`.
 
 ## The list
 
@@ -49,7 +66,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 
 ### Everything at a glance
 
-120 entries in the registry.
+121 entries in the registry.
 
 | Name | Id | Section | Helper pass |
 |---|---|---|---|
@@ -143,6 +160,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Bokeh | `razor.extra_gen.bokeh` | Generators |  |
 | Grid | `razor.extra_gen.grid` | Generators |  |
 | Gain | `razor.audio.gain` | Audio effects |  |
+| Audio Channels | `razor.audio.channels` | Audio effects |  |
 | Parametric EQ | `razor.audio.eq` | Audio effects |  |
 | Compressor | `razor.audio.compressor` | Audio effects |  |
 | Limiter | `razor.audio.limiter` | Audio effects |  |
@@ -530,7 +548,7 @@ Quick scale pulse on each beat: the picture jumps bigger with a zoom blur and ea
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Beat Times | "0" | text | no | Seconds from the clip start, separated by commas, e.g. "0, 0.48, 0.96". With BPM set, the first time is where the pulse starts. |
-| BPM | 0 | 0 to 200 (slider), 0 to 400 typed | no | 0 uses only the Beat Times list; above 0 pulses on every beat at this tempo. |
+| BPM | 0 | 0 to 200 BPM (slider), 0 to 400 typed | no | 0 uses only the Beat Times list; above 0 pulses on every beat at this tempo. |
 | Amount | 12 | 0 to 40 % (slider), 0 to 100 typed | yes | How much bigger the picture gets on the hit. |
 | Decay | 0.25 | 0 to 5 s | yes | Seconds to ease back to normal size. |
 | Zoom Blur | 50 | 0 to 200 % | yes |  |
@@ -574,7 +592,7 @@ Cinematic bars: covers the picture outside a target aspect ratio. Bars go top an
 
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
-| Aspect Ratio | 2.39 | 0.5 to 3 (slider), 0.2 to 5 typed | yes | Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625. |
+| Aspect Ratio | 2.39 | 0.5 to 3 :1 (slider), 0.2 to 5 typed | yes | Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625. |
 | Bar Color | #000000 | color | yes |  |
 | Opacity | 100 | 0 to 100 % | yes |  |
 | Edge Softness | 0 | 0 to 40 px (slider), 0 to 200 typed | yes |  |
@@ -1090,7 +1108,7 @@ The outgoing shot spins away with rotational blur and the next spins in to land 
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Rotation | clockwise | clockwise, counterclockwise | no |  |
-| Turns | 0.5 | 0.1 to 3 | yes | Total turns across the transition. |
+| Turns | 0.5 | 0.1 to 3 turns | yes | Total turns across the transition. |
 | Center | 0.5, 0.5 | x, y in frame units | yes |  |
 | Blur | 100 | 0 to 200 % | yes |  |
 
@@ -1378,6 +1396,16 @@ Plain gain in dB.
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Gain | 0 | -96 to 24 dB | yes |  |
+
+#### Audio Channels
+
+`razor.audio.channels`, Audio
+
+Which source channels the clip plays (Clip > Audio Channels): stereo as recorded, left or right on both sides (one mic per channel), mono (both summed) or swap.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Channels | stereo | stereo, left, right, mono, swap | no | stereo, left, right, mono or swap. |
 
 #### Parametric EQ
 

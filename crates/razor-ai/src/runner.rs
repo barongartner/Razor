@@ -377,7 +377,7 @@ impl Runner {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child: Child = cmd.spawn().map_err(|e| format!("can't start {}: {e}", self.cfg.claude.display()))?;
+        let mut child: Child = cmd.spawn().map_err(|e| format!("Can't start Claude ({}): {e}", self.cfg.claude.display()))?;
         let pid = child.id();
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().unwrap();
@@ -441,7 +441,7 @@ impl Runner {
                     s.rolled_back = true;
                     let tail = s.stderr_tail.trim().to_string();
                     drop(s);
-                    let msg = if tail.is_empty() { "claude exited before finishing".to_string() } else { format!("claude exited: {}", last_lines(&tail, 6)) };
+                    let msg = if tail.is_empty() { "Claude stopped before finishing".to_string() } else { format!("Claude stopped: {}", last_lines(&tail, 6)) };
                     let _ = tx.send(AiEvent::Error(msg));
                     if let Some(n) = &notify {
                         n();

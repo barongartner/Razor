@@ -137,7 +137,7 @@ fn per_pass(g: &Gpu, effects: &[ResolvedEffect], input: &Frame, scale: f32) -> F
     let mut cur = Frame::new(g, input.width, input.height, "a");
     let mut src: Option<Frame> = None;
     for e in effects {
-        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool, frame: [0.0; 4] };
         let pass = kit().0.iter().find(|p| p.kinds().contains(&e.kind.as_str())).unwrap();
         pass.apply(&mut ctx, e, src.as_ref().unwrap_or(input), &cur).unwrap();
         let next = Frame::new(g, input.width, input.height, "b");
@@ -152,7 +152,7 @@ fn fused(g: &Gpu, effects: &[ResolvedEffect], input: &Frame, scale: f32) -> (Fra
     let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("fused") });
     let mut pool = TexturePool::default();
     let stats = {
-        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool, frame: [0.0; 4] };
         kit().1.apply(&mut ctx, effects, input, &out).unwrap()
     };
     g.queue.submit([enc.finish()]);
@@ -532,7 +532,7 @@ fn background_compile_falls_back_to_exact_passes() {
         let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         let mut pool = TexturePool::default();
         let stats = {
-            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool: &mut pool, frame: [0.0; 4] };
             fg.apply(&mut ctx, &chain, &input, &out).unwrap()
         };
         g.queue.submit([enc.finish()]);
@@ -573,7 +573,7 @@ fn savings_at_1080p() {
         let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         let mut stats = FusedStats::default();
         for _ in 0..n {
-            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool };
+            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: razor_core::Time::ZERO, rate: Rate::FPS_30, pool, frame: [0.0; 4] };
             if fusedp {
                 stats = kit().1.apply(&mut ctx, chain, &input, &out).unwrap();
             } else {

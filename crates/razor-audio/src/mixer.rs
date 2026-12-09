@@ -578,7 +578,7 @@ fn segments_sum(env: &Env, tr: &mut TrackNode, work: &mut Work, t: i64, n: usize
 fn render_segment(env: &Env, s: &mut SegNode, work: &mut Work, t: i64, n: usize) {
     let lat = s.fx.latency as i64;
     let map = SourceMap { speed: &s.seg.speed, source_in: s.seg.source_in, duration: s.seg.duration, rate: env.rate, offset: s.offset };
-    let reader = SourceReader { provider: env.provider, source: &s.seg.source, rate: env.rate, channels: env.channels };
+    let reader = SourceReader { provider: env.provider, source: &s.seg.source, rate: env.rate, channels: env.channels, segment: Some(&s.seg) };
     let start = s.seg.start;
     let item_t = |ts: i64| Time::from_samples(ts, env.rate) - start;
     if s.expected != Some(t) {

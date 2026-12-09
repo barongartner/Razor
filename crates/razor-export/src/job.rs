@@ -9,7 +9,7 @@
 //! is exactly what razor-cli reads, and razor-cli ignores the extras it doesn't know:
 //!
 //! ```json
-//! {"project": "/home/baron/razor/jobs/Reel-1733/project.razor",
+//! {"project": "/home/baron/razor/jobs/Reel-1733/project.razorproj",
 //!  "remap": [["C:\\Users\\Baron\\Videos\\a.mov", "/home/baron/razor/media/export/9f3c.../a.mov"]],
 //!  "preset": { ...razor_export::Preset... },
 //!  "range": [0.0, 30.0],
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn job_round_trips_and_is_a_helper_job() {
         let p = preset::find(&preset::builtin(), "youtube_1080p").unwrap().clone();
-        let mut job = ExportJob::new("test", "/home/baron/razor/jobs/t/project.razor", &p, "out.mp4");
+        let mut job = ExportJob::new("test", "/home/baron/razor/jobs/t/project.razorproj", &p, "out.mp4");
         job.job.remap.push(r"C:\Users\Baron\Videos\a.mov", "/home/baron/razor/media/export/k/a.mov");
         job.set_range(TimeRange::new(Time::from_frames(31, razor_core::Rate::FPS_29_97), Time::from_secs(3.0)));
         job.job.sequence = Some("s3".into());
@@ -320,7 +320,7 @@ mod tests {
     fn reads_the_helper_side_minimal_job() {
         // What razor-cli's tests write: no razor-export extras.
         let j = format!(
-            r#"{{"project":"C:\\Users\\Baron\\Documents\\Reel.razor","remap":[["C:\\Users\\Baron","/home/baron/x"]],"preset":{},"range":null,"output":"C:\\Users\\Baron\\Videos\\NEW\\Reel.mp4","sequence":"3"}}"#,
+            r#"{{"project":"C:\\Users\\Baron\\Documents\\Reel.razorproj","remap":[["C:\\Users\\Baron","/home/baron/x"]],"preset":{},"range":null,"output":"C:\\Users\\Baron\\Videos\\NEW\\Reel.mp4","sequence":"3"}}"#,
             serde_json::to_string(&preset::builtin()[0]).unwrap()
         );
         let job: ExportJob = serde_json::from_str(&j).unwrap();

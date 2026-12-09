@@ -70,6 +70,14 @@ pub fn descriptors() -> Vec<EffectDescriptor> {
     vec![
         EffectDescriptor::new("razor.audio.gain", "Gain", EffectKind::Audio, Category::Audio, "Plain gain in dB.")
             .param(ParamDescriptor::db("gain", "Gain", 0.0, -96.0, 24.0)),
+        EffectDescriptor::new(
+            "razor.audio.channels",
+            "Audio Channels",
+            EffectKind::Audio,
+            Category::Audio,
+            "Which source channels the clip plays (Clip > Audio Channels): stereo as recorded, left or right on both sides (one mic per channel), mono (both summed) or swap.",
+        )
+        .param(ParamDescriptor::choice("mode", "Channels", crate::ops::CHANNEL_MODES, "stereo").help("stereo, left, right, mono or swap.")),
         eq(),
         EffectDescriptor::new(
             "razor.audio.compressor",

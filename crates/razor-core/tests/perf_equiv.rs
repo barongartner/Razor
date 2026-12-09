@@ -632,7 +632,7 @@ fn streamed_save_writes_what_to_json_returns() {
     }
     let dir = std::env::temp_dir().join(format!("razor-perf-equiv-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("p.razor");
+    let path = dir.join("p.razorproj");
     p.save(&path).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     let _ = std::fs::remove_dir_all(&dir);

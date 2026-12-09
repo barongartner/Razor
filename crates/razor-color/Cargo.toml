@@ -4,11 +4,18 @@ edition.workspace = true
 version.workspace = true
 description = "Color correction, wheels, curves, LUTs, HSL qualifier, match color and scopes on the GPU."
 
+[features]
+# The GPU passes, scopes and GPU stats. Without it the crate is the CPU color math only
+# (math, looks, cube files, frame stats from pixels, the Auto Color and Match Color solvers),
+# which razor-ai uses without pulling in wgpu.
+default = ["gpu"]
+gpu = ["dep:razor-gpu", "dep:wgpu", "dep:bytemuck"]
+
 [dependencies]
 razor-core = { path = "../razor-core" }
-razor-gpu = { path = "../razor-gpu" }
-wgpu = "30"
-bytemuck = { version = "1", features = ["derive"] }
+razor-gpu = { path = "../razor-gpu", optional = true }
+wgpu = { version = "30", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 anyhow = "1"
 
 [dev-dependencies]

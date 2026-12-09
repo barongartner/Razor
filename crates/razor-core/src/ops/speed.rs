@@ -106,7 +106,18 @@ pub fn local_ranges_for_source(item: &Item, src: TimeRange) -> Vec<TimeRange> {
     }
     let last = &k[k.len() - 1];
     if last.t < dur {
-        hold(&mut out, last.t, dur, last.source);
+        // Past the last key the clip plays on at the speed it ended on.
+        let r = speed.remap_end_rate();
+        let ta = last.t.max(Time::ZERO);
+        if r == 0.0 {
+            hold(&mut out, ta, dur, last.source);
+        } else if r > 0.0 {
+            let (a, b) = (first_true(ta, dur, |t| f(t) >= lo), first_true(ta, dur, |t| f(t) >= hi));
+            push_range(&mut out, a, b, dur);
+        } else {
+            let (a, b) = (first_true(ta, dur, |t| f(t) < hi), first_true(ta, dur, |t| f(t) < lo));
+            push_range(&mut out, a, b, dur);
+        }
     }
     out
 }
@@ -161,8 +172,19 @@ pub fn local_times_for_source(item: &Item, s: Time) -> Vec<Time> {
         }
     }
     let last = &k[k.len() - 1];
-    if last.source == o {
-        push(last.t.max(Time::ZERO));
+    let r = speed.remap_end_rate();
+    if r == 0.0 {
+        if last.source == o {
+            push(last.t.max(Time::ZERO));
+        }
+    } else if last.t < dur {
+        let ta = last.t.max(Time::ZERO);
+        if (r > 0.0 && o >= f(ta)) || (r < 0.0 && o <= f(ta)) {
+            let t = if r > 0.0 { first_true(ta, dur, |t| f(t) >= o) } else { first_true(ta, dur, |t| f(t) <= o) };
+            if t < dur {
+                push(t);
+            }
+        }
     }
     out
 }
@@ -575,6 +597,51 @@ mod tests {
         assert!(close(it.source_time(r[0].start).unwrap(), secs(1.0), 1.0));
         assert!(close(it.source_time(r[0].end).unwrap(), secs(2.0), 1.0));
         assert_valid(&p);
+    }
+
+    #[test]
+    fn lengthening_a_ramp_plays_on_at_its_end_speed() {
+        use crate::ops::{Edge, TrimMode};
+        let (mut p, seq, m) = project();
+        // Source 0..4 of a 20 s file: 100% easing down to 32% at 2 s, then 32% to the end.
+        let id = clip(&mut p, seq, m, (0.0, 4.0), 0.0);
+        p.set_speed_ramp(seq, id, &[(Time::ZERO, 100.0, Interp::Linear), (secs(2.0), 32.0, Interp::Hold)]).unwrap();
+        let it = p.sequence(seq).unwrap().item(id).unwrap().clone();
+        let (d0, end0) = (it.duration, it.source_time(it.duration).unwrap());
+        assert!((it.speed().unwrap().remap_end_rate() - 0.32).abs() < 1e-6);
+        // Lengthen the tail by 2 s: the new part plays at 32%, it doesn't freeze.
+        let got = p.trim(seq, id, Edge::Tail, secs(2.0), TrimMode::Normal).unwrap();
+        assert_eq!(got, secs(2.0));
+        let it = p.sequence(seq).unwrap().item(id).unwrap().clone();
+        assert_eq!(it.duration, d0 + secs(2.0));
+        let a = it.source_time(d0 + secs(0.5)).unwrap();
+        let b = it.source_time(d0 + secs(1.5)).unwrap();
+        assert!(close(b - a, secs(0.32), 1.0), "{}", (b - a).secs());
+        assert!(close(it.source_time(it.duration).unwrap(), end0 + secs(0.64), 1.0));
+        // Source to timeline mapping follows the extension too.
+        let s = end0 + secs(0.32);
+        let t = local_times_for_source(&it, s);
+        assert_eq!(t.len(), 1);
+        assert!(close(t[0], d0 + secs(1.0), 1.0), "{:?}", t);
+        let r = local_ranges_for_source(&it, TimeRange::new(end0, end0 + secs(0.32)));
+        assert_eq!(r.len(), 1);
+        assert!(close(r[0].end, d0 + secs(1.0), 1.0));
+        // Extending stops where the media runs out (20 s of source at 32%).
+        let got = p.trim(seq, id, Edge::Tail, secs(100.0), TrimMode::Normal).unwrap();
+        assert!(got < secs(100.0));
+        let it = p.sequence(seq).unwrap().item(id).unwrap().clone();
+        assert!(close(it.source_time(it.duration).unwrap(), secs(20.0), 40.0), "{}", it.source_time(it.duration).unwrap().secs());
+        assert_valid(&p);
+
+        // A ramp that ends on a hold (freeze) stays frozen when lengthened.
+        let id2 = clip(&mut p, seq, m, (0.0, 4.0), 200.0);
+        p.set_speed_ramp(seq, id2, &[(Time::ZERO, 100.0, Interp::Hold), (secs(1.0), 0.0, Interp::Hold)]).unwrap();
+        let it = p.sequence(seq).unwrap().item(id2).unwrap().clone();
+        let held = it.source_time(it.duration).unwrap();
+        p.trim(seq, id2, Edge::Tail, secs(2.0), TrimMode::Normal).unwrap();
+        let it = p.sequence(seq).unwrap().item(id2).unwrap().clone();
+        assert_eq!(it.source_time(it.duration).unwrap(), held);
+        assert_eq!(it.source_time(it.duration - secs(1.0)).unwrap(), held);
     }
 
     #[test]

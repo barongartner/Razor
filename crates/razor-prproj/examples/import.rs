@@ -1,6 +1,6 @@
 //! Open .prproj files and print what came across.
 //!
-//! `cargo run -p razor-prproj --example import -- [--timeline] [--json out.razor] <file.prproj>...`
+//! `cargo run -p razor-prproj --example import -- [--timeline] [--json out.razorproj] <file.prproj>...`
 
 use razor_core::*;
 

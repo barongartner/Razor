@@ -1,0 +1,20 @@
+[package]
+name = "egui_dock"
+description = "Docking system for egui (vendored 0.23.0, patched for Razor; see RAZOR.md)"
+authors = ["lain-dono", "Adam Gasior (Adanos020)"]
+version = "0.23.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/anhosh/egui_dock"
+
+[features]
+default = []
+serde = ["dep:serde", "egui/serde"]
+
+[dependencies]
+egui = { version = "0.38", default-features = false }
+serde = { version = "1", optional = true, features = ["derive"] }
+duplicate = "2.0"
+paste = "1.0"
+thiserror = "2.0.18"
