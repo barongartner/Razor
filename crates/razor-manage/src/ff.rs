@@ -29,9 +29,16 @@ impl Tools {
         Tools { ffmpeg: tool("ffmpeg"), ffprobe: tool("ffprobe") }
     }
 
+    /// FFmpeg tools run at below-normal priority with two threads, so checks and cuts never
+    /// get in the way of the app (or anything else Baron is doing).
     pub(crate) fn cmd(&self, exe: &Path) -> Command {
         let mut c = Command::new(exe);
         no_window(&mut c);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000 | 0x0000_4000);
+        }
         c
     }
 
@@ -484,6 +491,8 @@ pub fn thumbs(tools: &Tools, path: &Path, pr: &Probe, from: Time, count: usize) 
         "-nostdin".into(),
         "-v".into(),
         "info".into(),
+        "-threads".into(),
+        "2".into(),
         "-copyts".into(),
         "-ss".into(),
         secs_arg(pr.seek_arg(from)),
@@ -542,6 +551,8 @@ pub fn thumbs(tools: &Tools, path: &Path, pr: &Probe, from: Time, count: usize) 
     }
     let size = THUMB_W * THUMB_H;
     let n = raw.len() / size;
+    // The filter can see one frame more than the encoder writes with -frames:v.
+    pts.truncate(n);
     if pts.len() != n {
         return Err(ManageError::Tool(format!("ffmpeg gave {n} frames but {} timestamps for {}", pts.len(), path.display())));
     }
