@@ -270,7 +270,7 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Premiere Pro's default layout, plus Razor's pages on Shift+1 to Shift+5.
+    /// Premiere Pro's default layout, plus Razor's pages on Shift+1 to Shift+6 (Media, Cut, Edit, Color, Audio, Export).
     pub fn premiere() -> Keymap {
         use Action::*;
         let k = KeyCombo::new;
