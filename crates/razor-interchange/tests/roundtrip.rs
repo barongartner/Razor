@@ -169,7 +169,12 @@ const RATES: [Rate; 3] = [Rate::FPS_29_97, Rate::FPS_23_976, Rate::FPS_30];
 #[test]
 fn edl_round_trip() {
     for rate in RATES {
-        let fx = cut_project(rate);
+        let mut fx = cut_project(rate);
+        let fps = rate.nominal_fps() as i64;
+        let seq = fx.seq;
+        // Locators: one over V1, one in the V1 gap (lands on the music event).
+        fx.p.add_marker(seq, fx.f(fps + 3), "Intro", MarkerKind::Standard, Label::Red).unwrap();
+        fx.p.add_marker(seq, fx.f(7 * fps + 15), "Gap Note", MarkerKind::Standard, Label::Green).unwrap();
         let out = edl::export(&fx.p, fx.seq, &edl::EdlOptions::default()).unwrap();
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
         if rate == Rate::FPS_29_97 {
@@ -526,5 +531,12 @@ fn write_samples() {
         write(&format!("Cut {tag}.otio"), &otio::export(&cut.p, cut.seq).unwrap().text);
         write(&format!("Cut {tag}.fcpxml"), &fcpxml::export(&cut.p, cut.seq, &Default::default()).unwrap().text);
         write(&format!("Cut {tag}.xml"), &xmeml::export(&cut.p, cut.seq, &Default::default()).unwrap().text);
+        // OpenTimelineIO's CMX reader refuses a dissolve from black on event 1; this one has
+        // no head fade so the rest can be checked with it.
+        let mut nf = cut_project(rate);
+        let v1 = nf.v[0];
+        let head = nf.p.sequence(nf.seq).unwrap().track(v1).unwrap().transitions.iter().find(|x| x.at == Time::ZERO).unwrap().id;
+        nf.p.remove_transition(nf.seq, head).unwrap();
+        write(&format!("Cut No Head Fade {tag}.edl"), &edl::export(&nf.p, nf.seq, &Default::default()).unwrap().text);
     }
 }

@@ -255,6 +255,31 @@ fn track_events(ctx: &mut Ctx, t: &XTrack, chan: Chan) -> Vec<Event> {
     evs
 }
 
+fn loc_color(l: Label) -> &'static str {
+    match l {
+        Label::Red | Label::None => "RED",
+        Label::Orange | Label::Yellow => "YELLOW",
+        Label::Green => "GREEN",
+        Label::Cyan => "CYAN",
+        Label::Blue => "BLUE",
+        Label::Purple | Label::Pink => "MAGENTA",
+        Label::Gray => "WHITE",
+    }
+}
+
+fn loc_label(s: &str) -> Option<Label> {
+    Some(match s.to_ascii_uppercase().as_str() {
+        "RED" => Label::Red,
+        "YELLOW" => Label::Yellow,
+        "GREEN" => Label::Green,
+        "CYAN" => Label::Cyan,
+        "BLUE" => Label::Blue,
+        "MAGENTA" => Label::Purple,
+        "WHITE" | "BLACK" => Label::Gray,
+        _ => return None,
+    })
+}
+
 /// Write a timeline as a CMX 3600 EDL.
 pub fn write(tl: &Timeline, opts: &EdlOptions) -> Exported {
     let rate = tl.rate;
@@ -285,6 +310,24 @@ pub fn write(tl: &Timeline, opts: &EdlOptions) -> Exported {
     events.sort_by_key(|e| (e.lines[0].rec.0, e.chan));
     let rec0 = tc_to_frames(&format!("{:02}:00:00:00", opts.record_start_hours), rate, Some(drop)).unwrap_or(0);
     let tc = |f: i64| frames_to_tc(f, rate, drop);
+    // Sequence markers as Avid locators on the event they fall in (video first).
+    for m in &tl.markers {
+        let f = m.time.frame_round(rate);
+        let hit = events
+            .iter()
+            .position(|e| e.chan == Chan::V && e.lines.last().map(|l| f >= l.rec.0 && f < l.rec.1).unwrap_or(false))
+            .or_else(|| events.iter().position(|e| e.lines.last().map(|l| f >= l.rec.0 && f < l.rec.1).unwrap_or(false)));
+        match hit {
+            Some(i) => {
+                let name: String = m.name.chars().filter(|c| !c.is_control()).collect();
+                events[i].comments.push(format!("LOC: {} {:<7} {}", tc(f + rec0), loc_color(m.color), name));
+            }
+            None => ctx.warnings.push(format!("marker \"{}\" isn't over any clip; left out of the EDL", m.name)),
+        }
+    }
+    if tl.markers.iter().any(|m| m.kind != MarkerKind::Standard) {
+        ctx.warnings.push("EDL locators don't have chapter or to-do markers; written as plain markers".into());
+    }
     let mut s = String::new();
     let title: String = tl.name.chars().filter(|c| !c.is_control()).take(70).collect();
     s.push_str(&format!("TITLE: {title}\n"));
@@ -317,7 +360,9 @@ pub fn write(tl: &Timeline, opts: &EdlOptions) -> Exported {
         }
         for (reel, fps, src) in &e.m2 {
             let sp = if *fps < 0.0 { format!("-{:05.1}", -fps) } else { format!("{:05.1}", fps) };
-            s.push_str(&format!("M2   {:<8} {:>6}                {}\n", reel, sp, tc(*src)));
+            // Colons only: CMX writes the M2 entry point that way and some readers
+            // (OpenTimelineIO) reject anything else. FCM says whether it's drop frame.
+            s.push_str(&format!("M2   {:<8} {:>6}                {}\n", reel, sp, tc(*src).replace(';', ":")));
         }
         for c in &e.comments {
             s.push_str(&format!("* {c}\n"));
@@ -357,6 +402,8 @@ struct RGroup {
     to_name: Option<String>,
     source_file: Option<String>,
     extra_chans: Vec<Chan>,
+    /// Locators: record frame, color, name.
+    locs: Vec<(i64, Option<Label>, String)>,
 }
 
 fn parse_chans(f: &str) -> Option<Vec<Chan>> {
@@ -374,6 +421,16 @@ fn parse_chans(f: &str) -> Option<Vec<Chan>> {
         "NONE" => vec![],
         _ => return None,
     })
+}
+
+/// M2 speeds are frames per second. Apps differ on NTSC: 2x at 29.97 is written 060.0
+/// (nominal, what Razor writes) or 059.9/059.94 (actual). Take whichever reading lands on a
+/// clean speed.
+fn m2_speed(fps: f64, rate: Rate) -> f64 {
+    let cands = [fps / rate.nominal_fps() as f64, fps / rate.fps()];
+    let nice = |s: f64| (s * 100.0).round() / 100.0;
+    let best = cands.iter().copied().min_by(|a, b| (a - nice(*a)).abs().total_cmp(&(b - nice(*b)).abs())).unwrap();
+    if (best - nice(best)).abs() <= 0.002 * best.abs().max(0.01) { nice(best) } else { best }
 }
 
 fn is_black(reel: &str) -> bool {
@@ -425,6 +482,22 @@ fn parse_text(text: &str, rate: Rate) -> Result<Parsed> {
                 g.to_name = Some(val("TO CLIP NAME"));
             } else if cu.starts_with("SOURCE FILE") {
                 g.source_file = Some(val("SOURCE FILE"));
+            } else if cu.starts_with("FROM CLIP") || cu.starts_with("FROM FILE") {
+                // Avid / OpenTimelineIO / Nucoda style media paths.
+                g.source_file.get_or_insert(val("FROM CLIP"));
+            } else if let Some(rest) = cu.strip_prefix("LOC").map(|_| c[3..].trim().trim_start_matches(':').trim()) {
+                // `LOC: 01:00:01:00 RED     name`
+                let mut parts = rest.splitn(2, char::is_whitespace);
+                let tc = parts.next().unwrap_or("");
+                let rest = parts.next().unwrap_or("").trim();
+                if let Some(f) = tc_to_frames(tc, rate, Some(drop)) {
+                    let (color, name) = match rest.split_once(char::is_whitespace) {
+                        Some((c, n)) if loc_label(c).is_some() => (loc_label(c), n.trim().to_string()),
+                        _ if loc_label(rest).is_some() => (loc_label(rest), String::new()),
+                        _ => (None, rest.to_string()),
+                    };
+                    g.locs.push((f, color, name));
+                }
             } else if cu.starts_with("CLIP NAME") {
                 g.from_name.get_or_insert(val("CLIP NAME"));
             }
@@ -516,7 +589,6 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
     let p = parse_text(text, rate)?;
     let mut warnings = p.warnings;
     let drop = p.drop && can_drop(rate);
-    let fps = rate.nominal_fps() as f64;
     let (w, h) = opts.size.unwrap_or((project.settings.default_sequence.width, project.settings.default_sequence.height));
     let mut tl = Timeline::new(if p.title.is_empty() { "EDL".to_string() } else { p.title.clone() }, w, h, rate);
     tl.video.push(XTrack::new("V1"));
@@ -620,7 +692,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
                 (g.from_name.as_deref(), None)
             };
             let speed_fps = g.m2.iter().find(|(r, _)| r.eq_ignore_ascii_case(&l.reel)).map(|m| m.1);
-            let rate_x = speed_fps.map(|f| f / fps).unwrap_or(1.0);
+            let rate_x = speed_fps.map(|f| m2_speed(f, rate)).unwrap_or(1.0);
             let start = tf(l.rec.0 - rec0);
             let duration = tf(l.rec.1 - rec0) - start;
             for &c in &chans {
@@ -725,6 +797,11 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Time
             m.audio_channels = 2;
         }
     }
+    for g in &p.groups {
+        for (f, color, name) in &g.locs {
+            tl.markers.push(XMarker { time: tf(f - rec0), duration: Time::ZERO, name: name.clone(), note: String::new(), color: color.unwrap_or(Label::None), kind: MarkerKind::Standard });
+        }
+    }
     tl.sort();
     tl.auto_link();
     Ok((tl, warnings))
@@ -738,4 +815,36 @@ pub fn import(text: &str, project: &mut Project, opts: &ImportOptions) -> Result
     all.append(&mut rep.warnings);
     rep.warnings = all;
     Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m2_speeds_from_any_app() {
+        let r = Rate::FPS_29_97;
+        assert_eq!(m2_speed(60.0, r), 2.0);
+        assert_eq!(m2_speed(59.94, r), 2.0);
+        assert_eq!(m2_speed(59.9, r), 2.0);
+        assert_eq!(m2_speed(-30.0, r), -1.0);
+        assert_eq!(m2_speed(15.0, Rate::FPS_30), 0.5);
+        assert_eq!(m2_speed(0.0, Rate::FPS_30), 0.0);
+        assert!((m2_speed(10.0, Rate::FPS_30) - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn short_reels_stay_unique() {
+        let mut tl = Timeline::new("t", 1920, 1080, Rate::FPS_30);
+        for p in [r"C:\a\IMG_1234.MOV", r"C:\a\IMG_1235.MOV", r"C:\a\Capital Building 1.mov", r"C:\a\Capital Building 2.mov", r"C:\b\Capital Building 1.mov"] {
+            tl.media_index(XMedia::new(p, file_name(p)));
+        }
+        let r = reel_names(&tl, ReelNames::Short8);
+        assert_eq!(r[..4], ["IMG_1234", "IMG_1235", "CAPITALB", "UILDING2"]);
+        let mut u = r.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), 5, "{r:?}");
+        assert!(r.iter().all(|x| x.len() <= 8));
+    }
 }

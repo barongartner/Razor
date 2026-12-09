@@ -272,17 +272,20 @@ impl W<'_> {
                 xi += 1;
             }
             let id = self.ids[&(video, ti, ci)].clone();
-            let head_tr = t.transitions.iter().any(|x| x.at == c.start);
-            let tail_tr = t.transitions.iter().any(|x| x.at == c.end());
-            let (start, end) = (if head_tr { -1 } else { self.f(c.start) }, if tail_tr { -1 } else { self.f(c.end()) });
+            let head_tr = t.transitions.iter().find(|x| x.at == c.start);
+            let tail_tr = t.transitions.iter().find(|x| x.at == c.end());
+            let (start, end) = (if head_tr.is_some() { -1 } else { self.f(c.start) }, if tail_tr.is_some() { -1 } else { self.f(c.end()) });
             match &c.content {
                 XContent::Media { media, stream, .. } => {
                     let m = &tl.media[*media];
                     let first = self.f(c.source_at(Time::ZERO).unwrap() + m.start_tc) - self.f(m.start_tc);
-                    let r = c.signed_rate();
-                    let n = self.f(c.end()) - self.f(c.start);
-                    let span = (n as f64 * r.abs()).round() as i64;
-                    let (src_in, src_out) = if r < 0.0 { (first - span, first) } else { (first, first + span.max(if r == 0.0 { 1 } else { 0 })) };
+                    // Next to a transition, in/out reach into it (FCP7 and Premiere read the
+                    // clip's media as running through the transition).
+                    let rec_a = head_tr.map(|x| x.at - x.before).unwrap_or(c.start);
+                    let rec_b = tail_tr.map(|x| x.at + x.after).unwrap_or(c.end());
+                    let sa = self.f(c.source_at(rec_a - c.start).unwrap());
+                    let sb = self.f(c.source_at(rec_b - c.start).unwrap());
+                    let (src_in, src_out) = if sa == sb { (sa, sa + 1) } else { (sa.min(sb), sa.max(sb)) };
                     self.w.open("clipitem", &[("id", &id)]);
                     self.w.leaf("masterclipid", &[], &format!("masterclip-{}", media + 1));
                     self.w.leaf("name", &[], &c.name);
@@ -582,11 +585,26 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
                     let Some(mut en) = num(it, "end") else { continue };
                     let src_in = num(it, "in").unwrap_or(0);
                     let src_out = num(it, "out").unwrap_or(src_in);
+                    // A -1 start or end sits on the cut of the transition next to it, and in/out
+                    // then reach into that transition: `head` and `tail` are how far.
+                    let (mut head, mut tail) = (0, 0);
                     if st < 0 {
-                        st = k.checked_sub(1).and_then(cut_at).map(|c| c.2).unwrap_or(if en >= 0 { en - (src_out - src_in) } else { 0 });
+                        match k.checked_sub(1).and_then(cut_at) {
+                            Some((tst, _, cut)) => {
+                                st = cut;
+                                head = cut - tst;
+                            }
+                            None => st = if en >= 0 { en - (src_out - src_in) } else { 0 },
+                        }
                     }
                     if en < 0 {
-                        en = cut_at(k + 1).map(|c| c.2).unwrap_or(st + (src_out - src_in));
+                        match cut_at(k + 1) {
+                            Some((_, ten, cut)) => {
+                                en = cut;
+                                tail = ten - cut;
+                            }
+                            None => en = st + (src_out - src_in),
+                        }
                     }
                     if en <= st {
                         continue;
@@ -713,10 +731,16 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
                             let k = it.path_text("sourcetrack/trackindex").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
                             XStream::Audio(k.saturating_sub(1))
                         };
-                        // in/out cover the source range in both directions; Razor's source_in is
-                        // its low end either way.
-                        zero = src_in;
-                        content = XContent::Media { media: rf.media, source_in: tf(src_in), speed: speed.clone(), stream };
+                        // in/out cover the source low to high in both directions, transition
+                        // overlaps included. Razor's source_in is the low end of the clip's own
+                        // part: past the head overlap going forward, past the tail one reversed.
+                        let overlap = if speed.reverse { tail } else { head };
+                        let source_in = tf(src_in) + tf(overlap).scale(speed.rate);
+                        zero = source_in.frame_round(rate);
+                        if speed.reverse {
+                            zero += ((en - st) as f64 * speed.rate).round() as i64;
+                        }
+                        content = XContent::Media { media: rf.media, source_in, speed: speed.clone(), stream };
                     }
                     let mut markers = Vec::new();
                     for mk in it.children_named("marker") {

@@ -217,7 +217,8 @@ impl<'a> Writer<'a> {
             let aid = id();
             let mut a: Vec<(&str, String)> = vec![("id", aid.clone()), ("name", crate::fileurl::file_stem(&m.name).to_string())];
             a.push(("start", rational(m.start_tc)));
-            let dur = if m.is_still() { Time::ZERO } else { m.duration.unwrap_or(used[i]) };
+            // Whole frames of the file's own rate (FCP wants frame-aligned times).
+            let dur = if m.is_still() { Time::ZERO } else { m.duration.unwrap_or(used[i]).floor_frame(m.rate.unwrap_or(tl.rate)) };
             a.push(("duration", rational(dur)));
             a.push(("hasVideo", if m.has_video { "1" } else { "0" }.into()));
             if m.has_video {
