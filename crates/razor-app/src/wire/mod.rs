@@ -48,6 +48,8 @@ pub fn cache_dir(p: &Project) -> PathBuf {
 
 pub struct Wire {
     pub rt: Arc<Runtime<GpuFrame>>,
+    /// The shared GPU device (offline renders: compare's before frame).
+    pub gpu: Gpu,
     pub visuals: visuals::Visuals,
     pub snapshot: hooks::Snapshot,
     /// The program frame on screen (the monitor sets it; scopes read it).
@@ -153,6 +155,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
 
     app.wire = Some(Wire {
         rt,
+        gpu: gpu.clone(),
         visuals: vis,
         snapshot,
         shown,

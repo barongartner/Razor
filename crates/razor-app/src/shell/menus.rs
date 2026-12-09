@@ -44,6 +44,8 @@ pub enum MenuCmd {
     Quit,
     /// Creative tools (templates, voiceover, smart edits, reframe, AI masks).
     Creative(crate::creative::MenuAction),
+    /// Version history, workspaces, ducking, recording (`crate::gaps`).
+    Gap(crate::gaps::Cmd),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -64,6 +66,9 @@ pub struct MenuState<'a> {
     pub loop_playback: bool,
     pub fullscreen: bool,
     pub frame_times: bool,
+    /// Saved workspace names and the current one (`crate::gaps::workspaces`).
+    pub workspaces: &'a [String],
+    pub workspace: &'a str,
 }
 
 // ---- menu data -----------------------------------------------------------------------------
@@ -172,6 +177,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.act(Action::Save, !busy);
             b.act(Action::SaveAs, !busy);
             b.cmd("Revert to Saved", MenuCmd::RevertToSaved, cx.project_path.is_some() && cx.dirty() && !busy);
+            b.cmd("Revert To...", MenuCmd::Gap(crate::gaps::Cmd::RevertTo), !busy);
             b.sep();
             b.sub("Import", |b| {
                 b.act_l(Action::Import, "Media...", true);
@@ -354,11 +360,11 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.cmd("Audio Mixer", MenuCmd::ShowPanel(pages::MIXER.into()), true);
             b.sep();
             b.todo("Normalize...");
-            b.todo("Auto Duck...");
+            b.cmd("Auto Duck...", MenuCmd::Gap(crate::gaps::Cmd::AutoDuck), !busy);
             b.todo("Enhance Speech");
             b.sep();
             b.act_l(Action::DefaultAudioTransition, "Apply Audio Transition", true);
-            b.todo("Record Voiceover...");
+            b.cmd("Record Voiceover...", MenuCmd::Gap(crate::gaps::Cmd::RecordVoiceover), !busy);
         }
         "View" => {
             b.act(Action::ZoomIn, true);
@@ -376,6 +382,24 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
         }
         "Window" => {
             b.sub("Workspaces", |b| {
+                use crate::gaps::{workspaces::DEFAULT, Cmd};
+                b.cmd_check(DEFAULT, MenuCmd::Gap(Cmd::Workspace(DEFAULT.into())), st.workspace == DEFAULT);
+                for n in st.workspaces {
+                    b.cmd_check(n.clone(), MenuCmd::Gap(Cmd::Workspace(n.clone())), st.workspace == n);
+                }
+                b.sep();
+                b.cmd("Save As Workspace...", MenuCmd::Gap(Cmd::WorkspaceSaveAs), true);
+                b.cmd("Reset Workspace", MenuCmd::Gap(Cmd::WorkspaceReset), true);
+                b.sub("Delete Workspace", |b| {
+                    if st.workspaces.is_empty() {
+                        b.todo("No Saved Workspaces");
+                    }
+                    for n in st.workspaces {
+                        b.cmd(n.clone(), MenuCmd::Gap(Cmd::WorkspaceDelete(n.clone())), true);
+                    }
+                });
+            });
+            b.sub("Pages", |b| {
                 for p in Page::ALL {
                     let keys = keymap.text(p.action());
                     b.push(p.label(), Some(MenuCmd::Act(p.action())), keys, Some(p == st.page));
@@ -828,7 +852,7 @@ mod tests {
     use razor_core::Project;
 
     fn st<'a>(panels: &'a [(String, bool)]) -> MenuState<'a> {
-        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false }
+        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false, workspaces: &[], workspace: "Default" }
     }
 
     #[test]

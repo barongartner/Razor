@@ -38,6 +38,13 @@ mod shell {
         pub const INSPECTOR: &str = "Inspector";
     }
 }
+/// `AppCtx::compare` belongs to the shell's program monitor; the panels never touch it.
+mod gaps {
+    pub mod compare {
+        #[derive(Default)]
+        pub struct Compare;
+    }
+}
 mod wire {
     pub fn cache_dir(_: &razor_core::Project) -> std::path::PathBuf {
         std::env::temp_dir().join("razor-panels-example")

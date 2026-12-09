@@ -26,7 +26,8 @@
 //!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
 //!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
-//!   `save:<file>` (File > Save to that path)
+//!   `save:<file>` (File > Save to that path), `gap:<step>` (version history, workspaces,
+//!   compare, auto duck, voiceover recording: see `gaps/script.rs`)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
 //!   `<shot>.<name>.png` without closing).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
@@ -510,6 +511,11 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        "gap" => {
+            if let Some(again) = crate::gaps::script::run(app, arg, ctx) {
+                return Some(Step::Do(again));
+            }
+        }
         "save" => {
             app.cx.project_path = Some(PathBuf::from(arg));
             app.save(false, ctx);

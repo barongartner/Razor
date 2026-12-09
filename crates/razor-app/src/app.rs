@@ -91,6 +91,8 @@ pub struct RazorApp {
     dropped: Vec<PathBuf>,
     /// Import from phone, Premiere import, Project Manager (dialogs/).
     pub dialogs: crate::dialogs::Dialogs,
+    /// Version history, workspaces, compare, ducking, recording (gaps/).
+    pub gaps: crate::gaps::Gaps,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -173,6 +175,7 @@ impl RazorApp {
             script: None,
             dropped: Vec::new(),
             dialogs: Default::default(),
+            gaps: Default::default(),
         };
         app.panels.extend(crate::dialogs::panels());
         crate::wire::install(&mut app, cc, gpu_ctx);
@@ -1053,6 +1056,7 @@ impl eframe::App for RazorApp {
         }
         self.handle_dropped_files(&ctx);
         self.handle_panel_drops(&ctx);
+        crate::gaps::record::keys(self, &ctx);
         {
             let _s = crate::profile::span("shortcuts");
             self.handle_shortcuts(&ctx);
@@ -1079,7 +1083,11 @@ impl eframe::App for RazorApp {
                         let open = self.docks.get(&self.page).is_some_and(|d| d.find_tab(&n).is_some());
                         (n, open)
                     }).collect();
+                    let ws_names: Vec<String> = self.settings.workspaces.keys().cloned().collect();
+                    let ws_cur = crate::gaps::workspaces::current(self);
                     let st = MenuState {
+                        workspaces: &ws_names,
+                        workspace: &ws_cur,
                         recent: &self.settings.recent,
                         panels: &names,
                         page: self.page,
@@ -1171,6 +1179,7 @@ impl eframe::App for RazorApp {
         }
         self.dialogs(&ctx);
         crate::dialogs::frame(self, &ctx);
+        crate::gaps::frame(self, &ctx);
         self.run_commands(&ctx);
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();

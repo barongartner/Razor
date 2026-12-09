@@ -56,6 +56,11 @@ pub fn autosave_dir() -> PathBuf {
     root().join("Autosave")
 }
 
+/// A copy of every manual save, newest `SAVED_KEEP` per project (File > Revert To...).
+pub fn versions_dir() -> PathBuf {
+    root().join("Versions")
+}
+
 pub fn settings_dir() -> PathBuf {
     root().join("Settings")
 }

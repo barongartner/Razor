@@ -62,6 +62,7 @@ impl RazorApp {
             MenuCmd::AddAdjustmentLayer => self.add_generated("New Adjustment Layer", move |p, track, at, d| p.add_adjustment_layer(seq, track, at, d)),
             MenuCmd::ToggleFrameTimes => self.show_frame_times = !self.show_frame_times,
             MenuCmd::Dialog(o) => crate::dialogs::request(ctx, o),
+            MenuCmd::Gap(c) => crate::gaps::menu(self, ctx, c),
             MenuCmd::UserGuide => match user_guide() {
                 Some(p) => {
                     if let Err(e) = open_file(&p) {

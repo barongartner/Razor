@@ -75,6 +75,9 @@ pub struct AppCtx {
 
     // Media dialogs (dialogs/): jobs, the render helper, analysis queue, footage search.
     pub media: crate::dialogs::Shared,
+
+    /// Before and after on the Color page's program monitor (gaps/compare.rs).
+    pub compare: crate::gaps::compare::Compare,
 }
 
 impl AppCtx {
@@ -100,6 +103,7 @@ impl AppCtx {
             highlight: Vec::new(),
             panels: Default::default(),
             media: Default::default(),
+            compare: Default::default(),
         }
     }
     /// Run an edit as one undo step. Errors go to the status bar.

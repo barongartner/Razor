@@ -63,6 +63,11 @@ impl IdCounter {
     pub(crate) fn bump_to(&self, v: u64) {
         self.0.fetch_max(v, std::sync::atomic::Ordering::Relaxed);
     }
+    /// `bump_to` for callers outside razor-core: replacing a whole project with an older copy
+    /// (restoring a version) keeps the current high-water mark so no id is handed out twice.
+    pub fn keep_at_least(&self, v: u64) {
+        self.bump_to(v);
+    }
 }
 impl Clone for IdCounter {
     fn clone(&self) -> Self {

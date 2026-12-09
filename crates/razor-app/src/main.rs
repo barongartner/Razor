@@ -20,6 +20,7 @@ mod creative;
 mod creative_shot;
 mod ctx;
 mod dialogs;
+mod gaps;
 mod icons;
 mod monitors;
 mod panel;
