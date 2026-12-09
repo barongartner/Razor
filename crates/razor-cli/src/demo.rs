@@ -78,6 +78,7 @@ pub fn add_media_clip(p: &mut Project, path: &str) -> MediaId {
         analysis: Default::default(),
         offline: false,
         markers: Vec::new(),
+        audio_role: None,
     });
     let s = p.active_sequence.expect("new projects have a sequence");
     let v1 = p.seq(s).expect("active sequence exists").video_tracks[0].id;

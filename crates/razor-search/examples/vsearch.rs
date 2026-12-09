@@ -72,6 +72,7 @@ fn probe(id: u64, path: &str) -> Result<MediaItem> {
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     })
 }
 

@@ -37,6 +37,7 @@ fn item(id: u64, name: &str, secs: f64) -> MediaItem {
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     }
 }
 
