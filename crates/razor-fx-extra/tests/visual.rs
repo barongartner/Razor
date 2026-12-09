@@ -313,3 +313,51 @@ fn timing_at_full_resolution() {
         eprintln!("{id:40} {ms:8.2} ms  {:5.1}x copy", ms / copy);
     }
 }
+
+/// A landscape clip on a vertical sequence: the picture is a band in the middle of a tall
+/// canvas with transparent bars above and below. The flare's light must sit on the picture at
+/// its normalized position, not at that position of the whole canvas (which is in the top bar).
+#[test]
+fn lens_flare_lands_on_the_picture_when_letterboxed() {
+    let (w, h) = (108u32, 192u32);
+    let band = (66u32, 127u32);
+    let mut img = Img::new(w, h);
+    for y in band.0..band.1 {
+        for x in 0..w {
+            img.set(x, y, [0.1, 0.1, 0.1, 1.0]);
+        }
+    }
+    let mut env = Env::new();
+    let input = env.upload(&img);
+    env.frame = [0.0, band.0 as f32, w as f32, (band.1 - band.0) as f32];
+    let e = fx(ids::LENS_FLARE, &[("position", Value::Vec2([0.5, 0.5])), ("ghosts", Value::Bool(false)), ("size", fl(120.0))]);
+    let out = env.effect_at(&e, &input, 0.1, t(0.0));
+    check("lens flare letterboxed", &out);
+    // The brightest pixel is the light: the middle of the picture, not the canvas middle row
+    // offset by the bars (and never in a bar).
+    let (mut best, mut at) = (-1.0f32, (0, 0));
+    for y in 0..h {
+        for x in 0..w {
+            let p = out.at(x, y);
+            if p[0] + p[1] + p[2] > best {
+                best = p[0] + p[1] + p[2];
+                at = (x, y);
+            }
+        }
+    }
+    let mid = (band.0 + band.1) / 2;
+    assert!(at.1.abs_diff(mid) <= 2 && at.0.abs_diff(w / 2) <= 2, "light at {at:?}, picture middle is ({}, {mid})", w / 2);
+    for y in (0..band.0).chain(band.1..h) {
+        for x in 0..w {
+            assert!(out.at(x, y)[3] < 0.002, "flare drew into the bar at ({x}, {y}): {:?}", out.at(x, y));
+        }
+    }
+    // Off-centre: 0.72 / 0.22 of the picture, which is inside the band.
+    let e = fx(ids::LENS_FLARE, &[("position", Value::Vec2([0.72, 0.22])), ("ghosts", Value::Bool(false))]);
+    let out = env.effect_at(&e, &input, 0.1, t(0.0));
+    let ly = band.0 as f32 + 0.22 * (band.1 - band.0) as f32;
+    let lx = 0.72 * w as f32;
+    let p = out.at(lx as u32, ly as u32);
+    let far = out.at(lx as u32, (band.1 - 2) as u32);
+    assert!(p[0] > far[0] + 0.2, "no light at the picture-relative position: {p:?} vs {far:?}");
+}

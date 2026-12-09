@@ -39,7 +39,7 @@ fn apply(e: &ResolvedEffect, input: &Frame, scale: f32) -> Frame {
     let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test") });
     let mut pool = TexturePool::default();
     {
-        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+        let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: input.width, height: input.height, scale, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool, frame: [0.0; 4] };
         let pass = all_passes().iter().find(|p| p.kinds().contains(&e.kind.as_str())).unwrap();
         pass.apply(&mut ctx, e, input, &output).unwrap();
     }

@@ -147,6 +147,7 @@ fn apply_to_frame(g: &Gpu, e: &ResolvedEffect, input: &Frame) -> Frame {
             local: Time::ZERO,
             rate: Rate::FPS_30,
             pool: &mut pool,
+            frame: [0.0; 4],
         };
         pass_for(&e.kind).apply(&mut ctx, e, input, &output).unwrap();
     }
@@ -711,7 +712,7 @@ fn pass_timings() {
         let t = Instant::now();
         let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         for _ in 0..n {
-            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool, frame: [0.0; 4] };
             pass_for(&e.kind).apply(&mut ctx, e, &frame, &out).unwrap();
         }
         g.queue.submit([enc.finish()]);

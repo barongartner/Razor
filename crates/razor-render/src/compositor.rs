@@ -464,7 +464,7 @@ impl Renderer {
                 let out = self.core.pool.get(&self.core.gpu, cw, ch);
                 gfx::begin(enc, &out.view, Some(wgpu::Color::TRANSPARENT));
                 let res = {
-                    let mut ctx = PassCtx { gpu: &self.core.gpu, encoder: enc, width: cw, height: ch, scale: g.scale, local: layer.local, rate: g.rate, pool: &mut self.core.pool };
+                    let mut ctx = PassCtx { gpu: &self.core.gpu, encoder: enc, width: cw, height: ch, scale: g.scale, local: layer.local, rate: g.rate, pool: &mut self.core.pool, frame: [0.0; 4] };
                     pass.apply(&mut ctx, effect, &out)
                 };
                 if let Err(e) = res {
@@ -500,7 +500,7 @@ impl Renderer {
                 let b = side(self, to, enc)?;
                 let out = self.core.pool.get(&self.core.gpu, cw, ch);
                 let res = {
-                    let mut ctx = PassCtx { gpu: &self.core.gpu, encoder: enc, width: cw, height: ch, scale: g.scale, local: layer.local, rate: g.rate, pool: &mut self.core.pool };
+                    let mut ctx = PassCtx { gpu: &self.core.gpu, encoder: enc, width: cw, height: ch, scale: g.scale, local: layer.local, rate: g.rate, pool: &mut self.core.pool, frame: [0.0; 4] };
                     pass.apply(&mut ctx, kind, params, *progress as f32, a.as_ref(), b.as_ref(), &out)
                 };
                 match res {
@@ -590,6 +590,7 @@ impl Renderer {
                     local: layer.local,
                     rate: g.rate,
                     pool: &mut self.core.pool,
+                    frame: [frame[0] as f32, frame[1] as f32, frame[2] as f32, frame[3] as f32],
                 };
                 pass.apply(&mut ctx, e_in, inp, &out)
             };

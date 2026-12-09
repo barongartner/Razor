@@ -205,10 +205,13 @@ impl VideoPass for ExtraFx {
                     kit.copy(ctx.encoder, input, output);
                     return Ok(());
                 }
+                // Position is normalized to the picture, not the canvas: a landscape clip on a
+                // vertical sequence keeps its light on the picture instead of in the bars.
                 let lp = p.v2("position");
-                buf[0] = [lp[0] * w, lp[1] * h, i, pct("streak", 3.0) * 0.5 * w.max(h * 0.5) + 1.0];
+                let [fx, fy, fw, fh] = ctx.picture();
+                buf[0] = [fx + lp[0] * fw, fy + lp[1] * fh, i, pct("streak", 3.0) * 0.5 * fw.max(fh * 0.5) + 1.0];
                 buf[1] = linear(p.color("color"));
-                buf[2] = [w * 0.5, h * 0.5, p.b("ghosts") as u32 as f32, (p.f("size") * sc).max(1.0)];
+                buf[2] = [fx + fw * 0.5, fy + fh * 0.5, p.b("ghosts") as u32 as f32, (p.f("size") * sc).max(1.0)];
                 (Prog::Flare, 3, Samp::Linear)
             }
             ids::LETTERBOX => {
