@@ -192,7 +192,10 @@ pub fn monitor_overlay(ui: &mut Ui, cx: &mut AppCtx, canvas: Rect, frame_px: [u3
     let resp = ui.interact(canvas, id.with("mask-pick"), Sense::click());
     if on_frame {
         let hint = "Click the object to include it. Alt+click or right-click to exclude.";
-        painter.text(canvas.left_top() + vec2(8.0, 8.0), egui::Align2::LEFT_TOP, hint, theme::body(11.0), theme::AI);
+        let g = painter.layout(hint.to_string(), theme::body(11.0), theme::AI, (canvas.width() - 16.0).max(80.0));
+        let box_ = Rect::from_min_size(canvas.left_top() + vec2(4.0, 4.0), g.size() + vec2(8.0, 6.0));
+        painter.rect_filled(box_, 3.0, Color32::from_black_alpha(170));
+        painter.galley(box_.min + vec2(4.0, 3.0), g, theme::AI);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }

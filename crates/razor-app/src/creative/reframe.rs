@@ -282,7 +282,7 @@ impl ReframePanel {
         let items: Vec<ItemId> = if self.target == Target::Clip { clip.map(|c| vec![c.id]).unwrap_or_default() } else { Vec::new() };
         let need = needs_detection(&cx.project, cx.seq, &items);
         if !need.is_empty() {
-            ui.label(faint(format!("{} file{} need subject detection on the helper first (once per file).", need.len(), if need.len() == 1 { "" } else { "s" })));
+            ui.label(faint(format!("{} file{} subject detection on the helper first (once per file).", need.len(), if need.len() == 1 { " needs" } else { "s need" })));
         }
         cui::helper_line(ui);
         let busy = cx.panels.creative.reframe.run.is_some();

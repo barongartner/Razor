@@ -4,7 +4,8 @@
 //! - `RAZOR_SHOT_PANEL=<title>|<title>`: bring panels forward (Templates, Voiceover, Smart
 //!   Edits, Auto Reframe, Inspector).
 //! - `RAZOR_SHOT_TEMPLATE=<id>`: add a template at the playhead and select it (the Inspector
-//!   shows its fields). `RAZOR_SHOT_TEMPLATE_SET=<field>=<value>` then edits one field.
+//!   shows its fields; `RAZOR_SHOT_TEMPLATE_AT=<secs>` places it elsewhere).
+//!   `RAZOR_SHOT_TEMPLATE_SET=<field>=<value>` then edits one field.
 //! - `RAZOR_SHOT_ANALYSIS=<secs>`: wait up to that long for local analysis (silences,
 //!   loudness, beats) on every media item.
 //! - `RAZOR_SHOT_SMART=<op>`: open Smart Edits on an operation (silences, remix, beat, highlights,
@@ -113,7 +114,7 @@ pub fn run(app: &mut RazorApp, step: Step, ctx: &egui::Context) -> Option<Step> 
             None
         }
         Step::Template(id) => {
-            let at = app.cx.playhead;
+            let at = env("RAZOR_SHOT_TEMPLATE_AT").and_then(|v| v.parse::<f64>().ok()).map(Time::from_secs).unwrap_or(app.cx.playhead);
             let ok = super::templates::add(&mut app.cx, &id, None, at);
             eprintln!("script: template {id} added: {ok}; undo top {:?}", app.cx.history.undo_label());
             app.show_panel(crate::shell::pages::INSPECTOR);
