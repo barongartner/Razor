@@ -74,9 +74,108 @@ pub enum XContent {
     Title(Title),
     /// Color matte.
     Solid(Rgba),
-    /// Something the formats can't carry (shape, adjustment layer, other generators). Exported
-    /// as a gap or placeholder, with a warning.
+    /// Any other Razor generator (gradient, bars, noise, checkerboard, countdown), with its
+    /// parameters.
+    Generator(EffectInstance),
+    Shape(Shape),
+    /// Adjustment layer (its effects are in `XClip::effects`).
+    Adjustment,
+    /// A nested sequence: `Timeline::compounds[seq]`, showing compound time `source_in` at the
+    /// clip's first frame. Formats without nesting flatten it (`Timeline::flatten_nested`).
+    Nested { seq: usize, source_in: Time },
+    /// A multicam clip: `Timeline::multicams[mc]` at multicam time `source_in`, showing `angle`
+    /// (picture) or `audio_angle` (sound, `angle` when None). Formats without multicam take
+    /// the active angle (`Timeline::flatten_multicam`).
+    Multicam { mc: usize, source_in: Time, angle: u32, audio_angle: Option<u32> },
+    /// Something read from another app that Razor can't make. Skipped on import.
     Other(String),
+}
+
+impl XContent {
+    /// Media, titles and color mattes: what every timeline format has a place for.
+    pub fn is_plain(&self) -> bool {
+        matches!(self, XContent::Media { .. } | XContent::Title(_) | XContent::Solid(_))
+    }
+    /// Short description for warnings.
+    pub fn what(&self) -> String {
+        match self {
+            XContent::Media { .. } => "media".into(),
+            XContent::Title(_) => "title".into(),
+            XContent::Solid(_) => "color matte".into(),
+            XContent::Generator(e) => registry::get(&e.kind).map(|d| d.name.to_string()).unwrap_or_else(|| e.kind.clone()),
+            XContent::Shape(_) => "shape".into(),
+            XContent::Adjustment => "adjustment layer".into(),
+            XContent::Nested { .. } => "nested sequence".into(),
+            XContent::Multicam { .. } => "multicam".into(),
+            XContent::Other(k) => k.clone(),
+        }
+    }
+}
+
+/// A keyframe on one look property. `t` is clip-local; `interp` eases toward the next key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct XKey<T> {
+    pub t: Time,
+    pub v: T,
+    pub interp: Interp,
+}
+
+/// Keyframes of the look properties every NLE can animate. Empty means not animated (the
+/// static value in `XLook` applies).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct XKeys {
+    /// 0..100.
+    pub opacity: Vec<XKey<f64>>,
+    /// Normalized center, like `XLook::position`.
+    pub position: Vec<XKey<[f64; 2]>>,
+    /// Percent per axis.
+    pub scale: Vec<XKey<[f64; 2]>>,
+    /// Degrees, Razor's direction.
+    pub rotation: Vec<XKey<f64>>,
+    pub volume_db: Vec<XKey<f64>>,
+}
+
+impl XKeys {
+    pub fn is_empty(&self) -> bool {
+        self.opacity.is_empty() && self.position.is_empty() && self.scale.is_empty() && self.rotation.is_empty() && self.volume_db.is_empty()
+    }
+    /// Move every key by `-d` (after the head moves `d` later, keys stay put on screen).
+    pub fn shift(&mut self, d: Time) {
+        fn sh<T>(v: &mut [XKey<T>], d: Time) {
+            for k in v {
+                k.t -= d;
+            }
+        }
+        sh(&mut self.opacity, d);
+        sh(&mut self.position, d);
+        sh(&mut self.scale, d);
+        sh(&mut self.rotation, d);
+        sh(&mut self.volume_db, d);
+    }
+}
+
+/// Value of a keyed property at clip-local `t`, the way Razor evaluates it.
+pub fn eval_keys<T: Clone>(keys: &[XKey<T>], t: Time, lerp: impl Fn(&T, &T, f64) -> T) -> Option<T> {
+    let first = keys.first()?;
+    if t <= first.t {
+        return Some(first.v.clone());
+    }
+    let last = keys.last().unwrap();
+    if t >= last.t {
+        return Some(last.v.clone());
+    }
+    let i = keys.partition_point(|k| k.t <= t) - 1;
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let k = (t - a.t).0 as f64 / (b.t - a.t).0.max(1) as f64;
+    Some(lerp(&a.v, &b.v, a.interp.ease(k)))
+}
+
+pub fn lerp_f(a: &f64, b: &f64, k: f64) -> f64 {
+    a + (b - a) * k
+}
+
+pub fn lerp_2(a: &[f64; 2], b: &[f64; 2], k: f64) -> [f64; 2] {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
 }
 
 /// Intrinsic look and level of a clip. None means the default.
@@ -95,6 +194,9 @@ pub struct XLook {
     /// Razor fit mode when not the default `fit`.
     pub fit: Option<String>,
     pub volume_db: Option<f64>,
+    /// Keyframes. When a property has keys its static value above is the value at the first
+    /// frame, for formats that can't animate.
+    pub keys: XKeys,
 }
 
 impl XLook {
@@ -126,9 +228,16 @@ pub struct XClip {
     pub markers: Vec<XMarker>,
     pub look: XLook,
     pub label: Label,
+    /// The whole Razor effect stack (intrinsic effects included) when the clip came from a
+    /// Razor project. Formats that can carry it verbatim (OTIO metadata) do; on import a
+    /// non-empty list replaces the intrinsic effects built from `look`.
+    pub effects: Vec<EffectInstance>,
 }
 
 impl XClip {
+    pub fn new(name: impl Into<String>, start: Time, duration: Time, content: XContent) -> XClip {
+        XClip { name: name.into(), start, duration, content, enabled: true, link: None, markers: Vec::new(), look: XLook::default(), label: Label::None, effects: Vec::new() }
+    }
     pub fn end(&self) -> Time {
         self.start + self.duration
     }
@@ -151,6 +260,13 @@ impl XClip {
     pub fn source_at(&self, local: Time) -> Option<Time> {
         match &self.content {
             XContent::Media { source_in, speed, .. } => Some(speed.map(*source_in, local, self.duration)),
+            _ => None,
+        }
+    }
+    /// Time inside the nested sequence or multicam at clip-local `local`.
+    pub fn inner_at(&self, local: Time) -> Option<Time> {
+        match &self.content {
+            XContent::Nested { source_in, .. } | XContent::Multicam { source_in, .. } => Some(*source_in + local),
             _ => None,
         }
     }
@@ -189,8 +305,17 @@ impl XClip {
                 *source_in += d.scale(speed.rate);
             }
         }
+        if let XContent::Nested { source_in, .. } | XContent::Multicam { source_in, .. } = &mut self.content {
+            *source_in += d;
+        }
         for m in &mut self.markers {
             m.time -= d;
+        }
+        self.look.keys.shift(d);
+        for e in &mut self.effects {
+            for p in e.params.values_mut() {
+                p.shift_keys(-d);
+            }
         }
     }
     /// Move the tail by `d` (positive = longer).
@@ -254,6 +379,21 @@ impl XTrack {
     }
 }
 
+/// One camera of a multicam: angle source time = multicam time + `offset`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct XAngle {
+    pub name: String,
+    pub media: usize,
+    pub offset: Time,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct XMulticam {
+    pub name: String,
+    pub angles: Vec<XAngle>,
+    pub duration: Time,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Timeline {
     pub name: String,
@@ -269,6 +409,12 @@ pub struct Timeline {
     pub audio: Vec<XTrack>,
     /// Sequence markers, sequence time.
     pub markers: Vec<XMarker>,
+    /// Caption tracks (Razor's own type; ids are made fresh on import).
+    pub captions: Vec<CaptionTrack>,
+    /// Nested sequences used by `XContent::Nested`, at any depth (only the top timeline has
+    /// these; a compound's clips use the top timeline's `media`, `multicams` and `compounds`).
+    pub compounds: Vec<Timeline>,
+    pub multicams: Vec<XMulticam>,
 }
 
 impl Timeline {
@@ -284,7 +430,15 @@ impl Timeline {
             video: Vec::new(),
             audio: Vec::new(),
             markers: Vec::new(),
+            captions: Vec::new(),
+            compounds: Vec::new(),
+            multicams: Vec::new(),
         }
+    }
+
+    /// Every clip of every track, video first.
+    pub fn clips(&self) -> impl Iterator<Item = &XClip> {
+        self.video.iter().chain(self.audio.iter()).flat_map(|t| t.clips.iter())
     }
 
     pub fn end(&self) -> Time {
@@ -306,6 +460,9 @@ impl Timeline {
             t.sort();
         }
         self.markers.sort_by_key(|m| m.time);
+        for c in &mut self.compounds {
+            c.sort();
+        }
     }
 
     /// Put every transition's cut where formats that only know centered transitions (FCPXML,
@@ -313,6 +470,9 @@ impl Timeline {
     /// change; the outgoing clip just ends later and the incoming one starts earlier (or the
     /// other way round), using the same handles the transition already used.
     pub fn center_transitions(&mut self) {
+        for c in &mut self.compounds {
+            c.center_transitions();
+        }
         let rate = self.rate;
         for t in self.video.iter_mut().chain(self.audio.iter_mut()) {
             for i in 0..t.transitions.len() {
@@ -342,6 +502,9 @@ impl Timeline {
     /// Make every transition one Razor can hold exactly: centered on the cut, or starting or
     /// ending at it. Off-center ones get their cut moved to their start (same picture).
     pub fn razor_transitions(&mut self) {
+        for c in &mut self.compounds {
+            c.razor_transitions();
+        }
         for t in self.video.iter_mut().chain(self.audio.iter_mut()) {
             for i in 0..t.transitions.len() {
                 let x = t.transitions[i].clone();
@@ -447,6 +610,9 @@ pub struct ImportReport {
     pub relinked: Vec<(String, String)>,
     /// Media whose info was made up because no probe was given or it failed. Probe these.
     pub unprobed: Vec<MediaId>,
+    /// Sequences made for nested sequences / compound clips (the timeline itself is in
+    /// `sequences`).
+    pub nested: Vec<SequenceId>,
     pub warnings: Vec<String>,
 }
 
@@ -459,6 +625,7 @@ impl ImportReport {
         self.missing.append(&mut o.missing);
         self.relinked.append(&mut o.relinked);
         self.unprobed.append(&mut o.unprobed);
+        self.nested.append(&mut o.nested);
         self.warnings.append(&mut o.warnings);
     }
 }
@@ -500,62 +667,133 @@ fn xmedia_from(m: &MediaItem) -> XMedia {
     }
 }
 
-fn look_from(item: &Item, warnings: &mut Vec<String>) -> XLook {
+/// Keys of one Razor param as plain values.
+fn param_keys<T>(p: Option<&Param>, f: impl Fn(&Value) -> T) -> Vec<XKey<T>> {
+    p.map(|p| p.keys.iter().map(|k| XKey { t: k.t, v: f(&k.v), interp: k.interp }).collect()).unwrap_or_default()
+}
+
+/// Static look plus keyframes of an item's intrinsic effects.
+fn look_from(item: &Item) -> XLook {
     let mut l = XLook::default();
-    let mut animated = false;
-    let val = |e: &EffectInstance, n: &str, animated: &mut bool| -> Option<Value> {
-        let p = e.param(n)?;
-        if p.animated() {
-            *animated = true;
-        }
-        Some(p.eval(Time::ZERO))
-    };
+    let val = |e: &EffectInstance, n: &str| -> Option<Value> { Some(e.param(n)?.eval(Time::ZERO)) };
     if let Some(e) = item.effect("razor.transform").filter(|e| e.enabled) {
-        if let Some(Value::Vec2(p)) = val(e, "position", &mut animated) {
-            if p != [0.5, 0.5] {
+        if let Some(Value::Vec2(p)) = val(e, "position") {
+            if p != [0.5, 0.5] || e.param("position").map(|p| p.animated()).unwrap_or(false) {
                 l.position = Some(p);
             }
         }
-        let s = val(e, "scale", &mut animated).map(|v| v.f()).unwrap_or(100.0);
-        let sx = val(e, "scale_x", &mut animated).map(|v| v.f()).unwrap_or(100.0);
-        let sy = val(e, "scale_y", &mut animated).map(|v| v.f()).unwrap_or(100.0);
+        l.keys.position = param_keys(e.param("position"), |v| v.as_vec2());
+        let s = val(e, "scale").map(|v| v.f()).unwrap_or(100.0);
+        let sx = val(e, "scale_x").map(|v| v.f()).unwrap_or(100.0);
+        let sy = val(e, "scale_y").map(|v| v.f()).unwrap_or(100.0);
         let sc = [s * sx / 100.0, s * sy / 100.0];
-        if sc != [100.0, 100.0] {
+        let scale_params: Vec<&Param> = ["scale", "scale_x", "scale_y"].iter().filter_map(|n| e.param(n)).collect();
+        if sc != [100.0, 100.0] || scale_params.iter().any(|p| p.animated()) {
             l.scale = Some(sc);
         }
-        let r = val(e, "rotation", &mut animated).map(|v| v.f()).unwrap_or(0.0);
-        if r != 0.0 {
+        // Uniform and per-axis scale multiply; keys land on every time any of them has one.
+        let mut times: Vec<Time> = scale_params.iter().flat_map(|p| p.keys.iter().map(|k| k.t)).collect();
+        times.sort();
+        times.dedup();
+        for t in times {
+            let g = |n: &str| e.param(n).map(|p| p.eval(t).f()).unwrap_or(100.0);
+            let interp = ["scale", "scale_x", "scale_y"].iter().find_map(|n| e.param(n).and_then(|p| p.keys.iter().find(|k| k.t == t)).map(|k| k.interp)).unwrap_or_default();
+            l.keys.scale.push(XKey { t, v: [g("scale") * g("scale_x") / 100.0, g("scale") * g("scale_y") / 100.0], interp });
+        }
+        let r = val(e, "rotation").map(|v| v.f()).unwrap_or(0.0);
+        if r != 0.0 || e.param("rotation").map(|p| p.animated()).unwrap_or(false) {
             l.rotation = Some(r);
         }
-        let c = ["crop_left", "crop_top", "crop_right", "crop_bottom"].map(|n| val(e, n, &mut animated).map(|v| v.f()).unwrap_or(0.0));
+        l.keys.rotation = param_keys(e.param("rotation"), |v| v.f());
+        let c = ["crop_left", "crop_top", "crop_right", "crop_bottom"].map(|n| val(e, n).map(|v| v.f()).unwrap_or(0.0));
         if c != [0.0; 4] {
             l.crop = Some(c);
         }
-        if let Some(Value::Choice(f)) = val(e, "fit", &mut animated) {
+        if let Some(Value::Choice(f)) = val(e, "fit") {
             if f != "fit" {
                 l.fit = Some(f);
             }
         }
     }
     if let Some(e) = item.effect("razor.opacity").filter(|e| e.enabled) {
-        let o = val(e, "opacity", &mut animated).map(|v| v.f()).unwrap_or(100.0);
-        if o != 100.0 {
+        let o = val(e, "opacity").map(|v| v.f()).unwrap_or(100.0);
+        l.keys.opacity = param_keys(e.param("opacity"), |v| v.f());
+        if o != 100.0 || !l.keys.opacity.is_empty() {
             l.opacity = Some(o);
         }
     }
     if let Some(e) = item.effect("razor.volume").filter(|e| e.enabled) {
-        let v = val(e, "level", &mut animated).map(|v| v.f()).unwrap_or(0.0);
-        if v != 0.0 {
+        let v = val(e, "level").map(|v| v.f()).unwrap_or(0.0);
+        l.keys.volume_db = param_keys(e.param("level"), |v| v.f());
+        if v != 0.0 || !l.keys.volume_db.is_empty() {
             l.volume_db = Some(v);
         }
     }
-    if animated {
-        warn_once(warnings, "keyframed transform, opacity or volume exported as its value at each clip's first frame".into());
-    }
-    if item.effects.iter().any(|e| !matches!(e.kind.as_str(), "razor.transform" | "razor.opacity" | "razor.volume" | "razor.pan")) {
-        warn_once(warnings, "clip effects other than transform, opacity and volume are not exported".into());
-    }
     l
+}
+
+const LOOK_EFFECTS: &[&str] = &["razor.transform", "razor.opacity", "razor.volume", "razor.pan"];
+
+/// What a format can hold beyond plain clips; `lossy_warnings` reports the rest.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Caps {
+    /// Keyframes on position, scale, rotation, opacity and volume.
+    pub keys: bool,
+    /// Effects other than transform, opacity and volume, and keyframes on other params.
+    pub effects: bool,
+    pub captions: bool,
+    /// Every param of the intrinsic effects (anchor, flip, blend mode, pan, crop keyframes).
+    pub all_params: bool,
+}
+
+/// Warnings for what a format leaves out of this timeline.
+pub fn lossy_warnings(tl: &Timeline, caps: Caps) -> Vec<String> {
+    let mut w = Vec::new();
+    let all: Vec<&XClip> = tl.clips().chain(tl.compounds.iter().flat_map(|c| c.clips())).collect();
+    if !caps.keys && all.iter().any(|c| !c.look.keys.is_empty()) {
+        warn_once(&mut w, "keyframed transform, opacity or volume exported as its value at each clip's first frame".into());
+    }
+    if !caps.effects {
+        if all.iter().any(|c| c.effects.iter().any(|e| !LOOK_EFFECTS.contains(&e.kind.as_str()))) {
+            warn_once(&mut w, "clip effects other than transform, opacity and volume are not exported".into());
+        }
+        let other_keys = all.iter().any(|c| c.effects.iter().filter(|e| !LOOK_EFFECTS.contains(&e.kind.as_str())).any(|e| e.params.values().any(|p| p.animated())));
+        if other_keys {
+            warn_once(&mut w, "keyframes on effect params are exported as their first value".into());
+        }
+    }
+    if !caps.all_params {
+        let handled = |k: &str, n: &str| {
+            matches!((k, n), ("razor.transform", "position" | "scale" | "scale_x" | "scale_y" | "rotation" | "fit" | "crop_left" | "crop_top" | "crop_right" | "crop_bottom") | ("razor.opacity", "opacity") | ("razor.volume", "level"))
+        };
+        let mut crop_keys = false;
+        let mut other = false;
+        for c in &all {
+            for e in c.effects.iter().filter(|e| LOOK_EFFECTS.contains(&e.kind.as_str()) && e.enabled) {
+                let d = registry::get(&e.kind);
+                for (n, p) in &e.params {
+                    if n.starts_with("crop_") && p.animated() {
+                        crop_keys = true;
+                    } else if !handled(&e.kind, n) {
+                        let default = d.and_then(|d| d.param_desc(n)).map(|pd| pd.default.clone());
+                        if p.animated() || default.map(|v| v != p.value).unwrap_or(false) {
+                            other = true;
+                        }
+                    }
+                }
+            }
+        }
+        if crop_keys {
+            warn_once(&mut w, "crop keyframes are exported as the crop at each clip's first frame".into());
+        }
+        if other {
+            warn_once(&mut w, "anchor point, flips, blend modes and pan are not exported".into());
+        }
+    }
+    if !caps.captions && !tl.captions.is_empty() {
+        warn_once(&mut w, "captions are not part of this format; export them as SRT or WebVTT".into());
+    }
+    w
 }
 
 fn xmarker(m: &Marker) -> XMarker {
@@ -566,6 +804,9 @@ struct Flattener<'a> {
     project: &'a Project,
     tl: Timeline,
     media_map: HashMap<MediaId, usize>,
+    mc_map: HashMap<MulticamId, usize>,
+    /// Compound index per nested sequence; None while it's being built (a loop).
+    seq_map: HashMap<SequenceId, Option<usize>>,
     warnings: Vec<String>,
     links: HashMap<LinkId, u32>,
 }
@@ -587,10 +828,100 @@ impl<'a> Flattener<'a> {
         Some(*self.links.entry(l).or_insert(n))
     }
 
-    /// Clips for one item: usually one, several for a nested sequence.
-    fn item_clips(&mut self, item: &Item, kind: TrackKind, depth: u32, out: &mut Vec<XClip>) {
-        let look = look_from(item, &mut self.warnings);
-        let base = |content: XContent, link: Option<u32>| XClip {
+    fn multicam(&mut self, id: MulticamId) -> Option<usize> {
+        if let Some(&i) = self.mc_map.get(&id) {
+            return Some(i);
+        }
+        let mc = self.project.multicam(id)?;
+        let mut angles = Vec::new();
+        for a in &mc.angles {
+            let media = self.media(a.media)?;
+            angles.push(XAngle { name: a.name.clone(), media, offset: a.offset });
+        }
+        self.tl.multicams.push(XMulticam { name: mc.name.clone(), angles, duration: mc.duration });
+        let i = self.tl.multicams.len() - 1;
+        self.mc_map.insert(id, i);
+        Some(i)
+    }
+
+    /// Compound for a nested sequence (built once, all its tracks).
+    fn compound(&mut self, id: SequenceId, depth: u32) -> Option<usize> {
+        match self.seq_map.get(&id) {
+            Some(Some(i)) => return Some(*i),
+            Some(None) => {
+                warn_once(&mut self.warnings, "a sequence nested inside itself was left out".into());
+                return None;
+            }
+            None => {}
+        }
+        if depth >= 8 {
+            warn_once(&mut self.warnings, "nested sequences deeper than 8 levels were left out".into());
+            return None;
+        }
+        let s = self.project.sequence(id)?;
+        self.seq_map.insert(id, None);
+        let st = &s.settings;
+        let mut c = Timeline::new(s.name.clone(), st.width, st.height, st.rate);
+        c.sample_rate = st.sample_rate;
+        c.channels = st.channels;
+        c.markers = s.markers.iter().map(xmarker).collect();
+        for t in &s.video_tracks {
+            let x = self.track(t, depth + 1);
+            c.video.push(x);
+        }
+        for t in &s.audio_tracks {
+            let x = self.track(t, depth + 1);
+            c.audio.push(x);
+        }
+        c.captions = s.captions.clone();
+        c.sort();
+        self.tl.compounds.push(c);
+        let i = self.tl.compounds.len() - 1;
+        self.seq_map.insert(id, Some(i));
+        Some(i)
+    }
+
+    /// The clip for one item (None when it can't be exported at all).
+    fn item_clip(&mut self, item: &Item, kind: TrackKind, depth: u32) -> Option<XClip> {
+        let content = match &item.kind {
+            ItemKind::Media { media, source_in, speed, stream } => {
+                let Some(mi) = self.media(*media) else {
+                    warn_once(&mut self.warnings, format!("clip \"{}\" points at media that isn't in the project; exported as a gap", item.name));
+                    return None;
+                };
+                let stream = match stream {
+                    Stream::Video => XStream::Video,
+                    Stream::Audio { index } => {
+                        let ord = self.project.media(*media).and_then(|m| m.info.audio.iter().position(|a| a.stream_index == *index)).unwrap_or(0);
+                        XStream::Audio(ord as u32)
+                    }
+                };
+                XContent::Media { media: mi, source_in: *source_in, speed: speed.clone(), stream }
+            }
+            ItemKind::Multicam { multicam, source_in, angle, audio_angle } => {
+                let Some(mc) = self.multicam(*multicam) else {
+                    warn_once(&mut self.warnings, format!("multicam clip \"{}\" is missing its multicam; exported as a gap", item.name));
+                    return None;
+                };
+                XContent::Multicam { mc, source_in: *source_in, angle: *angle, audio_angle: *audio_angle }
+            }
+            ItemKind::Nested { sequence, source_in, speed } => {
+                if !speed.is_normal() {
+                    warn_once(&mut self.warnings, format!("nested clip \"{}\" has a speed change; exported as a gap", item.name));
+                    return None;
+                }
+                let seq = self.compound(*sequence, depth)?;
+                XContent::Nested { seq, source_in: *source_in }
+            }
+            ItemKind::Title(t) => XContent::Title(t.clone()),
+            ItemKind::Generator(e) if e.kind == "razor.gen.solid" => XContent::Solid(e.get("color", Time::ZERO).map(|v| v.as_color()).unwrap_or(Rgba::BLACK)),
+            ItemKind::Generator(e) => XContent::Generator(e.clone()),
+            ItemKind::Shape(s) => XContent::Shape(s.clone()),
+            ItemKind::Adjustment => XContent::Adjustment,
+        };
+        let link = if matches!(content, XContent::Media { .. } | XContent::Multicam { .. } | XContent::Nested { .. }) { self.link(item.link) } else { None };
+        let _ = kind;
+        Some(XClip {
             name: item.name.clone(),
             start: item.start,
             duration: item.duration,
@@ -598,100 +929,20 @@ impl<'a> Flattener<'a> {
             enabled: item.enabled,
             link,
             markers: item.markers.iter().map(xmarker).collect(),
-            look: look.clone(),
+            look: look_from(item),
             label: item.label,
-        };
-        match &item.kind {
-            ItemKind::Media { media, source_in, speed, stream } => {
-                let Some(mi) = self.media(*media) else {
-                    warn_once(&mut self.warnings, format!("clip \"{}\" points at media that isn't in the project; exported as a gap", item.name));
-                    return;
-                };
-                let stream = match stream {
-                    Stream::Video => XStream::Video,
-                    Stream::Audio { index } => {
-                        let ord = self
-                            .project
-                            .media(*media)
-                            .and_then(|m| m.info.audio.iter().position(|a| a.stream_index == *index))
-                            .unwrap_or(0);
-                        XStream::Audio(ord as u32)
-                    }
-                };
-                let link = self.link(item.link);
-                out.push(base(XContent::Media { media: mi, source_in: *source_in, speed: speed.clone(), stream }, link));
-            }
-            ItemKind::Multicam { multicam, source_in, angle, audio_angle } => {
-                let Some(mc) = self.project.multicam(*multicam) else {
-                    warn_once(&mut self.warnings, format!("multicam clip \"{}\" is missing its multicam; exported as a gap", item.name));
-                    return;
-                };
-                let a = if kind == TrackKind::Audio { audio_angle.unwrap_or(*angle) } else { *angle };
-                let Some(ang) = mc.angles.get(a as usize) else { return };
-                let Some(mi) = self.media(ang.media) else { return };
-                warn_once(&mut self.warnings, "multicam clips exported as their active angle".into());
-                let stream = if kind == TrackKind::Video { XStream::Video } else { XStream::Audio(0) };
-                let link = self.link(item.link);
-                out.push(base(XContent::Media { media: mi, source_in: *source_in + ang.offset, speed: Speed::default(), stream }, link));
-            }
-            ItemKind::Nested { sequence, source_in, speed } => {
-                let Some(ns) = self.project.sequence(*sequence) else { return };
-                if depth >= 8 {
-                    warn_once(&mut self.warnings, "nested sequences deeper than 8 levels were cut off".into());
-                    return;
-                }
-                if !speed.is_normal() {
-                    warn_once(&mut self.warnings, format!("nested clip \"{}\" has a speed change; exported as a gap", item.name));
-                    return;
-                }
-                let tracks = if kind == TrackKind::Video { &ns.video_tracks } else { &ns.audio_tracks };
-                if tracks.iter().skip(1).any(|t| !t.items.is_empty()) {
-                    warn_once(&mut self.warnings, format!("nested clip \"{}\": only its first {} track is exported", item.name, if kind == TrackKind::Video { "video" } else { "audio" }));
-                }
-                warn_once(&mut self.warnings, "nested sequences are flattened into their parent".into());
-                let Some(t0) = tracks.first() else { return };
-                let window = TimeRange::at(*source_in, item.duration);
-                for inner in &t0.items {
-                    let Some(r) = inner.range().intersect(window) else { continue };
-                    let mut sub = Vec::new();
-                    self.item_clips(inner, kind, depth + 1, &mut sub);
-                    for mut c in sub {
-                        // Trim to the window, then move into parent time.
-                        let head = r.start - c.start;
-                        if head > Time::ZERO {
-                            c.move_head(head);
-                        }
-                        let tail = c.end() - r.end;
-                        if tail > Time::ZERO {
-                            c.move_tail(-tail);
-                        }
-                        c.start = c.start - *source_in + item.start;
-                        c.markers.retain(|m| m.time >= Time::ZERO && m.time < c.duration);
-                        c.link = None;
-                        c.enabled &= item.enabled;
-                        out.push(c);
-                    }
-                }
-            }
-            ItemKind::Title(t) => out.push(base(XContent::Title(t.clone()), None)),
-            ItemKind::Generator(e) if e.kind == "razor.gen.solid" => {
-                let c = e.get("color", Time::ZERO).map(|v| v.as_color()).unwrap_or(Rgba::BLACK);
-                out.push(base(XContent::Solid(c), None));
-            }
-            ItemKind::Generator(e) => out.push(base(XContent::Other(e.kind.clone()), None)),
-            ItemKind::Shape(_) => out.push(base(XContent::Other("shape".into()), None)),
-            ItemKind::Adjustment => out.push(base(XContent::Other("adjustment layer".into()), None)),
-        }
+            effects: item.effects.clone(),
+        })
     }
 
-    fn track(&mut self, t: &Track) -> XTrack {
+    fn track(&mut self, t: &Track, depth: u32) -> XTrack {
         let mut xt = XTrack::new(t.name.clone());
         xt.enabled = !(t.hidden || t.muted);
         xt.locked = t.locked;
         for it in &t.items {
-            let mut v = Vec::new();
-            self.item_clips(it, t.kind, 0, &mut v);
-            xt.clips.extend(v);
+            if let Some(c) = self.item_clip(it, t.kind, depth) {
+                xt.clips.push(c);
+            }
         }
         for x in &t.transitions {
             let r = x.range();
@@ -703,8 +954,9 @@ impl<'a> Flattener<'a> {
 }
 
 impl Timeline {
-    /// Flat copy of a sequence for export. Nested sequences are flattened (first track only),
-    /// multicam clips become their active angle. Warnings list what couldn't be carried.
+    /// Copy of a sequence for export. Nested sequences become compounds (all their tracks) and
+    /// multicam clips keep their angles; writers for formats without those call
+    /// `flatten_nested` / `flatten_multicam`. Warnings list what couldn't be carried.
     pub fn from_sequence(project: &Project, seq: SequenceId) -> Result<(Timeline, Vec<String>), EditError> {
         let s = project.seq(seq)?;
         let st = &s.settings;
@@ -712,21 +964,102 @@ impl Timeline {
         tl.sample_rate = st.sample_rate;
         tl.channels = st.channels;
         tl.markers = s.markers.iter().map(xmarker).collect();
-        let mut f = Flattener { project, tl, media_map: HashMap::new(), warnings: Vec::new(), links: HashMap::new() };
+        tl.captions = s.captions.clone();
+        let mut f = Flattener { project, tl, media_map: HashMap::new(), mc_map: HashMap::new(), seq_map: HashMap::new(), warnings: Vec::new(), links: HashMap::new() };
+        f.seq_map.insert(seq, None);
         for t in &s.video_tracks {
-            let x = f.track(t);
+            let x = f.track(t, 0);
             f.tl.video.push(x);
         }
         for t in &s.audio_tracks {
-            let x = f.track(t);
+            let x = f.track(t, 0);
             f.tl.audio.push(x);
-        }
-        if !s.captions.is_empty() {
-            warn_once(&mut f.warnings, "captions are not part of timeline exports; export them as SRT or WebVTT".into());
         }
         let mut tl = f.tl;
         tl.sort();
         Ok((tl, f.warnings))
+    }
+
+    /// Replace nested clips with the clips of their compound's first video (or audio) track,
+    /// trimmed to what the nested clip shows, for formats without nesting.
+    pub fn flatten_nested(&mut self, warnings: &mut Vec<String>) {
+        let mut guard = 0;
+        while self.clips().any(|c| matches!(c.content, XContent::Nested { .. })) && guard < 9 {
+            guard += 1;
+            let compounds = self.compounds.clone();
+            for (video, list) in [(true, &mut self.video), (false, &mut self.audio)] {
+                for t in list.iter_mut() {
+                    let mut out = Vec::new();
+                    for c in std::mem::take(&mut t.clips) {
+                        let XContent::Nested { seq, source_in } = c.content else {
+                            out.push(c);
+                            continue;
+                        };
+                        let comp = &compounds[seq];
+                        let tracks = if video { &comp.video } else { &comp.audio };
+                        if tracks.iter().skip(1).any(|t| !t.clips.is_empty()) {
+                            warn_once(warnings, format!("nested clip \"{}\": only its first {} track is exported", c.name, if video { "video" } else { "audio" }));
+                        }
+                        warn_once(warnings, "nested sequences are flattened into their parent".into());
+                        let Some(t0) = tracks.first() else { continue };
+                        let window = TimeRange::at(source_in, c.duration);
+                        for inner in &t0.clips {
+                            let Some(r) = inner.range().intersect(window) else { continue };
+                            let mut x = inner.clone();
+                            let head = r.start - x.start;
+                            if head > Time::ZERO {
+                                x.move_head(head);
+                            }
+                            let tail = x.end() - r.end;
+                            if tail > Time::ZERO {
+                                x.move_tail(-tail);
+                            }
+                            x.start = x.start - source_in + c.start;
+                            x.markers.retain(|m| m.time >= Time::ZERO && m.time < x.duration);
+                            x.link = None;
+                            x.enabled &= c.enabled;
+                            out.push(x);
+                        }
+                    }
+                    t.clips = out;
+                    t.sort();
+                }
+            }
+        }
+        if guard >= 9 {
+            for t in self.video.iter_mut().chain(self.audio.iter_mut()) {
+                t.clips.retain(|c| !matches!(c.content, XContent::Nested { .. }));
+            }
+        }
+        self.compounds.clear();
+    }
+
+    /// Replace multicam clips with the file of their active angle.
+    pub fn flatten_multicam(&mut self, warnings: &mut Vec<String>) {
+        let mcs = self.multicams.clone();
+        let fix = |list: &mut Vec<XTrack>, video: bool, warnings: &mut Vec<String>| {
+            for t in list.iter_mut() {
+                for c in &mut t.clips {
+                    let XContent::Multicam { mc, source_in, angle, audio_angle } = c.content else { continue };
+                    let a = if video { angle } else { audio_angle.unwrap_or(angle) };
+                    warn_once(warnings, "multicam clips exported as their active angle".into());
+                    match mcs.get(mc).and_then(|m| m.angles.get(a as usize)) {
+                        Some(ang) => {
+                            let stream = if video { XStream::Video } else { XStream::Audio(0) };
+                            c.content = XContent::Media { media: ang.media, source_in: source_in + ang.offset, speed: Speed::default(), stream };
+                        }
+                        None => c.content = XContent::Other("multicam".into()),
+                    }
+                }
+            }
+        };
+        fix(&mut self.video, true, warnings);
+        fix(&mut self.audio, false, warnings);
+        for i in 0..self.compounds.len() {
+            fix(&mut self.compounds[i].video, true, warnings);
+            fix(&mut self.compounds[i].audio, false, warnings);
+        }
+        self.multicams.clear();
     }
 }
 
@@ -837,34 +1170,49 @@ fn is_auto_track_name(n: &str, prefix: char) -> bool {
     c.next() == Some(prefix) && c.as_str().parse::<u32>().is_ok()
 }
 
+struct BuildCtx {
+    ids: Vec<MediaId>,
+    multicams: Vec<Option<MulticamId>>,
+    /// Sequence per compound once built; `Some(None)` while building (a loop).
+    compounds: Vec<Option<Option<SequenceId>>>,
+}
+
 impl Timeline {
     /// Add this timeline to the project as a new sequence, with its media added to the bin
-    /// (or reused when the project already has the file). Call inside a `History` transaction.
+    /// (or reused when the project already has the file), its nested sequences as sequences of
+    /// their own (listed in `ImportReport::nested`) and its multicams. Call inside a `History`
+    /// transaction.
     pub fn build(&self, project: &mut Project, opts: &ImportOptions) -> ImportReport {
-        let mut tl = self.clone();
+        let mut rep = ImportReport::default();
+        let mut root = self.clone();
         // Speeds come from the document; a corrupt one (an M2 of 999999 fps, a time scalar of
         // 1e30) would overflow every source time computed from it.
-        for c in tl.video.iter_mut().chain(tl.audio.iter_mut()).flat_map(|t| t.clips.iter_mut()) {
-            if let XContent::Media { speed, .. } = &mut c.content {
-                speed.rate = if speed.rate.is_finite() { speed.rate.clamp(-MAX_SPEED, MAX_SPEED) } else { 1.0 };
-            }
+        clamp_speeds(&mut root);
+        for c in root.compounds.iter_mut() {
+            clamp_speeds(c);
         }
-        tl.sort();
-        tl.razor_transitions();
-        let mut rep = ImportReport::default();
+        root.sort();
 
         // How much of each file the timeline uses, for files whose length nobody told us.
-        let mut used_end = vec![Time::ZERO; tl.media.len()];
-        let max_tr = tl.video.iter().chain(tl.audio.iter()).flat_map(|t| t.transitions.iter()).map(|x| x.duration()).max().unwrap_or(Time::ZERO);
-        for c in tl.video.iter().chain(tl.audio.iter()).flat_map(|t| t.clips.iter()) {
+        let mut used_end = vec![Time::ZERO; root.media.len()];
+        let all: Vec<&Timeline> = std::iter::once(&root).chain(root.compounds.iter()).collect();
+        let max_tr = all.iter().flat_map(|t| t.video.iter().chain(t.audio.iter())).flat_map(|t| t.transitions.iter()).map(|x| x.duration()).max().unwrap_or(Time::ZERO);
+        for c in all.iter().flat_map(|t| t.clips()) {
             if let (Some(m), Some((_, hi))) = (c.media(), c.source_extent()) {
                 used_end[m] = used_end[m].max(hi + max_tr);
             }
         }
+        for mc in &root.multicams {
+            for a in &mc.angles {
+                if let Some(u) = used_end.get_mut(a.media) {
+                    *u = (*u).max(mc.duration + a.offset);
+                }
+            }
+        }
 
         // Media.
-        let mut ids: Vec<MediaId> = Vec::with_capacity(tl.media.len());
-        for (i, x) in tl.media.iter().enumerate() {
+        let mut ids: Vec<MediaId> = Vec::with_capacity(root.media.len());
+        for (i, x) in root.media.iter().enumerate() {
             let mut path = resolve_path(&x.path, opts);
             // Moved media (another machine, a Mac path): look for the file name in the search
             // folders before calling it missing.
@@ -915,140 +1263,195 @@ impl Timeline {
             rep.media_added.push(id);
         }
 
-        // Sequence and tracks.
-        let settings = SequenceSettings {
-            width: tl.width,
-            height: tl.height,
-            rate: tl.rate,
-            sample_rate: tl.sample_rate,
-            channels: tl.channels,
-            background: Rgba::BLACK,
-            color: Default::default(),
-        };
-        let name = unique_sequence_name(project, &tl.name);
-        let seq = project.add_sequence(name, settings);
+        let mut ctx = BuildCtx { ids, multicams: vec![None; root.multicams.len()], compounds: vec![None; root.compounds.len()] };
+        // Multicams.
+        for (i, mc) in root.multicams.iter().enumerate() {
+            let angles: Vec<Angle> = mc.angles.iter().map(|a| Angle { name: a.name.clone(), media: ctx.ids[a.media], offset: a.offset }).collect();
+            if angles.is_empty() {
+                continue;
+            }
+            let id: MulticamId = project.alloc();
+            project.multicams.push(Multicam { id, name: mc.name.clone(), angles, duration: mc.duration });
+            ctx.multicams[i] = Some(id);
+        }
+        let seq = build_sequence(&root, &root, project, &mut ctx, &mut rep);
         rep.sequences.push(seq);
-        let (nv, na) = (tl.video.len().max(1), tl.audio.len().max(1));
-        for kind in [TrackKind::Video, TrackKind::Audio] {
-            let want = if kind == TrackKind::Video { nv } else { na };
-            loop {
-                let have = {
-                    let s = project.sequence(seq).unwrap();
-                    if kind == TrackKind::Video { s.video_tracks.len() } else { s.audio_tracks.len() }
-                };
-                if have >= want {
-                    break;
-                }
-                project.add_track(seq, kind, None).expect("sequence exists");
-            }
-        }
-
-        let mut links: HashMap<u32, LinkId> = HashMap::new();
-        let mut markers = Vec::new();
-        for m in &tl.markers {
-            markers.push(Marker { id: project.alloc(), time: m.time, duration: m.duration, name: m.name.clone(), note: m.note.clone(), color: m.color, kind: m.kind });
-        }
-
-        // Build every item first (ids need &Project), then place them.
-        type Placed = (TrackKind, usize, Item);
-        let mut placed: Vec<Placed> = Vec::new();
-        let mut track_meta: Vec<(TrackKind, usize, String, bool, bool, Vec<XTransition>)> = Vec::new();
-        for (kind, list) in [(TrackKind::Video, &tl.video), (TrackKind::Audio, &tl.audio)] {
-            for (ti, t) in list.iter().enumerate() {
-                track_meta.push((kind, ti, t.name.clone(), t.enabled, t.locked, t.transitions.clone()));
-                for c in &t.clips {
-                    if c.duration <= Time::ZERO {
-                        rep.warnings.push(format!("skipped clip \"{}\" with no length", c.name));
-                        continue;
-                    }
-                    let Some(item) = build_item(project, c, kind, &ids, &mut links, &mut rep) else { continue };
-                    placed.push((kind, ti, item));
-                }
-            }
-        }
-
-        // Work on a copy so ids can come from the project while tracks are being filled.
-        let mut s = project.sequence(seq).unwrap().clone();
-        s.markers = markers;
-        let mut bumped = 0;
-        for (kind, ti, item) in placed {
-            let mut idx = ti;
-            loop {
-                let len = if kind == TrackKind::Video { s.video_tracks.len() } else { s.audio_tracks.len() };
-                if idx >= len {
-                    // Overlap pushed it past the last track: make one more.
-                    let t = Track::new(project.alloc(), kind, format!("{}{}", if kind == TrackKind::Video { "V" } else { "A" }, len + 1));
-                    if kind == TrackKind::Video { s.video_tracks.push(t) } else { s.audio_tracks.push(t) }
-                }
-                let list = if kind == TrackKind::Video { &mut s.video_tracks } else { &mut s.audio_tracks };
-                let t = &mut list[idx];
-                if !t.items.iter().any(|o| o.range().overlaps(item.range())) {
-                    let pos = t.items.partition_point(|o| o.start < item.start);
-                    t.items.insert(pos, item);
-                    break;
-                }
-                idx += 1;
-                bumped += 1;
-            }
-        }
-        if bumped > 0 {
-            rep.warnings.push(format!("{bumped} overlapping clips moved up to a free track"));
-        }
-
-        // Track settings and transitions.
-        for (kind, ti, name, enabled, locked, transitions) in track_meta {
-            let list = if kind == TrackKind::Video { &mut s.video_tracks } else { &mut s.audio_tracks };
-            let t = &mut list[ti];
-            let prefix = if kind == TrackKind::Video { 'V' } else { 'A' };
-            if !name.is_empty() && !is_auto_track_name(&name, prefix) {
-                t.name = name;
-            }
-            if !enabled {
-                if kind == TrackKind::Video { t.hidden = true } else { t.muted = true }
-            }
-            t.locked = locked;
-            for x in transitions {
-                let on_edge = t.items.iter().any(|i| i.start == x.at || i.end() == x.at);
-                if !on_edge || x.duration() <= Time::ZERO {
-                    rep.warnings.push(format!("dropped a transition at {} that isn't on a cut", x.at));
-                    continue;
-                }
-                let want = match kind {
-                    TrackKind::Video => registry::EffectKind::Transition,
-                    TrackKind::Audio => registry::EffectKind::AudioTransition,
-                };
-                let kind_id = match registry::get(&x.kind) {
-                    Some(d) if d.kind == want => x.kind.clone(),
-                    _ => {
-                        let fallback = if kind == TrackKind::Video { "razor.transition.cross_dissolve" } else { "razor.transition.audio_crossfade" };
-                        if x.kind != fallback {
-                            warn_once(&mut rep.warnings, format!("transition \"{}\" imported as {fallback}", x.kind));
-                        }
-                        fallback.to_string()
-                    }
-                };
-                let align = if x.before == Time::ZERO {
-                    TransitionAlign::StartAtCut
-                } else if x.after == Time::ZERO {
-                    TransitionAlign::EndAtCut
-                } else {
-                    TransitionAlign::Center
-                };
-                let params = registry::get(&kind_id).map(|d| d.defaults()).unwrap_or_default();
-                t.transitions.push(Transition { id: project.alloc(), kind: kind_id, at: x.at, duration: x.duration(), align, params });
-            }
-            t.sort();
-        }
-        *project.sequence_mut(seq).unwrap() = s;
         rep
     }
 }
 
-fn build_item(project: &Project, c: &XClip, kind: TrackKind, ids: &[MediaId], links: &mut HashMap<u32, LinkId>, rep: &mut ImportReport) -> Option<Item> {
+/// Build compound `i` (and whatever it nests) once.
+fn build_compound(root: &Timeline, i: usize, project: &mut Project, ctx: &mut BuildCtx, rep: &mut ImportReport) -> Option<SequenceId> {
+    match ctx.compounds.get(i)? {
+        Some(Some(s)) => return Some(*s),
+        Some(None) => {
+            warn_once(&mut rep.warnings, "a nested sequence that contains itself was left out".into());
+            return None;
+        }
+        None => {}
+    }
+    ctx.compounds[i] = Some(None);
+    let s = build_sequence(&root.compounds[i], root, project, ctx, rep);
+    ctx.compounds[i] = Some(Some(s));
+    rep.nested.push(s);
+    Some(s)
+}
+
+/// Clamp the speed of every media clip to +-MAX_SPEED (1x when it isn't a number).
+fn clamp_speeds(tl: &mut Timeline) {
+    for c in tl.video.iter_mut().chain(tl.audio.iter_mut()).flat_map(|t| t.clips.iter_mut()) {
+        if let XContent::Media { speed, .. } = &mut c.content {
+            speed.rate = if speed.rate.is_finite() { speed.rate.clamp(-MAX_SPEED, MAX_SPEED) } else { 1.0 };
+        }
+    }
+}
+
+fn build_sequence(part: &Timeline, root: &Timeline, project: &mut Project, ctx: &mut BuildCtx, rep: &mut ImportReport) -> SequenceId {
+    let mut tl = part.clone();
+    tl.sort();
+    tl.razor_transitions();
+    // Nested sequences first: items need their ids.
+    for c in tl.clips() {
+        if let XContent::Nested { seq, .. } = c.content {
+            build_compound(root, seq, project, ctx, rep);
+        }
+    }
+
+    // Sequence and tracks.
+    let settings = SequenceSettings { width: tl.width, height: tl.height, rate: tl.rate, sample_rate: tl.sample_rate, channels: tl.channels, background: Rgba::BLACK, color: Default::default() };
+    let name = unique_sequence_name(project, &tl.name);
+    let seq = project.add_sequence(name, settings);
+    let (nv, na) = (tl.video.len().max(1), tl.audio.len().max(1));
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let want = if kind == TrackKind::Video { nv } else { na };
+        loop {
+            let have = {
+                let s = project.sequence(seq).unwrap();
+                if kind == TrackKind::Video { s.video_tracks.len() } else { s.audio_tracks.len() }
+            };
+            if have >= want {
+                break;
+            }
+            project.add_track(seq, kind, None).expect("sequence exists");
+        }
+    }
+
+    let mut links: HashMap<u32, LinkId> = HashMap::new();
+    let mut markers = Vec::new();
+    for m in &tl.markers {
+        markers.push(Marker { id: project.alloc(), time: m.time, duration: m.duration, name: m.name.clone(), note: m.note.clone(), color: m.color, kind: m.kind });
+    }
+    let mut captions = Vec::new();
+    for ct in &tl.captions {
+        let mut c = ct.clone();
+        c.id = project.alloc();
+        for cue in &mut c.cues {
+            cue.id = project.alloc();
+        }
+        captions.push(c);
+    }
+
+    // Build every item first (ids need &Project), then place them.
+    type Placed = (TrackKind, usize, Item);
+    let mut placed: Vec<Placed> = Vec::new();
+    let mut track_meta: Vec<(TrackKind, usize, String, bool, bool, Vec<XTransition>)> = Vec::new();
+    for (kind, list) in [(TrackKind::Video, &tl.video), (TrackKind::Audio, &tl.audio)] {
+        for (ti, t) in list.iter().enumerate() {
+            track_meta.push((kind, ti, t.name.clone(), t.enabled, t.locked, t.transitions.clone()));
+            for c in &t.clips {
+                if c.duration <= Time::ZERO {
+                    rep.warnings.push(format!("skipped clip \"{}\" with no length", c.name));
+                    continue;
+                }
+                let Some(item) = build_item(project, c, kind, ctx, &mut links, rep) else { continue };
+                placed.push((kind, ti, item));
+            }
+        }
+    }
+
+    // Work on a copy so ids can come from the project while tracks are being filled.
+    let mut s = project.sequence(seq).unwrap().clone();
+    s.markers = markers;
+    s.captions = captions;
+    let mut bumped = 0;
+    for (kind, ti, item) in placed {
+        let mut idx = ti;
+        loop {
+            let len = if kind == TrackKind::Video { s.video_tracks.len() } else { s.audio_tracks.len() };
+            if idx >= len {
+                // Overlap pushed it past the last track: make one more.
+                let t = Track::new(project.alloc(), kind, format!("{}{}", if kind == TrackKind::Video { "V" } else { "A" }, len + 1));
+                if kind == TrackKind::Video { s.video_tracks.push(t) } else { s.audio_tracks.push(t) }
+            }
+            let list = if kind == TrackKind::Video { &mut s.video_tracks } else { &mut s.audio_tracks };
+            let t = &mut list[idx];
+            if !t.items.iter().any(|o| o.range().overlaps(item.range())) {
+                let pos = t.items.partition_point(|o| o.start < item.start);
+                t.items.insert(pos, item);
+                break;
+            }
+            idx += 1;
+            bumped += 1;
+        }
+    }
+    if bumped > 0 {
+        rep.warnings.push(format!("{bumped} overlapping clips moved up to a free track"));
+    }
+
+    // Track settings and transitions.
+    for (kind, ti, name, enabled, locked, transitions) in track_meta {
+        let list = if kind == TrackKind::Video { &mut s.video_tracks } else { &mut s.audio_tracks };
+        let t = &mut list[ti];
+        let prefix = if kind == TrackKind::Video { 'V' } else { 'A' };
+        if !name.is_empty() && !is_auto_track_name(&name, prefix) {
+            t.name = name;
+        }
+        if !enabled {
+            if kind == TrackKind::Video { t.hidden = true } else { t.muted = true }
+        }
+        t.locked = locked;
+        for x in transitions {
+            let on_edge = t.items.iter().any(|i| i.start == x.at || i.end() == x.at);
+            if !on_edge || x.duration() <= Time::ZERO {
+                rep.warnings.push(format!("dropped a transition at {} that isn't on a cut", x.at));
+                continue;
+            }
+            let want = match kind {
+                TrackKind::Video => registry::EffectKind::Transition,
+                TrackKind::Audio => registry::EffectKind::AudioTransition,
+            };
+            let kind_id = match registry::get(&x.kind) {
+                Some(d) if d.kind == want => x.kind.clone(),
+                _ => {
+                    let fallback = if kind == TrackKind::Video { "razor.transition.cross_dissolve" } else { "razor.transition.audio_crossfade" };
+                    if x.kind != fallback {
+                        warn_once(&mut rep.warnings, format!("transition \"{}\" imported as {fallback}", x.kind));
+                    }
+                    fallback.to_string()
+                }
+            };
+            let align = if x.before == Time::ZERO {
+                TransitionAlign::StartAtCut
+            } else if x.after == Time::ZERO {
+                TransitionAlign::EndAtCut
+            } else {
+                TransitionAlign::Center
+            };
+            let params = registry::get(&kind_id).map(|d| d.defaults()).unwrap_or_default();
+            t.transitions.push(Transition { id: project.alloc(), kind: kind_id, at: x.at, duration: x.duration(), align, params });
+        }
+        t.sort();
+    }
+    *project.sequence_mut(seq).unwrap() = s;
+    seq
+}
+
+fn build_item(project: &Project, c: &XClip, kind: TrackKind, ctx: &BuildCtx, links: &mut HashMap<u32, LinkId>, rep: &mut ImportReport) -> Option<Item> {
     let video = kind == TrackKind::Video;
+    let wrong_track = |rep: &mut ImportReport| rep.warnings.push(format!("clip \"{}\" is on the wrong kind of track; skipped", c.name));
     let item_kind = match &c.content {
         XContent::Media { media, source_in, speed, stream } => {
-            let mid = ids[*media];
+            let mid = ctx.ids[*media];
             let st = match (stream, video) {
                 (XStream::Video, true) => Stream::Video,
                 (XStream::Audio(ord), false) => {
@@ -1057,11 +1460,26 @@ fn build_item(project: &Project, c: &XClip, kind: TrackKind, ids: &[MediaId], li
                     Stream::Audio { index: idx }
                 }
                 _ => {
-                    rep.warnings.push(format!("clip \"{}\" is on the wrong kind of track; skipped", c.name));
+                    wrong_track(rep);
                     return None;
                 }
             };
             ItemKind::Media { media: mid, source_in: *source_in, speed: speed.clone(), stream: st }
+        }
+        XContent::Nested { seq, source_in } => {
+            let Some(Some(Some(sid))) = ctx.compounds.get(*seq) else {
+                rep.warnings.push(format!("nested clip \"{}\" lost its sequence; skipped", c.name));
+                return None;
+            };
+            ItemKind::Nested { sequence: *sid, source_in: *source_in, speed: Speed::default() }
+        }
+        XContent::Multicam { mc, source_in, angle, audio_angle } => {
+            let Some(Some(id)) = ctx.multicams.get(*mc) else {
+                rep.warnings.push(format!("multicam clip \"{}\" lost its multicam; skipped", c.name));
+                return None;
+            };
+            let n = project.multicam(*id).map(|m| m.angles.len() as u32).unwrap_or(0);
+            ItemKind::Multicam { multicam: *id, source_in: *source_in, angle: (*angle).min(n.saturating_sub(1)), audio_angle: audio_angle.filter(|a| *a < n) }
         }
         XContent::Title(t) if video => ItemKind::Title(t.clone()),
         XContent::Solid(col) if video => {
@@ -1071,17 +1489,40 @@ fn build_item(project: &Project, c: &XClip, kind: TrackKind, ids: &[MediaId], li
             }
             ItemKind::Generator(e)
         }
+        XContent::Generator(g) if video => {
+            if registry::get(&g.kind).is_none() {
+                rep.warnings.push(format!("clip \"{}\": generator {} isn't in Razor; skipped", c.name, g.kind));
+                return None;
+            }
+            let mut e = g.clone();
+            e.id = project.alloc();
+            ItemKind::Generator(e)
+        }
+        XContent::Shape(sh) if video => ItemKind::Shape(sh.clone()),
+        XContent::Adjustment if video => ItemKind::Adjustment,
         XContent::Other(k) => {
             rep.warnings.push(format!("clip \"{}\" ({k}) can't be imported; skipped", c.name));
             return None;
         }
         _ => {
-            rep.warnings.push(format!("clip \"{}\" is on the wrong kind of track; skipped", c.name));
+            wrong_track(rep);
             return None;
         }
     };
-    let mut effects = project.intrinsic_effects(video, !video);
-    apply_look(&mut effects, &c.look);
+    let effects = if c.effects.is_empty() {
+        let mut effects = project.intrinsic_effects(video, !video);
+        apply_look(&mut effects, &c.look);
+        effects
+    } else {
+        c.effects
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                e.id = project.alloc();
+                e
+            })
+            .collect()
+    };
     let link = c.link.map(|l| *links.entry(l).or_insert_with(|| project.alloc()));
     Some(Item {
         id: project.alloc(),
@@ -1094,23 +1535,42 @@ fn build_item(project: &Project, c: &XClip, kind: TrackKind, ids: &[MediaId], li
         link,
         group: None,
         label: c.label,
-        markers: c
-            .markers
-            .iter()
-            .map(|m| Marker { id: project.alloc(), time: m.time, duration: m.duration, name: m.name.clone(), note: m.note.clone(), color: m.color, kind: m.kind })
-            .collect(),
+        markers: c.markers.iter().map(|m| Marker { id: project.alloc(), time: m.time, duration: m.duration, name: m.name.clone(), note: m.note.clone(), color: m.color, kind: m.kind }).collect(),
     })
 }
 
+fn param_mut<'e>(effects: &'e mut [EffectInstance], kind: &str, name: &str) -> Option<&'e mut Param> {
+    effects.iter_mut().find(|e| e.kind == kind)?.params.get_mut(name)
+}
+
 fn set(effects: &mut [EffectInstance], kind: &str, name: &str, v: Value) {
-    if let Some(e) = effects.iter_mut().find(|e| e.kind == kind) {
-        if let Some(p) = e.params.get_mut(name) {
-            p.value = v;
-        }
+    if let Some(p) = param_mut(effects, kind, name) {
+        p.value = v;
     }
 }
 
-fn apply_look(effects: &mut [EffectInstance], l: &XLook) {
+fn set_keys<T: Copy>(effects: &mut [EffectInstance], kind: &str, name: &str, keys: &[XKey<T>], f: impl Fn(T) -> Value) {
+    if keys.is_empty() {
+        return;
+    }
+    // The static value stays as it was: Razor ignores it while a param has keys.
+    let _ = &f;
+    if let Some(p) = param_mut(effects, kind, name) {
+        p.keys = keys.iter().map(|k| Keyframe { t: k.t, v: f(k.v), interp: k.interp }).collect();
+    }
+}
+
+pub(crate) fn apply_look(effects: &mut [EffectInstance], l: &XLook) {
+    // Animated properties get keys below; their static values are just the first key's.
+    let k = &l.keys;
+    let l = &XLook {
+        position: l.position.filter(|_| k.position.is_empty()),
+        scale: l.scale.filter(|_| k.scale.is_empty()),
+        rotation: l.rotation.filter(|_| k.rotation.is_empty()),
+        opacity: l.opacity.filter(|_| k.opacity.is_empty()),
+        volume_db: l.volume_db.filter(|_| k.volume_db.is_empty()),
+        ..l.clone()
+    };
     if let Some(p) = l.position {
         set(effects, "razor.transform", "position", Value::Vec2(p));
     }
@@ -1139,6 +1599,23 @@ fn apply_look(effects: &mut [EffectInstance], l: &XLook) {
     if let Some(v) = l.volume_db {
         set(effects, "razor.volume", "level", Value::Float(v));
     }
+    let k = &l.keys;
+    set_keys(effects, "razor.transform", "position", &k.position, Value::Vec2);
+    if !k.scale.is_empty() {
+        // Uniform keys go on Scale; otherwise per axis with Scale back at 100.
+        if k.scale.iter().all(|x| (x.v[0] - x.v[1]).abs() < 1e-9) {
+            set(effects, "razor.transform", "scale_x", Value::Float(100.0));
+            set(effects, "razor.transform", "scale_y", Value::Float(100.0));
+            set_keys(effects, "razor.transform", "scale", &k.scale, |v| Value::Float(v[0]));
+        } else {
+            set(effects, "razor.transform", "scale", Value::Float(100.0));
+            set_keys(effects, "razor.transform", "scale_x", &k.scale, |v| Value::Float(v[0]));
+            set_keys(effects, "razor.transform", "scale_y", &k.scale, |v| Value::Float(v[1]));
+        }
+    }
+    set_keys(effects, "razor.transform", "rotation", &k.rotation, Value::Float);
+    set_keys(effects, "razor.opacity", "opacity", &k.opacity, Value::Float);
+    set_keys(effects, "razor.volume", "level", &k.volume_db, Value::Float);
 }
 
 fn look_text(l: &XLook) -> String {
@@ -1165,6 +1642,19 @@ fn look_text(l: &XLook) -> String {
     if let Some(v) = l.volume_db {
         s.push_str(&format!(" vol={}", r(v)));
     }
+    let k = &l.keys;
+    let kf = |name: &str, keys: Vec<(Time, String, Interp)>| -> String {
+        if keys.is_empty() {
+            return String::new();
+        }
+        let parts: Vec<String> = keys.iter().map(|(t, v, i)| format!("{}@{}{}", v, t.0, if *i == Interp::Linear { String::new() } else { format!("~{i:?}") })).collect();
+        format!(" {name}{{{}}}", parts.join(" "))
+    };
+    s.push_str(&kf("opacity", k.opacity.iter().map(|x| (x.t, r(x.v), x.interp)).collect()));
+    s.push_str(&kf("pos", k.position.iter().map(|x| (x.t, format!("{},{}", r(x.v[0]), r(x.v[1])), x.interp)).collect()));
+    s.push_str(&kf("scale", k.scale.iter().map(|x| (x.t, format!("{},{}", r(x.v[0]), r(x.v[1])), x.interp)).collect()));
+    s.push_str(&kf("rot", k.rotation.iter().map(|x| (x.t, r(x.v), x.interp)).collect()));
+    s.push_str(&kf("vol", k.volume_db.iter().map(|x| (x.t, r(x.v), x.interp)).collect()));
     s.push_str(" ]");
     s
 }
@@ -1173,6 +1663,20 @@ fn look_text(l: &XLook) -> String {
 /// of appearance. Two timelines with the same summary have the same structure; tests compare
 /// these so a failure shows a readable diff.
 pub fn summary(tl: &Timeline) -> Vec<String> {
+    let mut out = summary_part(tl, tl);
+    for (i, c) in tl.compounds.iter().enumerate() {
+        out.extend(summary_part(c, tl).into_iter().map(|l| format!("compound {i}: {l}")));
+    }
+    for (i, m) in tl.multicams.iter().enumerate() {
+        out.push(format!("multicam {i} {:?} len={}", m.name, m.duration.0));
+        for a in &m.angles {
+            out.push(format!("multicam {i} angle {:?} {} offset={}", a.name, tl.media[a.media].path, a.offset.0));
+        }
+    }
+    out
+}
+
+fn summary_part(tl: &Timeline, root: &Timeline) -> Vec<String> {
     let mut out = Vec::new();
     let mut link_ids: HashMap<u32, usize> = HashMap::new();
     let fr = |t: Time| -> String {
@@ -1193,7 +1697,7 @@ pub fn summary(tl: &Timeline) -> Vec<String> {
                 let what = match &c.content {
                     XContent::Media { media, source_in, speed, stream } => format!(
                         "{} {:?} in={} rate={} rev={} remap={}",
-                        tl.media[*media].path,
+                        root.media[*media].path,
                         stream,
                         fr(*source_in),
                         speed.rate,
@@ -1202,6 +1706,11 @@ pub fn summary(tl: &Timeline) -> Vec<String> {
                     ),
                     XContent::Title(t) => format!("title {:?}", t.text),
                     XContent::Solid(c) => format!("solid {}", c.to_hex()),
+                    XContent::Generator(e) => format!("generator {} {}", e.kind, serde_json::to_string(&e.params).unwrap_or_default()),
+                    XContent::Shape(sh) => format!("shape {}", serde_json::to_string(sh).unwrap_or_default()),
+                    XContent::Adjustment => "adjustment".into(),
+                    XContent::Nested { seq, source_in } => format!("nested {} {:?} in={}", seq, root.compounds.get(*seq).map(|c| c.name.as_str()).unwrap_or("?"), fr(*source_in)),
+                    XContent::Multicam { mc, source_in, angle, audio_angle } => format!("multicam {mc} angle={angle} audio={audio_angle:?} in={}", fr(*source_in)),
                     XContent::Other(k) => format!("other {k}"),
                 };
                 out.push(format!(
@@ -1213,7 +1722,7 @@ pub fn summary(tl: &Timeline) -> Vec<String> {
                     c.enabled,
                     link,
                     if c.look.is_default() { String::new() } else { format!("{} ", look_text(&c.look)) },
-                    c.markers.iter().map(|m| format!("[{} {:?} {}]", fr(m.time), m.kind, m.name)).collect::<String>()
+                    c.markers.iter().map(|m| format!("[{} {:?} {} {:?}]", fr(m.time), m.kind, m.name, m.color)).collect::<String>()
                 ));
             }
             for x in &t.transitions {
@@ -1222,7 +1731,13 @@ pub fn summary(tl: &Timeline) -> Vec<String> {
         }
     }
     for m in &tl.markers {
-        out.push(format!("marker {} {:?} {:?} {:?}", fr(m.time), m.kind, m.name, m.note));
+        out.push(format!("marker {} {:?} {:?} {:?} {:?}", fr(m.time), m.kind, m.name, m.note, m.color));
+    }
+    for c in &tl.captions {
+        out.push(format!("captions {:?} {:?} cues={}", c.name, c.language, c.cues.len()));
+        for q in &c.cues {
+            out.push(format!("cue {}..{} {:?}", fr(q.start), fr(q.end), q.text));
+        }
     }
     out
 }
