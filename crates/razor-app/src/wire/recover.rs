@@ -238,6 +238,58 @@ pub struct Restart {
     pub attempts: u32,
     /// The screenshot run continues on the new device (its script isn't run again).
     pub shot: Option<crate::shell::shot::ShotPlan>,
+    /// Where Baron was: the page, every page's dock layout, the selection, the source clip and
+    /// the timeline view.
+    pub view: ViewState,
+}
+
+/// The editor state around the project that a device change keeps.
+pub struct ViewState {
+    pub page: crate::shell::pages::Page,
+    pub docks: std::collections::HashMap<crate::shell::pages::Page, egui_dock::DockState<String>>,
+    pub selection: crate::ctx::Selection,
+    pub source: Option<(razor_core::MediaId, Option<razor_core::Time>, Option<razor_core::Time>)>,
+    pub pps: f64,
+    pub scroll: f64,
+    pub scroll_y: f32,
+    pub heights: std::collections::HashMap<razor_core::TrackId, f32>,
+    pub tool: crate::timeline::Tool,
+    pub snapping: bool,
+    pub linked_selection: bool,
+}
+
+impl ViewState {
+    pub fn of(app: &RazorApp) -> ViewState {
+        let t = &app.timeline;
+        ViewState {
+            page: app.page,
+            docks: app.docks.clone(),
+            selection: app.cx.selection.clone(),
+            source: app.cx.source,
+            pps: t.pps,
+            scroll: t.scroll,
+            scroll_y: t.scroll_y,
+            heights: t.heights.clone(),
+            tool: t.tool,
+            snapping: t.snapping,
+            linked_selection: t.linked_selection,
+        }
+    }
+
+    pub fn apply(self, app: &mut RazorApp) {
+        app.page = self.page;
+        app.docks = self.docks;
+        app.cx.selection = self.selection;
+        app.cx.source = self.source;
+        let t = &mut app.timeline;
+        t.pps = self.pps;
+        t.scroll = self.scroll;
+        t.scroll_y = self.scroll_y;
+        t.heights = self.heights;
+        t.tool = self.tool;
+        t.snapping = self.snapping;
+        t.linked_selection = self.linked_selection;
+    }
 }
 
 fn restart_slot() -> &'static Mutex<Option<Restart>> {
@@ -564,6 +616,7 @@ fn begin_restart(app: &mut RazorApp, ctx: &egui::Context, reason: &str) {
         reason: reason.to_string(),
         attempts,
         shot: app.shooter.as_ref().map(|s| s.plan.clone()),
+        view: ViewState::of(app),
     });
     app.gpu_restarting = true;
     app.quit_confirmed = true;
@@ -579,6 +632,7 @@ pub fn restore(app: &mut RazorApp, r: Restart) {
         app.cx.seq = r.seq;
     }
     app.cx.playhead = r.playhead;
+    r.view.apply(app);
     app.gpu_restarts = r.attempts;
     // A scripted run doesn't run its steps (and faults) again.
     app.script = None;
