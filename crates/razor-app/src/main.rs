@@ -24,6 +24,7 @@ mod icons;
 mod monitors;
 mod panel;
 mod panels;
+mod profile;
 mod shell;
 mod theme;
 mod timeline;
@@ -223,7 +224,7 @@ fn main() {
         (None, None) => Project::new("Untitled"),
     };
 
-    let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false);
+    let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false) || std::env::var_os("RAZOR_SHOT_PERF").is_some();
     let mut viewport = egui::ViewportBuilder::default().with_title("Razor").with_min_inner_size([960.0, 600.0]).with_app_id("razor");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app/razor-256.png")) {
         viewport = viewport.with_icon(Arc::new(icon));

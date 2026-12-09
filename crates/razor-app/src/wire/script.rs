@@ -32,6 +32,8 @@
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
+//! - `RAZOR_SHOT_PERF=<folder of clips>`: the UI benchmark (`perf.rs`): a 200 item, 10 track
+//!   timeline from those clips, then zoom, pan, scrub and play with p50/p95/max frame times.
 
 use crate::app::RazorApp;
 use crate::panels::hooks::{ExportRequest, ExportWhere, JobState};
@@ -67,6 +69,7 @@ enum Step {
     Wait(u32),
     Snap(PathBuf),
     SnapWait(Arc<Mutex<bool>>),
+    Perf(Box<super::perf::Bench>),
 }
 
 pub struct Script {
@@ -115,6 +118,9 @@ impl Script {
             for d in v.split(';').map(str::trim).filter(|d| !d.is_empty()) {
                 steps.push_back(Step::Do(d.to_string()));
             }
+        }
+        if let Some(dir) = env("RAZOR_SHOT_PERF") {
+            steps.push_back(Step::Perf(Box::new(super::perf::Bench::new(PathBuf::from(dir)))));
         }
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
@@ -366,6 +372,12 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             Step::SnapWait(done) => {
                 if !*done.lock().unwrap() {
                     s.steps.push_front(Step::SnapWait(done));
+                    return false;
+                }
+            }
+            Step::Perf(mut b) => {
+                if !b.tick(app, ctx) {
+                    s.steps.push_front(Step::Perf(b));
                     return false;
                 }
             }

@@ -98,6 +98,8 @@ struct ScopeSlot {
     id: egui::TextureId,
     key: usize,
     size: [u32; 2],
+    /// The frame key the last recorded scope pass drew (set from egui's frame).
+    drawn: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 struct ScopeInner {
@@ -106,17 +108,51 @@ struct ScopeInner {
 }
 
 /// Scopes of the program monitor's frame on screen.
+///
+/// A new frame's scope is recorded into egui's own command encoder from a paint callback, so
+/// the UI thread makes no `queue.submit` of its own (one that waited on the render thread's
+/// uploads cost 5 to 20 ms a frame while playing). Only the first draw at a new size submits
+/// right away, to get the texture egui shows.
 pub struct Scopes {
-    inner: Mutex<ScopeInner>,
+    inner: Arc<Mutex<ScopeInner>>,
     shown: Arc<Mutex<Option<Presented<GpuFrame>>>>,
     rs: RenderState,
     gpu: Gpu,
+    ctx: egui::Context,
 }
 
 impl Scopes {
-    pub fn new(gpu: &Gpu, rs: RenderState, shown: Arc<Mutex<Option<Presented<GpuFrame>>>>) -> Scopes {
-        Scopes { inner: Mutex::new(ScopeInner { scopes: razor_color::Scopes::new(gpu), slots: HashMap::new() }), shown, rs, gpu: gpu.clone() }
+    pub fn new(gpu: &Gpu, rs: RenderState, shown: Arc<Mutex<Option<Presented<GpuFrame>>>>, ctx: egui::Context) -> Scopes {
+        Scopes { inner: Arc::new(Mutex::new(ScopeInner { scopes: razor_color::Scopes::new(gpu), slots: HashMap::new() })), shown, rs, gpu: gpu.clone(), ctx }
     }
+}
+
+/// Encodes one scope inside egui's frame (see `Scopes`).
+struct ScopeCallback {
+    inner: Arc<Mutex<ScopeInner>>,
+    frame: GpuFrame,
+    kind: ScopeKind,
+    size: [u32; 2],
+    key: usize,
+    drawn: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl eframe::egui_wgpu::CallbackTrait for ScopeCallback {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _screen: &eframe::egui_wgpu::ScreenDescriptor,
+        encoder: &mut wgpu::CommandEncoder,
+        _resources: &mut eframe::egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let mut g = self.inner.lock();
+        g.scopes.encode(encoder, &self.frame, color_kind(self.kind), self.size[0], self.size[1]);
+        self.drawn.store(self.key, std::sync::atomic::Ordering::Release);
+        Vec::new()
+    }
+
+    fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &eframe::egui_wgpu::CallbackResources) {}
 }
 
 fn color_kind(k: ScopeKind) -> razor_color::scopes::ScopeKind {
@@ -134,8 +170,15 @@ impl ScopeSource for Scopes {
         let key = Arc::as_ptr(&frame.0) as usize;
         let size = [size[0].clamp(16, 2048), size[1].clamp(16, 2048)];
         let mut g = self.inner.lock();
-        if let Some(s) = g.slots.get(&kind) {
-            if s.key == key && s.size == size {
+        if let Some(s) = g.slots.get_mut(&kind) {
+            if s.size == size {
+                if s.key != key || s.drawn.load(std::sync::atomic::Ordering::Acquire) != key {
+                    // Same texture, new frame: draw it inside egui's frame.
+                    s.key = key;
+                    let cb = ScopeCallback { inner: self.inner.clone(), frame, kind, size, key, drawn: s.drawn.clone() };
+                    let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+                    self.ctx.layer_painter(egui::LayerId::background()).add(eframe::egui_wgpu::Callback::new_paint_callback(at, cb));
+                }
                 return Picture::Ready { texture: s.id, size };
             }
         }
@@ -152,7 +195,7 @@ impl ScopeSource for Scopes {
                 None => r.register_native_texture(&self.rs.device, &view, wgpu::FilterMode::Linear),
             }
         };
-        g.slots.insert(kind, ScopeSlot { id, key, size });
+        g.slots.insert(kind, ScopeSlot { id, key, size, drawn: Arc::new(std::sync::atomic::AtomicUsize::new(key)) });
         Picture::Ready { texture: id, size }
     }
 }

@@ -1,7 +1,7 @@
 //! Hooks for what the timeline draws inside clips. The media agent's thumbnail and waveform
 //! caches implement `ClipVisuals` after the merge; until then nothing is drawn (no fake art).
 
-use eframe::egui::{TextureId, Vec2};
+use eframe::egui::{Rect, TextureId, Vec2};
 use razor_core::{MediaId, Time, TimeRange};
 
 /// A thumbnail already uploaded to egui.
@@ -10,6 +10,8 @@ pub struct Thumb {
     pub texture: TextureId,
     /// Pixel size of the image (for aspect).
     pub size: Vec2,
+    /// The part of `texture` holding this thumbnail (tiles share their sheet's texture).
+    pub uv: Rect,
 }
 
 pub trait ClipVisuals {

@@ -56,6 +56,7 @@ pub struct Export {
     note: Option<(String, bool)>,
     save: Option<Pending<Option<PathBuf>>>,
     folder_pick: Option<Pending<Option<PathBuf>>>,
+    exists: ExistsCheck,
 }
 
 impl Default for Export {
@@ -77,7 +78,36 @@ impl Default for Export {
             note: None,
             save: None,
             folder_pick: None,
+            exists: ExistsCheck::default(),
         }
+    }
+}
+
+/// "Does the output file exist?", asked off the UI thread (the output can be on a network
+/// share that takes seconds to answer) and asked again when the path changes or every 2 s.
+#[derive(Default)]
+struct ExistsCheck {
+    path: String,
+    asked: Option<std::time::Instant>,
+    answer: std::sync::Arc<std::sync::Mutex<Option<(String, bool)>>>,
+}
+
+impl ExistsCheck {
+    fn get(&mut self, path: &str, ctx: &egui::Context) -> bool {
+        let stale = self.asked.map(|t| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true);
+        if path != self.path || stale {
+            self.path = path.to_string();
+            self.asked = Some(std::time::Instant::now());
+            let (p, slot, ctx) = (path.to_string(), self.answer.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let e = !p.trim().is_empty() && Path::new(&p).exists();
+                if let Ok(mut g) = slot.lock() {
+                    *g = Some((p, e));
+                }
+                ctx.request_repaint();
+            });
+        }
+        self.answer.lock().ok().and_then(|g| g.as_ref().filter(|(p, _)| p == path).map(|(_, e)| *e)).unwrap_or(false)
     }
 }
 
@@ -478,6 +508,7 @@ impl Panel for Export {
         // Footer.
         let issues = custom::issues(&work, &src);
         let out = output_path(&self.folder, &self.name, &work, &s.name, &src, now_local());
+        let out_exists = self.exists.get(&out.to_string_lossy(), ui.ctx());
         let mut problems: Vec<(Severity, String)> = issues.iter().map(|i| (i.severity.clone(), i.text.clone())).collect();
         if range.is_none() {
             let why = match self.range {
@@ -542,7 +573,7 @@ impl Panel for Export {
                         }
                         let all = problems.iter().map(|p| format!("{} {}", if p.0 == Severity::Error { "Error:" } else { "Note:" }, p.1)).collect::<Vec<_>>().join("\n");
                         ui.add(egui::Label::new(RichText::new(t).color(col)).truncate()).on_hover_text(all);
-                    } else if Path::new(&out).exists() {
+                    } else if out_exists {
                         ui.label(RichText::new("A file with that name exists: it will be replaced").color(style::WARN));
                     } else {
                         ui.label(RichText::new("Ready").color(style::GOOD));

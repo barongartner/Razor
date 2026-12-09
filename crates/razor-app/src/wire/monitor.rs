@@ -2,6 +2,11 @@
 //! textures holding gamma-encoded, premultiplied values; egui samples textures as linear, so
 //! each new frame is drawn once into an sRGB display texture (one tiny pass on the shared
 //! device) and that texture is what egui shows.
+//!
+//! The UI thread never submits that pass itself: a `queue.submit` of its own waited on the
+//! render thread's uploads (4 to 10 ms a frame while playing). The pass is recorded into egui's
+//! own command encoder from a paint callback, so it rides along with the frame egui submits
+//! anyway. The display texture is the size the monitor shows, not the source's.
 
 use crate::monitors::{FrameRequest, MonitorImage, MonitorSource, Transport};
 use eframe::egui;
@@ -11,6 +16,16 @@ use razor_engine::{Presented, ShuttleKey};
 use razor_gpu::wgpu;
 use razor_runtime::{GpuFrame, Runtime};
 use std::sync::Arc;
+
+/// Display texture size for a `src` frame shown at most `max` physical pixels: never bigger than
+/// the source, at most 16 steps of scale so resizing a panel doesn't make a new texture every
+/// frame.
+pub fn display_size(src: [u32; 2], max: [u32; 2]) -> [u32; 2] {
+    let (sw, sh) = (src[0].max(1) as f64, src[1].max(1) as f64);
+    let s = (max[0].max(1) as f64 / sw).min(max[1].max(1) as f64 / sh).min(1.0);
+    let s = ((s * 16.0).ceil() / 16.0).clamp(1.0 / 16.0, 1.0);
+    [((sw * s).round() as u32).max(1), ((sh * s).round() as u32).max(1)]
+}
 
 const BLIT_WGSL: &str = r#"
 @group(0) @binding(0) var t_src: texture_2d<f32>;
@@ -38,6 +53,7 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 "#;
 
 /// Draws razor-gpu frames into egui-ready sRGB textures.
+#[derive(Clone)]
 pub struct Blitter {
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
@@ -80,13 +96,20 @@ impl Blitter {
         Blitter { pipeline, bgl, sampler }
     }
 
+    /// Draw and submit now (debug dumps only; the monitors use `record`).
     fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, src: &wgpu::TextureView, dst: &wgpu::TextureView) {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("razor monitor blit") });
+        self.record(device, &mut enc, src, dst);
+        queue.submit([enc.finish()]);
+    }
+
+    /// Record the pass into `enc` (egui's encoder, from a paint callback).
+    fn record(&self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView) {
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("razor monitor blit"),
             layout: &self.bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) }],
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("razor monitor blit") });
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("razor monitor blit"),
@@ -105,8 +128,36 @@ impl Blitter {
             rp.set_bind_group(0, &bg, &[]);
             rp.draw(0..3, 0..1);
         }
-        queue.submit([enc.finish()]);
     }
+}
+
+/// Runs the blit inside egui's frame: `prepare` records it into egui's encoder before egui's
+/// own pass samples the display texture. Holds the engine frame so its texture can't go back
+/// to the compositor's ring before the pass ran.
+struct BlitCallback {
+    blit: Blitter,
+    frame: GpuFrame,
+    dst: wgpu::TextureView,
+    /// Set to the frame's key once the pass is recorded.
+    drawn: Arc<std::sync::atomic::AtomicUsize>,
+    key: usize,
+}
+
+impl eframe::egui_wgpu::CallbackTrait for BlitCallback {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _screen: &eframe::egui_wgpu::ScreenDescriptor,
+        encoder: &mut wgpu::CommandEncoder,
+        _resources: &mut eframe::egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        self.blit.record(device, encoder, &self.frame.view, &self.dst);
+        self.drawn.store(self.key, std::sync::atomic::Ordering::Release);
+        Vec::new()
+    }
+
+    fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &eframe::egui_wgpu::CallbackResources) {}
 }
 
 /// One sRGB display texture registered with egui, redrawn when the source frame changes.
@@ -114,6 +165,8 @@ pub struct Display {
     tex: Option<(wgpu::Texture, wgpu::TextureView, [u32; 2])>,
     id: Option<egui::TextureId>,
     last: usize,
+    /// The key the last recorded pass drew (a frame egui didn't paint gets drawn again).
+    drawn: Arc<std::sync::atomic::AtomicUsize>,
     /// For `RAZOR_DEBUG_FRAMES` file names.
     pub label: String,
     dumped: u32,
@@ -144,12 +197,17 @@ fn dump(rs: &RenderState, tex: &wgpu::Texture, size: [u32; 2], path: &std::path:
 
 impl Display {
     pub fn new() -> Display {
-        Display { tex: None, id: None, last: 0, label: String::new(), dumped: 0 }
+        Display { tex: None, id: None, last: 0, drawn: Default::default(), label: String::new(), dumped: 0 }
     }
 
-    /// Show `frame` (a texture view of `size`); `key` identifies it so an unchanged frame isn't
-    /// drawn again.
-    pub fn show(&mut self, rs: &RenderState, blit: &Blitter, key: usize, view: &wgpu::TextureView, size: [u32; 2]) -> MonitorImage {
+    /// Show `frame` at most `max` physical pixels big. A frame already on screen isn't drawn
+    /// again.
+    pub fn show(&mut self, rs: &RenderState, ctx: &egui::Context, blit: &Blitter, frame: &GpuFrame, max: [u32; 2]) -> MonitorImage {
+        let src = [frame.width, frame.height];
+        let key = Arc::as_ptr(&frame.0) as usize;
+        let debug = std::env::var_os("RAZOR_DEBUG_FRAMES");
+        // Debug dumps read the full-size picture back.
+        let size = if debug.is_some() { src } else { display_size(src, max) };
         let same_size = self.tex.as_ref().map(|t| t.2 == size).unwrap_or(false);
         if !same_size {
             let t = rs.device.create_texture(&wgpu::TextureDescriptor {
@@ -165,15 +223,23 @@ impl Display {
             let v = t.create_view(&Default::default());
             self.tex = Some((t, v, size));
             self.last = 0;
+            self.drawn.store(0, std::sync::atomic::Ordering::Release);
         }
         let (dtex, dst, _) = self.tex.as_ref().unwrap();
-        if key != self.last || !same_size {
-            blit.draw(&rs.device, &rs.queue, view, dst);
+        let drawn = self.drawn.load(std::sync::atomic::Ordering::Acquire);
+        if key != self.last || drawn != key || !same_size {
             self.last = key;
-            if let Some(dir) = std::env::var_os("RAZOR_DEBUG_FRAMES") {
+            if let Some(dir) = debug {
+                blit.draw(&rs.device, &rs.queue, &frame.view, dst);
                 self.dumped += 1;
                 let path = std::path::Path::new(&dir).join(format!("{:04}_{}.png", self.dumped, self.label));
                 dump(rs, dtex, size, &path);
+                self.drawn.store(key, std::sync::atomic::Ordering::Release);
+            } else {
+                // Any visible spot of the background layer: the callback only records the pass.
+                let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+                let cb = BlitCallback { blit: blit.clone(), frame: frame.clone(), dst: dst.clone(), drawn: self.drawn.clone(), key };
+                ctx.layer_painter(egui::LayerId::background()).add(eframe::egui_wgpu::Callback::new_paint_callback(at, cb));
             }
         }
         if !same_size || self.id.is_none() {
@@ -186,12 +252,8 @@ impl Display {
                 None => r.register_native_texture(&rs.device, dst, wgpu::FilterMode::Linear),
             });
         }
-        MonitorImage { texture: self.id.unwrap(), size }
+        MonitorImage { texture: self.id.unwrap(), size: src }
     }
-}
-
-fn key_of(p: &Presented<GpuFrame>) -> usize {
-    Arc::as_ptr(&p.frame.0) as usize
 }
 
 /// `MonitorSource` for the program monitor and the source monitor, on `Runtime`.
@@ -269,7 +331,7 @@ impl MonitorSource for EngineMonitor {
                 }
                 let size = [p.frame.width, p.frame.height];
                 self.program.label = format!("t{:.3}_r{}_{}x{}", p.time.secs(), p.revision, size[0], size[1]);
-                let img = self.program.show(&self.rs, &self.blit, key_of(&p), &p.frame.view, size);
+                let img = self.program.show(&self.rs, &self.ctx, &self.blit, &p.frame, req.max_size);
                 if let Some(o) = &self.shown_out {
                     *o.lock() = Some(p);
                 }
@@ -294,8 +356,7 @@ impl MonitorSource for EngineMonitor {
                 if p.time != req.time {
                     self.ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
-                let size = [p.frame.width, p.frame.height];
-                Some(self.source.show(&self.rs, &self.blit, key_of(&p), &p.frame.view, size))
+                Some(self.source.show(&self.rs, &self.ctx, &self.blit, &p.frame, req.max_size))
             }
         }
     }
@@ -342,5 +403,24 @@ impl MonitorSource for EngineMonitor {
                 self.program_asked = Some(t);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_size;
+
+    #[test]
+    fn display_size_fits_the_monitor_in_steps() {
+        // Never bigger than the source.
+        assert_eq!(display_size([1920, 1080], [4000, 3000]), [1920, 1080]);
+        // 960 of 1920 is exactly half.
+        assert_eq!(display_size([1920, 1080], [960, 540]), [960, 540]);
+        // Rounds the scale up to the next 1/16 so a few pixels of resize keep the texture.
+        assert_eq!(display_size([1920, 1080], [950, 600]), display_size([1920, 1080], [955, 600]));
+        let s = display_size([1920, 1080], [950, 600]);
+        assert!(s[0] >= 950 && s[0] <= 1920);
+        // Degenerate sizes stay valid.
+        assert_eq!(display_size([0, 0], [0, 0]), [1, 1]);
     }
 }

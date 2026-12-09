@@ -72,7 +72,7 @@ pub struct RazorApp {
     pub about: bool,
     pub gpu: String,
     pub fonts: theme::FontReport,
-    frame_ms: f32,
+    pub(crate) frame_ms: f32,
     /// View > Developer > Show Frame Times: UI and timeline frame times in the status bar.
     pub show_frame_times: bool,
     title_shown: String,
@@ -82,7 +82,7 @@ pub struct RazorApp {
     shooter: Option<Shooter>,
     bench: Vec<Stats>,
     bench_queue: Vec<(ScriptKind, String)>,
-    last_cpu: f32,
+    pub(crate) last_cpu: f32,
     /// The real crates behind the shell (engine, GPU, hooks). None without a GPU.
     pub wire: Option<crate::wire::Wire>,
     /// Scripted steps for the screenshot mode.
@@ -769,7 +769,9 @@ impl RazorApp {
         self.settings_dirty = true;
     }
 
-    fn save_settings(&mut self) {
+    /// Collect the settings; `now` writes them on this thread (on exit), otherwise a
+    /// background writer does.
+    fn save_settings(&mut self, now: bool) {
         self.settings.keymap = self.keymap.to_saved();
         self.settings.snapping = self.timeline.snapping;
         self.settings.linked_selection = self.timeline.linked_selection;
@@ -780,8 +782,12 @@ impl RazorApp {
                 self.settings.layouts.insert(p.key().into(), v);
             }
         }
-        if let Err(e) = self.settings.save() {
-            eprintln!("Razor: couldn't save settings: {e}");
+        if now {
+            if let Err(e) = self.settings.save() {
+                eprintln!("Razor: couldn't save settings: {e}");
+            }
+        } else {
+            self.settings.save_in_background();
         }
         self.settings_dirty = false;
     }
@@ -1041,11 +1047,21 @@ impl eframe::App for RazorApp {
         self.last_cpu = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
         let rev_before = self.cx.project.revision;
 
-        self.poll_background(&ctx);
+        {
+            let _s = crate::profile::span("poll background");
+            self.poll_background(&ctx);
+        }
         self.handle_dropped_files(&ctx);
         self.handle_panel_drops(&ctx);
-        self.handle_shortcuts(&ctx);
-        self.advance_playback(&ctx);
+        {
+            let _s = crate::profile::span("shortcuts");
+            self.handle_shortcuts(&ctx);
+        }
+        {
+            let _s = crate::profile::span("playback clock");
+            self.advance_playback(&ctx);
+        }
+        let menu_span = crate::profile::span("menu bar");
 
         // Menu bar.
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
@@ -1077,6 +1093,7 @@ impl eframe::App for RazorApp {
                     menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st, rect.bottom());
                 });
             });
+        drop(menu_span);
 
         // Status and page bar.
         let mut page_pick = None;
@@ -1099,6 +1116,7 @@ impl eframe::App for RazorApp {
         }
 
         // The page.
+        let dock_span = crate::profile::span("dock");
         let mut monitor_actions = Vec::new();
         let style = theme::dock_style(&ctx.global_style());
         let mut dock_cmds = Vec::new();
@@ -1139,6 +1157,8 @@ impl eframe::App for RazorApp {
                 self.settings_dirty = true;
             }
         }
+        drop(dock_span);
+        let after_span = crate::profile::span("actions and commands");
 
         for (k, a) in monitor_actions {
             self.monitor_action(&ctx, k, a);
@@ -1155,8 +1175,16 @@ impl eframe::App for RazorApp {
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();
         }
-        crate::wire::tick(self);
-        crate::creative::tick(&mut self.cx, &ctx);
+        drop(after_span);
+        {
+            let _s = crate::profile::span("wire tick");
+            crate::wire::tick(self);
+        }
+        {
+            let _s = crate::profile::span("creative tick");
+            crate::creative::tick(&mut self.cx, &ctx);
+        }
+        let _tail = crate::profile::span("autosave, settings, script");
 
         // Quit with unsaved work asks first.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed && self.cx.dirty() && self.shooter.is_none() {
@@ -1169,7 +1197,7 @@ impl eframe::App for RazorApp {
             ctx.request_repaint_after(wait);
         }
         if self.settings_dirty && !ctx.input(|i| i.pointer.any_down()) {
-            self.save_settings();
+            self.save_settings(false);
         }
         if let Some(left) = self.status.remaining() {
             ctx.request_repaint_after(left.min(Duration::from_millis(250)));
@@ -1185,12 +1213,15 @@ impl eframe::App for RazorApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        drop(_tail);
         self.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        crate::profile::end_frame(self.frame_ms);
     }
 
     fn on_exit(&mut self) {
+        crate::profile::finish();
         if self.shooter.is_none() {
-            self.save_settings();
+            self.save_settings(true);
         }
     }
 

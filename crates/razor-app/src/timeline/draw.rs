@@ -376,7 +376,12 @@ impl TimelineView {
                 let r = Rect::from_min_size(pos2(x, content.top() + 1.0), vec2(w, h));
                 let s = r.intersect(inner);
                 if s.width() > 0.0 && s.height() > 0.0 {
-                    let uv = Rect::from_min_max(pos2((s.left() - r.left()) / w, (s.top() - r.top()) / h), pos2((s.right() - r.left()) / w, (s.bottom() - r.top()) / h));
+                    // th.uv is the tile's place in its sheet; crop it like the rect.
+                    let (u0, uw, v0, vh) = (th.uv.min.x, th.uv.width(), th.uv.min.y, th.uv.height());
+                    let uv = Rect::from_min_max(
+                        pos2(u0 + (s.left() - r.left()) / w * uw, v0 + (s.top() - r.top()) / h * vh),
+                        pos2(u0 + (s.right() - r.left()) / w * uw, v0 + (s.bottom() - r.top()) / h * vh),
+                    );
                     p.image(th.texture, s, uv, tint);
                 }
             }

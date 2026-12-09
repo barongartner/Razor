@@ -7,6 +7,7 @@ pub mod ai;
 pub mod gpu;
 pub mod hooks;
 pub mod monitor;
+pub mod perf;
 pub mod render;
 pub mod script;
 pub mod visuals;
@@ -141,7 +142,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     let tools = chat.as_ref().map(|c| c.server());
     let h = &mut app.cx.panels.hooks;
     h.frames = Some(Box::new(vis.clone()));
-    h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone())));
+    h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone(), ctx.clone())));
     h.meters = Some(Box::new(hooks::Meters::new(rt.clone())));
     h.export = Some(Box::new(hooks::Export::new(&gpu, ctx.clone())));
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);

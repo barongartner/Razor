@@ -98,41 +98,11 @@ impl egui_dock::TabViewer for DockViewer<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut String) {
-        let clicked_here = ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed());
-        match tab.as_str() {
-            TIMELINE => {
-                if clicked_here {
-                    *self.focus = Focus::Timeline;
-                }
-                self.timeline.ui(ui, self.cx, self.keymap, self.visuals);
-            }
-            PROGRAM => {
-                let out = self.program.ui(ui, self.cx, self.engine.as_deref_mut());
-                if out.focused {
-                    *self.focus = Focus::Program;
-                }
-                self.monitor_actions.extend(out.actions.into_iter().map(|a| (MonitorKind::Program, a)));
-            }
-            SOURCE => {
-                let out = self.source.ui(ui, self.cx, self.engine.as_deref_mut());
-                if out.focused {
-                    *self.focus = Focus::Source;
-                }
-                self.monitor_actions.extend(out.actions.into_iter().map(|a| (MonitorKind::Source, a)));
-            }
-            key => {
-                if clicked_here {
-                    *self.focus = Focus::Other;
-                }
-                match find_panel(self.panels, key) {
-                    Some(i) => {
-                        egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                            self.panels[i].ui(ui, self.cx);
-                        });
-                    }
-                    None => placeholder(ui, key),
-                }
-            }
+        if crate::profile::enabled() {
+            let name = format!("tab {tab}");
+            crate::profile::scope(|| name, || self.tab_ui(ui, tab));
+        } else {
+            self.tab_ui(ui, tab);
         }
     }
 
@@ -174,6 +144,47 @@ impl egui_dock::TabViewer for DockViewer<'_> {
 
     fn scroll_bars(&self, tab: &String) -> [bool; 2] {
         if pages::BUILT_IN.contains(&tab.as_str()) { [false, false] } else { [true, true] }
+    }
+}
+
+impl DockViewer<'_> {
+    fn tab_ui(&mut self, ui: &mut egui::Ui, tab: &mut String) {
+        let clicked_here = ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed());
+        match tab.as_str() {
+            TIMELINE => {
+                if clicked_here {
+                    *self.focus = Focus::Timeline;
+                }
+                self.timeline.ui(ui, self.cx, self.keymap, self.visuals);
+            }
+            PROGRAM => {
+                let out = self.program.ui(ui, self.cx, self.engine.as_deref_mut());
+                if out.focused {
+                    *self.focus = Focus::Program;
+                }
+                self.monitor_actions.extend(out.actions.into_iter().map(|a| (MonitorKind::Program, a)));
+            }
+            SOURCE => {
+                let out = self.source.ui(ui, self.cx, self.engine.as_deref_mut());
+                if out.focused {
+                    *self.focus = Focus::Source;
+                }
+                self.monitor_actions.extend(out.actions.into_iter().map(|a| (MonitorKind::Source, a)));
+            }
+            key => {
+                if clicked_here {
+                    *self.focus = Focus::Other;
+                }
+                match find_panel(self.panels, key) {
+                    Some(i) => {
+                        egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                            self.panels[i].ui(ui, self.cx);
+                        });
+                    }
+                    None => placeholder(ui, key),
+                }
+            }
+        }
     }
 }
 
