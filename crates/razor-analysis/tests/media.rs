@@ -317,6 +317,40 @@ fn helper_job_survives_restart_and_cancel() {
 }
 
 #[test]
+fn helper_run_script_retries_signal_and_times_out() {
+    // run.sh itself on the helper: a step that dies by SIGILL once is retried and succeeds;
+    // a step that hangs is stopped by its time limit and the job reports exit 124.
+    if !helper_tests() {
+        return;
+    }
+    use razor_analysis::remote::{self, LogLine, RemoteJob};
+    let h = razor_analysis::helper::Helper::new(helper::HelperConfig::detect());
+    let run = |tag: &str, body: &str| -> (Option<i32>, Vec<String>) {
+        let job = RemoteJob { body: body.into(), mem_mb: 50, outputs: vec![], stages: 1 };
+        let script = remote::run_script(0, "test", &h.cfg.lock, &job);
+        h.run_with_input(&remote::start_command(tag), script.as_bytes()).unwrap();
+        let (mut exit, mut lines) = (None, Vec::new());
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        h.stream(&remote::attach_command(tag), &stop, |l| {
+            if let LogLine::Exit(c) = remote::parse_log_line(l) {
+                exit = Some(c);
+            }
+            lines.push(l.to_string());
+        })
+        .unwrap();
+        h.run(&remote::cleanup_command(tag)).unwrap();
+        (exit, lines)
+    };
+    let (exit, lines) = run("test-sigill", "razor_run 30 bash -c 'if [ ! -f once ]; then touch once; kill -ILL $$; fi; echo fine'\n");
+    assert_eq!(exit, Some(0), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("died by signal 4")), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "fine"), "{lines:?}");
+    let (exit, lines) = run("test-timeout", "razor_run 2 sleep 30\necho never\n");
+    assert_eq!(exit, Some(124), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == "never"), "{lines:?}");
+}
+
+#[test]
 fn helper_stabilize_known_shake() {
     // A 960x540 window moved over a still photo: x = 160 + 40 sin(2 pi 1.3 t),
     // y = 90 + 25 sin(2 pi 0.7 t + 1), whole pixels.

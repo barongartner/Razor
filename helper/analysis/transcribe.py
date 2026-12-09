@@ -15,6 +15,14 @@ import os
 import sys
 import time
 
+# The helper's i5-3550 has AVX but no AVX2 or AVX-512. The Intel MKL bundled in ~/cb has been
+# seen running AVX-512 kernels there and dying with SIGILL (found by razor-enhance with torch;
+# CTranslate2 links MKL too). Pin MKL's code path and CTranslate2's ISA dispatch to AVX before
+# anything loads them. Razor's run.sh also retries a run that dies by a signal.
+os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX")
+os.environ.setdefault("MKL_CBWR", "AVX")
+os.environ.setdefault("CT2_FORCE_CPU_ISA", "AVX")
+
 
 def find_model(name):
     home = os.path.expanduser("~")

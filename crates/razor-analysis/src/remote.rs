@@ -53,11 +53,18 @@ fn q(s: &str) -> String {
 
 const FF: &str = "nice -n 5 ffmpeg -hide_banner -nostdin -loglevel error -y";
 
-/// Proxy from `input` (path relative to the helper home). Output `proxy.mp4`.
-pub fn proxy_job(input: &str, spec: &ProxySpec, transfer: &str) -> RemoteJob {
+/// Time limit (seconds) for a step expected to take about `work`: generous, but a hung process
+/// can't sit on the shared helper lock forever.
+fn limit(work: f64, floor: f64) -> u64 {
+    work.max(floor).ceil() as u64
+}
+
+/// Proxy from `input` (path relative to the helper home), `dur` seconds long. Output
+/// `proxy.mp4`.
+pub fn proxy_job(input: &str, spec: &ProxySpec, transfer: &str, dur: f64) -> RemoteJob {
     let args: Vec<String> = spec.ffmpeg_args(transfer, "proxy.mp4").iter().map(|a| q(a)).collect();
     RemoteJob {
-        body: format!("echo 'RAZOR_STAGE 0 1'\n{FF} -i \"$HOME\"/{} {}\n", q(input), args.join(" ")),
+        body: format!("echo 'RAZOR_STAGE 0 1'\nrazor_run {} {FF} -i \"$HOME\"/{} {}\n", limit(dur * 6.0, 600.0), q(input), args.join(" ")),
         mem_mb: 700,
         outputs: vec!["proxy.mp4".into()],
         stages: 1,
@@ -66,12 +73,13 @@ pub fn proxy_job(input: &str, spec: &ProxySpec, transfer: &str) -> RemoteJob {
 
 /// Scene scores for every frame from `scdet` at 320 px; keeps candidates over
 /// `Scenes::CANDIDATE_MIN` in `scenes.txt` (`<time> <score>` lines, then `frames <n>`).
-pub fn scenes_job(input: &str) -> RemoteJob {
+pub fn scenes_job(input: &str, dur: f64) -> RemoteJob {
     let body = format!(
-        "echo 'RAZOR_STAGE 0 1'\n{FF} -i \"$HOME\"/{} -map 0:v:0 -an -fps_mode passthrough -vf 'scale=w=320:h=320:force_original_aspect_ratio=decrease:force_divisible_by=2,scdet=threshold={min},metadata=mode=print:file=scd.txt' -f null - -progress pipe:1 -nostats\n\
+        "echo 'RAZOR_STAGE 0 1'\nrazor_run {lim} {FF} -i \"$HOME\"/{} -map 0:v:0 -an -fps_mode passthrough -vf 'scale=w=320:h=320:force_original_aspect_ratio=decrease:force_divisible_by=2,scdet=threshold={min},metadata=mode=print:file=scd.txt' -f null - -progress pipe:1 -nostats\n\
 awk '/^frame:/{{for(i=1;i<=NF;i++) if ($i ~ /^pts_time:/) t=substr($i,10); n++}} /^lavfi.scd.score=/{{s=substr($0,17)+0; if (s>={min}) print t, s}} END{{print \"frames\", n}}' scd.txt > scenes.txt\nrm -f scd.txt\n",
         q(input),
-        min = Scenes::CANDIDATE_MIN
+        min = Scenes::CANDIDATE_MIN,
+        lim = limit(dur * 2.0, 300.0)
     );
     RemoteJob { body, mem_mb: 400, outputs: vec!["scenes.txt".into()], stages: 1 }
 }
@@ -102,7 +110,7 @@ pub const ANALYSIS_LONG_SIDE: u32 = 960;
 /// vid.stab motion detection at up to 960 px, then the global motions through
 /// `vidstabtransform`'s debug output (it writes them while configuring, so one frame is
 /// enough). Outputs `global_motions.trf`, `pts.txt` (presentation times) and `size.txt`.
-pub fn stabilize_job(input: &str) -> RemoteJob {
+pub fn stabilize_job(input: &str, dur: f64) -> RemoteJob {
     let l = ANALYSIS_LONG_SIDE;
     // Never upscale (the input may already be the 540 px proxy).
     let scale = format!("scale=w=min({l}\\,iw):h=min({l}\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2");
@@ -111,12 +119,13 @@ pub fn stabilize_job(input: &str) -> RemoteJob {
 nice -n 5 ffprobe -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 \"$IN\" > pts.txt\n\
 nice -n 5 ffprobe -v error -show_entries format=start_time -of csv=p=0 \"$IN\" > start.txt\n\
 echo 'RAZOR_STAGE 0 1'\n\
-{FF} -i \"$IN\" -map 0:v:0 -an -fps_mode passthrough -vf '{scale},vidstabdetect=shakiness=6:accuracy=15:stepsize=6:result=t.trf' -f null - -progress pipe:1 -nostats\n\
+razor_run {lim} {FF} -i \"$IN\" -map 0:v:0 -an -fps_mode passthrough -vf '{scale},vidstabdetect=shakiness=6:accuracy=15:stepsize=6:result=t.trf' -f null - -progress pipe:1 -nostats\n\
 rm -f global_motions.trf\n\
-nice -n 5 ffmpeg -hide_banner -nostdin -y -i \"$IN\" -map 0:v:0 -an -vf '{scale},vidstabtransform=input=t.trf:debug=1,showinfo' -frames:v 1 -f null - 2> info.txt\n\
+razor_run 300 nice -n 5 ffmpeg -hide_banner -nostdin -y -i \"$IN\" -map 0:v:0 -an -vf '{scale},vidstabtransform=input=t.trf:debug=1,showinfo' -frames:v 1 -f null - 2> info.txt\n\
 grep -o ' s:[0-9]*x[0-9]*' info.txt | head -1 | tr -d ' s:' > size.txt\n\
 rm -f t.trf info.txt\n",
-        inp = q(input)
+        inp = q(input),
+        lim = limit(dur * 4.0, 600.0)
     );
     RemoteJob { body, mem_mb: 500, outputs: vec!["global_motions.trf".into(), "pts.txt".into(), "start.txt".into(), "size.txt".into()], stages: 1 }
 }
@@ -127,22 +136,27 @@ rm -f t.trf info.txt\n",
 /// minterpolate can only make frames between two real ones, so it reads 0.25 s past the end
 /// and the output is cut back to `dur`. Speed on the helper (inside the lock): about 14 output
 /// frames a second at 640x360 and 5.5 at 960x540; 1080p is roughly 1.5.
-pub fn flow_job(input: &str, start: f64, dur: f64, fps: &str) -> RemoteJob {
+pub fn flow_job(input: &str, start: f64, dur: f64, fps: razor_core::Rate) -> RemoteJob {
     let body = format!(
-        "echo 'RAZOR_STAGE 0 1'\n{FF} -ss {start:.6} -t {read:.6} -i \"$HOME\"/{} -map 0:v:0 -an -vf 'scale=w=min(1920\\,iw):h=min(1920\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,format=yuv420p' -t {dur:.6} -c:v libx264 -preset veryfast -crf 16 -g 12 -bf 0 -tune fastdecode -movflags +faststart -progress pipe:1 -nostats flow.mp4\n",
+        "echo 'RAZOR_STAGE 0 1'\nrazor_run {lim} {FF} -ss {start:.6} -t {read:.6} -i \"$HOME\"/{} -map 0:v:0 -an -vf 'scale=w=min(1920\\,iw):h=min(1920\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,minterpolate=fps={num}/{den}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,format=yuv420p' -t {dur:.6} -c:v libx264 -preset veryfast -crf 16 -g 12 -bf 0 -tune fastdecode -movflags +faststart -progress pipe:1 -nostats flow.mp4\n",
         q(input),
-        read = dur + 0.25
+        read = dur + 0.25,
+        num = fps.num,
+        den = fps.den,
+        // About 2 s per output frame is the worst case expected (1080p on a busy helper).
+        lim = limit(2.0 * dur * fps.fps(), 1800.0)
     );
     RemoteJob { body, mem_mb: 900, outputs: vec!["flow.mp4".into()], stages: 1 }
 }
 
 /// faster-whisper on an uploaded 16 kHz WAV (`speech.wav` in the job folder).
-pub fn transcript_job(model: &str) -> RemoteJob {
-    // small.en int8 peaks near 1 GB; base.en around 400 MB.
-    let mem = if model.starts_with("small") { 1400 } else if model.starts_with("medium") { 2600 } else { 700 };
+pub fn transcript_job(model: &str, dur: f64) -> RemoteJob {
+    // Measured peaks: small.en int8 894 MB, base.en 641 MB.
+    let mem = if model.starts_with("small") { 1400 } else if model.starts_with("medium") { 2600 } else { 900 };
     RemoteJob {
         body: format!(
-            "echo 'RAZOR_STAGE 0 1'\nnice -n 5 \"$HOME\"/cb/bin/python \"$HOME\"/{ROOT}/bin/transcribe.py speech.wav transcript.json --model {} --threads 4\nrm -f speech.wav\n",
+            "echo 'RAZOR_STAGE 0 1'\nrazor_run {} nice -n 5 \"$HOME\"/cb/bin/python \"$HOME\"/{ROOT}/bin/transcribe.py speech.wav transcript.json --model {} --threads 4\nrm -f speech.wav\n",
+            limit(dur * 2.0, 600.0),
             q(model)
         ),
         mem_mb: mem,
@@ -152,9 +166,13 @@ pub fn transcript_job(model: &str) -> RemoteJob {
 }
 
 /// Subject boxes for auto reframe (`helper/analysis/subject.py`). Output `subject.json`.
-pub fn subject_job(input: &str) -> RemoteJob {
+pub fn subject_job(input: &str, dur: f64) -> RemoteJob {
     RemoteJob {
-        body: format!("echo 'RAZOR_STAGE 0 1'\nnice -n 5 \"$HOME\"/cb/bin/python \"$HOME\"/{ROOT}/bin/subject.py \"$HOME\"/{} subject.json\n", q(input)),
+        body: format!(
+            "echo 'RAZOR_STAGE 0 1'\nrazor_run {} nice -n 5 \"$HOME\"/cb/bin/python \"$HOME\"/{ROOT}/bin/subject.py \"$HOME\"/{} subject.json\n",
+            limit(dur, 300.0),
+            q(input)
+        ),
         mem_mb: 500,
         outputs: vec!["subject.json".into()],
         stages: 1,
@@ -174,7 +192,7 @@ flock 9
 echo "RAZOR_STATE running"
 need={mem}
 avail=0
-for i in $(seq 1 120); do
+for i in $(seq 1 24); do
   avail=$(awk '/MemAvailable/{{print int($2/1024)}}' /proc/meminfo)
   [ "$avail" -ge "$need" ] && break
   [ "$i" = 1 ] && echo "RAZOR_INFO waiting for memory: $avail MB free, this job needs $need MB"
@@ -185,6 +203,24 @@ if [ "$avail" -lt "$need" ]; then
   echo 75 > exit; echo "RAZOR_EXIT 75"; exit 75
 fi
 echo "RAZOR_INFO $avail MB free"
+# Run a step with a time limit. `timeout --foreground` keeps it in this process group, so
+# cancelling the job still kills it. Retry up to twice when it dies by SIGILL, SIGABRT, SIGBUS,
+# SIGFPE or SIGSEGV: the MKL in ~/cb has been seen running AVX-512 code on this AVX-only CPU.
+# Never retried: normal errors, timeouts (124) and kills (137, 143).
+razor_run() {{
+  local lim=$1; shift
+  local rc=0 attempt
+  for attempt in 1 2 3; do
+    rc=0
+    timeout --foreground -k 10 "$lim" "$@" || rc=$?
+    case $rc in
+      132|134|135|136|139) echo "RAZOR_INFO step died by signal $((rc - 128)), retrying";;
+      *) break;;
+    esac
+  done
+  [ $rc = 124 ] && echo "RAZOR_ERROR step took over $lim s and was stopped"
+  return $rc
+}}
 (
 set -e
 {body}
@@ -322,11 +358,13 @@ mod tests {
 
     #[test]
     fn script_has_lock_and_body() {
-        let j = proxy_job("razor/analysis/media/abc.mov", &ProxySpec::default(), "bt709");
+        let j = proxy_job("razor/analysis/media/abc.mov", &ProxySpec::default(), "bt709", 60.0);
         let s = run_script(7, "proxy", "razor-helper.lock", &j);
         assert!(s.contains("flock 9"));
         assert!(s.contains("libx264"));
         assert!(s.contains("need=700"));
+        assert!(s.contains("razor_run 600 nice -n 5 ffmpeg"), "proxy step runs under the time limit");
         assert!(start_command("ab-7").contains("razor/analysis/jobs/ab-7"));
+        assert!(flow_job("m.mov", 1.0, 2.0, razor_core::Rate::new(120, 1)).body.contains("minterpolate=fps=120/1:"));
     }
 }

@@ -43,6 +43,13 @@ pub fn parse_pts(text: &str, start: f64) -> Vec<f64> {
     v.into_iter().map(|t| t - start).collect()
 }
 
+/// Smooth camera path: at each frame, a straight line fitted to the path around it with
+/// Gaussian weights, evaluated at that frame. In the middle of a clip that is exactly a
+/// Gaussian blur; near the ends, where half the window is missing, the line follows the
+/// local trend instead of being dragged towards the interior (a pan stays a straight pan,
+/// shake at the first and last frames is still removed). Padding by mirroring or point
+/// reflection both failed one case on the synthetic shake test: mirroring at a steep part of
+/// the shake, reflection at a peak.
 fn gaussian_smooth(v: &[f64], sigma: f64) -> Vec<f64> {
     if sigma <= 0.0 || v.len() < 3 {
         return v.to_vec();
@@ -52,21 +59,22 @@ fn gaussian_smooth(v: &[f64], sigma: f64) -> Vec<f64> {
     let n = v.len() as i64;
     (0..n)
         .map(|i| {
-            let (mut s, mut w) = (0.0, 0.0);
-            for (j, kw) in k.iter().enumerate() {
-                // Mirror at the ends so the smooth path starts and ends on the real one.
-                let mut idx = i + j as i64 - r;
-                if idx < 0 {
-                    idx = -idx;
+            let (mut s0, mut s1, mut s2, mut t0, mut t1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for (j, w) in k.iter().enumerate() {
+                let idx = i + j as i64 - r;
+                if idx < 0 || idx >= n {
+                    continue;
                 }
-                if idx >= n {
-                    idx = 2 * (n - 1) - idx;
-                }
-                let idx = idx.clamp(0, n - 1) as usize;
-                s += kw * v[idx];
-                w += kw;
+                let d = (idx - i) as f64;
+                let x = v[idx as usize];
+                s0 += w;
+                s1 += w * d;
+                s2 += w * d * d;
+                t0 += w * x;
+                t1 += w * d * x;
             }
-            s / w
+            let det = s0 * s2 - s1 * s1;
+            if det.abs() < 1e-9 { t0 / s0 } else { (s2 * t0 - s1 * t1) / det }
         })
         .collect()
 }
@@ -164,6 +172,15 @@ mod tests {
         assert!((c[61].dx - 5.0).abs() < 1.0, "{}", c[61].dx);
         assert!(c[0].zoom > 1.0 && c[0].zoom < 1.05);
         assert_eq!(c[45].t, 1.5);
+    }
+
+    #[test]
+    fn pure_pan_needs_no_correction_even_at_the_ends() {
+        let m: Vec<Motion> = (0..90).map(|i| Motion { x: if i == 0 { 0.0 } else { 3.0 }, y: -1.0, alpha: 0.0 }).collect();
+        let c = corrections(&m, &[], 30.0, 960, 540, 960, 540, 0.33, 1.3);
+        for f in &c {
+            assert!(f.dx.abs() < 0.02 && f.dy.abs() < 0.02, "{f:?}");
+        }
     }
 
     #[test]

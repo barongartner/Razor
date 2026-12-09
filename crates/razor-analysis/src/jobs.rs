@@ -1090,24 +1090,24 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
                 });
                 let _ = std::fs::remove_file(&wav);
                 up?;
-                remote::transcript_job(model)
+                remote::transcript_job(model, job.media.duration)
             }
             JobKind::Proxy => {
                 let input = ensure_uploaded(s, h, job, stop)?;
-                remote::proxy_job(&input, &s.spec, &job.media.transfer)
+                remote::proxy_job(&input, &s.spec, &job.media.transfer, job.media.duration)
             }
             JobKind::Scenes | JobKind::Stabilize | JobKind::Subject => {
                 let proxy = format!("{}/{}.proxy.mp4", remote::media_dir(), job.media.key);
                 let input = if h.remote_size(&proxy)?.is_some() { proxy } else { ensure_uploaded(s, h, job, stop)? };
                 match job.kind {
-                    JobKind::Scenes => remote::scenes_job(&input),
-                    JobKind::Stabilize => remote::stabilize_job(&input),
-                    _ => remote::subject_job(&input),
+                    JobKind::Scenes => remote::scenes_job(&input, job.media.duration),
+                    JobKind::Stabilize => remote::stabilize_job(&input, job.media.duration),
+                    _ => remote::subject_job(&input, job.media.duration),
                 }
             }
             JobKind::OpticalFlow { range, fps } => {
                 let input = ensure_uploaded(s, h, job, stop)?;
-                remote::flow_job(&input, range.start.secs(), range.duration().secs(), &format!("{}/{}", fps.num, fps.den))
+                remote::flow_job(&input, range.start.secs(), range.duration().secs(), *fps)
             }
             _ => bail!("not a helper job"),
         };

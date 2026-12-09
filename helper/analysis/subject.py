@@ -15,8 +15,13 @@ import json
 import os
 import sys
 
-import av
-import numpy as np
+# Same guard as transcribe.py: keep any MKL in ~/cb on the AVX code path (the i5-3550 has no
+# AVX2 or AVX-512 and MKL has been seen dying there with SIGILL).
+os.environ.setdefault("MKL_ENABLE_INSTRUCTIONS", "AVX")
+os.environ.setdefault("MKL_CBWR", "AVX")
+
+import av  # noqa: E402
+import numpy as np  # noqa: E402
 
 
 def box_blur(img, r):
