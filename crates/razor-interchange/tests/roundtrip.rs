@@ -725,7 +725,8 @@ fn nested_and_multicam_flatten() {
     };
     let (seq, v1) = (fx.seq, fx.v[0]);
     fx.p.place_item(seq, v1, item, PlaceMode::Overwrite).unwrap();
-    let (tl, w) = Timeline::from_sequence(&fx.p, fx.seq).unwrap();
+    let (mut tl, mut w) = Timeline::from_sequence(&fx.p, fx.seq).unwrap();
+    tl.flatten_nested(&mut w);
     assert!(w.iter().any(|w| w.contains("flattened")));
     let s = model::summary(&tl);
     assert!(s.iter().any(|l| l.starts_with("V1 10..40 C:\\Test Media\\Capital Building 1.mov Video in=30")), "{s:?}");

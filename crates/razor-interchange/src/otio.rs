@@ -144,6 +144,7 @@ fn look_from(j: &J) -> XLook {
         crop: j.get("crop").and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok()),
         fit: j.get("fit").and_then(|v| v.as_str()).map(str::to_string),
         volume_db: f("volume_db"),
+        keys: XKeys::default(),
     }
 }
 
@@ -236,7 +237,7 @@ fn clip_json(tl: &Timeline, c: &XClip, warnings: &mut Vec<String>) -> J {
             });
             (trange(Time::ZERO, c.duration, r, r), g, Vec::new())
         }
-        XContent::Other(_) => unreachable!("written as a gap"),
+        _ => unreachable!("written as a gap"),
     };
     json!({
         "OTIO_SCHEMA": "Clip.2",
@@ -280,8 +281,8 @@ fn track_json(tl: &Timeline, t: &XTrack, kind: &str, warnings: &mut Vec<String>)
             children.push(gap(c.start - cursor, r));
         }
         push_transitions_upto(c.start, &mut ti, &mut children);
-        if let XContent::Other(k) = &c.content {
-            warnings.push(format!("{k} clips can't go in OTIO; written as gaps"));
+        if !c.content.is_plain() {
+            warnings.push(format!("{} clips can't go in OTIO; written as gaps", c.content.what()));
             children.push(gap(c.duration, r));
         } else {
             children.push(clip_json(tl, c, warnings));
@@ -304,7 +305,11 @@ fn track_json(tl: &Timeline, t: &XTrack, kind: &str, warnings: &mut Vec<String>)
 
 /// Write a timeline as OTIO JSON.
 pub fn write(tl: &Timeline) -> Exported {
-    let mut warnings = Vec::new();
+    let mut warnings = lossy_warnings(tl, Caps::default());
+    let mut flat = tl.clone();
+    flat.flatten_multicam(&mut warnings);
+    flat.flatten_nested(&mut warnings);
+    let tl = &flat;
     let r = tl.rate;
     let mut tracks = Vec::new();
     for t in &tl.video {
@@ -592,6 +597,7 @@ impl Reader<'_> {
             markers,
             look,
             label,
+            effects: Vec::new(),
         })
     }
 

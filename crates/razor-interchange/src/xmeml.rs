@@ -400,7 +400,7 @@ impl W<'_> {
                     self.filters(c, true);
                     self.w.close();
                 }
-                XContent::Other(_) => unreachable!("filtered before writing"),
+                _ => unreachable!("filtered before writing"),
             }
         }
         while xi < t.transitions.len() {
@@ -421,12 +421,14 @@ fn fmt_num(v: f64) -> String {
 
 /// Write a timeline as xmeml.
 pub fn write(tl: &Timeline, opts: &XmemlOptions) -> Exported {
+    let mut warnings = lossy_warnings(tl, Caps::default());
     let mut t = tl.clone();
     t.sort();
-    let mut warnings = Vec::new();
+    t.flatten_multicam(&mut warnings);
+    t.flatten_nested(&mut warnings);
     for tr in t.video.iter_mut().chain(t.audio.iter_mut()) {
         let n = tr.clips.len();
-        tr.clips.retain(|c| !matches!(c.content, XContent::Other(_)));
+        tr.clips.retain(|c| c.content.is_plain());
         if tr.clips.len() != n {
             warnings.push("shapes, adjustment layers and other generated clips can't go in Premiere XML; left out".to_string());
         }
@@ -755,7 +757,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
                             kind: MarkerKind::Standard,
                         });
                     }
-                    let clip = XClip { name, start: tf(st), duration: tf(en) - tf(st), content, enabled: en_flag, link: None, markers, look, label: Label::None };
+                    let clip = XClip { name, start: tf(st), duration: tf(en) - tf(st), content, enabled: en_flag, link: None, markers, look, label: Label::None, effects: Vec::new() };
                     if let Some(id) = it.attr("id") {
                         where_is.insert(id.to_string(), (video, ti, xt.clips.len()));
                         let set: Vec<String> = it.children_named("link").filter_map(|l| l.child_text("linkclipref")).collect();

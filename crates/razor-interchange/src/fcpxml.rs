@@ -456,7 +456,7 @@ impl<'a> Writer<'a> {
                 self.w.close();
                 self.adjustments(&c.look, Some(t.position));
             }
-            XContent::Solid(_) | XContent::Other(_) => unreachable!("written as gaps"),
+            _ => unreachable!("written as gaps"),
         }
         // Anchored items sit at this clip's local time (spine clips start at their offset).
         for (l, ac) in anchored {
@@ -505,7 +505,7 @@ impl<'a> Writer<'a> {
             }
             let representable = matches!(c.content, XContent::Media { .. } | XContent::Title(_));
             if !representable {
-                self.warn(format!("{} clips on V1 can't go in FCPXML; written as gaps", match &c.content { XContent::Solid(_) => "color matte".to_string(), XContent::Other(k) => k.clone(), _ => String::new() }));
+                self.warn(format!("{} clips on V1 can't go in FCPXML; written as gaps", c.content.what()));
                 els.push(SpineEl { offset: c.start, duration: c.duration, start: GENERATOR_START, el: El::Gap, anchored: vec![], markers: c.markers.clone() });
             } else {
                 let zero = match &c.content {
@@ -628,8 +628,11 @@ impl<'a> Writer<'a> {
 
 /// Write a timeline as FCPXML.
 pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
+    let mut warnings = lossy_warnings(tl, Caps::default());
     let mut t = tl.clone();
     t.sort();
+    t.flatten_multicam(&mut warnings);
+    t.flatten_nested(&mut warnings);
     t.center_transitions();
     let mut wr = Writer {
         tl: &t,
@@ -639,7 +642,7 @@ pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
         title_effect: None,
         dissolve_effect: None,
         next_style: 0,
-        warnings: Vec::new(),
+        warnings,
     };
     wr.w.declaration(Some("fcpxml"));
     wr.w.open("fcpxml", &[("version", &opts.version)]);
@@ -1014,6 +1017,7 @@ impl<'a> Reader<'a> {
                         markers: Vec::new(),
                         look,
                         label: Label::None,
+                        effects: Vec::new(),
                     };
                     if want_v {
                         let mut v = base.clone();
@@ -1044,7 +1048,7 @@ impl<'a> Reader<'a> {
                 let t = self.title(e);
                 let mut look = self.look(e);
                 look.position = None;
-                made.push((true, XClip { name: name.clone(), start: seq_start, duration: dur, content: XContent::Title(t), enabled: en, link: None, markers: Vec::new(), look, label: Label::None }));
+                made.push((true, XClip { name: name.clone(), start: seq_start, duration: dur, content: XContent::Title(t), enabled: en, link: None, markers: Vec::new(), look, label: Label::None, effects: Vec::new() }));
             }
             "gap" => {}
             "clip" | "sync-clip" => {
