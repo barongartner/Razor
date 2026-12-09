@@ -310,7 +310,7 @@ impl TimelineView {
             let src = it.source_time(local.clamp(Time::ZERO, it.duration)).unwrap_or(Time::ZERO);
             if let Some(th) = vis.thumbnail(media, src) {
                 let r = Rect::from_min_size(pos2(x, content.top() + 1.0), vec2(w, h));
-                p.image(th.texture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(220));
+                p.image(th.texture, r, th.uv, Color32::from_white_alpha(220));
             }
             i += 1;
             n += 1;

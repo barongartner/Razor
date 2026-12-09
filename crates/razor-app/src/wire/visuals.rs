@@ -1,7 +1,12 @@
 //! Thumbnails and waveforms from razor-media's disk caches, built on one background thread
 //! (local work: thumbnail sheets and peak files are light). The timeline (`ClipVisuals`) and
-//! the bin (`FrameSource`) read the same cache; nothing here blocks the UI thread except
-//! cropping a tile out of a sheet that's already in memory.
+//! the bin (`FrameSource`) read the same cache; nothing here blocks the UI thread.
+//!
+//! The timeline draws tiles straight out of whole sheet textures (a texture per sheet, cut to
+//! the rows it uses), so a screen of thumbnails is a handful of textures and draw calls rather
+//! than one of each per tile. Sheets are decoded and turned into egui images on the worker;
+//! the UI thread starts at most one sheet upload per frame. The bin crops single tiles (one
+//! per bin row), also at most one new upload per frame.
 
 use crate::panels::hooks::{FrameSource, Picture};
 use crate::timeline::visuals::{ClipVisuals, Thumb};
@@ -17,9 +22,12 @@ use std::sync::mpsc::{Sender, channel};
 
 enum ThumbState {
     Pending,
-    Ready { index: ThumbIndex, sheets: Vec<Option<Arc<RgbaImage>>> },
+    Ready { index: ThumbIndex, sheets: Vec<Option<Arc<egui::ColorImage>>> },
     Failed,
 }
+
+/// New textures started this UI pass (sheet uploads, bin tiles).
+const UPLOADS_PER_FRAME: u32 = 1;
 
 enum WaveState {
     Pending,
@@ -32,7 +40,49 @@ struct Inner {
     thumbs: HashMap<MediaId, ThumbState>,
     waves: HashMap<(MediaId, u32), WaveState>,
     tiles: HashMap<(MediaId, usize), egui::TextureHandle>,
+    sheet_tex: HashMap<(MediaId, usize), egui::TextureHandle>,
     known: HashSet<(MediaId, String)>,
+    /// (egui pass, uploads started in it).
+    budget: (u64, u32),
+}
+
+impl Inner {
+    /// True if another texture upload fits in this frame.
+    fn take_upload(&mut self, pass: u64) -> bool {
+        if self.budget.0 != pass {
+            self.budget = (pass, 0);
+        }
+        if self.budget.1 >= UPLOADS_PER_FRAME {
+            return false;
+        }
+        self.budget.1 += 1;
+        true
+    }
+}
+
+/// A sheet as an egui image, cut to the rows its tiles use (a short clip's sheet is one row).
+fn sheet_image(img: &RgbaImage, index: &ThumbIndex, sheet: usize) -> egui::ColorImage {
+    let per = index.per_sheet();
+    let tiles = index.count.saturating_sub(sheet * per).min(per) as u32;
+    let rows = tiles.div_ceil(index.columns.max(1)).max(1);
+    let h = (rows * index.tile_height).min(img.height()).max(1);
+    let w = img.width().max(1);
+    let raw = &img.as_raw()[..(w * h * 4) as usize];
+    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], raw)
+}
+
+/// One tile out of a sheet image.
+fn crop(img: &egui::ColorImage, x: u32, y: u32, w: u32, h: u32) -> Option<egui::ColorImage> {
+    let [iw, ih] = img.size();
+    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+    if x + w > iw || y + h > ih {
+        return None;
+    }
+    let mut px = Vec::with_capacity(w * h);
+    for row in y..y + h {
+        px.extend_from_slice(&img.pixels()[row * iw + x..row * iw + x + w]);
+    }
+    Some(egui::ColorImage::new([w, h], px))
 }
 
 enum Job {
@@ -61,7 +111,7 @@ impl Visuals {
                         let st = match razor_media::thumbnails(&path, &cache, ThumbSpec::default(), &|| false) {
                             Ok(index) => {
                                 let dir = razor_media::thumbs::index_path(&path, &cache, ThumbSpec::default()).parent().map(|p| p.to_path_buf()).unwrap_or_else(|| cache.clone());
-                                let sheets = index.sheets.iter().map(|s| image::open(dir.join(s)).ok().map(|i| Arc::new(i.to_rgba8()))).collect();
+                                let sheets = index.sheets.iter().enumerate().map(|(n, s)| image::open(dir.join(s)).ok().map(|i| Arc::new(sheet_image(&i.to_rgba8(), &index, n)))).collect();
                                 ThumbState::Ready { index, sheets }
                             }
                             Err(e) => {
@@ -114,7 +164,10 @@ impl Visuals {
         g.thumbs.values().filter(|s| matches!(s, ThumbState::Pending)).count() + g.waves.values().filter(|s| matches!(s, WaveState::Pending)).count()
     }
 
+    /// The tile nearest `t` as a texture of its own (the bin). None while it isn't ready or
+    /// this frame's upload is spent (asks for another frame).
     fn tile(&self, media: MediaId, t: Time) -> Option<(egui::TextureId, [u32; 2])> {
+        let pass = self.ctx.cumulative_pass_nr();
         let mut g = self.inner.lock();
         let (i, img) = match g.thumbs.get(&media)? {
             ThumbState::Ready { index, sheets } => {
@@ -126,29 +179,69 @@ impl Visuals {
                 if let Some(h) = g.tiles.get(&(media, i)) {
                     return Some((h.id(), [tr.width, tr.height]));
                 }
-                let sheet = sheets.get(tr.sheet)?.as_ref()?;
-                if tr.x + tr.width > sheet.width() || tr.y + tr.height > sheet.height() {
+                let sheet = sheets.get(tr.sheet)?.clone()?;
+                if !g.take_upload(pass) {
+                    self.ctx.request_repaint();
                     return None;
                 }
-                let crop = image::imageops::crop_imm(sheet.as_ref(), tr.x, tr.y, tr.width, tr.height).to_image();
-                (i, egui::ColorImage::from_rgba_unmultiplied([tr.width as usize, tr.height as usize], crop.as_raw()))
+                (i, crop(&sheet, tr.x, tr.y, tr.width, tr.height)?)
             }
             _ => return None,
         };
         if g.tiles.len() > 4000 {
             g.tiles.clear();
         }
-        let size = [img.resolution()[0] as u32, img.resolution()[1] as u32];
+        let size = [img.size()[0] as u32, img.size()[1] as u32];
         let h = self.ctx.load_texture(format!("thumb-{media}-{i}"), img, egui::TextureOptions::LINEAR);
         let id = h.id();
         g.tiles.insert((media, i), h);
         Some((id, size))
     }
+
+    /// The tile nearest `t` as a part of its sheet's texture (the timeline).
+    fn sheet_tile(&self, media: MediaId, t: Time) -> Option<Thumb> {
+        let pass = self.ctx.cumulative_pass_nr();
+        let mut g = self.inner.lock();
+        let (tr, img) = match g.thumbs.get(&media)? {
+            ThumbState::Ready { index, sheets } => {
+                if index.count == 0 {
+                    return None;
+                }
+                let tr = index.tile(index.index_at(t));
+                let img = sheets.get(tr.sheet)?.clone()?;
+                (tr, img)
+            }
+            _ => return None,
+        };
+        let [w, h] = [img.size()[0] as f32, img.size()[1] as f32];
+        if tr.x + tr.width > img.size()[0] as u32 || tr.y + tr.height > img.size()[1] as u32 {
+            return None;
+        }
+        let id = match g.sheet_tex.get(&(media, tr.sheet)) {
+            Some(h) => h.id(),
+            None => {
+                if !g.take_upload(pass) {
+                    self.ctx.request_repaint();
+                    return None;
+                }
+                let h = self.ctx.load_texture(format!("thumbs-{media}-{}", tr.sheet), img, egui::TextureOptions::LINEAR);
+                let id = h.id();
+                g.sheet_tex.insert((media, tr.sheet), h);
+                id
+            }
+        };
+        // Half a texel in from the tile's edge so linear filtering never reads the neighbour.
+        let uv = egui::Rect::from_min_max(
+            egui::pos2((tr.x as f32 + 0.5) / w, (tr.y as f32 + 0.5) / h),
+            egui::pos2((tr.x + tr.width) as f32 / w - 0.5 / w, (tr.y + tr.height) as f32 / h - 0.5 / h),
+        );
+        Some(Thumb { texture: id, size: egui::vec2(tr.width as f32, tr.height as f32), uv })
+    }
 }
 
 impl ClipVisuals for Visuals {
     fn thumbnail(&mut self, media: MediaId, source_time: Time) -> Option<Thumb> {
-        self.tile(media, source_time).map(|(texture, s)| Thumb { texture, size: egui::vec2(s[0] as f32, s[1] as f32) })
+        self.sheet_tile(media, source_time)
     }
 
     fn peaks(&mut self, media: MediaId, stream: u32, source: TimeRange, columns: usize, out: &mut Vec<(f32, f32)>) -> bool {
@@ -170,7 +263,8 @@ impl FrameSource for Visuals {
         }
         match self.tile(media, at) {
             Some((texture, size)) => Picture::Ready { texture, size },
-            None => Picture::Unavailable,
+            // This frame's upload is spent; the next frame gets it.
+            None => Picture::Pending,
         }
     }
 }
