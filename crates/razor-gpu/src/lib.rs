@@ -23,6 +23,8 @@
 use razor_core::{Rate, ResolvedEffect, Time};
 use std::sync::Arc;
 
+pub mod health;
+
 pub use wgpu;
 
 pub const FRAME_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -60,6 +62,9 @@ pub struct GpuContext {
     pub gpu: Gpu,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
+    /// The device's lost flag. `open_context` installs Razor's error handler (errors are
+    /// logged and counted, never a panic) and device-lost callback; see `health`.
+    pub watch: Arc<health::DeviceWatch>,
 }
 
 impl Gpu {
@@ -386,7 +391,8 @@ pub fn open_context(opts: &OpenOptions) -> anyhow::Result<GpuContext> {
         required_limits,
         ..Default::default()
     }))?;
-    Ok(GpuContext { gpu: Gpu { device, queue, adapter_info: Arc::new(info) }, instance, adapter })
+    let watch = health::watch_device(&device, &format!("{} ({:?})", info.name, info.backend));
+    Ok(GpuContext { gpu: Gpu { device, queue, adapter_info: Arc::new(info) }, instance, adapter, watch })
 }
 
 /// Fullscreen triangle vertex shader for passes. Paste it into a WGSL module and use

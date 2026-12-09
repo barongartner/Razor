@@ -80,8 +80,8 @@ pub struct RazorApp {
     title_shown: String,
     settings_dirty: bool,
     fullscreen: bool,
-    quit_confirmed: bool,
-    shooter: Option<Shooter>,
+    pub(crate) quit_confirmed: bool,
+    pub(crate) shooter: Option<Shooter>,
     bench: Vec<Stats>,
     bench_queue: Vec<(ScriptKind, String)>,
     pub(crate) last_cpu: f32,
@@ -97,6 +97,18 @@ pub struct RazorApp {
     pub gaps: crate::gaps::Gaps,
     /// File > Import / Export of captions and timelines, and their result toast.
     pub interchange: crate::shell::interchange::Interchange,
+    /// GPU hiccups (wire/recover.rs): the UI device's lost flag, surface reconfigure retries,
+    /// UI frames drawn (for `RAZOR_FAULT`), faults asked for by the script, device recreations
+    /// in a row, and when this app (device) started.
+    pub gpu_watch: Option<Arc<razor_gpu::health::DeviceWatch>>,
+    pub reconfig: crate::wire::recover::Reconfig,
+    pub ui_frames: u64,
+    pub faults: Vec<crate::wire::recover::Fault>,
+    pub gpu_restarts: u32,
+    pub gpu_restarting: bool,
+    pub started: Instant,
+    /// The reopen offer left by the last crash (shell/crash.rs).
+    pub crash_offer: Option<crate::shell::crash::Pending>,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -182,7 +194,16 @@ impl RazorApp {
             dialogs: Default::default(),
             gaps: Default::default(),
             interchange: Default::default(),
+            gpu_watch: None,
+            reconfig: Default::default(),
+            ui_frames: 0,
+            faults: Vec::new(),
+            gpu_restarts: 0,
+            gpu_restarting: false,
+            started: Instant::now(),
+            crash_offer: crate::shell::crash::pending(),
         };
+        crate::wire::recover::set_context(&cc.egui_ctx);
         app.panels.extend(crate::dialogs::panels());
         crate::wire::install(&mut app, cc, gpu_ctx);
         std::mem::swap(&mut app.timeline, &mut timeline);
@@ -994,6 +1015,7 @@ impl RazorApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        crate::wire::recover::crash_offer(self, ctx);
         if self.shortcut_editor.show(ctx, &mut self.keymap) {
             self.settings_dirty = true;
         }
@@ -1185,6 +1207,11 @@ impl eframe::App for RazorApp {
         self.last_cpu = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
         let rev_before = self.cx.project.revision;
         self.ensure_sequence();
+        // GPU hiccups: injected faults, surface reconfigure retries, a lost device (the window
+        // closes and main runs the app again on a new device).
+        if crate::wire::recover::app_frame(self, &ctx, frame) {
+            return;
+        }
 
         {
             let _s = crate::profile::span("poll background");
@@ -1330,6 +1357,7 @@ impl eframe::App for RazorApp {
             let _s = crate::profile::span("wire tick");
             crate::wire::tick(self);
         }
+        crate::wire::recover::track_project(self);
         {
             let _s = crate::profile::span("creative tick");
             crate::creative::tick(&mut self.cx, &ctx);

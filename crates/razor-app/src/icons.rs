@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, pos2, vec2, Color32, Painter, Rect};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
 struct Atlas {
     tex: egui::TextureHandle,
@@ -14,7 +14,9 @@ struct Atlas {
     rects: HashMap<String, [f32; 4]>,
 }
 
-static ATLAS: OnceLock<Option<Atlas>> = OnceLock::new();
+/// The atlas and the egui context its texture lives in. After a GPU device recreation the app
+/// runs on a new context (wire/recover.rs), which gets its own upload.
+static ATLAS: parking_lot::Mutex<Option<(egui::Context, Option<Arc<Atlas>>)>> = parking_lot::Mutex::new(None);
 
 const PNG: &[u8] = include_bytes!("../../../assets/icons/atlas@2x.png");
 const JSON: &str = include_str!("../../../assets/icons/atlas.json");
@@ -34,21 +36,27 @@ fn parse_rects(json: &str) -> HashMap<String, [f32; 4]> {
     rects
 }
 
-fn atlas(ctx: &egui::Context) -> Option<&'static Atlas> {
-    ATLAS
-        .get_or_init(|| {
-            let img = eframe::icon_data::from_png_bytes(PNG).ok()?;
-            let rects = parse_rects(JSON);
-            if rects.is_empty() {
-                return None;
-            }
-            // The @2x sheet stays sharp at 100% and 200% scaling.
-            let size = [img.width as f32 / 2.0, img.height as f32 / 2.0];
-            let color = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
-            let tex = ctx.load_texture("razor-icon-atlas", color, egui::TextureOptions::LINEAR);
-            Some(Atlas { tex, size, rects })
-        })
-        .as_ref()
+fn atlas(ctx: &egui::Context) -> Option<Arc<Atlas>> {
+    let mut g = ATLAS.lock();
+    if let Some((c, a)) = g.as_ref() {
+        if c == ctx {
+            return a.clone();
+        }
+    }
+    let a = (|| {
+        let img = eframe::icon_data::from_png_bytes(PNG).ok()?;
+        let rects = parse_rects(JSON);
+        if rects.is_empty() {
+            return None;
+        }
+        // The @2x sheet stays sharp at 100% and 200% scaling.
+        let size = [img.width as f32 / 2.0, img.height as f32 / 2.0];
+        let color = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+        let tex = ctx.load_texture("razor-icon-atlas", color, egui::TextureOptions::LINEAR);
+        Some(Arc::new(Atlas { tex, size, rects }))
+    })();
+    *g = Some((ctx.clone(), a.clone()));
+    a
 }
 
 /// Upload the atlas at startup. Returns false if it couldn't be decoded (no icons get drawn).

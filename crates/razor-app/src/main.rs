@@ -10,6 +10,9 @@
 //!
 //! Env: RAZOR_GPU=dx12|vulkan|amd|intel|cpu picks the GPU (cpu: a software adapter); RAZOR_SHOT / RAZOR_BENCH (see
 //! shell/shot.rs) render screenshots and benchmarks; RAZOR_SHOT_SIZE=<w>x<h> sizes the screenshot window.
+//! RAZOR_FAULT=<configure|configure-idle|acquire|validation|lost|panic>@<frame>,... injects GPU
+//! failures and a crash to prove recovery (wire/recover.rs); RAZOR_GPU_STRICT=1 keeps wgpu's
+//! panicking error handler.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -114,7 +117,9 @@ fn wgpu_options(bench: bool, shared: Option<&razor_gpu::GpuContext>) -> eframe::
         Some(c) => wire::gpu::existing(c),
         None => WgpuSetup::CreateNew(setup),
     };
-    WgpuConfiguration { surface, wgpu_setup, ..Default::default() }
+    // Failed frame acquires skip, reconfigure or make a new surface, never panic
+    // (wire/recover.rs).
+    WgpuConfiguration { surface, wgpu_setup, on_surface_status: wire::recover::on_surface_status() }
 }
 
 fn list_gpus() {
@@ -226,40 +231,73 @@ fn main() {
     };
 
     let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false) || std::env::var_os("RAZOR_SHOT_PERF").is_some();
+    let settings_dir = shell::paths::settings_dir();
+    let _ = std::fs::create_dir_all(&settings_dir);
+    // A crash writes a crash autosave and a log first (shell/crash.rs).
+    shell::crash::install_panic_hook();
+    let (mut project, mut path, mut shot) = (project, path, shot);
+    let mut restored: Option<wire::recover::Restart> = None;
+    loop {
+        // After a lost device: wait a moment (the driver resets), then a new device.
+        if let Some(r) = &restored {
+            std::thread::sleep(wire::recover::restart_delay(r.attempts));
+        }
+        let gpu_ctx = wire::gpu::open();
+        let gpu_ctx2 = gpu_ctx.clone();
+        let options = eframe::NativeOptions {
+            viewport: viewport(shot.is_some()),
+            renderer: eframe::Renderer::Wgpu,
+            wgpu_options: wgpu_options(bench, gpu_ctx.as_ref()),
+            persist_window: shot.is_none(),
+            persistence_path: Some(settings_dir.join("Window.ron")),
+            clipboard_shortcuts: false,
+            dithering: false,
+            ..Default::default()
+        };
+        let carry = restored.take();
+        let res = eframe::run_native(
+            "Razor",
+            options,
+            Box::new(move |cc| {
+                let mut app = app::RazorApp::new(cc, project, path, shot, gpu_ctx2);
+                if let Some(r) = carry {
+                    wire::recover::restore(&mut app, r);
+                }
+                Ok(Box::new(app))
+            }),
+        );
+        drop(gpu_ctx);
+        // The app closed because the GPU device was lost: run it again on a new one.
+        if let Some(r) = wire::recover::take_restart() {
+            if r.attempts <= wire::recover::MAX_RESTARTS {
+                eprintln!("Razor: reopening the editor on a new GPU device (attempt {})", r.attempts);
+                project = r.project.clone();
+                path = r.path.clone();
+                shot = r.shot.clone();
+                restored = Some(r);
+                continue;
+            }
+            eprintln!("Razor: the GPU kept failing ({} resets in a row); the crash autosave has the project", r.attempts);
+            std::process::exit(3);
+        }
+        if let Err(e) = res {
+            eprintln!("Razor: {e}");
+            std::process::exit(1);
+        }
+        break;
+    }
+}
+
+/// The main window: maximized, or a fixed size for screenshots (1904x1150 unless
+/// RAZOR_SHOT_SIZE=<w>x<h>).
+fn viewport(shot: bool) -> egui::ViewportBuilder {
     let mut viewport = egui::ViewportBuilder::default().with_title("Razor").with_min_inner_size([960.0, 600.0]).with_app_id("razor");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app/razor-256.png")) {
         viewport = viewport.with_icon(Arc::new(icon));
     }
-    // Screenshots: 1904x1150 unless RAZOR_SHOT_SIZE=<w>x<h> asks for another window size.
     let shot_size = std::env::var("RAZOR_SHOT_SIZE").ok().and_then(|v| {
         let (w, h) = v.trim().split_once('x')?;
         Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?])
     });
-    viewport = if shot.is_some() { viewport.with_inner_size(shot_size.unwrap_or([1904.0, 1150.0])).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
-    let settings_dir = shell::paths::settings_dir();
-    let _ = std::fs::create_dir_all(&settings_dir);
-    let gpu_ctx = wire::gpu::open();
-    let gpu_ctx2 = gpu_ctx.clone();
-    let options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Wgpu,
-        wgpu_options: wgpu_options(bench, gpu_ctx.as_ref()),
-        persist_window: shot.is_none(),
-        persistence_path: Some(settings_dir.join("Window.ron")),
-        clipboard_shortcuts: false,
-        dithering: false,
-        ..Default::default()
-    };
-    let res = eframe::run_native(
-        "Razor",
-        options,
-        Box::new(move |cc| {
-            let app = app::RazorApp::new(cc, project, path, shot, gpu_ctx2);
-            Ok(Box::new(app))
-        }),
-    );
-    if let Err(e) = res {
-        eprintln!("Razor: {e}");
-        std::process::exit(1);
-    }
+    if shot { viewport.with_inner_size(shot_size.unwrap_or([1904.0, 1150.0])).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) }
 }

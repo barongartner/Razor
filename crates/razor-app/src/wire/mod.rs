@@ -9,6 +9,7 @@ pub mod hooks;
 pub mod monitor;
 pub mod perf;
 pub mod previews;
+pub mod recover;
 pub mod render;
 pub mod script;
 pub mod visuals;
@@ -88,9 +89,16 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     };
     let ctx = cc.egui_ctx.clone();
     let gpu = match shared {
-        Some(c) => c.gpu,
-        // eframe made its own device (razor-gpu couldn't open one): share that instead.
-        None => Gpu { device: rs.device.clone(), queue: rs.queue.clone(), adapter_info: Arc::new(rs.adapter.get_info()) },
+        Some(c) => {
+            app.gpu_watch = Some(c.watch.clone());
+            c.gpu
+        }
+        // eframe made its own device (razor-gpu couldn't open one): share that instead, with
+        // Razor's error handler and lost watch on it too.
+        None => {
+            app.gpu_watch = Some(razor_gpu::health::watch_device(&rs.device, "eframe device"));
+            Gpu { device: rs.device.clone(), queue: rs.queue.clone(), adapter_info: Arc::new(rs.adapter.get_info()) }
+        }
     };
     let snapshot: hooks::Snapshot = Arc::new(Mutex::new(Arc::new(app.cx.project.clone())));
     let cache = cache_dir(&app.cx.project);

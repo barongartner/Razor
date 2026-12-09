@@ -45,7 +45,8 @@
 //!   `save:<file>` (File > Save to that path), `gap:<step>` (version history, workspaces,
 //!   compare, auto duck, voiceover recording: see `gaps/script.rs`),
 //!   `menu:<Menu>/<Item>` or `menu:<Menu>/<Sub>/<Item>`
-//!   (run a menu item), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
+//!   (run a menu item), `fault:<configure|configure-idle|acquire|validation|lost|panic>` (a GPU
+//!   failure or a crash on purpose, see `wire/recover.rs`), `seq:<name>` (show a sequence), `fx:<effect id>` (apply to the selection),
 //!   `select+:V1@<secs>` (add to the selection), `sleep:<secs>` (wait mid-walk for xdotool)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
 //!   `<shot>.<name>.png` without closing). Steps in fx-ui's word form also work:
@@ -1052,6 +1053,14 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             app.save(false, ctx);
             return Some(Step::Wait(30));
         }
+        // GPU hiccups and crashes on purpose (wire/recover.rs): fires on the next UI frame.
+        "fault" => match crate::wire::recover::Fault::parse(arg) {
+            Some(f) => {
+                app.faults.push(f);
+                return Some(Step::Wait(30));
+            }
+            None => eprintln!("script: unknown fault {arg}"),
+        },
         "snap" => {
             let base = std::env::var("RAZOR_SHOT").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("shot.png"));
             let stem = base.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
