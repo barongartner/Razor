@@ -44,6 +44,54 @@ pub struct Settings {
     /// The workspace picked last ("" is the built-in Default).
     #[serde(default)]
     pub workspace: String,
+    /// View > Show Waveforms: audio clips draw their waveform.
+    #[serde(default = "yes")]
+    pub show_waveforms: bool,
+    /// View > Show Thumbnails: video clips draw picture thumbnails.
+    #[serde(default = "yes")]
+    pub show_thumbnails: bool,
+    /// Edit > Preferences: minutes between autosaves (0 turns autosave off).
+    #[serde(default = "autosave_minutes")]
+    pub autosave_minutes: f64,
+    /// Autosaves kept per project.
+    #[serde(default = "autosave_versions")]
+    pub autosave_versions: usize,
+    /// Use the render helper at all.
+    #[serde(default = "yes")]
+    pub helper_enabled: bool,
+    /// Render helper address; empty uses `helper.conf`.
+    #[serde(default)]
+    pub helper_host: String,
+    /// Program monitor resolution while playing: "full", "half" or "quarter".
+    #[serde(default = "half")]
+    pub playback_resolution: String,
+    /// Sound output device name; empty follows the system default.
+    #[serde(default)]
+    pub audio_device: String,
+}
+
+fn autosave_minutes() -> f64 {
+    AUTOSAVE_EVERY.as_secs_f64() / 60.0
+}
+fn autosave_versions() -> usize {
+    AUTOSAVE_KEEP
+}
+fn half() -> String {
+    "half".into()
+}
+
+/// Playback resolution names and their preview scales.
+pub const PLAYBACK_RESOLUTIONS: &[(&str, &str, f32)] = &[("full", "Full", 1.0), ("half", "1/2", 0.5), ("quarter", "1/4", 0.25)];
+
+impl Settings {
+    /// The preview scale while playing.
+    pub fn playback_scale(&self) -> f32 {
+        PLAYBACK_RESOLUTIONS.iter().find(|r| r.0 == self.playback_resolution).map(|r| r.2).unwrap_or(0.5)
+    }
+    /// The render helper part, for `razor_core::helper::set_helper_prefs`.
+    pub fn helper_prefs(&self) -> razor_core::helper::HelperPrefs {
+        razor_core::helper::HelperPrefs { host: self.helper_host.trim().to_string(), enabled: self.helper_enabled }
+    }
 }
 
 impl Default for Settings {
@@ -58,6 +106,14 @@ impl Default for Settings {
             safe_margins: false,
             workspaces: BTreeMap::new(),
             workspace: String::new(),
+            show_waveforms: true,
+            show_thumbnails: true,
+            autosave_minutes: autosave_minutes(),
+            autosave_versions: AUTOSAVE_KEEP,
+            helper_enabled: true,
+            helper_host: String::new(),
+            playback_resolution: half(),
+            audio_device: String::new(),
         }
     }
 }
@@ -135,12 +191,15 @@ pub struct ProjectIo {
     pub autosave_dir: PathBuf,
     pub versions_dir: PathBuf,
     busy: usize,
+    /// Time between autosaves (None: off) and autosaves kept (Edit > Preferences).
+    pub autosave_every: Option<Duration>,
+    pub autosave_keep: usize,
 }
 
 impl Default for ProjectIo {
     fn default() -> Self {
         let (tx, rx) = unbounded();
-        ProjectIo { tx, rx, last_autosave: Instant::now(), autosaved_rev: None, autosave_dir: paths::autosave_dir(), versions_dir: paths::versions_dir(), busy: 0 }
+        ProjectIo { tx, rx, last_autosave: Instant::now(), autosaved_rev: None, autosave_dir: paths::autosave_dir(), versions_dir: paths::versions_dir(), busy: 0, autosave_every: Some(AUTOSAVE_EVERY), autosave_keep: AUTOSAVE_KEEP }
     }
 }
 
@@ -225,14 +284,15 @@ impl ProjectIo {
         if self.autosaved_rev == Some(rev) {
             return None;
         }
+        let every = self.autosave_every?;
         let since = self.last_autosave.elapsed();
-        if since < AUTOSAVE_EVERY {
-            return Some(AUTOSAVE_EVERY - since);
+        if since < every {
+            return Some(every - since);
         }
         // razor-core's VersionStore keeps the newest ten, timestamped, and skips a save that
         // matches the newest one.
         let snapshot = project.clone();
-        let store = razor_core::VersionStore::new(self.autosave_dir.clone(), &sanitize(&project.name), AUTOSAVE_KEEP);
+        let store = razor_core::VersionStore::new(self.autosave_dir.clone(), &sanitize(&project.name), self.autosave_keep.max(1));
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.busy += 1;
@@ -247,6 +307,12 @@ impl ProjectIo {
         self.autosaved_rev = Some(rev);
         self.last_autosave = Instant::now();
         None
+    }
+
+    /// Apply the autosave preferences.
+    pub fn set_autosave(&mut self, minutes: f64, keep: usize) {
+        self.autosave_every = (minutes > 0.0).then(|| Duration::from_secs_f64(minutes.clamp(0.25, 120.0) * 60.0));
+        self.autosave_keep = keep.clamp(1, 200);
     }
 
     /// A new or opened project starts its autosave clock fresh.
@@ -306,6 +372,20 @@ mod tests {
         // Missing or broken files give defaults.
         std::fs::write(&f, "not json").unwrap();
         assert_eq!(Settings::load_from(&f).page, "edit");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn view_toggles_default_on_and_persist() {
+        // Settings written before the toggles existed show both.
+        let old: Settings = serde_json::from_str(r#"{"recent":[],"page":"edit"}"#).unwrap();
+        assert!(old.show_waveforms && old.show_thumbnails);
+        let d = scratch("view-toggles");
+        let f = d.join("Settings.json");
+        let s = Settings { show_waveforms: false, show_thumbnails: false, ..Settings::default() };
+        s.save_to(&f).unwrap();
+        let back = Settings::load_from(&f);
+        assert!(!back.show_waveforms && !back.show_thumbnails);
         let _ = std::fs::remove_dir_all(&d);
     }
 

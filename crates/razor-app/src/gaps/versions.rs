@@ -147,7 +147,7 @@ pub fn summary(old: &Project, new: &Project) -> String {
 fn stores(app: &RazorApp) -> [(Kind, VersionStore); 2] {
     let stem = crate::shell::project_io::sanitize(&app.cx.project.name);
     [
-        (Kind::Autosave, VersionStore::new(app.io.autosave_dir.clone(), &stem, crate::shell::project_io::AUTOSAVE_KEEP)),
+        (Kind::Autosave, VersionStore::new(app.io.autosave_dir.clone(), &stem, app.io.autosave_keep.max(1))),
         (Kind::Saved, VersionStore::new(app.io.versions_dir.clone(), &stem, crate::shell::project_io::SAVED_KEEP)),
     ]
 }

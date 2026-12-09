@@ -78,7 +78,7 @@ pub struct RazorApp {
     /// View > Developer > Show Frame Times: UI and timeline frame times in the status bar.
     pub show_frame_times: bool,
     title_shown: String,
-    settings_dirty: bool,
+    pub(crate) settings_dirty: bool,
     fullscreen: bool,
     pub(crate) quit_confirmed: bool,
     pub(crate) shooter: Option<Shooter>,
@@ -109,6 +109,9 @@ pub struct RazorApp {
     pub started: Instant,
     /// The reopen offer left by the last crash (shell/crash.rs).
     pub crash_offer: Option<crate::shell::crash::Pending>,
+    /// Rename, Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto
+    /// Captions (items/).
+    pub items: crate::items::Items,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -142,6 +145,8 @@ impl RazorApp {
         let mut timeline = TimelineView::default();
         timeline.snapping = settings.snapping;
         timeline.linked_selection = settings.linked_selection;
+        timeline.show_waveforms = settings.show_waveforms;
+        timeline.show_thumbnails = settings.show_thumbnails;
         let mut program = MonitorView::new(MonitorKind::Program);
         program.safe_margins = settings.safe_margins;
         let page = shot.as_ref().and_then(|s| s.page).or_else(|| Page::from_key(&settings.page)).unwrap_or(Page::Edit);
@@ -149,6 +154,8 @@ impl RazorApp {
         cx.project_path = path.clone();
         let mut io = ProjectIo::default();
         io.reset_autosave(cx.project.revision);
+        io.set_autosave(settings.autosave_minutes, settings.autosave_versions);
+        razor_core::helper::set_helper_prefs(settings.helper_prefs());
         let mut app = RazorApp {
             cx,
             timeline: TimelineView::default(),
@@ -202,6 +209,7 @@ impl RazorApp {
             gpu_restarting: false,
             started: Instant::now(),
             crash_offer: crate::shell::crash::pending(),
+            items: Default::default(),
         };
         crate::wire::recover::set_context(&cc.egui_ctx);
         app.panels.extend(crate::dialogs::panels());
@@ -930,6 +938,8 @@ impl RazorApp {
         self.settings.keymap = self.keymap.to_saved();
         self.settings.snapping = self.timeline.snapping;
         self.settings.linked_selection = self.timeline.linked_selection;
+        self.settings.show_waveforms = self.timeline.show_waveforms;
+        self.settings.show_thumbnails = self.timeline.show_thumbnails;
         self.settings.safe_margins = self.program.safe_margins;
         self.settings.layouts.clear();
         for (p, d) in &self.docks {
@@ -1255,6 +1265,8 @@ impl eframe::App for RazorApp {
                         page: self.page,
                         snapping: self.timeline.snapping,
                         linked: self.timeline.linked_selection,
+                        waveforms: self.timeline.show_waveforms,
+                        thumbnails: self.timeline.show_thumbnails,
                         safe_margins: self.program.safe_margins,
                         loop_playback: self.cx.loop_playback,
                         fullscreen: self.fullscreen,
@@ -1344,6 +1356,7 @@ impl eframe::App for RazorApp {
         self.dialogs(&ctx);
         crate::dialogs::frame(self, &ctx);
         crate::gaps::frame(self, &ctx);
+        crate::items::frame(self, &ctx);
         self.interchange.frame(&ctx, &mut self.cx, self.prober.as_ref());
         self.run_commands(&ctx);
         if self.cx.project.revision != rev_before {

@@ -80,6 +80,9 @@ impl Default for HelperConfig {
 /// The helper's address from `F:\Space\Render Helper\helper.conf` (helper.sh keeps it current),
 /// else 10.0.0.9.
 pub fn helper_host() -> String {
+    if let Some(h) = razor_core::helper::helper_host_override() {
+        return h;
+    }
     std::fs::read_to_string(r"F:\Space\Render Helper\helper.conf")
         .ok()
         .and_then(|s| s.lines().find_map(|l| l.strip_prefix("HOST=").map(|h| h.trim().to_string())))

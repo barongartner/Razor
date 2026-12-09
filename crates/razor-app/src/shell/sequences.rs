@@ -110,8 +110,11 @@ impl RazorApp {
 
     /// File > New > Sequence: an empty sequence like the current one, opened in a new tab.
     pub fn new_sequence(&mut self) {
-        let like = self.cx.seq;
-        if let Some(id) = self.cx.edit("New Sequence", |p| p.new_sequence(None, Some(like))) {
+        // Settings set in Edit > Preferences win; until then a new sequence copies the one
+        // being edited.
+        let set = self.cx.project.settings.default_sequence != razor_core::SequenceSettings::default();
+        let like = (!set).then_some(self.cx.seq);
+        if let Some(id) = self.cx.edit("New Sequence", |p| p.new_sequence(None, like)) {
             self.show_sequence(id, None);
         }
     }

@@ -257,10 +257,10 @@ impl TimelineView {
         let inner = content.intersect(reg.tracks).shrink(1.0);
         if content.height() >= 10.0 && vis_rect.width() > 4.0 && inner.width() > 0.0 && inner.height() > 0.0 {
             match &it.kind {
-                ItemKind::Media { media, stream: Stream::Video, .. } if !offline => {
+                ItemKind::Media { media, stream: Stream::Video, .. } if !offline && self.show_thumbnails => {
                     self.paint_thumbs(p, map, it, *media, content, inner, vis);
                 }
-                ItemKind::Media { media, stream: Stream::Audio { index }, .. } if !offline => {
+                ItemKind::Media { media, stream: Stream::Audio { index }, .. } if !offline && self.show_waveforms => {
                     self.paint_wave(p, map, it, *media, *index, content, inner, vis);
                 }
                 // Short lanes show the name instead (the two would overlap).

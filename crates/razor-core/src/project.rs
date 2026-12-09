@@ -28,10 +28,17 @@ pub struct ProjectSettings {
     /// Where proxies, analysis and render cache live for this project.
     pub cache_dir: String,
     pub default_sequence: SequenceSettings,
+    /// How long a still image is when it goes on the timeline (Edit > Preferences).
+    #[serde(default = "default_still")]
+    pub still_duration: crate::time::Time,
     /// Per-media color overrides (HDR handling). Missing means defaults. Entries for removed
     /// media are harmless: ids are never reused.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub media_color: std::collections::BTreeMap<MediaId, crate::color_mgmt::MediaColor>,
+}
+
+fn default_still() -> Time {
+    Time::from_secs(5.0)
 }
 
 impl Default for ProjectSettings {
@@ -40,6 +47,7 @@ impl Default for ProjectSettings {
             proxy_mode: ProxyMode::Auto,
             cache_dir: r"F:\Space\Razor\Cache".into(),
             default_sequence: SequenceSettings::default(),
+            still_duration: default_still(),
             media_color: Default::default(),
         }
     }
@@ -330,7 +338,8 @@ impl Project {
 
     /// Duration a still image gets when dropped on the timeline.
     pub fn default_still_duration(&self) -> Time {
-        Time::from_secs(5.0)
+        let d = self.settings.still_duration;
+        if d > Time::ZERO { d } else { default_still() }
     }
 }
 

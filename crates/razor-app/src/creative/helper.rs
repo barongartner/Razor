@@ -30,8 +30,9 @@ fn cell() -> &'static Mutex<State> {
 
 fn ping_loop() {
     loop {
-        let host = cell().lock().host.clone();
-        let up = format!("{host}:22")
+        let host = status().0;
+        let up = razor_core::helper::helper_enabled()
+            && format!("{host}:22")
             .parse::<std::net::SocketAddr>()
             .ok()
             .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(1500)).is_ok())
@@ -48,7 +49,25 @@ fn ping_loop() {
 /// The helper's address and whether it answered last time.
 pub fn status() -> (String, HelperState) {
     let s = cell().lock();
-    (s.host.clone(), s.state.clone())
+    // Preferences' address wins, unless RAZOR_HELPER_HOST pinned one for this run.
+    let host = match razor_core::helper::helper_host_override() {
+        Some(h) if std::env::var_os("RAZOR_HELPER_HOST").is_none() => h,
+        _ => s.host.clone(),
+    };
+    (host, s.state.clone())
+}
+
+/// Knock again now (after Preferences change the address or turn the helper back on).
+pub fn recheck() {
+    let _ = cell();
+    let _ = std::thread::Builder::new().name("razor-helper-recheck".into()).spawn(|| {
+        let host = status().0;
+        let up = razor_core::helper::helper_enabled()
+            && format!("{host}:22").parse::<std::net::SocketAddr>().ok().map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(1500)).is_ok()).unwrap_or(false);
+        let mut s = cell().lock();
+        s.state = if up { HelperState::Up } else { HelperState::Down };
+        s.checked = Some(Instant::now());
+    });
 }
 
 /// One line for a panel: "Render helper 10.0.0.9: online".

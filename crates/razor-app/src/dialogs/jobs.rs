@@ -234,16 +234,25 @@ impl Helper {
     pub fn checking(&self) -> bool {
         self.checking.load(Ordering::Relaxed)
     }
+    /// The address in use: Preferences' when set, else `helper.conf`'s.
+    pub fn current_host(&self) -> String {
+        razor_core::helper::helper_host_override().unwrap_or_else(|| self.host.clone())
+    }
     /// Start a check unless one ran in the last 30 s (`force`: now).
     pub fn check(self: &Arc<Helper>, ctx: Option<&egui::Context>, force: bool) {
         let recent = self.last.lock().map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false);
+        // Turned off in Preferences: down, without knocking.
+        if !razor_core::helper::helper_enabled() {
+            self.set(false);
+            return;
+        }
         if (recent && !force) || self.checking.swap(true, Ordering::Relaxed) {
             return;
         }
         let me = self.clone();
         let ctx = ctx.cloned();
         let _ = std::thread::Builder::new().name("razor-helper-check".into()).spawn(move || {
-            let up = reachable(&me.host, Duration::from_millis(1500));
+            let up = reachable(&me.current_host(), Duration::from_millis(1500));
             me.set(up);
             me.checking.store(false, Ordering::Relaxed);
             if let Some(c) = ctx {
@@ -478,8 +487,9 @@ impl Panel for JobsPanel {
             ui.set_min_height(26.0);
             let (txt, col) = match (cx.media.helper.up(), cx.media.helper.checking()) {
                 (_, true) | (None, _) => ("Checking the render helper...".to_string(), theme::TEXT_FAINT),
-                (Some(true), _) => (format!("Render helper {} is reachable", cx.media.helper.host), theme::OK),
-                (Some(false), _) => (format!("Render helper {} isn't reachable: helper jobs wait, transcript search still works", cx.media.helper.host), STATUS_ERR_TEXT),
+                (Some(true), _) => (format!("Render helper {} is reachable", cx.media.helper.current_host()), theme::OK),
+                (Some(false), _) if !razor_core::helper::helper_enabled() => ("Render helper turned off in Preferences: helper jobs wait".to_string(), STATUS_ERR_TEXT),
+                (Some(false), _) => (format!("Render helper {} isn't reachable: helper jobs wait, transcript search still works", cx.media.helper.current_host()), STATUS_ERR_TEXT),
             };
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 4.0, col);

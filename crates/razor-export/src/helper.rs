@@ -100,6 +100,9 @@ impl Default for HelperConfig {
                 }
             }
         }
+        if let Some(h) = razor_core::helper::helper_host_override() {
+            c.host = h;
+        }
         c
     }
 }

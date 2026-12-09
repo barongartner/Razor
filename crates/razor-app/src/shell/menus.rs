@@ -55,6 +55,9 @@ pub enum MenuCmd {
     /// Add an effect (registry id) to the selected clips of its kind, or the clip under the
     /// playhead, then bring a panel forward to adjust it.
     AddEffect { kind: &'static str, panel: &'static str },
+    /// Menu items built on cloud/menu-items (`crate::items`): Rename, Audio Channels,
+    /// Normalize, Frame as Image, Preferences, Render Previews, Auto Captions, view toggles.
+    Item(crate::items::Cmd),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -72,6 +75,9 @@ pub struct MenuState<'a> {
     pub page: Page,
     pub snapping: bool,
     pub linked: bool,
+    /// View > Show Waveforms / Show Thumbnails.
+    pub waveforms: bool,
+    pub thumbnails: bool,
     pub safe_margins: bool,
     pub loop_playback: bool,
     pub fullscreen: bool,
@@ -216,7 +222,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                         b.cmd(format!("{}...", format_name(f)), MenuCmd::Xfer(Xfer::ExportTimeline(f)), true);
                     }
                 });
-                b.todo("Frame as Image...");
+                b.cmd("Frame as Image...", MenuCmd::Item(crate::items::Cmd::FrameAsImage), true);
             });
             b.cmd("Offload Card...", MenuCmd::Dialog(crate::dialogs::Open::OffloadCard), true);
             b.cmd("Project Manager...", MenuCmd::Dialog(crate::dialogs::Open::ProjectManager), true);
@@ -260,7 +266,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             });
             b.sep();
             b.act(Action::ShortcutEditor, true);
-            b.todo("Preferences...");
+            b.cmd("Preferences...", MenuCmd::Item(crate::items::Cmd::Preferences), !busy);
         }
         "Clip" => {
             b.act(Action::SpeedDuration, has_sel);
@@ -279,9 +285,11 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             let ranged = matches!(cx.source, Some((_, Some(i), Some(o))) if o > i);
             b.cmd("Make Subclip", MenuCmd::MakeSubclip, ranged);
             b.sep();
-            b.todo("Audio Channels...");
-            b.todo("Scale to Frame Size");
-            b.todo("Rename...");
+            b.cmd("Audio Channels...", MenuCmd::Item(crate::items::Cmd::AudioChannels), has_sel && !busy);
+            let (pics, fitted, differs) = crate::items::frame_size_state(cx);
+            b.push("Scale to Frame Size", (pics && !busy).then_some(MenuCmd::Item(crate::items::Cmd::ScaleToFrame(!fitted))), String::new(), Some(fitted));
+            b.cmd("Set to Frame Size", MenuCmd::Item(crate::items::Cmd::SetToFrame), differs && !busy);
+            b.cmd("Rename...", MenuCmd::Item(crate::items::Cmd::Rename), !busy);
             b.sub("Label", |b| {
                 for l in theme::LABELS {
                     let on = has_sel && sel_items.iter().all(|i| i.label == l);
@@ -406,7 +414,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.act_l(Action::PageAudio, "Audio Page", st.page != Page::Audio);
             b.cmd("Audio Mixer", MenuCmd::ShowPanel(pages::MIXER.into()), true);
             b.sep();
-            b.todo("Normalize...");
+            b.cmd("Normalize...", MenuCmd::Item(crate::items::Cmd::Normalize), !busy);
             b.cmd("Auto Duck...", MenuCmd::Gap(crate::gaps::Cmd::AutoDuck), !busy);
             b.cmd("Enhance Speech", MenuCmd::AddEffect { kind: "razor.audio.enhance_speech", panel: pages::INSPECTOR }, !busy);
             b.sep();
@@ -420,8 +428,8 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.check(Action::ToggleSafeMargins, "Safe Margins", st.safe_margins);
             b.check(Action::ToggleLoop, "Loop Playback", st.loop_playback);
-            b.todo("Show Waveforms");
-            b.todo("Show Thumbnails");
+            b.cmd_check("Show Waveforms", MenuCmd::Item(crate::items::Cmd::ToggleWaveforms), st.waveforms);
+            b.cmd_check("Show Thumbnails", MenuCmd::Item(crate::items::Cmd::ToggleThumbnails), st.thumbnails);
             b.sep();
             b.sub("Developer", |b| {
                 b.cmd_check("Show Frame Times", MenuCmd::ToggleFrameTimes, st.frame_times);
@@ -905,7 +913,7 @@ mod tests {
     use razor_core::Project;
 
     fn st<'a>(panels: &'a [(String, bool)]) -> MenuState<'a> {
-        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false, workspaces: &[], workspace: "Default" }
+        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, waveforms: true, thumbnails: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false, workspaces: &[], workspace: "Default" }
     }
 
     #[test]

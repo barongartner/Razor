@@ -52,6 +52,9 @@ impl HelperConfig {
                 }
             }
         }
+        if let Some(h) = razor_core::helper::helper_host_override() {
+            host = h;
+        }
         let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| r"C:\Users\Baron".into());
         let ssh = [r"C:\Program Files\Git\usr\bin\ssh.exe", "/usr/bin/ssh"]
             .iter()

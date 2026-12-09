@@ -220,6 +220,9 @@ pub struct TimelineView {
     pub tool: Tool,
     pub snapping: bool,
     pub linked_selection: bool,
+    /// View > Show Waveforms and Show Thumbnails (saved in settings).
+    pub show_waveforms: bool,
+    pub show_thumbnails: bool,
     /// Actions picked in context menus; the shell runs them after the frame.
     pub actions: Vec<Action>,
     pub last: Option<Geometry>,
@@ -300,6 +303,8 @@ impl Default for TimelineView {
             tool: Tool::Selection,
             snapping: true,
             linked_selection: true,
+            show_waveforms: true,
+            show_thumbnails: true,
             actions: Vec::new(),
             last: None,
             last_ms: 0.0,

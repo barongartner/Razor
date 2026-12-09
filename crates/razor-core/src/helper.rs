@@ -15,6 +15,49 @@ use crate::value::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Render helper preferences the app sets (Edit > Preferences): an address that wins over
+/// `helper.conf`, and whether Razor may use the helper at all. Every crate that finds the
+/// helper (`helper.conf` readers) asks [`helper_host_override`] first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HelperPrefs {
+    /// Empty: use `helper.conf` (helper.sh keeps the box's current address there).
+    pub host: String,
+    pub enabled: bool,
+}
+
+impl Default for HelperPrefs {
+    fn default() -> Self {
+        HelperPrefs { host: String::new(), enabled: true }
+    }
+}
+
+fn helper_prefs_cell() -> &'static std::sync::RwLock<HelperPrefs> {
+    static P: std::sync::OnceLock<std::sync::RwLock<HelperPrefs>> = std::sync::OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+pub fn set_helper_prefs(p: HelperPrefs) {
+    if let Ok(mut g) = helper_prefs_cell().write() {
+        *g = p;
+    }
+}
+
+pub fn helper_prefs() -> HelperPrefs {
+    helper_prefs_cell().read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// The address set in Preferences, when one is.
+pub fn helper_host_override() -> Option<String> {
+    let h = helper_prefs().host;
+    let h = h.trim();
+    (!h.is_empty()).then(|| h.to_string())
+}
+
+/// False when the helper is turned off in Preferences: nothing is sent to it.
+pub fn helper_enabled() -> bool {
+    helper_prefs().enabled
+}
+
 /// Prefix rules, `[[windows_prefix, helper_prefix], ...]` on the wire.
 ///
 /// Matching ignores case and treats `\` and `/` the same (Windows paths), and only matches

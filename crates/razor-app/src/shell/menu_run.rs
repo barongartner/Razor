@@ -62,6 +62,7 @@ impl RazorApp {
             MenuCmd::ToggleFrameTimes => self.show_frame_times = !self.show_frame_times,
             MenuCmd::Dialog(o) => crate::dialogs::request(ctx, o),
             MenuCmd::Gap(c) => crate::gaps::menu(self, ctx, c),
+            MenuCmd::Item(c) => crate::items::menu(self, ctx, c),
             MenuCmd::AddEffect { kind, panel } => self.add_effect_to_clips(kind, panel),
             MenuCmd::UserGuide => match user_guide() {
                 Some(p) => {

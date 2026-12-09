@@ -114,6 +114,12 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     if let (Some(a), Some(ms)) = (cfg.audio.as_mut(), std::env::var("RAZOR_AUDIO_AHEAD_MS").ok().and_then(|v| v.parse::<u64>().ok())) {
         a.render_ahead = std::time::Duration::from_millis(ms);
     }
+    // Edit > Preferences: the output device and the playback resolution.
+    if let Some(a) = cfg.audio.as_mut() {
+        let d = app.settings.audio_device.trim();
+        a.device = (!d.is_empty()).then(|| d.to_string());
+    }
+    cfg.engine.playback_scale = app.settings.playback_scale();
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
     rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
     // Enhance Speech / Isolate Voice audio rendered by razor-enhance plays from here.

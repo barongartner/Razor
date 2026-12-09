@@ -25,6 +25,7 @@ mod ctx;
 mod dialogs;
 mod gaps;
 mod icons;
+mod items;
 mod monitors;
 mod panel;
 mod panels;
