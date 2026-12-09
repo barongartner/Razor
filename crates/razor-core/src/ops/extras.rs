@@ -25,6 +25,8 @@ impl Project {
             }
             s.auditions.retain(|a| !a.alternates.is_empty());
         }
+        self.keyword_ranges.retain(|k| !ids.contains(&k.media));
+        self.rated_ranges.retain(|k| !ids.contains(&k.media));
         self.prune_stale();
     }
 

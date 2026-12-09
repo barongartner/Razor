@@ -213,4 +213,7 @@ pub enum SmartRule {
     Text { query: String },
     All { rules: Vec<SmartRule> },
     Any { rules: Vec<SmartRule> },
+    /// A keyword collection: media with this keyword on any range (case ignored). Needs the
+    /// project's keyword ranges, so evaluate with `SmartRule::matches_in`.
+    Keyword { keyword: String },
 }

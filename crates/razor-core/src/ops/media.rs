@@ -58,6 +58,8 @@ impl SmartRule {
             }
             SmartRule::All { rules } => rules.iter().all(|r| r.matches(m, transcript)),
             SmartRule::Any { rules } => rules.iter().any(|r| r.matches(m, transcript)),
+            // Keyword ranges live on the project: see `matches_in`.
+            SmartRule::Keyword { .. } => false,
         }
     }
 }
@@ -260,7 +262,7 @@ impl Project {
     /// What a smart bin holds right now. `transcript` gives a file's transcript text, if any.
     pub fn smart_bin_items(&self, bin: BinId, transcript: &dyn Fn(MediaId) -> Option<String>) -> EditResult<Vec<MediaId>> {
         let b = self.smart_bins.iter().find(|b| b.id == bin).ok_or_else(|| not_found(bin))?;
-        Ok(self.media.iter().filter(|m| b.rule.matches(m, transcript(m.id).as_deref())).map(|m| m.id).collect())
+        Ok(self.media.iter().filter(|m| b.rule.matches_in(self, m, transcript(m.id).as_deref())).map(|m| m.id).collect())
     }
 
     /// The bin search box: media whose name, notes, file name, markers or transcript has every

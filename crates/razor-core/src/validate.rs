@@ -143,6 +143,7 @@ impl Project {
             self.validate_sequence(s, &mut c, &mut link_seq);
             self.validate_auditions(s, &mut c);
         }
+        self.validate_keywords(&mut c);
 
         // Nesting never loops.
         for s in &self.sequences {

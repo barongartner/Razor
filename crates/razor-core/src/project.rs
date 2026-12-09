@@ -103,6 +103,12 @@ pub struct Project {
     pub title_styles: Vec<(String, TextStyle)>,
     #[serde(default)]
     pub subclips: Vec<Subclip>,
+    /// Final Cut keywords on media and source ranges (keyword collections).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyword_ranges: Vec<crate::ops::KeywordRange>,
+    /// Favorite and reject ranges of media.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rated_ranges: Vec<crate::ops::RatedRange>,
 }
 
 impl Project {
@@ -121,6 +127,8 @@ impl Project {
             active_sequence: None,
             title_styles: Vec::new(),
             subclips: Vec::new(),
+            keyword_ranges: Vec::new(),
+            rated_ranges: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
