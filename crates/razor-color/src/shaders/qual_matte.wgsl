@@ -30,6 +30,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (u.lum.w > 0.5) {
         m = m * band(abs(clamp(dot(d, LUMA), 0.0, 1.0) - u.lum.x), u.lum.y, u.lum.z);
     }
-    m = m * clamp(c.a, 0.0, 1.0);
+    // Alpha is not part of the selection: the output is premultiplied anyway, so scaling the
+    // matte by alpha too would grade soft edges only partly. A fully transparent pixel has no
+    // color to judge, so it selects nothing.
+    m = select(m, 0.0, c.a <= 0.0);
     return vec4<f32>(m, m, m, 1.0);
 }
