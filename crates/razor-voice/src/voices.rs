@@ -71,7 +71,7 @@ use Gender::*;
 pub const VOICES: &[Voice] = &[
     v("af_heart", "Heart", Female, American, "A", "Warm and clear. The best voice Kokoro has; the default."),
     v("af_bella", "Bella", Female, American, "A-", "Bright and upbeat. Good for promo reels."),
-    v("af_nicole", "Nicole", Female, American, "B-", "Soft and close, almost a whisper. Calm explainers."),
+    v("af_nicole", "Nicole", Female, American, "B-", "Soft and breathy, almost a whisper, and about 60% slower than the rest. Calm explainers; try rate 1.3 for reels."),
     v("af_sarah", "Sarah", Female, American, "C+", "Even and plain. Tutorials and walkthroughs."),
     v("am_michael", "Michael", Male, American, "C+", "Steady, mid-pitched narrator. The default male voice."),
     v("am_fenrir", "Fenrir", Male, American, "C+", "Deeper and punchier. Trailers and hype."),

@@ -41,6 +41,12 @@ import time
 
 import numpy as np
 
+# torch is in the venv only for setup.sh's one-time ONNX export. spaCy's thinc imports it
+# whenever it can, and torch's bundled MKL sometimes runs AVX-512 code on the helper's i5-3550
+# and dies with SIGILL (seen by the enhance job, 7 runs in 60). Nothing here needs torch, so it
+# stays out: thinc treats the failed import as "no torch".
+sys.modules.setdefault("torch", None)
+
 HOME = os.environ.get("RAZOR_VOICE_HOME") or os.path.dirname(os.path.abspath(__file__))
 MODELS = os.path.join(HOME, "models")
 KOKORO_SR = 24000

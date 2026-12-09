@@ -93,7 +93,12 @@ fn whisper(wavs: &[&Path]) -> Vec<Vec<(f64, f64, String)>> {
         names.push(format!("{dir}/{name}"));
     }
     let out = h
-        .run_text(&format!("flock {} nice -n 5 $HOME/cb/bin/python {dir}/check_words.py {} 2>/dev/null; rm -rf {dir}", cfg.lock, names.join(" ")))
+        .run_text(&format!(
+            "flock {} timeout --kill-after=10 {} env MKL_CBWR=AVX nice -n 5 $HOME/cb/bin/python {dir}/check_words.py {} 2>/dev/null; rm -rf {dir}",
+            cfg.lock,
+            60 + 20 * names.len(),
+            names.join(" ")
+        ))
         .unwrap();
     out.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -128,6 +133,8 @@ struct Check {
     wer: f64,
     mean_start_diff: f64,
     max_start_diff: f64,
+    /// Kokoro minus Whisper, averaged with sign: a steady lead or lag shows up here.
+    bias: f64,
     heard: String,
 }
 
@@ -135,11 +142,13 @@ fn check_against_whisper(r: &VoiceResult, heard: &[(f64, f64, String)]) -> Check
     let reference: Vec<String> = r.words.iter().map(|w| norm(&w.text)).collect();
     let hyp: Vec<String> = heard.iter().map(|w| norm(&w.2)).collect();
     let (e, pairs) = wer(&reference, &hyp);
-    let diffs: Vec<f64> = pairs.iter().map(|&(i, j)| (r.words[i].start.secs() - heard[j].0).abs()).collect();
+    let signed: Vec<f64> = pairs.iter().map(|&(i, j)| r.words[i].start.secs() - heard[j].0).collect();
+    let diffs: Vec<f64> = signed.iter().map(|d| d.abs()).collect();
     Check {
         wer: e,
         mean_start_diff: diffs.iter().sum::<f64>() / diffs.len().max(1) as f64,
         max_start_diff: diffs.iter().cloned().fold(0.0, f64::max),
+        bias: signed.iter().sum::<f64>() / signed.len().max(1) as f64,
         heard: heard.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" "),
     }
 }
@@ -185,11 +194,12 @@ fn speaks_two_sentences() {
     for (name, res, h) in [("rate 1.0", &r, &heard[0]), ("rate 1.4", &fast, &heard[1])] {
         let c = check_against_whisper(res, h);
         println!(
-            "{name}: Whisper heard \"{}\"\n  word error rate {:.1}%, Kokoro vs Whisper word starts: mean {:.0} ms, worst {:.0} ms",
+            "{name}: Whisper heard \"{}\"\n  word error rate {:.1}%, Kokoro vs Whisper word starts: mean {:.0} ms, worst {:.0} ms, bias {:+.0} ms",
             c.heard,
             c.wer * 100.0,
             c.mean_start_diff * 1000.0,
-            c.max_start_diff * 1000.0
+            c.max_start_diff * 1000.0,
+            c.bias * 1000.0
         );
         assert!(c.wer <= 0.1, "{name}: {:.2}", c.wer);
         assert!(c.mean_start_diff < 0.15, "{name}: {:.3}", c.mean_start_diff);
@@ -198,6 +208,32 @@ fn speaks_two_sentences() {
     // Second ask is a cache hit.
     let again = g.generate(&VoiceRequest::new(text, "Heart", 1.0));
     assert!(again.is_finished() && again.wait().unwrap().cached);
+}
+
+#[test]
+#[ignore]
+fn markers_and_pitch() {
+    let dir = scratch("markers");
+    let g = generator(&dir);
+    let text = "This is *your* editor. [pause 1s] Not **theirs**.\n\nBuilt for reels";
+    let req = VoiceRequest { pitch: 2.0, ..VoiceRequest::new(text, "George", 1.0) };
+    let r = watch(&g.generate(&req)).unwrap();
+    let words: Vec<&str> = r.words.iter().map(|w| w.text.as_str()).collect();
+    println!("markers: {:.2} s, words {words:?}", r.duration.secs());
+    // Markup never reaches the words.
+    assert_eq!(words, vec!["This", "is", "your", "editor.", "Not", "theirs.", "Built", "for", "reels"]);
+    // The written pause is there: about a second of silence between "editor." and "Not". The
+    // word-to-word gap reads a little under that, since Kokoro's word ends run into the tail of
+    // the sound and its starts land a few tens of ms before the onset (measured 0.89 s here).
+    let gap = (r.words[4].start - r.words[3].end).secs();
+    let para = (r.words[6].start - r.words[5].end).secs();
+    println!("  pause marker gap {gap:.2} s, paragraph gap {para:.2} s");
+    assert!((0.8..1.6).contains(&gap), "{gap}");
+    assert!((0.5..1.2).contains(&para), "{para}");
+    let heard = whisper(&[&r.wav]);
+    let c = check_against_whisper(&r, &heard[0]);
+    println!("  pitch +2: Whisper heard \"{}\", WER {:.1}%", c.heard, c.wer * 100.0);
+    assert!(c.wer <= 0.12);
 }
 
 #[test]
@@ -228,7 +264,14 @@ fn realtime_factor_30s() {
     assert!(s.rtf < 1.0, "slower than realtime: {}", s.rtf);
     let heard = whisper(&[&r.wav]);
     let c = check_against_whisper(&r, &heard[0]);
-    println!("  word error rate {:.1}%, word starts within {:.0} ms on average (worst {:.0} ms)", c.wer * 100.0, c.mean_start_diff * 1000.0, c.max_start_diff * 1000.0);
+    println!(
+        "  word error rate {:.1}%, word starts within {:.0} ms on average (worst {:.0} ms, bias {:+.0} ms)\n  Whisper heard: {}",
+        c.wer * 100.0,
+        c.mean_start_diff * 1000.0,
+        c.max_start_diff * 1000.0,
+        c.bias * 1000.0,
+        c.heard
+    );
     assert!(c.wer <= 0.1);
 }
 
@@ -243,14 +286,16 @@ fn voice_previews() {
     let paths: Vec<&Path> = list.iter().map(|(_, p)| p.as_path()).collect();
     let heard = whisper(&paths);
     let name_of = |id: &str| voices::find(id).unwrap().name;
+    // Scored by characters with spaces removed, so "voice over" for "voiceover" or "Hart" for
+    // "Heart" (a name Whisper can't know) cost a letter or two, not whole words.
+    let letters = |s: &str| -> Vec<String> { norm(s).chars().map(|c| c.to_string()).collect() };
     for ((id, p), h) in list.iter().zip(&heard) {
         let w = wav::read(p).unwrap();
-        let expect = words_of(&format!("Hi, I'm {}. Type your script, pick a voice, and your voiceover lands right on the timeline.", name_of(id)));
-        let got: Vec<String> = h.iter().map(|w| norm(&w.2)).collect();
-        // The voice's own name is often misheard by Whisper; score the rest.
-        let (e, _) = wer(&expect[3..], &got[got.len().saturating_sub(expect.len() - 3)..]);
-        println!("  {id:<12} {:.2} s  WER {:>5.1}%  heard: {}", w.duration().secs(), e * 100.0, h.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" "));
-        assert!(e <= 0.2, "{id}: {e}");
+        let said = format!("Hi, I'm {}. Type your script, pick a voice, and your voiceover lands right on the timeline.", name_of(id));
+        let heard_text = h.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" ");
+        let (cer, _) = wer(&letters(&said.replace(' ', "")), &letters(&heard_text.replace(' ', "")));
+        println!("  {id:<12} {:.2} s  letters wrong {:>4.1}%  heard: {heard_text}", w.duration().secs(), cer * 100.0);
+        assert!(cer <= 0.1, "{id}: {cer}");
     }
 }
 

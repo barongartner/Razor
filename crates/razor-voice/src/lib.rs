@@ -397,6 +397,7 @@ mod tests {
         impl Backend for Slow {
             fn synth(&self, _: &JobPlan, wav_path: &Path, ctx: &JobCtx) -> Result<HelperOutput, VoiceError> {
                 std::fs::write(wav_path, b"partial").unwrap();
+                ctx.stage(Stage::Speaking);
                 loop {
                     ctx.check()?;
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -409,7 +410,12 @@ mod tests {
         let dir = test_dir("cancel");
         let g = Generator::with_backend(&dir, Arc::new(Slow));
         let job = g.generate(&VoiceRequest::new("This never finishes.", "Heart", 1.0));
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        // Cancel once the half-written file exists.
+        let t0 = std::time::Instant::now();
+        while job.progress().stage != Stage::Speaking {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         job.cancel();
         assert_eq!(job.wait(), Err(VoiceError::Cancelled));
         // No half-written files left behind.

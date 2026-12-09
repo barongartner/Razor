@@ -288,7 +288,12 @@ mod tests {
             }
             Ok(1)
         });
-        std::thread::sleep(Duration::from_millis(30));
+        // Wait until it's under way (the PC may be busy, so no fixed sleep).
+        let t0 = std::time::Instant::now();
+        while job.progress().done < 2 {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let mid = job.progress();
         assert_eq!(mid.stage, Stage::Speaking);
         assert!(mid.fraction > 0.1 && mid.fraction < 0.9, "{}", mid.fraction);

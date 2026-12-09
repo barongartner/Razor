@@ -348,6 +348,12 @@ pub fn scripts_hash() -> String {
     format!("{:016x}", fnv1a(format!("{}\0{}", lf(TTS_SCRIPT), lf(RUN_SCRIPT)).as_bytes()))
 }
 
+/// Seconds a synth job may hold the helper: model load plus speaking at three times slower than
+/// the slowest seen (RTF 0.9 with the box busy), never under two minutes.
+pub fn synth_timeout(plan: &JobPlan) -> u32 {
+    (60.0 + 3.0 * plan.estimated_secs()).max(120.0).ceil() as u32
+}
+
 fn unique_job_name(prefix: &str) -> String {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{prefix}-{}-{n}", std::process::id())
@@ -395,7 +401,7 @@ impl HelperBackend {
         let r = REMOTE_HOME;
         self.helper.run(&format!("mkdir -p {r} && cat > {r}/setup.sh"), Some(lf(SETUP_SCRIPT).as_bytes()))?;
         let mut last = String::new();
-        let code = self.helper.stream(&format!("flock {} bash {r}/setup.sh 2>&1", self.helper.cfg.lock), ctx.cancel_flag(), |line| {
+        let code = self.helper.stream(&format!("flock {} timeout --kill-after=10 2400 bash {r}/setup.sh 2>&1", self.helper.cfg.lock), ctx.cancel_flag(), |line| {
             if let Some(step) = line.strip_prefix("setup: ") {
                 ctx.note(step.to_string());
             }
@@ -408,11 +414,12 @@ impl HelperBackend {
         Ok(())
     }
 
-    /// Run razor_tts.py inside a job folder through run_job.sh, reporting its events.
-    fn run_tts(&self, dir: &str, args: &str, ctx: &JobCtx) -> Result<(), VoiceError> {
+    /// Run razor_tts.py inside a job folder through run_job.sh, reporting its events. The helper
+    /// stops it after `timeout_secs` so the shared lock is never held for long.
+    fn run_tts(&self, dir: &str, args: &str, timeout_secs: u32, ctx: &JobCtx) -> Result<(), VoiceError> {
         let mut error: Option<String> = None;
         let mut done = false;
-        let cmd = format!("RAZOR_VOICE_LOCK={} bash {}/run_job.sh {dir} {args}", self.helper.cfg.lock, REMOTE_HOME);
+        let cmd = format!("RAZOR_VOICE_LOCK={} RAZOR_VOICE_TIMEOUT={timeout_secs} bash {}/run_job.sh {dir} {args}", self.helper.cfg.lock, REMOTE_HOME);
         let res = self.helper.stream(&cmd, ctx.cancel_flag(), |line| match parse_event(line) {
             Some(Event::Stage(s)) => ctx.stage(s),
             Some(Event::Waiting { ahead, mem_mb }) => {
@@ -471,7 +478,7 @@ impl Backend for HelperBackend {
             return Err(e);
         }
         ctx.stage(Stage::Uploading);
-        self.run_tts(&dir, "synth plan.json out", ctx)?;
+        self.run_tts(&dir, "synth plan.json out", synth_timeout(plan), ctx)?;
         ctx.stage(Stage::Downloading);
         if let Err(e) = self.helper.download(&format!("{dir}/out/voice.wav"), wav, ctx.cancel_flag()) {
             self.cleanup(&dir);
@@ -488,7 +495,7 @@ impl Backend for HelperBackend {
         let rdir = format!("{}/jobs/{}", REMOTE_HOME, unique_job_name("previews"));
         self.prepare(&rdir, None, ctx)?;
         let args: Vec<String> = voices.iter().map(|v| sq(&format!("{}={}", v.id, v.name))).collect();
-        self.run_tts(&rdir, &format!("previews out {}", args.join(" ")), ctx)?;
+        self.run_tts(&rdir, &format!("previews out {}", args.join(" ")), 90 + 30 * voices.len() as u32, ctx)?;
         ctx.stage(Stage::Downloading);
         std::fs::create_dir_all(dir).map_err(|e| VoiceError::Io(e.to_string()))?;
         for v in voices {
@@ -520,6 +527,11 @@ mod tests {
         assert_eq!(parse_event("UserWarning: dropout option adds dropout"), None);
         assert_eq!(parse_event("RAZOR not json"), None);
         assert_eq!(sq("it's"), r"'it'\''s'");
+        // Lock time scales with the script, with a two minute floor.
+        let short = JobPlan::new(&crate::VoiceRequest::new("Hi there.", "Heart", 1.0)).unwrap();
+        let long = JobPlan::new(&crate::VoiceRequest::new("word ".repeat(300), "Heart", 1.0)).unwrap();
+        assert_eq!(synth_timeout(&short), 120);
+        assert!((350..500).contains(&synth_timeout(&long)), "{}", synth_timeout(&long));
         assert_eq!(scripts_hash().len(), 16);
         // The shipped scripts are the ones in helper/voice.
         assert!(TTS_SCRIPT.contains("def synth("));
