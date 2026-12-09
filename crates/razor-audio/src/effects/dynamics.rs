@@ -27,11 +27,13 @@ pub struct Compressor {
     /// Smoothed gain change in dB (<= 0).
     gr: f64,
     dry: Planar,
+    /// Per-frame detector level, then gain, for the block being processed.
+    gains: Vec<f32>,
 }
 
 impl Compressor {
     pub fn new(rate: f64, channels: usize) -> Compressor {
-        Compressor { rate, gr: 0.0, dry: Planar::new(channels.max(1), crate::mixer::MAX_BLOCK) }
+        Compressor { rate, gr: 0.0, dry: Planar::new(channels.max(1), crate::mixer::MAX_BLOCK), gains: vec![0.0; crate::mixer::MAX_BLOCK] }
     }
 }
 
@@ -57,22 +59,37 @@ impl Processor for Compressor {
         let knee_lo = db_to_gain(thr - knee.max(0.0) / 2.0) as f32;
         let makeup_lin = db_to_gain(makeup) as f32;
         const DB_TO_LN: f32 = std::f32::consts::LN_10 / 20.0;
-        for i in 0..n {
-            let mut peak = 0.0f32;
-            for c in 0..ch {
-                peak = peak.max(buf.ch(c)[i].abs());
+        if self.gains.len() < n {
+            // Only when a caller exceeds the block size it promised; never on the normal path.
+            self.gains.resize(n, 0.0);
+        }
+        let gains = &mut self.gains[..n];
+        // Linked detector: the loudest channel per frame (channel by channel, vectorized).
+        gains.fill(0.0);
+        for c in 0..ch {
+            for (p, x) in gains.iter_mut().zip(buf.ch(c)) {
+                let a = x.abs();
+                *p = if a > *p { a } else { *p };
             }
-            let target = if peak <= knee_lo { 0.0 } else { compressor_curve(gain_to_db(peak as f64), thr, ratio, knee) };
+        }
+        // Gain computer and smoothing (serial), turning each level into a gain.
+        let mut unity = true;
+        for v in gains.iter_mut() {
+            let peak = *v;
+            let target = if peak <= knee_lo { 0.0 } else { compressor_curve(20.0 * peak.log10() as f64, thr, ratio, knee) };
             gr = if target < gr { aa * gr + (1.0 - aa) * target } else { ar * gr + (1.0 - ar) * target };
-            let g = if gr > -1e-5 {
+            *v = if gr > -1e-5 {
                 gr = if target == 0.0 { 0.0 } else { gr };
                 makeup_lin
             } else {
                 ((gr + makeup) as f32 * DB_TO_LN).exp()
             };
-            if g != 1.0 {
-                for c in 0..ch {
-                    buf.ch_mut(c)[i] *= g;
+            unity &= *v == 1.0;
+        }
+        if !unity {
+            for c in 0..ch {
+                for (x, g) in buf.ch_mut(c).iter_mut().zip(gains.iter()) {
+                    *x *= *g;
                 }
             }
         }
