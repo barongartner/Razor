@@ -130,6 +130,42 @@ pub enum AnalysisKind {
     Subject,
 }
 
+/// What an audio clip mostly is, like Premiere's Essential Sound types. Set by audio tagging
+/// (razor-enhance: PANNs CNN14 on the helper, or a Rust heuristic) or by hand.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRole {
+    Dialogue,
+    Music,
+    Sfx,
+    Ambience,
+}
+
+impl AudioRole {
+    pub const ALL: [AudioRole; 4] = [AudioRole::Dialogue, AudioRole::Music, AudioRole::Sfx, AudioRole::Ambience];
+    /// Id used in files and tools: `dialogue`, `music`, `sfx`, `ambience`.
+    pub fn id(self) -> &'static str {
+        match self {
+            AudioRole::Dialogue => "dialogue",
+            AudioRole::Music => "music",
+            AudioRole::Sfx => "sfx",
+            AudioRole::Ambience => "ambience",
+        }
+    }
+    /// Name shown in the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioRole::Dialogue => "Dialogue",
+            AudioRole::Music => "Music",
+            AudioRole::Sfx => "SFX",
+            AudioRole::Ambience => "Ambience",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<AudioRole> {
+        AudioRole::ALL.into_iter().find(|r| r.id() == s)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisEntry {
     pub path: String,
@@ -161,6 +197,10 @@ pub struct MediaItem {
     /// Markers in source time.
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Essential Sound role of the audio (dialogue, music, SFX, ambience), from audio tagging or
+    /// set by hand with `Project::set_audio_role`. None until tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_role: Option<AudioRole>,
 }
 
 impl MediaItem {
@@ -192,6 +232,8 @@ pub enum SmartRule {
     Label { label: Label },
     /// Matches file name, notes, and the transcript when there is one.
     Text { query: String },
+    /// Media whose `audio_role` is `role` (dialogue, music, SFX, ambience).
+    AudioRole { role: AudioRole },
     All { rules: Vec<SmartRule> },
     Any { rules: Vec<SmartRule> },
 }

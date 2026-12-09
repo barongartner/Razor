@@ -9,9 +9,11 @@
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //!   rate stretch, speed, gaps, add clip
 //! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
+//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 //! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
 //!   `lib.rs` docs as they arrive
 
+mod ai_audio;
 mod effects;
 mod timeline;
 
