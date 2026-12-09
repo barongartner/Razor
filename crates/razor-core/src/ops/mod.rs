@@ -34,6 +34,8 @@
 pub(crate) mod common;
 mod captions;
 mod edit3pt;
+//! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
+mod audio;
 mod effects;
 mod items;
 mod media;
@@ -57,4 +59,5 @@ pub use nest::*;
 pub use sequences::*;
 pub use speed::*;
 pub use textedit::*;
+pub use audio::Bus;
 pub use timeline::*;
