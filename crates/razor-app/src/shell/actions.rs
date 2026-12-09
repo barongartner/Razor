@@ -244,8 +244,17 @@ impl RazorApp {
             _ if busy => {
                 // A drag is open; edits wait until it lands.
             }
-            Action::Insert => edit::edit_source(&mut self.cx, false),
-            Action::Overwrite => edit::edit_source(&mut self.cx, true),
+            // The edit moves the playhead to the end of the new clip: tell the engine (or the
+            // program monitor keeps the frame from before the edit) and scroll the timeline to it.
+            Action::Insert | Action::Overwrite => {
+                let before = (self.cx.playhead, self.cx.project.revision);
+                edit::edit_source(&mut self.cx, a == Action::Overwrite);
+                if (self.cx.playhead, self.cx.project.revision) != before {
+                    let t = self.cx.playhead;
+                    self.seek(t);
+                    self.timeline.reveal(t);
+                }
+            }
             Action::Lift => edit::lift_extract(&mut self.cx, false),
             Action::Extract => edit::lift_extract(&mut self.cx, true),
             Action::Delete => edit::delete_selection(&mut self.cx, false),
