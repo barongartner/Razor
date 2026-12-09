@@ -53,6 +53,7 @@ impl FxChain {
         let mut c = FxChain { slots, latency: 0 };
         for s in c.slots.iter_mut() {
             s.proc.configure(&s.inst);
+            s.proc.maintain();
         }
         c.latency = c.slots.iter().map(|s| s.proc.latency()).sum();
         c
@@ -65,6 +66,11 @@ impl FxChain {
     fn reset(&mut self) {
         for s in self.slots.iter_mut() {
             s.proc.reset();
+        }
+    }
+    fn maintain(&mut self) {
+        for s in self.slots.iter_mut() {
+            s.proc.maintain();
         }
     }
     fn ids(&self) -> impl Iterator<Item = EffectId> + '_ {
@@ -92,8 +98,10 @@ struct SegNode {
     /// Timeline samples where the segment sounds (extended into handles by crossfades).
     play_start: i64,
     play_end: i64,
-    /// Timeline sample of item-local time zero.
+    /// First timeline sample at or after the item's start (item-local sample zero)...
     origin: i64,
+    /// ...and how far into the item it sits, in samples (0 up to 1).
+    offset: f64,
     fade_in: Option<Fade>,
     fade_out: Option<Fade>,
     reader: SegmentReader,
@@ -114,13 +122,28 @@ impl BlockLevel {
     fn measure(buf: &Planar) -> BlockLevel {
         let mut l = BlockLevel { frames: buf.frames, ..Default::default() };
         for c in 0..buf.channels.min(2) {
-            let (mut p, mut s) = (0.0f32, 0.0f32);
-            for v in buf.ch(c) {
-                p = p.max(v.abs());
-                s += v * v;
+            // Eight independent lanes so the loop vectorizes.
+            let (mut p, mut s) = ([0.0f32; 8], [0.0f32; 8]);
+            let x = buf.ch(c);
+            let mut chunks = x.chunks_exact(8);
+            for ch in &mut chunks {
+                for k in 0..8 {
+                    let a = ch[k].abs();
+                    p[k] = if a > p[k] { a } else { p[k] };
+                    s[k] += ch[k] * ch[k];
+                }
             }
-            l.peak[c] = p;
-            l.sum_sq[c] = s;
+            let (mut pm, mut ss) = (0.0f32, 0.0f32);
+            for k in 0..8 {
+                pm = pm.max(p[k]);
+                ss += s[k];
+            }
+            for v in chunks.remainder() {
+                pm = pm.max(v.abs());
+                ss += v * v;
+            }
+            l.peak[c] = pm;
+            l.sum_sq[c] = ss;
         }
         if buf.channels == 1 {
             l.peak[1] = l.peak[0];
@@ -144,7 +167,14 @@ struct TrackNode {
     panner: PanRamp,
     expected: Option<i64>,
     level: BlockLevel,
+    /// Mute/solo gate: current gain (0 or 1 once settled) and the next sample it expects.
+    /// It keeps time even while the track is silent, so an unmute glides in.
+    gate: f32,
+    gate_next: Option<i64>,
 }
+
+/// How long mute and solo take to glide, in seconds.
+const GATE_GLIDE_S: f64 = 0.005;
 
 struct MasterNode {
     fx: FxChain,
@@ -160,6 +190,8 @@ struct Work {
     sbuf: Planar,
     tbus: Planar,
     mbus: Planar,
+    /// Some effect was reset since the last `Mixer::maintain`.
+    needs_maintain: bool,
 }
 
 pub struct Mixer {
@@ -192,6 +224,7 @@ impl Mixer {
                 sbuf: Planar::new(channels, MAX_BLOCK),
                 tbus: Planar::new(channels, MAX_BLOCK),
                 mbus: Planar::new(channels, MAX_BLOCK),
+                needs_maintain: false,
             },
             any_solo: false,
         }
@@ -209,7 +242,12 @@ impl Mixer {
     pub fn set_graph(&mut self, g: &AudioGraph) {
         let rate = self.rate;
         let ch = self.channels;
-        let sp = |t: Time| t.samples(rate);
+        // A sample belongs to whatever covers its instant: an item spanning [start, end) owns
+        // samples ceil(start) .. ceil(end). Frame boundaries at 29.97 fps fall between samples,
+        // so rounding down would hand the cut's sample to the wrong side.
+        let sp = |t: Time| -(-t).samples(rate);
+        let fps = razor_core::FLICKS_PER_SECOND as i128;
+        let offset_of = |t: Time| (sp(t) as i128 * fps - t.0 as i128 * rate as i128) as f64 / fps as f64;
         let mut old_tracks: Vec<TrackNode> = std::mem::take(&mut self.tracks);
         let mut tracks = Vec::with_capacity(g.tracks.len());
         for tm in &g.tracks {
@@ -227,8 +265,18 @@ impl Mixer {
                         shape: FadeShape::from_kind(&f.kind),
                     })
                 };
-                let fade_in = fade_of(&|f| f.to == Some(s.item));
+                let mut fade_in = fade_of(&|f| f.to == Some(s.item));
                 let fade_out = fade_of(&|f| f.from == Some(s.item));
+                if let Some(f) = fade_in.as_mut() {
+                    // A crossfade into a clip that starts at the head of its media has nothing
+                    // to play before the media begins. Fade in from where the audio starts, or
+                    // it would pop in at full crossfade level halfway through.
+                    if let Some(ts0) = media_start_sample(s, sp(s.start), offset_of(s.start), rate) {
+                        if ts0 > f.start {
+                            f.start = ts0.min(f.end);
+                        }
+                    }
+                }
                 let mut play_start = sp(s.start);
                 let mut play_end = sp(s.start + s.duration);
                 if let Some(f) = fade_in {
@@ -253,6 +301,7 @@ impl Mixer {
                             play_start,
                             play_end,
                             origin: sp(s.start),
+                            offset: offset_of(s.start),
                             fade_in,
                             fade_out,
                             reader: if same_audio { o.reader } else { SegmentReader::new(&s.speed, rate, ch, MAX_BLOCK) },
@@ -265,6 +314,7 @@ impl Mixer {
                         play_start,
                         play_end,
                         origin: sp(s.start),
+                        offset: offset_of(s.start),
                         fade_in,
                         fade_out,
                         reader: SegmentReader::new(&s.speed, rate, ch, MAX_BLOCK),
@@ -281,9 +331,9 @@ impl Mixer {
                 m = m.max(s.play_end);
                 max_end.push(m);
             }
-            let (fader, panner, expected) = match old {
-                Some(o) => (o.fader, o.panner, if fx.latency == old_latency { o.expected } else { None }),
-                None => (GainRamp::new(rate as f64), PanRamp::default(), None),
+            let (fader, panner, expected, gate, gate_next) = match old {
+                Some(o) => (o.fader, o.panner, if fx.latency == old_latency { o.expected } else { None }, o.gate, o.gate_next),
+                None => (GainRamp::new(rate as f64), PanRamp::default(), None, 0.0, None),
             };
             tracks.push(TrackNode {
                 id: tm.track,
@@ -298,6 +348,8 @@ impl Mixer {
                 panner,
                 expected,
                 level: BlockLevel::default(),
+                gate,
+                gate_next,
             });
         }
         self.any_solo = tracks.iter().any(|t| t.solo);
@@ -311,11 +363,29 @@ impl Mixer {
         self.master.volume_db = g.master_volume_db;
     }
 
+    /// Housekeeping that must stay off the render path: effects rebuild what their resets
+    /// used up (fresh noise-removal models) and free what they retired. The mixer thread
+    /// calls this whenever it is ahead of the speakers; it does nothing when no effect has
+    /// been reset since the last call. `set_graph` does the same for the effects it builds.
+    pub fn maintain(&mut self) {
+        if !std::mem::take(&mut self.work.needs_maintain) {
+            return;
+        }
+        self.master.fx.maintain();
+        for t in self.tracks.iter_mut() {
+            t.fx.maintain();
+            for s in t.segs.iter_mut() {
+                s.fx.maintain();
+            }
+        }
+    }
+
     /// Forget all continuity (the next render starts fresh, as after a seek).
     pub fn reset(&mut self) {
         self.master.expected = None;
         for t in self.tracks.iter_mut() {
             t.expected = None;
+            t.gate_next = None;
             for s in t.segs.iter_mut() {
                 s.expected = None;
             }
@@ -340,6 +410,7 @@ impl Mixer {
         let m = &mut self.master;
         let lat = m.fx.latency as i64;
         if m.expected != Some(t) {
+            self.work.needs_maintain = true;
             m.fx.reset();
             m.fader.reset();
             m.safety.reset();
@@ -383,6 +454,19 @@ impl Mixer {
     }
 }
 
+/// Timeline sample where a forward-playing segment reaches its media's first sample (source
+/// time zero), when that comes after the segment's first sample. None for reverse and remapped
+/// speeds (their heads never read before the media start, or can't be solved in closed form).
+fn media_start_sample(s: &AudioSegment, origin: i64, offset: f64, rate: u32) -> Option<i64> {
+    let sp = &s.speed;
+    if !sp.remap.is_empty() || sp.reverse || sp.rate <= 0.0 {
+        return None;
+    }
+    // Source position (samples) at timeline sample ts is base + (ts - origin + offset) * rate.
+    let base = s.source_in.0 as f64 * rate as f64 / razor_core::FLICKS_PER_SECOND as f64;
+    Some((origin as f64 - offset - base / sp.rate - 1e-9).ceil() as i64)
+}
+
 struct Env<'a> {
     provider: &'a dyn AudioProvider,
     rate: u32,
@@ -393,21 +477,39 @@ struct Env<'a> {
 fn tracks_sum(env: &Env, tracks: &mut [TrackNode], any_solo: bool, work: &mut Work, t: i64, n: usize) {
     work.mbus.set_len(env.channels, n);
     work.mbus.clear();
+    let glide = (1.0 / (GATE_GLIDE_S * env.rate as f64)) as f32;
     for tr in tracks.iter_mut() {
         let audible = !tr.muted && (!any_solo || tr.solo);
-        if !audible {
+        let target = if audible { 1.0 } else { 0.0 };
+        // After a seek there is nothing to glide from.
+        let g0 = if tr.gate_next == Some(t) { tr.gate } else { target };
+        tr.gate_next = Some(t + n as i64);
+        if g0 == 0.0 && target == 0.0 {
+            tr.gate = 0.0;
             tr.level = BlockLevel::default();
             continue;
         }
         render_track(env, tr, work, t, n);
         let Work { tbus, mbus, .. } = work;
-        mbus.add_from(tbus, 1.0);
+        let mut g = g0;
+        if g0 == target {
+            mbus.add_from(tbus, 1.0);
+        } else {
+            for i in 0..n {
+                g = if target > g { (g + glide).min(target) } else { (g - glide).max(target) };
+                for c in 0..tbus.channels {
+                    mbus.ch_mut(c)[i] += tbus.ch(c)[i] * g;
+                }
+            }
+        }
+        tr.gate = g;
     }
 }
 
 fn render_track(env: &Env, tr: &mut TrackNode, work: &mut Work, t: i64, n: usize) {
     let lat = tr.fx.latency as i64;
     if tr.expected != Some(t) {
+        work.needs_maintain = true;
         tr.fx.reset();
         tr.fader.reset();
         tr.panner.reset();
@@ -452,10 +554,12 @@ fn segments_sum(env: &Env, tr: &mut TrackNode, work: &mut Work, t: i64, n: usize
 
 fn render_segment(env: &Env, s: &mut SegNode, work: &mut Work, t: i64, n: usize) {
     let lat = s.fx.latency as i64;
-    let map = SourceMap { speed: &s.seg.speed, source_in: s.seg.source_in, duration: s.seg.duration, rate: env.rate };
+    let map = SourceMap { speed: &s.seg.speed, source_in: s.seg.source_in, duration: s.seg.duration, rate: env.rate, offset: s.offset };
     let reader = SourceReader { provider: env.provider, source: &s.seg.source, rate: env.rate, channels: env.channels };
-    let item_t = |ts: i64| Time::from_samples(ts - s.origin, env.rate);
+    let start = s.seg.start;
+    let item_t = |ts: i64| Time::from_samples(ts, env.rate) - start;
     if s.expected != Some(t) {
+        work.needs_maintain = true;
         s.fx.reset();
         s.reader.reset();
         let mut p = 0;
@@ -718,5 +822,183 @@ pub(crate) mod tests {
         let max_step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         assert!(max_step < 0.06, "discontinuity {max_step}");
         assert!((peak_freq(&out, 48000) - 440.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn through_edits_on_frame_cuts_are_seamless() {
+        // A clip razored into pieces on frame boundaries must play exactly like the uncut
+        // clip. At 29.97 fps a frame is 1601.6 samples, so most cuts fall between samples.
+        let data: Vec<f32> = (0..48000 * 6).map(|i| i as f32 * 1e-6).collect();
+        let prov = VecProvider { data, channels: 1 };
+        for fps in [Rate::FPS_29_97, Rate::FPS_23_976, Rate::FPS_59_94] {
+            let fd = fps.frame_duration();
+            // Pieces of 1, 2, 3 ... frames starting 17 frames in, source following the timeline.
+            let mut segs = Vec::new();
+            let mut at = fd.scale(17.0);
+            for k in 1..12u64 {
+                let len = Time(fd.0 * k as i64);
+                let mut s = seg(k, 1, 0.0, 0.0, 0.0);
+                s.start = at;
+                s.duration = len;
+                s.source_in = at + Time::from_secs(1.0);
+                segs.push(s);
+                at = at + len;
+            }
+            let first = segs[0].start.samples(48000) as usize + 1;
+            let last = at.samples(48000) as usize;
+            let mut m = Mixer::new(48000, 1);
+            m.set_graph(&graph_with(segs, vec![]));
+            let out = render_all(&mut m, &prov, 0, last + 10, 256);
+            for i in first..last {
+                let got = (out[i] as f64 * 1e6).round() as i64;
+                assert_eq!(got, i as i64 + 48000, "{fps:?}: timeline sample {i} plays the wrong source sample");
+            }
+        }
+    }
+
+    #[test]
+    fn crossfade_into_clip_without_head_handle_does_not_pop() {
+        // B starts at the very beginning of its media, so the half of the crossfade before the
+        // cut has nothing to play. B must fade in from silence where its audio begins instead
+        // of popping in at -3 dB halfway through the fade.
+        let data: Vec<f32> = (0..48000 * 4).map(|i| (0.5 * (2.0 * std::f64::consts::PI * 50.0 * i as f64 / 48000.0).cos()) as f32).collect();
+        let prov = VecProvider { data, channels: 1 };
+        for kind in ["razor.transition.audio_crossfade", "razor.transition.audio_constant_gain", "razor.transition.audio_exponential"] {
+            let a = seg(1, 1, 0.0, 1.0, 2.0);
+            let b = seg(2, 1, 1.0, 1.0, 0.0);
+            let fade = AudioFade {
+                track: TrackId(1),
+                kind: kind.into(),
+                range: TimeRange::new(Time::from_secs(0.75), Time::from_secs(1.25)),
+                from: Some(ItemId(1)),
+                to: Some(ItemId(2)),
+            };
+            let mut m = Mixer::new(48000, 1);
+            m.set_graph(&graph_with(vec![a, b], vec![fade]));
+            let out = render_all(&mut m, &prov, 0, 96000, 256);
+            // A 50 Hz tone at 0.5 moves at most 0.0033 per sample; two of them summed, 0.007.
+            let (at, step) = out.windows(2).enumerate().map(|(i, w)| (i, (w[1] - w[0]).abs())).fold((0, 0.0f32), |m, x| if x.1 > m.1 { x } else { m });
+            assert!(step < 0.01, "{kind}: jump of {step} at sample {at}");
+            // B still reaches full level by the end of the fade.
+            assert!((out[60000] - prov.data[12000]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn mute_and_solo_during_playback_glide() {
+        // Toggling mute or solo while playing must not click: the track glides out and in.
+        let prov = VecProvider { data: vec![0.5; 48000 * 2], channels: 1 };
+        let mut g = graph_with(vec![seg(1, 1, 0.0, 2.0, 0.0), seg(2, 2, 0.0, 2.0, 0.0)], vec![]);
+        g.tracks[1].volume_db = -6.0206;
+        let mut m = Mixer::new(48000, 1);
+        m.set_graph(&g);
+        let mut out = render_all(&mut m, &prov, 0, 4800, 256);
+        let mut t = 4800;
+        let mut step = |m: &mut Mixer, g: &AudioGraph, out: &mut Vec<f32>| {
+            m.set_graph(g);
+            out.extend(render_all(m, &prov, t, 4800, 256));
+            t += 4800;
+        };
+        g.tracks[0].muted = true;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.25).abs() < 1e-4, "muted: only track 2 left");
+        g.tracks[0].muted = false;
+        step(&mut m, &g, &mut out);
+        g.tracks[1].solo = true;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.25).abs() < 1e-4, "solo: only track 2 left");
+        g.tracks[1].solo = false;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.75).abs() < 1e-4);
+        let max_step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        assert!(max_step < 0.01, "mute/solo toggle stepped by {max_step}");
+        // A seek straight into a muted state doesn't glide: nothing was sounding before it.
+        g.tracks[0].muted = true;
+        m.set_graph(&g);
+        let o = render_all(&mut m, &prov, 0, 256, 256);
+        assert!((o[0] - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn seeking_back_sounds_like_starting_there() {
+        // Every clip, track and master effect forgets what it heard before a seek: playing
+        // from X after playing elsewhere is identical to a fresh render from X, even when the
+        // engine seeks several times between graph updates.
+        let prov = VecProvider { data: sine(330.0, 6.0, 48000), channels: 1 };
+        let mut s = seg(1, 1, 0.0, 6.0, 0.0);
+        let mut t_fx = Vec::new();
+        let mut m_fx = Vec::new();
+        for (k, id) in crate::effects::IMPLEMENTED.iter().enumerate() {
+            s.effects.push(registry::get(id).unwrap().instantiate(EffectId(100 + k as u64)));
+            t_fx.push(registry::get(id).unwrap().instantiate(EffectId(200 + k as u64)));
+            m_fx.push(registry::get(id).unwrap().instantiate(EffectId(300 + k as u64)));
+        }
+        let mut g = graph_with(vec![s], vec![]);
+        g.tracks[0].effects = t_fx;
+        g.master_effects = m_fx;
+        let x = 3 * 48000 + 77;
+        let mut fresh = Mixer::new(48000, 2);
+        fresh.set_graph(&g);
+        let want = render_all(&mut fresh, &prov, x, 9600, 256);
+        let mut m = Mixer::new(48000, 2);
+        m.set_graph(&g);
+        for from in [0, 48000, 150000] {
+            render_all(&mut m, &prov, from, 24000, 256);
+            m.maintain();
+            let got = render_all(&mut m, &prov, x, 9600, 256);
+            assert!(got.iter().zip(&want).all(|(a, b)| a == b), "seek from {from}: state leaked across the seek");
+        }
+    }
+
+    /// CPU per track in three shapes: a plain clip, a clip with volume keyframes on a panned
+    /// track with its fader down, and a voice chain (volume keys, EQ with high-pass,
+    /// compressor). 16 stereo tracks, 10 s, 256-frame blocks; prints microseconds of mixing
+    /// per track per second of audio (best of 3).
+    /// `cargo test -p razor-audio --release -- --ignored per_track_cost --nocapture`
+    #[test]
+    #[ignore]
+    fn per_track_cost() {
+        let prov = VecProvider { data: sine(220.0, 12.0, 48000), channels: 1 };
+        for shape in ["plain", "volume keys + fader + pan", "voice chain"] {
+            let mut segs = Vec::new();
+            for t in 0..16u64 {
+                let mut s = seg(100 + t, t + 1, 0.0, 10.0, 0.0);
+                if shape != "plain" {
+                    let mut vol = registry::get("razor.volume").unwrap().instantiate(EffectId(1000 + t));
+                    let p = vol.params.get_mut("level").unwrap();
+                    p.set_key(Time::ZERO, Value::Float(-20.0), Interp::Linear);
+                    p.set_key(Time::from_secs(5.0), Value::Float(-6.0), Interp::EaseInOut);
+                    p.set_key(Time::from_secs(9.0), Value::Float(-12.0), Interp::Linear);
+                    s.effects.push(vol);
+                }
+                if shape == "voice chain" {
+                    let mut eq = registry::get("razor.audio.eq").unwrap().instantiate(EffectId(2000 + t));
+                    eq.params.get_mut("band3_gain").unwrap().value = Value::Float(3.0);
+                    eq.params.get_mut("hpf").unwrap().value = Value::Bool(true);
+                    s.effects.push(eq);
+                    let mut c = registry::get("razor.audio.compressor").unwrap().instantiate(EffectId(3000 + t));
+                    c.params.get_mut("threshold").unwrap().value = Value::Float(-30.0);
+                    s.effects.push(c);
+                }
+                segs.push(s);
+            }
+            let mut g = graph_with(segs, vec![]);
+            if shape != "plain" {
+                for tr in g.tracks.iter_mut() {
+                    tr.volume_db = -3.0;
+                    tr.pan = -0.4;
+                }
+            }
+            let mut best = f64::MAX;
+            for _ in 0..3 {
+                let mut m = Mixer::new(48000, 2);
+                m.set_graph(&g);
+                let t0 = std::time::Instant::now();
+                let out = render_all(&mut m, &prov, 0, 480000, 256);
+                best = best.min(t0.elapsed().as_secs_f64());
+                assert!(out.iter().any(|v| *v != 0.0));
+            }
+            println!("{shape:28} {:6.1} us per track per second ({:.3}% of a core per track)", best / 16.0 / 10.0 * 1e6, best / 16.0 / 10.0 * 100.0);
+        }
     }
 }
