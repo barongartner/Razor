@@ -15,17 +15,29 @@ Razor talks to it over SSH using **Git's ssh** (`C:\Program Files\Git\usr\bin\ss
 
 | Job | When | What you get |
 |---|---|---|
-| Proxies | After import, for anything that isn't 8-bit H.264 at 1080p or smaller | 540p H.264 copies for smooth playback, in `F:\Space\Razor\Proxies` |
-| Transcripts | After import, for anything with sound | Word-by-word text with times (faster-whisper). Feeds captions, text-based editing, transcript search and Ask AI |
-| Silences, scenes, beats, loudness | After import | What "cut the dead air", scene detection, beat cuts and normalize work from |
+| Proxies | After import, for files your PC can't play smoothly | 540p H.264 copies for smooth playback, in `F:\Space\Razor\Proxies` |
+| Transcripts | After import, for anything with sound | Word-by-word text with times. Feeds captions, text-based editing, transcript search and Ask AI |
+| Scene cuts | After import, for video | Where the shots change inside a file |
 | Search indexing | After import | Lets you search footage by what's on screen. Samples a frame every 2 seconds |
+| Audio role tagging | After import | Tags each file as dialogue, music, effects or ambience |
+| Enhance Speech and Isolate Voice | When you add either effect | Clean dialogue, or dialogue split from the music and noise |
+| Speech Generator | When you generate a voiceover | A voiceover clip from a script, with word timings |
 | Reframe detection | When you auto reframe | Finds people in each shot so the vertical crop follows them |
 | AI masks | When you mask a person or object | A matte for every frame of the clip |
 | Stabilize | When you add Stabilize | The camera path the effect smooths |
 | Optical flow | When you pick Optical Flow frame blending | Smooth in-between frames for slow motion |
-| Exports | Every export, unless you pick full power | The finished MP4, copied back to your PC |
+| Consolidate transcodes | When the project manager trims to ProRes, DNxHR or H.264 | The trimmed media files |
+| Exports | Every export, unless you pick full power | The finished file, checked and copied back to your PC |
 
-Things the helper does **not** do: playback, the timeline, scrubbing, color scopes, live audio effects and the Ask AI conversation. Those run on your PC.
+Transcripts use the small.en model by default. It runs about 3 times faster than real time and gets names right more often than the faster base.en model, which you can pick instead.
+
+### What runs on your PC instead
+
+Silences, loudness, beats and color stats are worked out on your PC, because they're quick. So are playback, the timeline, scrubbing, scopes, live audio effects and the Ask AI conversation. Audio role tagging falls back to a simpler check on your PC when the helper is off.
+
+### The order jobs run in
+
+When several jobs wait, Razor runs the ones you're actively waiting on first: stabilize, optical flow and reframe detection, then proxies, then transcripts, then the rest. Jobs survive a restart of Razor, and a helper job keeps going if you close Razor. Analysis is tied to the file, not the project, so another project that uses the same file gets it for free. Undo never throws analysis away.
 
 ## One job at a time
 
@@ -35,8 +47,8 @@ Razor only sends files the helper needs, and remaps your Windows paths to the he
 
 ## Where things are kept
 
-- On your PC: `F:\Space\Razor\Cache` holds search indexes, reframe results and AI masks. `F:\Space\Razor\Proxies` holds proxies.
-- On the helper: `~/razor/` holds Razor's tools and scripts, and `~/jobs/` holds working folders. Reframe media is cleaned up after 14 days and mask job folders after 7.
+- On your PC: `F:\Space\Razor\Cache` holds analysis, search indexes, reframe results, AI masks, generated voiceovers and render previews. `F:\Space\Razor\Proxies` holds proxies. `F:\Space\Razor\Exports\Staging` holds trimmed copies of big files on their way to an export.
+- On the helper: `~/razor/` holds Razor's tools and scripts, and `~/jobs/` holds working folders. Reframe media and export uploads unused for 14 days are cleaned up, and mask job folders after 7. Each file is uploaded for export once, so exporting again sends nothing new. A big file (50 MB or more) where you use under 60% is trimmed first, with a second of handle, so less goes over the network.
 
 Results are cached. A search index is tied to the file (its path and size), so it's shared between projects. Once reframe detection has run for a clip, re-running reframe doesn't need the helper.
 
@@ -47,17 +59,21 @@ Everything you've already got keeps working. The editor itself never needs the h
 | Feature | Helper off |
 |---|---|
 | Editing, playback, effects, color, audio | Works. These all run on your PC. |
-| Clips that need proxies | Play from the originals, dropping frames, until the helper is back and makes the proxies. |
+| Silences, loudness, beats | Work. They're made on your PC. |
+| Transcripts, scene cuts, proxies | Wait in the queue as "helper offline, retrying" and try again every 30 seconds. They start on their own when the helper is back. |
+| Clips that need proxies | Play from the originals, dropping frames, until the proxies are made. |
 | Proxies and analysis already made | Work. They're on your PC. |
-| Footage search | Searches you've run before still work. New on-screen searches return nothing (no error). Search by what's said still works. |
+| Footage search | Searches you've run before still work. New on-screen searches return nothing (no error). Search by what's said works for anything already transcribed. |
 | Indexing new footage | Fails with "helper worker did not start". Run it again when the helper is up. |
+| Enhance Speech, Isolate Voice | The clip plays its original audio and shows as rendering until the helper catches up. |
+| Speech Generator | Fails with "setting up the Speech Generator failed". |
 | Reframe | Works for clips already analyzed. New clips fail with "can't start ssh" or "helper command failed". |
 | AI masks | Fail with "lost the helper". |
 | Stabilize | The clip plays without stabilizing until the analysis lands. |
-| Ask AI | Works, but Claude has no transcript, silences or beats for footage imported while the helper was off. Cuts that need them will be rougher or refused. |
-| Export | Use **Export here (full power)** to render on your PC. That uses the R7's hardware encoder, or x264 if FreeCast already holds it. |
+| Ask AI | Works. Claude has silences, beats and loudness, but no transcript or scene cuts for footage imported while the helper was off, so it says so rather than guess. |
+| Export | Fails with "the render helper (10.0.0.9) isn't answering". Use **Export here (full power)** to render on your PC. |
 
-Nothing heavy falls back to your PC's CPU by itself. That's on purpose: a transcript or an index running locally would make the editor crawl. When the helper's back, start the job again.
+Nothing heavy falls back to your PC's CPU by itself. That's on purpose: a transcript or an index running locally would make the editor crawl. Queued analysis picks up on its own when the helper's back. Search indexing, reframe and masks need starting again.
 
 ### Getting it back
 
