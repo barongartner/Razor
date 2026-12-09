@@ -35,6 +35,7 @@ pub mod multicam;
 pub mod pacing;
 pub mod ranges;
 pub mod remix;
+pub mod shot_match;
 pub mod signal;
 pub mod silence;
 pub mod text;
@@ -54,6 +55,7 @@ pub use jl_cuts::{JlKind, JlOptions, JlPlan, JlReason, JlSuggestion, suggest_jl}
 pub use multicam::{AngleRole, AngleTrack, SwitchOptions, SwitchPlan, SwitchReason, SwitchShot, smart_switch};
 pub use pacing::{PaceSection, PaceShot, PacePoint, PacingOptions, PacingReport, ShotTrim, TightenOptions, TightenPlan, TrimEnd, analyze_pacing, tighten};
 pub use remix::{Music, RemixMethod, RemixOptions, RemixPlan, remix};
+pub use shot_match::{LookGroup, LookStats, MATCH_EFFECT, MatchOptions, MatchPlan, ShotLook, group_looks, look_distance, plan_shot_match};
 pub use signal::{Envelope, Norm};
 pub use silence::{CutOptions, CutPlan, CutReason, CutSummary, Removal, plan_cuts};
 
