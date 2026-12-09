@@ -67,8 +67,13 @@ pub fn run_stdio_bridge(port: u16, token: &str) -> anyhow::Result<()> {
                 }
             }
         }
-        // Claude closed stdin: let the app finish and close its side.
+        // Claude closed stdin, so it wants nothing more from us. Tell the app, give output in
+        // flight a moment, and go (rmcp on the app side may take seconds to wind down).
         let _ = up.shutdown(Shutdown::Write);
+        // (The main thread flushes after every write and holds the stdout lock, so no flush
+        // here.)
+        std::thread::sleep(Duration::from_millis(200));
+        std::process::exit(0);
     })?;
 
     // app -> stdout. Flush every chunk: Claude waits on whole lines.

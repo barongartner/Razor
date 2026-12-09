@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use razor_ai::{Applied, EditFn, EditorHost, RenderedFrame};
+use razor_core::ops::PlaceMode;
 use razor_core::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};

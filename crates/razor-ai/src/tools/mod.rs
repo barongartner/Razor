@@ -23,6 +23,7 @@ mod text;
 
 use crate::analysis::JsonCache;
 use crate::host::{Applied, EditGate, EditorHost};
+use razor_core::ops::{Edge, PlaceMode, TrimMode};
 use razor_core::*;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;

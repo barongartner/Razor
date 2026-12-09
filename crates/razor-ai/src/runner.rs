@@ -146,7 +146,7 @@ pub fn default_claude_path() -> PathBuf {
 struct Proc {
     pid: u32,
     stdin: Option<ChildStdin>,
-    gen: u64,
+    epoch: u64,
 }
 
 #[derive(Default)]
@@ -154,9 +154,9 @@ struct State {
     proc: Option<Proc>,
     session: Option<String>,
     busy: bool,
-    gen: u64,
+    epoch: u64,
     /// Generation that Stop killed, so its reader doesn't report a crash.
-    stopped_gen: u64,
+    stopped_epoch: u64,
     sent_at: Option<Instant>,
     first_output: Option<Instant>,
     /// The last turn was stopped or failed and its edits were rolled back: tell Claude.
@@ -210,9 +210,9 @@ impl Runner {
         }
         if st.proc.is_none() {
             let resume = st.session.clone();
-            st.gen += 1;
-            let gen = st.gen;
-            let proc = self.spawn(resume.as_deref(), gen)?;
+            st.epoch += 1;
+            let epoch = st.epoch;
+            let proc = self.spawn(resume.as_deref(), epoch)?;
             st.proc = Some(proc);
         }
         let mut body = String::new();
@@ -250,7 +250,7 @@ impl Runner {
             }
             let pid = {
                 let mut s = st.lock().unwrap();
-                s.stopped_gen = s.gen;
+                s.stopped_epoch = s.epoch;
                 if s.busy {
                     s.rolled_back = true;
                 }
@@ -271,7 +271,7 @@ impl Runner {
     /// edits land after the app stopped listening.
     pub fn shutdown(&self) {
         let mut st = self.st.lock().unwrap();
-        st.stopped_gen = st.gen;
+        st.stopped_epoch = st.epoch;
         if let Some(p) = st.proc.take() {
             if st.busy {
                 kill_tree(p.pid);
@@ -356,7 +356,7 @@ impl Runner {
         env
     }
 
-    fn spawn(&self, resume: Option<&str>, gen: u64) -> Result<Proc, String> {
+    fn spawn(&self, resume: Option<&str>, epoch: u64) -> Result<Proc, String> {
         let (mcp, prompt) = self.write_files()?;
         let mut cmd = Command::new(&self.cfg.claude);
         cmd.args(self.args(&mcp, &prompt, resume))
@@ -412,7 +412,7 @@ impl Runner {
                     for ev in parser.feed(&line) {
                         let ev = stamp(&st, ev);
                         let done = matches!(ev, AiEvent::Done(_) | AiEvent::Error(_));
-                        let stale = st.lock().unwrap().stopped_gen >= gen;
+                        let stale = st.lock().unwrap().stopped_epoch >= epoch;
                         if stale {
                             continue;
                         }
@@ -421,17 +421,17 @@ impl Runner {
                             n();
                         }
                         if done {
-                            schedule_idle_close(st.clone(), gen, idle);
+                            schedule_idle_close(st.clone(), epoch, idle);
                         }
                     }
                 }
                 let _ = child.wait();
                 let mut s = st.lock().unwrap();
-                let ours = s.proc.as_ref().map(|p| p.gen == gen).unwrap_or(false);
+                let ours = s.proc.as_ref().map(|p| p.epoch == epoch).unwrap_or(false);
                 if ours {
                     s.proc = None;
                 }
-                if s.stopped_gen < gen && s.busy {
+                if s.stopped_epoch < epoch && s.busy {
                     s.busy = false;
                     s.rolled_back = true;
                     let tail = s.stderr_tail.trim().to_string();
@@ -444,7 +444,7 @@ impl Runner {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Proc { pid, stdin, gen })
+        Ok(Proc { pid, stdin, epoch })
     }
 }
 
@@ -494,14 +494,14 @@ fn stamp(st: &Arc<Mutex<State>>, ev: AiEvent) -> AiEvent {
     }
 }
 
-fn schedule_idle_close(st: Arc<Mutex<State>>, gen: u64, idle: Duration) {
+fn schedule_idle_close(st: Arc<Mutex<State>>, epoch: u64, idle: Duration) {
     let dones = st.lock().unwrap().dones;
     std::thread::spawn(move || {
         std::thread::sleep(idle);
         let mut s = st.lock().unwrap();
-        if s.dones == dones && !s.busy && s.proc.as_ref().map(|p| p.gen == gen).unwrap_or(false) {
+        if s.dones == dones && !s.busy && s.proc.as_ref().map(|p| p.epoch == epoch).unwrap_or(false) {
             // Closing stdin ends claude cleanly; the session stays resumable.
-            s.stopped_gen = gen;
+            s.stopped_epoch = epoch;
             s.proc = None;
         }
     });

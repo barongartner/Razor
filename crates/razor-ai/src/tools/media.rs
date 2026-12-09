@@ -495,8 +495,8 @@ pub(crate) fn loudness(ctx: &Ctx, args: J) -> Result<Reply, String> {
     };
     let v = load(ctx, &p, id, AnalysisKind::Loudness)?.ok_or_else(|| format!("{id} has no loudness analysis yet"))?;
     let Some(l) = analysis::parse_loudness(&v) else {
-        let raw = v.to_string();
-        return Ok(Reply::text(format!("loudness file of {id} (unrecognised shape): {}", &raw[..raw.len().min(2000)])));
+        let raw: String = v.to_string().chars().take(2000).collect();
+        return Ok(Reply::text(format!("loudness file of {id} (unrecognised shape): {raw}")));
     };
     let step = (l.series.len() / 120).max(1);
     let series: Vec<J> = l.series.iter().step_by(step).map(|(t, y)| json!([r3(*t), r3(*y)])).collect();
