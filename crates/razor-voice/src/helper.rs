@@ -326,6 +326,12 @@ pub fn parse_event(line: &str) -> Option<Event> {
     }
 }
 
+enum RunFail {
+    /// The process died by a signal: worth one retry.
+    Crashed(i32),
+    Error(VoiceError),
+}
+
 /// The real backend: the render helper.
 #[derive(Clone, Debug)]
 pub struct HelperBackend {
@@ -417,6 +423,27 @@ impl HelperBackend {
     /// Run razor_tts.py inside a job folder through run_job.sh, reporting its events. The helper
     /// stops it after `timeout_secs` so the shared lock is never held for long.
     fn run_tts(&self, dir: &str, args: &str, timeout_secs: u32, ctx: &JobCtx) -> Result<(), VoiceError> {
+        // A run that dies by a signal (an illegal instruction, an abort, a segfault) gets one more
+        // go: on this old CPU those have come from library code picking the wrong kernel, and a
+        // second run usually gets through.
+        for attempt in 0..2 {
+            match self.run_tts_once(dir, args, timeout_secs, ctx) {
+                Err(RunFail::Crashed(code)) if attempt == 0 && !ctx.cancelled() => {
+                    ctx.note(format!("the helper's process crashed (exit {code}), trying again"));
+                }
+                Err(RunFail::Crashed(code)) => {
+                    let tail = self.helper.run_text(&format!("tail -c 400 {dir}/err.log 2>/dev/null")).unwrap_or_default();
+                    self.cleanup(dir);
+                    return Err(VoiceError::Helper(format!("crashed twice (exit {code}): {}", tail.trim())));
+                }
+                Err(RunFail::Error(e)) => return Err(e),
+                Ok(()) => return Ok(()),
+            }
+        }
+        unreachable!("the loop always returns")
+    }
+
+    fn run_tts_once(&self, dir: &str, args: &str, timeout_secs: u32, ctx: &JobCtx) -> Result<(), RunFail> {
         let mut error: Option<String> = None;
         let mut done = false;
         let cmd = format!("RAZOR_VOICE_LOCK={} RAZOR_VOICE_TIMEOUT={timeout_secs} bash {}/run_job.sh {dir} {args}", self.helper.cfg.lock, REMOTE_HOME);
@@ -437,16 +464,20 @@ impl HelperBackend {
             Ok(c) => c,
             Err(e) => {
                 self.kill(dir);
-                return Err(e);
+                return Err(RunFail::Error(e));
             }
         };
+        // 128 + SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV (timeout passes the child's status on).
+        if matches!(code, 132 | 134 | 135 | 136 | 139) && error.is_none() {
+            return Err(RunFail::Crashed(code));
+        }
         if code != 0 || !done {
             let detail = error.unwrap_or_else(|| {
                 let tail = self.helper.run_text(&format!("tail -c 400 {dir}/err.log 2>/dev/null")).unwrap_or_default();
                 format!("exit {code}: {}", tail.trim())
             });
             self.cleanup(dir);
-            return Err(VoiceError::Helper(detail));
+            return Err(RunFail::Error(VoiceError::Helper(detail)));
         }
         Ok(())
     }
