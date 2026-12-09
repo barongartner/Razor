@@ -34,6 +34,12 @@ fn ffmpeg(args: &[&str]) {
 
 /// Path of a test file, generating it if it's missing.
 pub fn media(name: &str) -> PathBuf {
+    // Sources first, before taking the lock (it isn't reentrant).
+    match name {
+        "Rotated 360p.mp4" => drop(media("Plain 360p.mp4")),
+        "HEVC10 Vertical.mov" => drop(media("HEVC10 Landscape.mov")),
+        _ => {}
+    }
     let _g = GEN.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir()).unwrap();
     let p = dir().join(name);
@@ -46,10 +52,7 @@ pub fn media(name: &str) -> PathBuf {
             "-t", "10", "-c:v", "libx264", "-preset", "veryfast", "-g", "60", "-bf", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "128k", name,
         ]),
         "Plain 360p.mp4" => ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-pix_fmt", "yuv420p", name]),
-        "Rotated 360p.mp4" => {
-            media("Plain 360p.mp4");
-            ffmpeg(&["-display_rotation", "90", "-i", "Plain 360p.mp4", "-c", "copy", name])
-        }
+        "Rotated 360p.mp4" => ffmpeg(&["-display_rotation", "90", "-i", "Plain 360p.mp4", "-c", "copy", name]),
         "VFR 360p.mp4" => ffmpeg(&[
             "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-frames:v", "45", "-vf", "setpts='if(lt(N,30),N/30,1+(N-30)/15)/TB'",
             "-fps_mode", "passthrough", "-video_track_timescale", "600", "-c:v", "libx264", "-preset", "veryfast", "-g", "15", "-bf", "2", "-pix_fmt", "yuv420p", name,
@@ -64,10 +67,7 @@ pub fn media(name: &str) -> PathBuf {
             "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000", "-t", "2",
             "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac", name,
         ]),
-        "HEVC10 Vertical.mov" => {
-            media("HEVC10 Landscape.mov");
-            ffmpeg(&["-display_rotation", "-90", "-i", "HEVC10 Landscape.mov", "-c", "copy", name])
-        }
+        "HEVC10 Vertical.mov" => ffmpeg(&["-display_rotation", "-90", "-i", "HEVC10 Landscape.mov", "-c", "copy", name]),
         other => panic!("no recipe for test media {other}; put it in {}", dir().display()),
     }
     assert!(p.exists(), "ffmpeg did not make {name}");
