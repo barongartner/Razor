@@ -33,10 +33,13 @@ mod monitors {
     #[path = "overlay.rs"]
     pub mod overlay;
 }
+#[path = "../src/shell"]
 mod shell {
     pub mod pages {
         pub const INSPECTOR: &str = "Inspector";
     }
+    #[path = "paths.rs"]
+    pub mod paths;
 }
 /// `AppCtx::compare` belongs to the shell's program monitor; the panels never touch it.
 #[path = "../src/gaps"]

@@ -22,6 +22,11 @@ pub const PLAYHEAD: Color32 = Color32::from_rgb(235, 70, 70);
 pub fn small() -> FontId {
     FontId::proportional(11.0)
 }
+/// "1 cue", "3 cues".
+pub fn plural(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
 pub fn body() -> FontId {
     FontId::proportional(12.0)
 }
