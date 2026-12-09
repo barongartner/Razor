@@ -276,7 +276,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "generate_voiceover", make::Voiceover, make::generate_voiceover, "Speak a script with an AI voice (render helper, up to a minute) onto a free audio track, with word timings like a transcribed recording."),
     ToolDef { name: "search_footage", description: razor_search::tool::DESCRIPTION, schema: ai::search_schema, run: Run::Read(ai::search_footage) },
     // Smart edits
-    tool!(mixed "remove_silences_and_fillers", smart::RemoveSilences, smart::remove_silences, "Cut dead air and filler words from talking clips in one ripple delete on every track, never mid-word. dry_run only reports."),
+    tool!(mixed "remove_silences_and_fillers", smart::RemoveSilences, smart::remove_silences, "Cut dead air and/or filler words from talking clips in one ripple delete on every track, never mid-word. Cut only what was asked: \"remove the silences\" means fillers false, \"cut the ums\" means silences false, \"tighten it up\" means both. dry_run only reports."),
     tool!(edit "remix_music", smart::RemixMusic, smart::remix_music, "Retime a song to a length by cutting whole bars with crossfades (needs beats). Replaces the clip in place."),
     tool!(edit "cut_to_beat", smart::CutToBeat, smart::cut_to_beat, "With items: re-cut those clips into a montage, one shot every n beats of the music. Without: roll the existing cuts on a track onto the nearest beats."),
     tool!(edit "highlights_reel", smart::Highlights, smart::highlights_reel, "Pick the best moments (loudness, scene changes, keywords, markers) from sources into a reel of a set length on V1/A1."),
@@ -767,7 +767,13 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "search_footage" => format!("search footage \"{}\"", s("query").unwrap_or_default()),
         "remove_silences_and_fillers" => {
             let what = if input.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false) { "preview cuts of" } else { "cut" };
-            format!("{what} silences and fillers{}", if n("items") > 0 { format!(" in {} items", n("items")) } else { String::new() })
+            let on = |k: &str| input.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+            let target = match (on("silences"), on("fillers")) {
+                (true, false) => "silences",
+                (false, true) => "fillers",
+                _ => "silences and fillers",
+            };
+            format!("{what} {target}{}", if n("items") > 0 { format!(" in {} items", n("items")) } else { String::new() })
         }
         "remix_music" => format!("remix {} to {}", s("item").unwrap_or_default(), f("target_seconds").map(t).unwrap_or_default()),
         "cut_to_beat" => if n("items") > 0 { format!("cut {} clips to the beat", n("items")) } else { "snap cuts to the beat".into() },
