@@ -150,9 +150,10 @@ impl Mixer {
             });
         }
         if t.effects.len() > 3 {
-            fx_ui.label(egui::RichText::new(format!("+{} more", t.effects.len() - 3)).font(egui::FontId::proportional(10.0)).color(style::dim(&fx_ui)));
+            fx_ui.label(egui::RichText::new(format!("{} more", t.effects.len() - 3)).font(egui::FontId::proportional(10.0)).color(style::dim(&fx_ui)));
         }
-        fx_ui.menu_button(egui::RichText::new("+ Effect").font(egui::FontId::proportional(10.0)).color(style::dim(&fx_ui)), |ui| {
+        let plus = crate::icons::image(fx_ui.ctx(), "add", style::dim(&fx_ui));
+        fx_ui.menu_image_text_button(plus, egui::RichText::new("Effect").font(egui::FontId::proportional(10.0)).color(style::dim(&fx_ui)), |ui| {
             for d in registry::of_kind(EffectKind::Audio).filter(|d| d.category != Category::Intrinsic) {
                 if ui.button(d.name).on_hover_text(d.description).clicked() {
                     self.acts.push(Act::AddFx(t.id, d.id));
@@ -172,11 +173,14 @@ impl Mixer {
         // Mute / solo.
         ui.horizontal(|ui| {
             let w = ((ui.available_width() - 2.0) / 2.0).max(8.0);
-            let m = ui.add_sized(vec2(w, 18.0), egui::Button::new(egui::RichText::new("M").font(style::small()).color(if t.muted { Color32::BLACK } else { style::text(ui) })).fill(if t.muted { style::WARN } else { ui.visuals().widgets.inactive.bg_fill }));
+            let idle = ui.visuals().widgets.inactive.bg_fill;
+            let m = ui.add_sized(vec2(w, 18.0), egui::Button::new("").fill(if t.muted { crate::theme::MUTE_ON } else { idle }));
+            crate::icons::draw(ui.painter(), m.rect, "mute", if t.muted { crate::theme::TEXT_ON_ACCENT } else { style::text(ui) });
             if m.on_hover_text("Mute").clicked() {
                 self.acts.push(Act::Mute(t.id, !t.muted));
             }
-            let s = ui.add_sized(vec2(w, 18.0), egui::Button::new(egui::RichText::new("S").font(style::small()).color(if t.solo { Color32::BLACK } else { style::text(ui) })).fill(if t.solo { style::GOOD } else { ui.visuals().widgets.inactive.bg_fill }));
+            let s = ui.add_sized(vec2(w, 18.0), egui::Button::new("").fill(if t.solo { crate::theme::ACCENT } else { idle }));
+            crate::icons::draw(ui.painter(), s.rect, "solo", if t.solo { crate::theme::TEXT_ON_ACCENT } else { style::text(ui) });
             if s.on_hover_text("Solo").clicked() {
                 self.acts.push(Act::Solo(t.id, !t.solo));
             }

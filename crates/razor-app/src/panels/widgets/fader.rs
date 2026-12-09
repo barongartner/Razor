@@ -73,10 +73,16 @@ pub fn tidy_db(db: f32) -> f32 {
 }
 
 /// Paint dB tick labels in a narrow column, aligned to `track` (the fader travel).
+/// A label that would crowd the one above it (short faders squeeze the low end) keeps its
+/// tick but drops its number.
 pub fn paint_scale(p: &Painter, col: Rect, track: Rect, color: Color32) {
+    let mut last_y = f32::NEG_INFINITY;
     for db in TICKS {
         let y = track.bottom() - db_to_pos(db) * track.height();
-        p.text(pos2(col.right() - 1.0, y), egui::Align2::RIGHT_CENTER, format!("{}", db as i32), egui::FontId::proportional(9.0), color);
+        if y - last_y >= 12.0 {
+            p.text(pos2(col.right() - 1.0, y), egui::Align2::RIGHT_CENTER, format!("{}", db as i32), egui::FontId::proportional(10.0), color);
+            last_y = y;
+        }
         p.hline(col.right()..=col.right() + 3.0, y, Stroke::new(1.0, color.gamma_multiply(0.6)));
     }
 }

@@ -64,7 +64,7 @@ impl Panel for HistoryPanel {
                 }
                 let ai = label.starts_with(super::hooks::AI_UNDO_PREFIX);
                 if ai {
-                    p.text(pos2(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, "AI", egui::FontId::proportional(9.0), style::ACCENT);
+                    crate::icons::draw(p, egui::Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), egui::vec2(16.0, 16.0)), "ai-spark", crate::theme::AI);
                 }
                 let col = if future { style::dim(ui).gamma_multiply(0.7) } else if current { Color32::WHITE } else { style::text(ui) };
                 p.text(pos2(r.left() + 24.0, r.center().y), egui::Align2::LEFT_CENTER, label, style::small(), col);

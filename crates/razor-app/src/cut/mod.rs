@@ -188,7 +188,7 @@ impl CutPage {
         let n = self.tape.reels.len();
         p.text(head.left_center() + vec2(58.0, 0.5), Align2::LEFT_CENTER, format!("{n} clip{}", if n == 1 { "" } else { "s" }), theme::body(11.0), theme::TEXT_FAINT);
         let imp = Rect::from_center_size(pos2(head.right() - 16.0, head.center().y), vec2(22.0, 22.0));
-        if text_button(ui, imp, cid("cut-import"), "+", "Import Media (Ctrl+I)").clicked() {
+        if glyph_button(ui, imp, cid("cut-import"), "import", "Import Media (Ctrl+I)").clicked() {
             app.cx.commands.push(Command::Import(Vec::new()));
         }
 
@@ -554,10 +554,10 @@ impl CutPage {
 
         // Right: snapping, close up scale, detail zoom.
         let mut rx = r.right() - 8.0;
-        for (label, k, tip) in [("+", 1.5, "Zoom in on the detail timeline"), ("-", 1.0 / 1.5, "Zoom out on the detail timeline")] {
+        for (glyph, k, tip) in [("add", 1.5, "Zoom in on the detail timeline"), ("remove", 1.0 / 1.5, "Zoom out on the detail timeline")] {
             rx -= 28.0;
             let b = Rect::from_min_size(pos2(rx, r.top() + 6.0), vec2(24.0, 24.0));
-            if text_button(ui, b, id.with(label), label, tip).clicked() {
+            if glyph_button(ui, b, id.with(glyph), glyph, tip).clicked() {
                 self.detail.pps = (self.detail.pps * k).clamp(4.0, crate::timeline::geom::MAX_PPS);
             }
         }
@@ -682,8 +682,8 @@ fn scrub_bar(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: Id, time: Time, 
     }
 }
 
-/// A small square button with a text glyph.
-fn text_button(ui: &mut egui::Ui, r: Rect, id: Id, text: &str, tip: &str) -> egui::Response {
+/// A small square button with an atlas glyph (`glyph` is its name in atlas.json).
+fn glyph_button(ui: &mut egui::Ui, r: Rect, id: Id, glyph: &str, tip: &str) -> egui::Response {
     let resp = ui.interact(r, id, Sense::click()).on_hover_text(tip);
     let p = ui.painter();
     if resp.is_pointer_button_down_on() {
@@ -691,7 +691,7 @@ fn text_button(ui: &mut egui::Ui, r: Rect, id: Id, text: &str, tip: &str) -> egu
     } else if resp.hovered() {
         p.rect_filled(r, CornerRadius::same(3), theme::BG3);
     }
-    p.text(r.center(), Align2::CENTER_CENTER, text, theme::medium(15.0), if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM });
+    crate::icons::draw(p, r, glyph, if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM });
     resp
 }
 

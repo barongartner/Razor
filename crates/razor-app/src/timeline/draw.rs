@@ -329,9 +329,13 @@ impl TimelineView {
                     p.galley(pos2(x, strip.center().y - g.size().y / 2.0), g, color);
                 }
             }
-        } else if r.width() > 24.0 && r.height() >= 13.0 {
+        } else if r.width() > 24.0 && r.height() >= 14.0 {
+            // Short lanes have no name strip and the thumbnails or waveform fill the clip, so
+            // the name sits on a dark chip to stay readable over the picture.
             let x = r.left().max(reg.tracks.left()) + 4.0;
-            if let Some(g) = fit_text(p, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP, vis_rect.right() - 2.0 - x) {
+            if let Some(g) = fit_text(p, &it.name, theme::body(10.0), theme::TEXT_ON_CLIP, vis_rect.right() - 6.0 - x) {
+                let chip = Rect::from_min_size(pos2(x - 2.0, r.center().y - g.size().y / 2.0 - 1.0), g.size() + vec2(4.0, 2.0));
+                p.rect_filled(chip, CornerRadius::same(2), Color32::from_black_alpha(160));
                 p.galley(pos2(x, r.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
             }
         }
@@ -621,7 +625,7 @@ impl TimelineView {
                         let on_fill = if b.kind == HeaderButtonKind::Mute { theme::MUTE_ON } else { theme::ACCENT };
                         let (fill, txt) = if b.on { (on_fill, theme::TEXT_ON_ACCENT) } else { (if hovered { theme::BG4 } else { theme::BG3 }, theme::TEXT_DIM) };
                         p.rect_filled(b.rect, CornerRadius::same(3), fill);
-                        p.text(b.rect.center(), Align2::CENTER_CENTER, if b.kind == HeaderButtonKind::Mute { "M" } else { "S" }, theme::semibold(10.0), txt);
+                        crate::icons::draw(p, b.rect, if b.kind == HeaderButtonKind::Mute { "mute" } else { "solo" }, txt);
                     }
                     HeaderButtonKind::Eye | HeaderButtonKind::Lock | HeaderButtonKind::Sync => {
                         if hovered {

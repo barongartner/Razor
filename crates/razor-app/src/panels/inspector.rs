@@ -185,7 +185,8 @@ impl Inspector {
 
         ui.add_space(4.0);
         let want = if track.kind == TrackKind::Video { EffectKind::Video } else { EffectKind::Audio };
-        ui.menu_button(egui::RichText::new("+ Add Effect").font(style::small()), |ui| {
+        let plus = crate::icons::image(ui.ctx(), "add", style::dim(ui));
+        ui.menu_image_text_button(plus, egui::RichText::new("Add Effect").font(style::small()), |ui| {
             ui.set_min_width(220.0);
             let r = ui.add(egui::TextEdit::singleline(&mut self.add_search).hint_text("Search effects").font(style::small()).desired_width(210.0));
             r.request_focus();

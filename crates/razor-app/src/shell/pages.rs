@@ -110,7 +110,7 @@ pub fn default_layout(page: Page) -> DockState<String> {
             s.split_right(top, 0.60, tabs(&[SCOPES]));
             let bottom = NodeIndex::root().right();
             s.split_right(bottom, 0.72, tabs(&[INSPECTOR]));
-            s.split_below(NodeIndex::root(), 0.80, tabs(&[TIMELINE]));
+            s.split_below(NodeIndex::root(), 0.66, tabs(&[TIMELINE]));
             d
         }
         Page::Audio => {
@@ -124,7 +124,7 @@ pub fn default_layout(page: Page) -> DockState<String> {
             let mut d = DockState::new(tabs(&[PROGRAM]));
             let s = d.main_surface_mut();
             s.split_left(NodeIndex::root(), 0.40, tabs(&[EXPORT]));
-            s.split_below(NodeIndex::root(), 0.66, tabs(&[TIMELINE]));
+            s.split_below(NodeIndex::root(), 0.72, tabs(&[TIMELINE]));
             d
         }
     }

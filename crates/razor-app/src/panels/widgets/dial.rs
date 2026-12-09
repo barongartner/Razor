@@ -111,13 +111,13 @@ pub fn pan_knob(ui: &mut Ui, id: Id, v: f32, size: f32) -> (Response, Option<f32
     (resp, out)
 }
 
-/// "L 30", "C", "R 100".
+/// "Left 30", "Center", "Right 100".
 pub fn pan_text(v: f32) -> String {
     let n = (v * 100.0).round() as i32;
     match n {
-        0 => "C".to_string(),
-        n if n < 0 => format!("L{}", -n),
-        n => format!("R{n}"),
+        0 => "Center".to_string(),
+        n if n < 0 => format!("Left {}", -n),
+        n => format!("Right {n}"),
     }
 }
 
@@ -135,8 +135,8 @@ mod tests {
 
     #[test]
     fn pan_labels() {
-        assert_eq!(pan_text(0.0), "C");
-        assert_eq!(pan_text(-0.3), "L30");
-        assert_eq!(pan_text(1.0), "R100");
+        assert_eq!(pan_text(0.0), "Center");
+        assert_eq!(pan_text(-0.3), "Left 30");
+        assert_eq!(pan_text(1.0), "Right 100");
     }
 }

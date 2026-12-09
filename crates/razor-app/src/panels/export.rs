@@ -263,8 +263,8 @@ fn seg<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str, &str)
     ui.spacing_mut().item_spacing.x = 0.0;
     for (v, text, tip) in items {
         let on = *value == *v;
-        let b = egui::Button::new(RichText::new(*text).font(style::small()).color(if on { Color32::WHITE } else { style::text(ui) }))
-            .fill(if on { style::ACCENT.gamma_multiply(0.75) } else { ui.visuals().widgets.inactive.weak_bg_fill })
+        let b = egui::Button::new(RichText::new(*text).font(style::small()).color(if on { crate::theme::TEXT_ON_ACCENT } else { style::text(ui) }))
+            .fill(if on { style::ACCENT } else { ui.visuals().widgets.inactive.weak_bg_fill })
             .corner_radius(0)
             .min_size(vec2(0.0, ROW_H - 2.0));
         let mut r = ui.add(b);
@@ -463,7 +463,7 @@ impl Panel for Export {
                         Naming::SaveAs(_) => Naming::SaveAs(text),
                         Naming::Rename(id, _) => Naming::Rename(id, text),
                     });
-                    if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(style::ACCENT)).clicked() || enter {
+                    if ui.add(egui::Button::new(RichText::new("Save").color(crate::theme::TEXT_ON_ACCENT)).fill(style::ACCENT)).clicked() || enter {
                         action = self.naming.clone();
                     }
                     if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -510,9 +510,13 @@ impl Panel for Export {
         let footer_h = 58.0;
         let body = Rect::from_min_max(pos2(right.left(), rui.cursor().top() + 2.0), pos2(right.right(), right.bottom() - footer_h));
         let foot = Rect::from_min_max(pos2(right.left(), right.bottom() - footer_h + 4.0), right.max);
+        // A hairline between the scrolling settings and the footer, so a row cut by the
+        // scroll edge reads as scrolled rather than broken.
+        rui.painter().hline(right.x_range(), body.bottom() + 1.5, egui::Stroke::new(1.0, style::line(&rui)));
         let mut bui = rui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("export_body"));
         let work_r = work_area(&s, &cx.selection.items);
         let range = export_range(&s, self.range, work_r);
+        let has_caps = s.captions.iter().any(|c| c.enabled && !c.cues.is_empty());
         let mut scroll = egui::ScrollArea::vertical().id_salt("export_settings_scroll").auto_shrink([false, false]);
         if let Some(y) = shot_scroll() {
             scroll = scroll.vertical_scroll_offset(y);
@@ -571,7 +575,7 @@ impl Panel for Export {
             ui.set_min_height(ROW_H + 6.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if self.location == ExportWhere::Helper { "Queue on Helper" } else { "Queue Here" };
-                let b = egui::Button::new(RichText::new(label).font(style::body()).color(Color32::WHITE)).fill(style::ACCENT).min_size(vec2(124.0, 24.0)).corner_radius(4);
+                let b = egui::Button::new(RichText::new(label).font(crate::theme::semibold(12.0)).color(crate::theme::TEXT_ON_ACCENT)).fill(style::ACCENT).min_size(vec2(124.0, 24.0)).corner_radius(4);
                 let r = ui.add_enabled(!blocked, b);
                 if r.clicked() {
                     let range = range.unwrap_or_default();
@@ -583,7 +587,7 @@ impl Panel for Export {
                         output: out.clone(),
                         location: self.location,
                         verify: self.verify,
-                        captions: self.captions,
+                        captions: CaptionChoice { sidecar: self.captions.sidecar && has_caps, ..self.captions },
                     });
                 }
                 ui.add_space(8.0);
@@ -1110,15 +1114,22 @@ impl Export {
         section_title(ui, "CAPTIONS");
         let has_caps = s.captions.iter().any(|c| c.enabled && !c.cues.is_empty());
         line(ui, "Captions", |ui| {
-            ui.add_enabled_ui(has_caps, |ui| {
+            const NONE: &str = "This sequence has no captions. Add some on the Captions panel first.";
+            if has_caps {
                 check(ui, &mut self.captions.sidecar, "SRT file alongside");
                 let mut burn = self.captions.burn_in.unwrap_or_else(|| s.captions.iter().any(|c| c.enabled && c.burn_in));
                 if ui.add_enabled(w.video.is_some(), egui::Checkbox::new(&mut burn, "Burn into picture")).changed() {
                     self.captions.burn_in = Some(burn);
                 }
-            });
-            if !has_caps {
-                ui.label(RichText::new("   This sequence has no captions").color(style::dim(ui)));
+            } else {
+                // Shown unticked and disabled: there's nothing to write, whatever the setting.
+                ui.add_enabled_ui(false, |ui| {
+                    check(ui, &mut false, "SRT file alongside");
+                    ui.checkbox(&mut false, RichText::new("Burn into picture").font(style::small()));
+                })
+                .response
+                .on_disabled_hover_text(NONE);
+                ui.label(RichText::new("No captions in this sequence").font(style::small()).color(style::dim(ui)));
             }
         });
 
@@ -1156,8 +1167,9 @@ impl Export {
             }
         });
         line(ui, "File name", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).desired_width((ui.available_width() - 58.0).min(432.0)).hint_text("{sequence}"));
-            ui.menu_button(RichText::new("+").font(style::small()), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.name).desired_width((ui.available_width() - 92.0).min(432.0)).hint_text("{sequence}"));
+            let tokens = style::icon_button(ui, Icon::Plus, false, "Insert a token: {sequence} {preset} {date} {time} {width} {height} {fps} {codec}");
+            egui::Popup::menu(&tokens).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.label(RichText::new("Insert a token").color(style::dim(ui)));
                 for t in custom::TOKENS {
                     if ui.button(t).clicked() {
@@ -1168,10 +1180,8 @@ impl Export {
                         ui.close();
                     }
                 }
-            })
-            .response
-            .on_hover_text("Insert a token: {sequence} {preset} {date} {time} {width} {height} {fps} {codec}");
-            if ui.small_button("...").on_hover_text("Save as...").clicked() && self.save.is_none() {
+            });
+            if ui.small_button(RichText::new("Browse").font(style::small())).on_hover_text("Choose the folder and file name").clicked() && self.save.is_none() {
                 let p = output_path(&self.folder, &self.name, w, &s.name, src, now_local());
                 self.save = Some(dialogs::save_file(ui.ctx(), "Export to", p, w.container.extension().to_string()));
             }

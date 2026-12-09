@@ -11,7 +11,8 @@ pub const ICON: f32 = 16.0;
 /// Width of the label column in property rows.
 pub const LABEL_W: f32 = 104.0;
 
-pub const ACCENT: Color32 = Color32::from_rgb(64, 132, 255);
+/// Design.md's `accent` (Temper amber), the same as `theme::ACCENT`.
+pub const ACCENT: Color32 = crate::theme::ACCENT;
 pub const KEY: Color32 = Color32::from_rgb(120, 170, 255);
 pub const GOOD: Color32 = Color32::from_rgb(92, 186, 110);
 pub const WARN: Color32 = Color32::from_rgb(230, 180, 60);
@@ -270,6 +271,13 @@ pub fn tinted_icon_button(ui: &mut Ui, icon: Icon, color: Color32, tip: &str) ->
 /// A flat text button that fits the dense rows.
 pub fn button(ui: &mut Ui, label: &str) -> egui::Response {
     ui.add(egui::Button::new(egui::RichText::new(label).font(small())).min_size(vec2(0.0, ROW_H - 2.0)))
+}
+
+/// A button whose label starts with an atlas glyph ("add" for the Add buttons).
+pub fn glyph_button(ui: &mut Ui, glyph: &str, label: &str) -> egui::Response {
+    let text = egui::RichText::new(label).font(small());
+    let img = crate::icons::image(ui.ctx(), glyph, dim(ui));
+    ui.add(egui::Button::image_and_text(img, text).min_size(vec2(0.0, ROW_H - 2.0)))
 }
 
 /// Collapsible section header bar (effect headers, style groups). Returns (open, header rect,

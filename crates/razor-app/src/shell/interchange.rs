@@ -151,7 +151,9 @@ impl Interchange {
                             ui.painter().circle_filled(r.center(), 4.0, if t.ok { theme::OK } else { theme::DANGER });
                             ui.label(RichText::new(&t.title).color(theme::TEXT).strong());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("x").on_hover_text("Dismiss").clicked() {
+                                let x = ui.add(egui::Button::new("").frame(false).min_size(vec2(18.0, 18.0))).on_hover_text("Dismiss");
+                                crate::icons::draw(ui.painter(), x.rect, "close", if x.hovered() { theme::TEXT } else { theme::TEXT_FAINT });
+                                if x.clicked() {
                                     close = true;
                                 }
                             });

@@ -283,6 +283,11 @@ pub trait TranscriptSource {
 pub trait AnalysisJobs {
     fn request(&mut self, media: MediaId, kind: AnalysisKind);
     fn make_proxy(&mut self, media: MediaId);
+    /// How far a queued or running job is, 0..1: `kind` None asks about the proxy. None when
+    /// nothing for it is in the queue or the queue can't say.
+    fn progress(&self, _media: MediaId, _kind: Option<AnalysisKind>) -> Option<f32> {
+        None
+    }
 }
 
 /// Installed font families, from the text renderer's font database.
