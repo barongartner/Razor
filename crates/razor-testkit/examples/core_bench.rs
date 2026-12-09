@@ -5,11 +5,12 @@
 //! cargo run --release -p razor-testkit --example core_bench
 //! ```
 //!
-//! Prints p50/p95 per measurement and writes a JSON report (see `bench::default_dir`).
+//! Prints p50/p95 per measurement (microseconds), checks Plan.md's model targets, and writes a
+//! JSON report (see `bench::default_dir`). `--quick` takes fewer samples.
 
 use razor_core::ops::{Edge, PlaceMode, TrimMode};
 use razor_core::*;
-use razor_testkit::bench::{Report, Stats};
+use razor_testkit::bench::{Metric, Report, Stats, Target};
 use razor_testkit::demo::{DemoKind, demo};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -236,6 +237,23 @@ fn main() {
         let st = us(k, &v);
         print(&st, "us");
         report.add(st);
+    }
+    // Plan.md's model targets, p95 in microseconds.
+    let mut targets = vec![("resolve_frame".to_string(), 20.0), ("save (file)".to_string(), 50_000.0)];
+    for (name, _) in edits() {
+        targets.push((format!("{name}: op+commit"), 2000.0));
+        targets.push((format!("{name}: undo"), 2000.0));
+        targets.push((format!("{name}: redo"), 2000.0));
+    }
+    for (name, limit) in targets {
+        let mut t = Target::new(name, Metric::P95, limit);
+        t.unit = "us".into();
+        report.expect(t);
+    }
+    println!();
+    for c in &report.checks {
+        let v = c.value.map(|v| format!("{v:.2}")).unwrap_or_else(|| "missing".into());
+        println!("{} {:<34} p95 {v:>10} <= {} {}", if c.passed { "PASS" } else { "FAIL" }, c.target.name, c.target.limit, c.target.unit);
     }
     if let Err(e) = report.write_default() {
         eprintln!("report not written: {e}");

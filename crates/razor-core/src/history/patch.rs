@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::mem;
 
-pub(crate) trait Diff: Clone + PartialEq + Send {
+pub(crate) trait Diff: Clone + PartialEq + Send + Sync {
     type Patch: Clone + Send;
     /// Make `base` equal to `cur`. Returns the patch that turns a value equal to `cur` back
     /// into the old `base`, or None when they were already equal. `cur` is only borrowed
@@ -178,7 +178,7 @@ impl<T: Diff + Keyed> Diff for Vec<T> {
             (head, tail)
         };
         let (b_end, c_end) = (base.len() - tail, cur.len() - tail);
-        let mut old: Vec<Option<T>> = base.drain(head..b_end).map(Some).collect();
+        let mut old: Vec<T> = base.drain(head..b_end).collect();
         let cur_mid = &mut cur[head..c_end];
 
         // Pair each element now with the old one of the same id. Old elements are indexed by
@@ -191,14 +191,12 @@ impl<T: Diff + Keyed> Diff for Vec<T> {
         for (i, c) in cur_mid.iter().enumerate() {
             let key = c.key();
             let guess = i as isize + shift;
-            let lined_up = usize::try_from(guess).ok().filter(|&g| g < old.len() && !taken[g] && old[g].as_ref().is_some_and(|o| o.key() == key));
+            let lined_up = usize::try_from(guess).ok().filter(|&g| g < old.len() && !taken[g] && old[g].key() == key);
             let found = lined_up.or_else(|| {
                 let idx = index.get_or_insert_with(|| {
                     let mut m = HashMap::with_capacity(old.len());
                     for (k, o) in old.iter().enumerate() {
-                        if let Some(o) = o {
-                            m.entry(o.key()).or_insert(k);
-                        }
+                        m.entry(o.key()).or_insert(k);
                     }
                     m
                 });
@@ -211,29 +209,30 @@ impl<T: Diff + Keyed> Diff for Vec<T> {
             pairs.push(found);
         }
 
-        // Elements with no old partner are copied; the rest are diffed against theirs, on the
-        // worker pool when there is a lot of it (the tracks of a long timeline, a long ripple).
-        let mut new_mid: Vec<Option<T>> = cur_mid.iter().zip(&pairs).map(|(c, k)| k.is_none().then(|| c.clone())).collect();
+        // Diff each pair in place, on the worker pool when there is a lot of it (the tracks of
+        // a long timeline, a long ripple).
         let mut slots: Vec<Option<Slot<T>>> = (0..old.len()).map(|_| None).collect();
-        let tasks: Vec<(usize, (usize, usize, T, &mut T))> = cur_mid
-            .iter_mut()
-            .zip(&pairs)
-            .enumerate()
-            .filter_map(|(i, (c, k))| k.map(|k| (c.weight(), (i, k, old[k].take().unwrap(), c))))
-            .collect();
-        for (i, k, b, p) in par_map(tasks, |(i, k, mut b, c)| {
-            let p = T::sync(&mut b, c);
-            (i, k, b, p)
-        }) {
-            slots[k] = Some(Slot::Kept(i, p));
-            new_mid[i] = Some(b);
+        {
+            let mut olds: Vec<Option<&mut T>> = old.iter_mut().map(Some).collect();
+            let tasks: Vec<(usize, (usize, usize, &mut T, &mut T))> = cur_mid
+                .iter_mut()
+                .zip(&pairs)
+                .enumerate()
+                .filter_map(|(i, (c, k))| k.map(|k| (c.weight(), (i, k, olds[k].take().unwrap(), c))))
+                .collect();
+            for (i, k, p) in par_map(tasks, |(i, k, b, c)| (i, k, T::sync(b, c))) {
+                slots[k] = Some(Slot::Kept(i, p));
+            }
         }
+        // The new middle: diffed old elements where they now stand, copies of new ones.
+        let mut old: Vec<Option<T>> = old.into_iter().map(Some).collect();
+        let new_mid: Vec<T> = pairs.iter().zip(cur_mid.iter()).map(|(k, c)| k.map(|k| old[k].take().unwrap()).unwrap_or_else(|| c.clone())).collect();
         for (k, o) in old.into_iter().enumerate() {
             if let Some(o) = o {
                 slots[k] = Some(Slot::Gone(o));
             }
         }
-        let new_mid: Vec<T> = new_mid.into_iter().map(|x| x.unwrap()).collect();
+
         let len = new_mid.len();
         base.splice(head..head, new_mid);
         let slots: Vec<Slot<T>> = slots.into_iter().map(|s| s.unwrap()).collect();
@@ -272,6 +271,26 @@ impl<T: Diff + Keyed> Diff for Vec<T> {
 
 // ---- Structs with big lists: the lists are diffed, the rest is swapped whole ------------
 
+/// A fast path for diffing some of a struct's lists together. Returns the names of the lists
+/// it diffed; the rest are diffed one by one.
+trait Aligned: Diff {
+    fn sync_aligned(_base: &mut Self, _cur: &mut Self, _p: &mut Self::Patch) -> &'static [&'static str] {
+        &[]
+    }
+}
+impl Aligned for Track {}
+impl Aligned for CaptionTrack {}
+impl Aligned for Sequence {
+    /// Both track lists in one round on the pool.
+    fn sync_aligned(base: &mut Self, cur: &mut Self, p: &mut SequencePatch) -> &'static [&'static str] {
+        let mut lists = [(&mut base.video_tracks, &mut cur.video_tracks), (&mut base.audio_tracks, &mut cur.audio_tracks)];
+        let Some(mut ps) = sync_aligned(&mut lists) else { return &[] };
+        p.audio_tracks = ps.pop().unwrap();
+        p.video_tracks = ps.pop().unwrap();
+        &["video_tracks", "audio_tracks"]
+    }
+}
+
 macro_rules! split_struct {
     ($t:ty, $patch:ident, key $key:ty, weight |$w:ident| $weight:expr, [$($f:ident: $ft:ty),*]) => {
         #[derive(Clone)]
@@ -284,7 +303,11 @@ macro_rules! split_struct {
         impl Diff for $t {
             type Patch = $patch;
             fn sync(base: &mut Self, cur: &mut Self) -> Option<$patch> {
-                let mut p = $patch { header: None, $($f: Diff::sync(&mut base.$f, &mut cur.$f),)* };
+                let mut p = $patch { header: None, $($f: None,)* };
+                let done = <$t as Aligned>::sync_aligned(base, cur, &mut p);
+                $(if !done.contains(&stringify!($f)) {
+                    p.$f = Diff::sync(&mut base.$f, &mut cur.$f);
+                })*
                 // Compare and copy everything but the lists, with the lists taken out.
                 let lists_b = ($(mem::take(&mut base.$f),)*);
                 let lists_c = ($(mem::take(&mut cur.$f),)*);
@@ -327,6 +350,32 @@ split_struct!(Track, TrackPatch, key TrackId, weight |t| t.items.len() + t.trans
 split_struct!(CaptionTrack, CaptionPatch, key CaptionTrackId, weight |c| c.cues.len(), [cues: Cue]);
 // A sequence is never handed to a thread as one piece (its tracks are, inside it).
 split_struct!(Sequence, SequencePatch, key SequenceId, weight |_s| 0, [video_tracks: Track, audio_tracks: Track, markers: Marker, captions: CaptionTrack]);
+
+/// Diff several lists whose elements still line up one to one (same ids, same order: the
+/// tracks of a sequence after any edit that doesn't add, remove or reorder tracks), all in one
+/// round on the worker pool. None when some list doesn't line up.
+fn sync_aligned<T: Diff + Keyed>(lists: &mut [(&mut Vec<T>, &mut Vec<T>)]) -> Option<Vec<Option<ListPatch<T>>>> {
+    if lists.iter().any(|(b, c)| b.len() != c.len() || b.iter().zip(c.iter()).any(|(x, y)| x.key() != y.key())) {
+        return None;
+    }
+    let lens: Vec<usize> = lists.iter().map(|(b, _)| b.len()).collect();
+    let tasks: Vec<(usize, (usize, usize, &mut T, &mut T))> = lists
+        .iter_mut()
+        .enumerate()
+        .flat_map(|(l, (b, c))| b.iter_mut().zip(c.iter_mut()).enumerate().map(move |(i, (x, y))| (y.weight(), (l, i, x, y))))
+        .collect();
+    let mut out: Vec<Vec<Option<T::Patch>>> = lens.iter().map(|n| (0..*n).map(|_| None).collect()).collect();
+    for (l, i, p) in par_map(tasks, |(l, i, x, y)| (l, i, T::sync(x, y))) {
+        out[l][i] = p;
+    }
+    Some(
+        out.into_iter()
+            .map(|ps| {
+                ps.iter().any(Option::is_some).then(|| ListPatch { at: 0, len: ps.len(), slots: ps.into_iter().enumerate().map(|(i, p)| Slot::Kept(i, p)).collect() })
+            })
+            .collect(),
+    )
+}
 
 /// The project patch. `revision` and the id counter are handled by `History` itself: compares
 /// line `revision` up first, the id counter always compares equal, and `apply` keeps both.

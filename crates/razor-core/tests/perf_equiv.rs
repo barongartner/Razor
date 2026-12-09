@@ -96,7 +96,8 @@ fn random_op(p: &mut Project, w: &World, r: &mut Lcg) -> EditResult<()> {
     let any = |r: &mut Lcg| r.pick(&ids).ok_or(EditError::Invalid("empty".into()));
     let mode = |r: &mut Lcg| if r.chance(50) { PlaceMode::Insert } else { PlaceMode::Overwrite };
     let t = |r: &mut Lcg| f(r.range(0, 1200));
-    match r.below(22) {
+    let kinds = if r.chance(30) { 23 } else { 22 };
+    match r.below(kinds) {
         0 | 1 | 2 => {
             let m = r.pick(&w.media).unwrap();
             let s = f(r.range(0, 600));
@@ -223,9 +224,22 @@ fn random_op(p: &mut Project, w: &World, r: &mut Lcg) -> EditResult<()> {
             let q = r.pick(&cues).ok_or(EditError::Invalid("no cues".into()))?;
             p.shift_cues(seq, ct, &[q], f(r.range(-30, 30))).map(|_| ())
         }
-        _ => {
+        21 => {
             let at = t(r);
             p.add_marker(seq, at, "m", MarkerKind::Standard, Label::None).map(|_| ())
+        }
+        // Tracks come and go (rarely, so timelines still fill up).
+        _ => {
+            if r.chance(50) {
+                let kind = if r.chance(50) { TrackKind::Video } else { TrackKind::Audio };
+                let n = if kind == TrackKind::Video { v.len() } else { a.len() };
+                p.add_track(seq, kind, Some(r.below(n as u64 + 1) as usize)).map(|_| ())
+            } else if all.len() > 3 {
+                let tr = r.pick(&all).unwrap();
+                p.remove_track(seq, tr)
+            } else {
+                Ok(())
+            }
         }
     }
 }
@@ -324,10 +338,9 @@ fn fast_lookups_and_reused_graphs_match() {
                 let sel = p.expand_linked(w.seq, &[id]);
                 let _ = p.remove_items(w.seq, &sel, true);
             }
-            let probe = Lcg(r.0).below(22);
             let _ = random_op(&mut p, &w, &mut r);
             if let Err(e) = p.validate() {
-                panic!("seed {seed} step {step} op {probe}: invalid project: {e:?}");
+                panic!("seed {seed} step {step}: invalid project: {e:?}");
             }
             let ctx = format!("seed {seed} step {step}");
             check_lookups(&p, w.seq, &mut r, &ctx);
