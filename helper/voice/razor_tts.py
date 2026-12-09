@@ -263,15 +263,20 @@ def trim(audio, words, lead=LEAD_PAD, tail=TAIL_PAD):
 
 def finish(audio, out_wav, sample_rate, pitch, loudness):
     """24 kHz float audio to the finished WAV: pitch shift (rubberband keeps the length, so word
-    times stay put), two-pass EBU R128 loudness to `loudness` LUFS, soxr resample, 16-bit PCM."""
+    times stay put), gain to `loudness` LUFS integrated (measured by a first EBU R128 pass), a
+    peak limiter at -1.5 dBFS when the gain would clip (Kokoro's speech is peaky: it usually
+    needs 3 to 5 dB of limiting to reach -16 LUFS), soxr resample, 16-bit PCM.
+
+    The gain pass is volume + alimiter rather than loudnorm's own second pass: on the helper's
+    ffmpeg 7.1.5, loudnorm followed by aresample aborts ("Assertion best_input >= 0 failed").
+    For speech that fits, loudnorm's linear mode is this same constant gain anyway."""
     raw = out_wav + ".f32"
     audio.astype("<f4").tofile(raw)
     src = ["-f", "f32le", "-ar", str(KOKORO_SR), "-ac", "1", "-i", raw]
     pre = []
     if pitch and abs(pitch) > 0.01:
         pre.append("rubberband=pitch=%.6f:formant=preserved" % (2 ** (pitch / 12.0)))
-    post = ["aresample=%d:resampler=soxr" % sample_rate]
-    norm = []
+    gain = []
     try:
         if loudness is not None and len(audio) > KOKORO_SR * 0.5:
             probe = ",".join(pre + ["loudnorm=I=%.1f:TP=-1.5:LRA=11:print_format=json" % loudness])
@@ -279,12 +284,13 @@ def finish(audio, out_wav, sample_rate, pitch, loudness):
             m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", p.stderr)
             if m:
                 st = json.loads(m.group(0))
-                if float(st["input_i"]) > -70:
-                    norm.append(
-                        "loudnorm=I=%.1f:TP=-1.5:LRA=11:measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true"
-                        % (loudness, st["input_i"], st["input_tp"], st["input_lra"], st["input_thresh"], st["target_offset"])
-                    )
-        chain = ",".join(pre + norm + post)
+                measured, peak = float(st["input_i"]), float(st["input_tp"])
+                if measured > -70:
+                    db = loudness - measured
+                    gain.append("volume=%.2fdB" % db)
+                    if peak + db > -1.5:
+                        gain.append("alimiter=limit=%.4f:attack=5:release=50:level=false:latency=1" % (10 ** (-1.5 / 20)))
+        chain = ",".join(pre + gain + ["aresample=%d:resampler=soxr" % sample_rate])
         p = subprocess.run(
             ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-y", *src, "-af", chain, "-c:a", "pcm_s16le", "-ar", str(sample_rate), "-ac", "1", out_wav],
             capture_output=True,
