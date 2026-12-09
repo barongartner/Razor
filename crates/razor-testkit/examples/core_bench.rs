@@ -114,6 +114,32 @@ fn main() {
     print(&st, "us");
     report.add(st);
 
+    // The same, reusing one graph between frames (what playback does).
+    let mut out = FrameGraph::empty();
+    let mut samples = Vec::with_capacity(n_frames);
+    for _ in 0..n_frames {
+        let t = Time((rng.next() as i64 * 104729) % len.0);
+        let s = Instant::now();
+        black_box(resolve_frame_into(black_box(&base), seq, t, &mut out));
+        samples.push(s.elapsed());
+    }
+    let st = us("resolve_frame_into (reused)", &samples);
+    print(&st, "us");
+    report.add(st);
+
+    // Playback: consecutive frames, reused graph.
+    let mut samples = Vec::with_capacity(n_frames);
+    let start = Time((rng.next() as i64 * 104729) % len.0);
+    for i in 0..n_frames as i64 {
+        let t = Time((start.0 + i * Rate::FPS_30.frame_duration().0) % len.0);
+        let s = Instant::now();
+        black_box(resolve_frame_into(black_box(&base), seq, t, &mut out));
+        samples.push(s.elapsed());
+    }
+    let st = us("resolve_frame_into (playback)", &samples);
+    print(&st, "us");
+    report.add(st);
+
     // Audio graph for a 100 ms block at random times.
     let mut samples = Vec::with_capacity(n_frames);
     for _ in 0..n_frames {
