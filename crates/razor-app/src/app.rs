@@ -43,6 +43,8 @@ pub struct SpeedDialog {
 pub struct RazorApp {
     pub cx: AppCtx,
     pub timeline: TimelineView,
+    /// The Cut page's own viewer mode and timelines.
+    pub cut: crate::cut::CutPage,
     pub program: MonitorView,
     pub source: MonitorView,
     pub panels: Vec<Box<dyn Panel>>,
@@ -125,6 +127,7 @@ impl RazorApp {
         let mut app = RazorApp {
             cx,
             timeline: TimelineView::default(),
+            cut: crate::cut::CutPage::default(),
             program,
             source: MonitorView::new(MonitorKind::Source),
             panels: dock::external_panels(),
@@ -599,7 +602,7 @@ impl RazorApp {
             self.request(AfterConfirm::Open(Some(proj.clone())), ctx);
             return;
         }
-        let place = pos.and_then(|p| self.timeline.drop_target(&self.cx, p)).map(|(video, audio, at)| Placement { video, audio, at });
+        let place = pos.and_then(|p| self.drop_target(p)).map(|(video, audio, at)| Placement { video, audio, at });
         self.import(files, place, ctx);
     }
 
@@ -613,7 +616,7 @@ impl RazorApp {
         }
         let Some(pos) = pos else { return };
         if let Some(drag) = egui::DragAndDrop::payload::<crate::panels::MediaDrag>(ctx) {
-            let Some((video, audio, at)) = self.timeline.drop_target(&self.cx, pos) else { return };
+            let Some((video, audio, at)) = self.drop_target(pos) else { return };
             egui::DragAndDrop::clear_payload(ctx);
             let seq = self.cx.seq;
             let mode = if ctrl { ops::PlaceMode::Insert } else { ops::PlaceMode::Overwrite };
@@ -643,7 +646,7 @@ impl RazorApp {
             return;
         }
         if let Some(drag) = egui::DragAndDrop::payload::<crate::panels::EffectDrag>(ctx) {
-            let Some((video, audio, at)) = self.timeline.drop_target(&self.cx, pos) else { return };
+            let Some((video, audio, at)) = self.drop_target(pos) else { return };
             egui::DragAndDrop::clear_payload(ctx);
             let s = self.cx.sequence();
             let track = video.or(audio);
@@ -655,6 +658,15 @@ impl RazorApp {
             };
             crate::panels::drop_effect(&mut self.cx, drag.kind, target);
             ctx.request_repaint();
+        }
+    }
+
+    /// Track and time under a screen position on the current page's timeline.
+    fn drop_target(&self, pos: egui::Pos2) -> Option<(Option<TrackId>, Option<TrackId>, Time)> {
+        if self.page == Page::Cut {
+            self.cut.drop_target(&self.cx, pos)
+        } else {
+            self.timeline.drop_target(&self.cx, pos)
         }
     }
 
@@ -1006,6 +1018,10 @@ impl eframe::App for RazorApp {
         let style = theme::dock_style(&ctx.global_style());
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let page = self.page;
+            if page == Page::Cut {
+                crate::cut::ui(self, ui, &mut monitor_actions);
+                return;
+            }
             let dock = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
             let mut viewer = DockViewer {
                 cx: &mut self.cx,

@@ -47,18 +47,35 @@ impl TimelineView {
             sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x, y - 6.0), pos2(x + 5.0, y)], theme::SNAP, Stroke::NONE));
         }
 
-        self.paint_headers(&painter.with_clip_rect(reg.headers), cx, reg);
+        let c = self.chrome;
+        if c.headers {
+            self.paint_headers(&painter.with_clip_rect(reg.headers), cx, reg);
+        }
         self.paint_ruler(&painter.with_clip_rect(reg.ruler), cx, reg, map, rate);
-        self.paint_corner(ui, &painter, reg);
-        self.paint_tools(ui, &painter, reg);
-        self.paint_nav(&painter, cx, reg);
-        self.paint_zoom(&painter, reg);
-        self.paint_vscroll(&painter, reg);
+        if c.headers {
+            self.paint_corner(ui, &painter, reg);
+        }
+        if c.tools {
+            self.paint_tools(ui, &painter, reg);
+        }
+        if c.nav {
+            self.paint_nav(&painter, cx, reg);
+            self.paint_zoom(&painter, reg);
+        }
+        if c.vscroll {
+            self.paint_vscroll(&painter, reg);
+        }
         // Panel edges.
         painter.hline(reg.all.x_range(), reg.ruler.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
-        painter.vline(reg.headers.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
-        painter.vline(reg.tools.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
-        painter.hline(reg.all.x_range(), reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
+        if c.headers {
+            painter.vline(reg.headers.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
+        }
+        if c.tools {
+            painter.vline(reg.tools.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
+        }
+        if c.nav {
+            painter.hline(reg.all.x_range(), reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
+        }
     }
 
     fn paint_rows_bg(&self, p: &Painter, cx: &AppCtx, reg: &Regions) {

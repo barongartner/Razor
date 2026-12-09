@@ -67,6 +67,11 @@ actions! {
     ClearMarker => "marker.remove", "Clear Marker at Playhead", "Marking", false;
     Insert => "edit.insert", "Insert", "Editing", false;
     Overwrite => "edit.overwrite", "Overwrite", "Editing", false;
+    SmartInsert => "edit.smart_insert", "Smart Insert", "Editing", false;
+    AppendEdit => "edit.append", "Append to End", "Editing", false;
+    RippleOverwrite => "edit.ripple_overwrite", "Ripple Overwrite", "Editing", false;
+    PlaceOnTop => "edit.place_on_top", "Place on Top", "Editing", false;
+    CloseUp => "edit.close_up", "Close Up", "Editing", false;
     Lift => "timeline.lift", "Lift", "Editing", false;
     Extract => "timeline.extract", "Extract", "Editing", false;
     Delete => "edit.delete", "Clear", "Editing", false;
@@ -120,6 +125,7 @@ actions! {
     SaveAs => "file.save_as", "Save As...", "File", false;
     Import => "file.import", "Import...", "File", false;
     PageMedia => "page.media", "Media Page", "Pages", false;
+    PageCut => "page.cut", "Cut Page", "Pages", false;
     PageEdit => "page.edit", "Edit Page", "Pages", false;
     PageColor => "page.color", "Color Page", "Pages", false;
     PageAudio => "page.audio", "Audio Page", "Pages", false;
@@ -280,6 +286,11 @@ impl Keymap {
             (ClearMarker, vec![k(Key::M).ctrl().alt()]),
             (Insert, vec![k(Key::Comma)]),
             (Overwrite, vec![k(Key::Period)]),
+            (SmartInsert, vec![k(Key::F9)]),
+            (AppendEdit, vec![k(Key::F10)]),
+            (RippleOverwrite, vec![k(Key::F10).shift()]),
+            (PlaceOnTop, vec![k(Key::F12)]),
+            (CloseUp, vec![k(Key::F9).shift()]),
             (Lift, vec![k(Key::Semicolon)]),
             (Extract, vec![k(Key::Quote)]),
             (Delete, vec![k(Key::Delete), k(Key::Backspace)]),
@@ -328,10 +339,11 @@ impl Keymap {
             (SaveAs, vec![k(Key::S).ctrl().shift()]),
             (Import, vec![k(Key::I).ctrl()]),
             (PageMedia, vec![k(Key::Num1).shift()]),
-            (PageEdit, vec![k(Key::Num2).shift()]),
-            (PageColor, vec![k(Key::Num3).shift()]),
-            (PageAudio, vec![k(Key::Num4).shift()]),
-            (PageExport, vec![k(Key::Num5).shift(), k(Key::M).ctrl()]),
+            (PageCut, vec![k(Key::Num2).shift()]),
+            (PageEdit, vec![k(Key::Num3).shift()]),
+            (PageColor, vec![k(Key::Num4).shift()]),
+            (PageAudio, vec![k(Key::Num5).shift()]),
+            (PageExport, vec![k(Key::Num6).shift(), k(Key::M).ctrl()]),
             (ShortcutEditor, vec![k(Key::K).ctrl().alt()]),
         ];
         let mut bindings: BTreeMap<Action, Vec<KeyCombo>> = Action::ALL.iter().map(|a| (*a, Vec::new())).collect();
@@ -568,6 +580,11 @@ mod tests {
         // Shift+= arrives as logical +.
         assert_eq!(km.lookup(Key::Plus, Some(Key::Equals), Modifiers::SHIFT), Some(Action::ZoomIn));
         assert_eq!(km.lookup(Key::M, None, Modifiers::CTRL), Some(Action::PageExport));
+        // Pages in order: Media, Cut, Edit, Color, Audio, Export.
+        assert_eq!(km.lookup(Key::Num2, Some(Key::Num2), Modifiers::SHIFT), Some(Action::PageCut));
+        assert_eq!(km.lookup(Key::Num3, Some(Key::Num3), Modifiers::SHIFT), Some(Action::PageEdit));
+        assert_eq!(km.lookup(Key::Num6, Some(Key::Num6), Modifiers::SHIFT), Some(Action::PageExport));
+        assert_eq!(km.lookup(Key::F9, None, none), Some(Action::SmartInsert));
     }
 
     #[test]

@@ -65,6 +65,13 @@ fn atlas_name(icon: Icon) -> Option<&'static str> {
         Icon::MarkIn => "mark-in",
         Icon::MarkOut => "mark-out",
         Icon::Loop => "loop",
+        Icon::SmartInsert => "edit-smart-insert",
+        Icon::Append => "edit-append",
+        Icon::RippleOverwrite => "edit-ripple-overwrite",
+        Icon::PlaceOnTop => "edit-place-on-top",
+        Icon::CloseUp => "edit-close-up",
+        Icon::SourceTape => "source-tape",
+        Icon::RippleDelete => "ripple-delete",
         _ => return None,
     })
 }
@@ -116,6 +123,14 @@ pub enum Icon {
     Insert,
     Overwrite,
     SafeMargins,
+    // Cut page edits.
+    SmartInsert,
+    Append,
+    RippleOverwrite,
+    PlaceOnTop,
+    CloseUp,
+    SourceTape,
+    RippleDelete,
 }
 
 struct G {
@@ -309,6 +324,49 @@ pub fn draw_vector(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::SafeMargins => {
             poly(&[(1.0, 2.5), (15.0, 2.5), (15.0, 13.5), (1.0, 13.5)], true);
             poly(&[(3.5, 4.8), (12.5, 4.8), (12.5, 11.2), (3.5, 11.2)], true);
+        }
+        // Fallbacks for the Cut page glyphs (the atlas has the real ones).
+        Icon::SmartInsert => {
+            fill(&[(1.0, 9.0), (6.0, 9.0), (6.0, 14.0), (1.0, 14.0)]);
+            fill(&[(10.0, 9.0), (15.0, 9.0), (15.0, 14.0), (10.0, 14.0)]);
+            fill(&[(5.0, 4.0), (11.0, 4.0), (8.0, 7.5)]);
+            line((8.0, 1.0), (8.0, 4.0));
+        }
+        Icon::Append => {
+            fill(&[(1.0, 6.0), (8.0, 6.0), (8.0, 10.0), (1.0, 10.0)]);
+            fill(&[(9.0, 4.5), (12.5, 8.0), (9.0, 11.5)]);
+            line((14.5, 2.5), (14.5, 13.5));
+        }
+        Icon::RippleOverwrite => {
+            fill(&[(5.0, 1.0), (11.0, 1.0), (8.0, 4.5)]);
+            fill(&[(4.0, 6.0), (12.0, 6.0), (12.0, 11.0), (4.0, 11.0)]);
+            arrow_l(0.5, 8.5);
+            arrow_r(15.5, 8.5);
+            line((1.0, 13.5), (15.0, 13.5));
+        }
+        Icon::PlaceOnTop => {
+            fill(&[(4.0, 2.0), (12.0, 2.0), (12.0, 7.0), (4.0, 7.0)]);
+            poly(&[(1.5, 9.5), (14.5, 9.5), (14.5, 13.5), (1.5, 13.5)], true);
+        }
+        Icon::CloseUp => {
+            poly(&[(1.5, 2.5), (14.5, 2.5), (14.5, 13.5), (1.5, 13.5)], true);
+            fill(&[(6.0, 6.0), (10.0, 6.0), (10.0, 10.0), (6.0, 10.0)]);
+            line((2.0, 3.0), (5.5, 6.5));
+            line((14.0, 3.0), (10.5, 6.5));
+            line((2.0, 13.0), (5.5, 9.5));
+            line((14.0, 13.0), (10.5, 9.5));
+        }
+        Icon::SourceTape => {
+            fill(&[(1.0, 6.0), (5.0, 6.0), (5.0, 11.0), (1.0, 11.0)]);
+            fill(&[(6.0, 6.0), (10.0, 6.0), (10.0, 11.0), (6.0, 11.0)]);
+            fill(&[(11.0, 6.0), (15.0, 6.0), (15.0, 11.0), (11.0, 11.0)]);
+            line((8.5, 2.0), (8.5, 14.0));
+        }
+        Icon::RippleDelete => {
+            fill(&[(1.0, 5.0), (6.0, 5.0), (6.0, 11.0), (1.0, 11.0)]);
+            fill(&[(10.0, 5.0), (15.0, 5.0), (15.0, 11.0), (10.0, 11.0)]);
+            fill(&[(6.5, 8.0), (9.5, 5.5), (9.5, 10.5)]);
+            line((1.0, 13.5), (15.0, 13.5));
         }
     }
 }
