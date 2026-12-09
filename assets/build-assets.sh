@@ -9,16 +9,23 @@
 # committed, so the app build never needs resvg or Python.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd -W)"
+HERE="$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))"
 export PATH="/f/Space/cargo/bin:$PATH"
 WORK="${RAZOR_ASSET_WORK:-F:/Space/Razor/Build/brand-assets}"
 mkdir -p "$WORK"
 command -v resvg >/dev/null || { echo "resvg not found. Install it: cargo install resvg --root F:\\Space\\cargo"; exit 1; }
 
-python -I - "$HERE" "$WORK" <<'PYEOF'
+"$(command -v python || command -v python3)" -I - "$HERE" "$WORK" <<'PYEOF'
 import json, os, struct, subprocess, sys
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
+
+def ui_font(name, size):
+    """Segoe UI on Windows; DejaVu Sans elsewhere (the font only labels the review sheets)."""
+    for f in (f"C:/Windows/Fonts/{name}.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        if os.path.exists(f):
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
 
 ASSETS, WORK = sys.argv[1], sys.argv[2]
 P = lambda *a: os.path.join(ASSETS, *a)
@@ -94,7 +101,7 @@ render(P("brand", "ui-reference.svg"), P("brand", "ui-reference.png"), 960, 540)
 
 # The three directions the mark was picked from, next to the final icon, each at
 # 256, 32 and 16 px on dark and light. Record of the decision in Design.md.
-label_font = ImageFont.truetype("C:/Windows/Fonts/segoeuisl.ttf", 15)
+label_font = ui_font("segoeuisl", 15)
 cols = [
     ("A. Split edit, first draft", lambda s: P("brand", "directions", "a-split-edit-first-draft.svg")),
     ("B. Sliced R", lambda s: P("brand", "directions", "b-sliced-r.svg")),
@@ -149,7 +156,7 @@ open(P("icons", "atlas.json"), "w", newline="\n").write(json.dumps(meta, indent=
 
 # Contact sheet for eyeballing: 1x, 2x and a 4x nearest-neighbour blow-up of 1x,
 # drawn in the text colours on the panel colour from Design.md.
-font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 12)
+font = ui_font("segoeui", 12)
 a1 = Image.open(P("icons", "atlas@1x.png")); a2 = Image.open(P("icons", "atlas@2x.png"))
 LABEL_W, ROW_H = 120, 72
 sheet = Image.new("RGBA", (4 * (LABEL_W + 140), 16 + ((len(names) + 3) // 4) * ROW_H), (0x16, 0x17, 0x1B, 255))
