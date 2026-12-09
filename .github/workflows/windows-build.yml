@@ -93,7 +93,12 @@ jobs:
           [ -f packaging/install.ps1 ] && cp packaging/install.ps1 packaging/uninstall.ps1 "$out/"
 
           # Copy the FFmpeg DLLs the exes import, following their own imports.
-          dumpbin=$(ls "/c/Program Files/Microsoft Visual Studio"/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | tail -1)
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin=$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | tr -d '\r' | tail -1)
+          dumpbin=$(cygpath -u "$dumpbin")
+          echo "dumpbin: $dumpbin"
+          # No .rsrc section means build.rs could not run rc.exe: no icon, no version info.
+          "$dumpbin" -nologo -headers "$out/Razor.exe" | grep -q '\.rsrc' || { echo "::error::Razor.exe has no resources (icon, version)"; exit 1; }
           deps() { "$dumpbin" -nologo -dependents "$1" | tr -d '\r' | sed -n 's/^ \{4\}\([^ ].*\.[dD][lL][lL]\)$/\1/p'; }
           queue=("$out"/*.exe); declare -A seen=(); missing=()
           while [ ${#queue[@]} -gt 0 ]; do
