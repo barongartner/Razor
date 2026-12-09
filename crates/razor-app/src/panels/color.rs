@@ -119,6 +119,37 @@ fn add_looks(cx: &mut AppCtx, adds: &mut Vec<(ItemId, &'static str, String)>) {
     }
 }
 
+/// Selected clips a look can go on: pictures on video tracks (media, nested, multicam,
+/// adjustment layers), not titles, shapes or generators.
+fn lookable_selection(s: &Sequence, cx: &AppCtx) -> Vec<ItemId> {
+    cx.selection
+        .items
+        .iter()
+        .filter_map(|id| s.item(*id))
+        .filter(|it| s.track_of(it.id).map(|t| t.kind == TrackKind::Video).unwrap_or(false))
+        .filter(|it| matches!(it.kind, ItemKind::Media { .. } | ItemKind::Nested { .. } | ItemKind::Multicam { .. } | ItemKind::Adjustment))
+        .map(|it| it.id)
+        .collect()
+}
+
+/// Put `look` on every clip in `items`: set it where the looks effect is already on, add the
+/// effect set to it elsewhere. One undo step.
+fn set_look(cx: &mut AppCtx, items: &[ItemId], kind: &'static str, look: &str) {
+    let seq = cx.seq;
+    let label = format!("Look: {} ({} clips)", style::pretty(look), items.len());
+    cx.edit(&label, |p| {
+        for &item in items {
+            let existing = p.seq(seq)?.item(item).and_then(|it| it.effect(kind)).map(|e| e.id);
+            let e = match existing {
+                Some(e) => e,
+                None => p.add_effect(seq, item, kind, None)?,
+            };
+            p.set_param(seq, item, e, "look", Value::Choice(look.to_string()), None)?;
+        }
+        Ok(())
+    });
+}
+
 fn no_clip(ui: &mut Ui) {
     style::empty_note(ui, "No clip to grade", "Select a video clip, or park the playhead over one.");
 }
@@ -335,6 +366,8 @@ pub struct ColorTools {
     adds: Vec<(ItemId, &'static str)>,
     /// A look picked on a clip without the looks effect: add it set to that look.
     look_adds: Vec<(ItemId, &'static str, String)>,
+    /// A look picked with several clips selected: every one of them gets it (one undo step).
+    look_many: Option<(Vec<ItemId>, &'static str, String)>,
     browse: Option<Browse>,
     lut_dir: PathBuf,
     luts: Option<Vec<PathBuf>>,
@@ -360,6 +393,7 @@ impl Default for ColorTools {
             acts: Vec::new(),
             adds: Vec::new(),
             look_adds: Vec::new(),
+            look_many: None,
             browse: None,
             lut_dir: PathBuf::from(r"F:\Space\Razor\LUTs"),
             luts: None,
@@ -436,6 +470,9 @@ impl Panel for ColorTools {
         param_ui::apply_actions(cx, ui.ctx(), &mut self.acts, &mut self.browse);
         apply_adds(cx, &mut self.adds);
         add_looks(cx, &mut self.look_adds);
+        if let Some((items, kind, look)) = self.look_many.take() {
+            set_look(cx, &items, kind, &look);
+        }
         match self.grade_req.take() {
             Some(GradeReq::Auto) => {
                 crate::gaps::grade::auto_color(cx);
@@ -493,7 +530,13 @@ impl ColorTools {
             ui.horizontal_wrapped(|ui| {
                 for c in pd.choices {
                     let on = cur == *c;
-                    if ui.selectable_label(on, egui::RichText::new(style::pretty(c)).font(style::small())).clicked() && !on {
+                    let many = lookable_selection(s, cx);
+                    let tip = if many.len() > 1 { format!("Apply to the {} selected clips", many.len()) } else { format!("Apply to {}", item.name) };
+                    if ui.selectable_label(on, egui::RichText::new(style::pretty(c)).font(style::small())).on_hover_text(tip).clicked() && (!on || many.len() > 1) {
+                        if many.len() > 1 {
+                            self.look_many = Some((many, ld.id, c.to_string()));
+                            continue;
+                        }
                         match item.effect(ld.id) {
                             Some(e) => {
                                 let p = e.params.get("look").cloned().unwrap_or_else(|| Param::new(pd.default.clone()));
@@ -703,6 +746,31 @@ mod tests {
         let e = cx.sequence().item(id).unwrap().effect(ld.id).unwrap();
         assert_eq!(e.params.get("look").map(|p| p.value.as_str().to_string()), Some(look));
         assert_eq!(cx.history.undo_labels().count(), 2, "adding the look is one undo step");
+    }
+
+    #[test]
+    fn a_look_goes_on_every_selected_clip_in_one_step() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let seq = cx.seq;
+        let v1 = cx.sequence().video_tracks[0].id;
+        let mut ids = vec![];
+        for at in [0.0, 2.0, 4.0] {
+            let g = cx.project.new_effect("razor.gen.solid").unwrap();
+            let it = Item { id: cx.project.alloc(), name: "x".into(), start: Time::from_secs(at), duration: Time::from_secs(2.0), kind: ItemKind::Generator(g), effects: cx.project.intrinsic_effects(true, false), enabled: true, link: None, group: None, label: Label::None, markers: vec![] };
+            ids.push(cx.edit("a", |p| p.place_item(seq, v1, it, ops::PlaceMode::Overwrite)).unwrap());
+        }
+        let ld = color_effects().find(|d| d.params.iter().any(|p| p.name == "look" && p.hint == Hint::Choice)).unwrap();
+        let looks: Vec<String> = ld.param_desc("look").unwrap().choices.iter().filter(|c| **c != "none").map(|c| c.to_string()).collect();
+        // The first clip already has a different look; the others have none.
+        add_looks(&mut cx, &mut vec![(ids[0], ld.id, looks[1].clone())]);
+        let before = cx.history.undo_labels().count();
+        set_look(&mut cx, &ids, ld.id, &looks[0]);
+        assert_eq!(cx.history.undo_labels().count(), before + 1);
+        for id in &ids {
+            let it = cx.sequence().item(*id).unwrap();
+            assert_eq!(it.effects.iter().filter(|e| e.kind == ld.id).count(), 1);
+            assert_eq!(it.effect(ld.id).unwrap().params.get("look").map(|p| p.value.as_str().to_string()), Some(looks[0].clone()));
+        }
     }
 
     #[test]
