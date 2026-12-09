@@ -164,7 +164,7 @@ pub fn build_rows(p: &Project, folder: Folder, search: &str, sort: SortCol, asc:
         if !in_folder {
             continue;
         }
-        if !search.is_empty() && !(ops::contains_ignore_case(&m.name, search) || ops::contains_ignore_case(&m.notes, search) || ops::contains_ignore_case(&m.path, search)) {
+        if !search.is_empty() && !ops::text_matches(search, &[&m.name, &m.notes, &m.path]) {
             continue;
         }
         out.push(i);
@@ -921,7 +921,7 @@ impl MediaBin {
                 Act::Import(paths) => cx.commands.push(Command::Import(paths)),
                 Act::NewBin(parent) => {
                     let n = cx.project.bins.len() + 1;
-                    if let Some(id) = cx.edit("New bin", |p| p.create_bin(&format!("Bin {n}"), parent)) {
+                    if let Some(id) = cx.edit("New bin", |p| p.add_bin(&format!("Bin {n}"), parent)) {
                         if let Some(b) = parent {
                             self.collapsed.remove(&b);
                         }
@@ -932,7 +932,7 @@ impl MediaBin {
                     cx.edit("Rename bin", |p| p.rename_bin(id, &name));
                 }
                 Act::DeleteBin(id) => {
-                    if cx.edit("Delete bin", |p| p.remove_bin(id)).is_some() && matches!(self.folder, Folder::Bin(b) | Folder::Smart(b) if b == id) {
+                    if cx.edit("Delete bin", |p| if p.smart_bins.iter().any(|s| s.id == id) { p.remove_smart_bin(id) } else { p.remove_bin(id) }).is_some() && matches!(self.folder, Folder::Bin(b) | Folder::Smart(b) if b == id) {
                         self.folder = Folder::All;
                     }
                 }
@@ -940,7 +940,7 @@ impl MediaBin {
                     cx.edit("Move bin", |p| p.move_bin(id, parent));
                 }
                 Act::MoveMedia(ids, bin) => {
-                    cx.edit("Move to bin", |p| p.move_media_to_bin(&ids, bin));
+                    cx.edit("Move to bin", |p| p.move_to_bin(&ids, bin));
                 }
                 Act::Label(ids, l) => {
                     cx.edit("Label", |p| p.set_media_label(&ids, l));
@@ -953,12 +953,12 @@ impl MediaBin {
                     cx.edit("Rename clip", |p| p.rename_media(id, &name));
                 }
                 Act::Remove(ids) => {
-                    if cx.edit("Remove from project", |p| p.remove_media(&ids)).is_some() {
+                    if cx.edit("Remove from project", |p| p.remove_media(&ids, false)).is_some() {
                         cx.selection.media.retain(|m| !ids.contains(m));
                     }
                 }
                 Act::SaveSearch(q) => {
-                    if let Some(id) = cx.edit("New smart bin", |p| p.add_smart_bin(&q, SmartRule::Text { query: q.clone() })) {
+                    if let Some(id) = cx.edit("New smart bin", |p| Ok(p.add_smart_bin(&q, SmartRule::Text { query: q.clone() }))) {
                         self.folder = Folder::Smart(id);
                         self.search.clear();
                     }
@@ -1010,6 +1010,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         id
     }
@@ -1020,8 +1021,8 @@ mod tests {
         let a = add(&mut p, "b roll", MediaKind::Video, 10.0, 1920);
         let b = add(&mut p, "A Song", MediaKind::Audio, 200.0, 0);
         let c = add(&mut p, "Celly", MediaKind::Video, 3.0, 3840);
-        let bin = p.create_bin("Day 1", None).unwrap();
-        p.move_media_to_bin(&[a, c], Some(bin)).unwrap();
+        let bin = p.add_bin("Day 1", None).unwrap();
+        p.move_to_bin(&[a, c], Some(bin)).unwrap();
         p.set_media_rating(&[c], Rating::Favorite).unwrap();
         let mut rows = Vec::new();
         let ids = |rows: &[usize], p: &Project| rows.iter().map(|&i| p.media[i].id).collect::<Vec<_>>();
@@ -1035,7 +1036,7 @@ mod tests {
         assert_eq!(ids(&rows, &p), vec![c]);
         build_rows(&p, Folder::All, "CEL", SortCol::Name, true, &mut rows);
         assert_eq!(ids(&rows, &p), vec![c]);
-        let sb = p.add_smart_bin("Songs", SmartRule::Kind { kind: MediaKind::Audio }).unwrap();
+        let sb = p.add_smart_bin("Songs", SmartRule::Kind { kind: MediaKind::Audio });
         build_rows(&p, Folder::Smart(sb), "", SortCol::Name, true, &mut rows);
         assert_eq!(ids(&rows, &p), vec![b]);
     }

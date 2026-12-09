@@ -38,7 +38,7 @@ fn kind_name(k: MarkerKind) -> &'static str {
 /// Markers that match the filter (name, note or kind), by index.
 pub fn filtered(ms: &[Marker], q: &str) -> Vec<usize> {
     let q = q.trim();
-    ms.iter().enumerate().filter(|(_, m)| q.is_empty() || ops::contains_ignore_case(&m.name, q) || ops::contains_ignore_case(&m.note, q) || ops::contains_ignore_case(kind_name(m.kind), q)).map(|(i, _)| i).collect()
+    ms.iter().enumerate().filter(|(_, m)| q.is_empty() || style::contains_ci(&m.name, q) || style::contains_ci(&m.note, q) || style::contains_ci(kind_name(m.kind), q)).map(|(i, _)| i).collect()
 }
 
 impl Panel for Markers {

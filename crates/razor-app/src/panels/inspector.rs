@@ -179,7 +179,7 @@ impl Inspector {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 let mut last_cat = None;
                 for d in registry::of_kind(want).filter(|d| d.category != Category::Intrinsic) {
-                    if !self.add_search.is_empty() && !ops::contains_ignore_case(d.name, &self.add_search) && !ops::contains_ignore_case(d.description, &self.add_search) {
+                    if !self.add_search.is_empty() && !style::contains_ci(d.name, &self.add_search) && !style::contains_ci(d.description, &self.add_search) {
                         continue;
                     }
                     if last_cat != Some(d.category) {
@@ -569,7 +569,10 @@ impl Inspector {
                 Act::Title(id, ch, label) => edit::apply(cx, label, ch, |p, t| p.update_item(seq, id, |it| it.kind = ItemKind::Title(t))),
                 Act::Shape(id, ch) => edit::apply(cx, "Change shape", ch, |p, s| p.update_item(seq, id, |it| it.kind = ItemKind::Shape(s))),
                 Act::SaveStyle(st, name) => {
-                    cx.edit("Save title style", |p| p.save_title_style(&name, st));
+                    cx.edit("Save title style", |p| {
+                        p.save_title_style(&name, st);
+                        Ok(())
+                    });
                 }
                 Act::TransitionDuration(id, ch) => edit::apply(cx, "Transition duration", ch, |p, d| p.set_transition(seq, id, Some(d), None, None)),
                 Act::TransitionAlign(id, a) => {

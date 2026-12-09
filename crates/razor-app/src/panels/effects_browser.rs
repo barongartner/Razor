@@ -208,7 +208,7 @@ impl Panel for EffectsBrowser {
                 let entries: Vec<&'static EffectDescriptor> = registry::all()
                     .iter()
                     .filter(|d| in_group(d, *kind, *cat))
-                    .filter(|d| self.search.is_empty() || ops::contains_ignore_case(d.name, &self.search) || ops::contains_ignore_case(d.description, &self.search) || ops::contains_ignore_case(d.id, &self.search))
+                    .filter(|d| self.search.is_empty() || style::contains_ci(d.name, &self.search) || style::contains_ci(d.description, &self.search) || style::contains_ci(d.id, &self.search))
                     .collect();
                 if entries.is_empty() && !self.search.is_empty() {
                     continue;

@@ -18,30 +18,17 @@ pub fn multicam_at<'a>(s: &'a Sequence, selected: &[ItemId], playhead: Time) -> 
     selected.iter().filter_map(|id| s.item(*id)).find(is_mc).or_else(|| s.video_tracks.iter().rev().filter_map(|t| t.item_at(playhead).map(|i| &t.items[i])).find(is_mc))
 }
 
-/// Cut to `angle` at `at`: split the clip there and switch the right side. At the clip's
-/// first frame the whole clip switches. Returns the item now showing the angle.
+/// Cut to `angle` at `at` (razor-core's live switch: split there, the right side shows the
+/// angle, linked multicam sound follows). Picking the angle already showing does nothing.
+/// Returns the item now showing the angle.
 pub fn cut_to_angle(p: &mut Project, seq: SequenceId, item: ItemId, at: Time, angle: u32) -> EditResult<ItemId> {
     let it = p.seq(seq)?.item(item).ok_or_else(|| EditError::NotFound(item.to_string()))?;
-    let ItemKind::Multicam { multicam, angle: cur, .. } = it.kind else {
-        return Err(EditError::Invalid("not a multicam clip".into()));
-    };
-    let n = p.multicam(multicam).map(|m| m.angles.len()).unwrap_or(0) as u32;
-    if angle >= n {
-        return Err(EditError::Invalid(format!("there's no angle {}", angle + 1)));
-    }
-    if !it.range().contains(at) {
-        return Err(EditError::Invalid("the playhead isn't over this clip".into()));
-    }
-    if cur == angle {
-        return Ok(item);
-    }
-    let target = if at == it.start { item } else { *p.split_items(seq, &[item], at)?.first().ok_or_else(|| EditError::Invalid("couldn't cut there".into()))? };
-    p.update_item(seq, target, |it| {
-        if let ItemKind::Multicam { angle: a, .. } = &mut it.kind {
-            *a = angle;
+    if let ItemKind::Multicam { angle: cur, .. } = it.kind {
+        if cur == angle && it.range().contains(at) {
+            return Ok(item);
         }
-    })?;
-    Ok(target)
+    }
+    p.switch_angle_at(seq, item, at, angle, true)
 }
 
 impl Panel for MulticamPanel {
