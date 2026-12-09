@@ -297,7 +297,7 @@ fn embedded_truth_matches_library() {
     let Some(lib) = library() else { return };
     for (name, text) in truth::EMBEDDED {
         let disk = std::fs::read_to_string(lib.file(&format!("truth/{name}"))).unwrap();
-        assert_eq!(&disk, text, "{name} is stale: rerun testkit-manifest");
+        assert_eq!(disk.replace("\r\n", "\n"), text.replace("\r\n", "\n"), "{name} is stale: rerun testkit-manifest");
     }
 }
 
