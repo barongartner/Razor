@@ -57,9 +57,17 @@ fn trace_intensity(c: f32) -> f32 {
 
 // Output column `x` of a `bins`-wide strip gathers a varying number of sampled frame columns
 // (960 into 512 alternates 1 and 2). Scale its counts to the average so the trace has no stripes.
+// Same integer math as the accumulate pass.
+fn ceil_div(a: u32, b: u32) -> u32 {
+    return (a + b - 1u) / b;
+}
+
 fn column_weight(x: f32, bins: f32) -> f32 {
+    let fw = u32(u.a.x);
+    let d = u32(u.b.x) * u32(bins);
+    let xi = u32(x);
+    let n = f32(ceil_div((xi + 1u) * fw, d) - ceil_div(xi * fw, d));
     let per = u.a.x / (bins * u.b.x);
-    let n = ceil((x + 1.0) * per) - ceil(x * per);
     return select(per / n, 0.0, n < 0.5);
 }
 

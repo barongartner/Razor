@@ -39,7 +39,9 @@ fn cs_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let ow = u32(u.a.z);
-    let col = min(u32(s.a * u.a.z / u.a.x), ow - 1u);
+    // Integer math: a float divide lands 15 * 512 / 960 at 7.9999 and puts the column in the
+    // wrong bin, which shows as stripes.
+    let col = min(u32(s.a) * ow / u32(u.a.x), ow - 1u);
     atomicAdd(&counts[row_of(dot(s.rgb, LUMA)) * ow + col], 1u);
 }
 
@@ -51,7 +53,7 @@ fn cs_parade(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let ow = u32(u.a.z);
     let sw = ow / 3u;
-    let col = min(u32(s.a * f32(sw) / u.a.x), sw - 1u);
+    let col = min(u32(s.a) * sw / u32(u.a.x), sw - 1u);
     atomicAdd(&counts[row_of(s.r) * ow + col], 1u);
     atomicAdd(&counts[row_of(s.g) * ow + sw + col], 1u);
     atomicAdd(&counts[row_of(s.b) * ow + 2u * sw + col], 1u);

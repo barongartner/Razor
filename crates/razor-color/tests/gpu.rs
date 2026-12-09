@@ -625,6 +625,19 @@ fn scopes_render_and_are_fast() {
         .collect();
     assert!(!lit.is_empty() && lit.iter().all(|&(x, y)| (62..=66).contains(&x) && (62..=66).contains(&y)), "vectorscope dot {lit:?}");
 
+    // Every column of a vertical ramp is the same, so every waveform column must be too (960
+    // frame columns into 512 bins is where uneven binning shows up as stripes).
+    let ramp = Img { w: 960, h: 540, px: (0..540u32).flat_map(|y| std::iter::repeat_n([y as f32 / 539.0, y as f32 / 539.0, y as f32 / 539.0, 1.0], 960)).collect() };
+    let frame = upload(g, ramp.w, ramp.h, &ramp.px);
+    for kind in [ScopeKind::Waveform, ScopeKind::Parade] {
+        let s = scopes.compute(g, &frame, kind, 512, 256);
+        let cols = if kind == ScopeKind::Waveform { 0..512u32 } else { 2..168u32 };
+        // Rows away from the graticule lines, where the trace is mid-gray, not saturated.
+        let sums: Vec<u32> = cols.map(|x| (0..256u32).map(|y| s.pixels[((y * 512 + x) * 4 + 1) as usize] as u32).sum()).collect();
+        let (lo, hi) = (*sums.iter().min().unwrap() as f32, *sums.iter().max().unwrap() as f32);
+        assert!(hi / lo < 1.03, "{} columns vary {lo}..{hi}", kind.name());
+    }
+
     // Speed at preview size (960x540 frame) on this GPU, every scope per frame.
     let hockey = load_png("hockey.png");
     let frame = upload(g, hockey.w, hockey.h, &hockey.px);
