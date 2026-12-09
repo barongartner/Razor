@@ -176,6 +176,7 @@ pub fn media(p: &Project, name: &str, len: f64, video: bool, audio: bool) -> Med
         analysis: Default::default(),
         offline: false,
         markers: vec![],
+        audio_role: None,
     }
 }
 

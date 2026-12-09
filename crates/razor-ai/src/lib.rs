@@ -17,10 +17,12 @@ pub mod analysis;
 pub mod bridge;
 pub mod host;
 pub mod runner;
+pub mod services;
 pub mod tools;
 
 pub use host::{Applied, EditFn, EditGate, EditorHost, RenderedFrame, ToolServer};
 pub use runner::{AiEvent, Isolation, Runner, RunnerConfig, TurnStats};
+pub use services::{HelperServices, Services};
 
 /// The editor Claude's system prompt.
 pub const SYSTEM_PROMPT: &str = include_str!("prompt.md");

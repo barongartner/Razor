@@ -15,10 +15,13 @@
 //! - `sequence` is optional everywhere; the default is the active sequence (or, for tools
 //!   that name an item, the sequence that holds it).
 
+mod ai;
 mod edit;
 mod fx;
+mod make;
 mod media;
 mod read;
+mod smart;
 mod text;
 
 use crate::analysis::JsonCache;
@@ -36,11 +39,13 @@ pub struct Ctx {
     pub host: Arc<dyn EditorHost>,
     pub gate: EditGate,
     pub json: JsonCache,
+    pub services: Arc<dyn crate::services::Services>,
 }
 
 impl Ctx {
     pub fn new(host: Arc<dyn EditorHost>, gate: EditGate) -> Ctx {
-        Ctx { host, gate, json: JsonCache::default() }
+        let services = host.services();
+        Ctx { host, gate, json: JsonCache::default(), services }
     }
 
     /// Run a prepared edit on the live project. The project is restored if `op` fails.
@@ -149,11 +154,20 @@ fn finish(p: &Project, done: Done) -> Applied {
 
 type ReadFn = fn(&Ctx, J) -> Result<Reply, String>;
 type PrepFn = fn(&Ctx, J) -> Result<Op, String>;
+type MixedFn = fn(&Ctx, J) -> Result<Prepared, String>;
+
+/// What an edit tool that can also just report (a `dry_run`) prepared.
+pub enum Prepared {
+    Edit(Op),
+    Reply(Reply),
+}
 
 #[derive(Copy, Clone)]
 enum Run {
     Read(ReadFn),
     Edit(PrepFn),
+    /// An edit tool that may answer without editing (dry runs).
+    Mixed(MixedFn),
 }
 
 pub struct ToolDef {
@@ -165,7 +179,7 @@ pub struct ToolDef {
 
 impl ToolDef {
     pub fn is_edit(&self) -> bool {
-        matches!(self.run, Run::Edit(_))
+        matches!(self.run, Run::Edit(_) | Run::Mixed(_))
     }
     pub fn input_schema(&self) -> Arc<Map<String, J>> {
         (self.schema)()
@@ -178,6 +192,9 @@ macro_rules! tool {
     };
     (edit $name:literal, $args:ty, $f:path, $desc:expr) => {
         ToolDef { name: $name, description: $desc, schema: schema::<$args>, run: Run::Edit($f) }
+    };
+    (mixed $name:literal, $args:ty, $f:path, $desc:expr) => {
+        ToolDef { name: $name, description: $desc, schema: schema::<$args>, run: Run::Mixed($f) }
     };
 }
 
@@ -225,6 +242,32 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "edit_title", text::EditTitle, text::edit_title, "Change a title's text, style, position or animation. Only the fields you pass change."),
     tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line as a graphic item. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
     tool!(edit "add_captions", text::AddCaptions, text::add_captions, "Make a caption track from the transcript of what is audible on the timeline (or of `items`), split into short cues. look: subtitle (plain line), highlight (big words, current word colored) or word_pop (one word at a time). Replaces an earlier track with the same name."),
+    // Templates and voiceover
+    tool!(read "list_templates", make::ListTemplates, make::list_templates, "Motion graphics templates (lower thirds, titles, callouts, end cards...): id, shelf, length and fields with defaults. Pass id for one template's full field list."),
+    tool!(edit "add_template", make::AddTemplate, make::add_template, "Put a template on the timeline with field values (text, colors). Layers go on video tracks above what's there. Returns its items and fields."),
+    tool!(edit "update_template", make::UpdateTemplate, make::update_template, "Change fields of a template already on the timeline; it lays itself out again."),
+    tool!(read "list_voices", make::ListVoices, make::list_voices, "Voices for generate_voiceover: name, id, accent and gender, quality grade, sound."),
+    tool!(edit "generate_voiceover", make::Voiceover, make::generate_voiceover, "Speak a script with an AI voice (on the render helper; can take a minute) and place it on a free audio track with word timings, so it can be captioned and searched like a recording."),
+    ToolDef { name: "search_footage", description: razor_search::tool::DESCRIPTION, schema: ai::search_schema, run: Run::Read(ai::search_footage) },
+    // Smart edits
+    tool!(mixed "remove_silences_and_fillers", smart::RemoveSilences, smart::remove_silences, "Cut dead air and filler words (um, uh; like/you know when set off) from talking clips in one ripple delete on every track, never mid-word. dry_run reports what would go."),
+    tool!(edit "remix_music", smart::RemixMusic, smart::remix_music, "Retime a song to a length by cutting whole bars with crossfades (needs beats). Replaces the clip in place."),
+    tool!(edit "cut_to_beat", smart::CutToBeat, smart::cut_to_beat, "With items: re-cut those clips into a montage, one shot every n beats of the music. Without: roll the existing cuts on a track onto the nearest beats."),
+    tool!(edit "highlights_reel", smart::Highlights, smart::highlights_reel, "Pick the best moments (loudness, scene changes, keywords, markers) from sources into a reel of target length, placed on V1/A1."),
+    tool!(edit "multicam_auto_switch", smart::MulticamSwitch, smart::multicam_auto_switch, "Cut a multicam clip to whoever is talking (each angle's mic loudness), with wide shots on silence and crosstalk."),
+    tool!(edit "trim_to_speech", smart::TrimToSpeech, smart::trim_to_speech, "Trim each clip's head and tail to its first and last spoken word, closing the space."),
+    tool!(edit "remove_gaps", smart::RemoveGaps, smart::remove_gaps, "Close empty stretches on the timeline (ripple), keeping tracks in sync."),
+    tool!(edit "split_at_scene_cuts", smart::SplitScenes, smart::split_at_scene_cuts, "Split clips at the shot changes found inside them (scene analysis)."),
+    // Reframe, masks, audio finishing
+    tool!(edit "reframe_sequence", ai::ReframeSequence, ai::reframe_sequence, "Auto Reframe: copy the sequence onto a new canvas (9:16, 1:1, 4:5) with every clip's crop following its subject. The copy becomes active."),
+    tool!(edit "reframe_clip", ai::ReframeClip, ai::reframe_clip, "Auto Reframe one clip on its sequence canvas: keyframes position and scale to follow the subject."),
+    tool!(edit "mask_person", ai::MaskPerson, ai::mask_person, "AI mask of every person in a clip (render helper). Limits an effect to them, or cuts them out by default."),
+    tool!(edit "mask_object", ai::MaskObject, ai::mask_object, "AI mask of one object picked by points or a box on one frame, tracked through the clip (render helper)."),
+    tool!(edit "normalize_loudness", ai::Normalize, ai::normalize_loudness, "Measure the mix (EBU R128) and set the master gain to hit a loudness target within a true peak ceiling."),
+    tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
+    tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance: pull a voice out of music and noise, or remove the voice."),
+    tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
+    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence as FCPXML, EDL, OTIO or Premiere XML, or its captions as SRT/VTT. Returns the file path."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];
@@ -245,6 +288,13 @@ pub fn call(ctx: &Ctx, name: &str, args: J) -> Result<Reply, String> {
             let applied = ctx.apply(&format!("AI: {}", t.name), op)?;
             Ok(Reply::json(applied.result))
         }
+        Run::Mixed(prep) => match prep(ctx, args)? {
+            Prepared::Reply(r) => Ok(r),
+            Prepared::Edit(op) => {
+                let applied = ctx.apply(&format!("AI: {}", t.name), op)?;
+                Ok(Reply::json(applied.result))
+            }
+        },
     }
 }
 
@@ -255,8 +305,10 @@ pub fn mcp_tools() -> Vec<rmcp::model::Tool> {
         TOOLS
             .iter()
             .map(|t| {
-                let ann = rmcp::model::ToolAnnotations::new().read_only(!t.is_edit()).destructive(false).open_world(false);
-                rmcp::model::Tool::new(t.name, t.description, t.input_schema()).with_annotations(ann)
+                // Only the hint that differs from the MCP defaults Claude Code acts on: read
+                // tools are read-only (they may run in parallel). Every razor tool is allowed.
+                let tool = rmcp::model::Tool::new(t.name, t.description, t.input_schema());
+                if t.is_edit() { tool } else { tool.with_annotations(rmcp::model::ToolAnnotations::new().read_only(true)) }
             })
             .collect()
     })
@@ -276,6 +328,17 @@ pub fn schema<T: JsonSchema>() -> Arc<Map<String, J>> {
     fn strip(v: &mut J) {
         match v {
             J::Object(o) => {
+                // Unknown fields are still refused when the arguments are parsed.
+                if o.get("additionalProperties") == Some(&J::Bool(false)) {
+                    o.remove("additionalProperties");
+                }
+                // Unsigned integers say minimum 0 and flags default false: both go without saying.
+                if o.get("minimum").and_then(|m| m.as_f64()) == Some(0.0) && o.get("type").and_then(|t| t.as_str()) == Some("integer") {
+                    o.remove("minimum");
+                }
+                if o.get("default") == Some(&J::Bool(false)) {
+                    o.remove("default");
+                }
                 for k in ["format", "title", "$schema"] {
                     if o.get(k).map(|x| x.is_string()).unwrap_or(false) {
                         o.remove(k);
@@ -355,14 +418,18 @@ fn batch(ctx: &Ctx, args: J) -> Result<Op, String> {
     let mut ops: Vec<(String, Op)> = Vec::with_capacity(a.calls.len());
     for (i, c) in a.calls.into_iter().enumerate() {
         let t = find(&c.tool).ok_or_else(|| format!("call {} names no tool {}", i + 1, c.tool))?;
-        let Run::Edit(prep) = t.run else {
-            return Err(format!("call {} ({}) is not an edit tool; batch only takes edits", i + 1, t.name));
-        };
         if t.name == "batch" {
             return Err("batches can't nest".into());
         }
         let args = if c.args.is_null() { J::Object(Map::new()) } else { c.args };
-        let op = prep(ctx, args).map_err(|e| format!("call {} ({}): {e}", i + 1, t.name))?;
+        let op = match t.run {
+            Run::Edit(prep) => prep(ctx, args).map_err(|e| format!("call {} ({}): {e}", i + 1, t.name))?,
+            Run::Mixed(prep) => match prep(ctx, args).map_err(|e| format!("call {} ({}): {e}", i + 1, t.name))? {
+                Prepared::Edit(op) => op,
+                Prepared::Reply(_) => return Err(format!("call {} ({}) is a dry run; run it on its own", i + 1, t.name)),
+            },
+            Run::Read(_) => return Err(format!("call {} ({}) is not an edit tool; batch only takes edits", i + 1, t.name)),
+        };
         ops.push((t.name.to_string(), op));
     }
     let n = ops.len();

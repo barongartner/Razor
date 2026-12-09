@@ -51,7 +51,8 @@ fn schemas_are_complete_objects() {
         total += schema.len() + t.description.as_ref().map(|d| d.len()).unwrap_or(0);
         assert_eq!(t.input_schema.get("type").and_then(|x| x.as_str()), Some("object"), "{}", t.name);
         assert!(!schema.contains("$ref"), "{} schema has refs: {schema}", t.name);
-        assert!(!schema.contains("\"format\""), "{} schema has format", t.name);
+        // The JSON Schema `format` keyword (a string); a property named format is fine.
+        assert!(!schema.contains("\"format\":\""), "{} schema has format", t.name);
         assert!(!schema.contains("null"), "{} schema still has null alternatives: {schema}", t.name);
         assert!(t.description.as_ref().map(|d| d.len() > 40).unwrap_or(false), "{} needs a real description", t.name);
         // No em or en dashes anywhere Claude reads.
@@ -101,7 +102,9 @@ fn reads_project_media_and_items() {
     assert_eq!(blur["params"][0]["name"], "radius");
     assert_eq!(blur["params"][0]["range"], json!([0.0, 500.0]));
     let search = call(&c, "list_effects", json!({"search": "dissolve"}));
-    assert_eq!(search["effects"].as_array().unwrap().len(), 1);
+    let found = search["effects"].as_array().unwrap();
+    assert!(found.iter().any(|e| e["id"] == "razor.transition.cross_dissolve"), "{found:?}");
+    assert!(found.iter().all(|e| e.to_string().to_lowercase().contains("dissolve")));
 
     assert!(fails(&c, "get_item", json!({"item": "c999"})).contains("no item"));
     assert!(fails(&c, "get_project", json!({"sequnce": "s1"})).contains("unknown field"));

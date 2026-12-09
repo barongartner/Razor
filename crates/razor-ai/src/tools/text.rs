@@ -279,6 +279,51 @@ pub(crate) struct AddCaptions {
     sequence: Option<String>,
 }
 
+impl LookArg {
+    pub(crate) fn core(self) -> CaptionLook {
+        match self {
+            LookArg::Subtitle => CaptionLook::Subtitle,
+            LookArg::Highlight => CaptionLook::Highlight,
+            LookArg::WordPop => CaptionLook::WordPop,
+        }
+    }
+}
+
+/// A caption look's defaults: cue size, text style, highlight color and position.
+pub(crate) struct LookPreset {
+    pub max_words: usize,
+    pub max_chars: usize,
+    pub style: TextStyle,
+    pub highlight: Option<Rgba>,
+    pub position: [f64; 2],
+}
+
+pub(crate) fn look_preset(look: LookArg, vertical: bool) -> LookPreset {
+    let (max_words, max_chars, size) = match (look, vertical) {
+        (LookArg::Subtitle, true) => (7, 32, 40.0),
+        (LookArg::Subtitle, false) => (8, 42, 48.0),
+        (LookArg::Highlight, true) => (4, 18, 56.0),
+        (LookArg::Highlight, false) => (5, 24, 64.0),
+        (LookArg::WordPop, true) => (1, 40, 80.0),
+        (LookArg::WordPop, false) => (1, 40, 90.0),
+    };
+    let mut style = TextStyle { size, ..TextStyle::default() };
+    match look {
+        LookArg::Subtitle => {
+            style.weight = 600;
+            style.background = Some((Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, 12.0));
+        }
+        LookArg::Highlight | LookArg::WordPop => {
+            style.weight = 800;
+            style.stroke = Some((Rgba::BLACK, 6.0));
+            style.uppercase = true;
+        }
+    }
+    let highlight = if look == LookArg::Highlight { Rgba::hex("#ffd60a") } else { None };
+    let position = if vertical { [0.5, 0.72] } else { [0.5, 0.86] };
+    LookPreset { max_words, max_chars, style, highlight, position }
+}
+
 fn title_item(p: &Project, text: &str, start: Time, dur: Time, title: Title) -> Item {
     let name: String = text.lines().next().unwrap_or("").chars().take(40).collect();
     Item {
@@ -471,45 +516,29 @@ pub(crate) fn add_captions(ctx: &Ctx, args: J) -> Result<Op, String> {
     }
     let look = a.look.unwrap_or(LookArg::Subtitle);
     let vertical = s.settings.height > s.settings.width;
-    let (def_words, def_chars, def_size) = match (look, vertical) {
-        (LookArg::Subtitle, true) => (7, 32, 40.0),
-        (LookArg::Subtitle, false) => (8, 42, 48.0),
-        (LookArg::Highlight, true) => (4, 18, 56.0),
-        (LookArg::Highlight, false) => (5, 24, 64.0),
-        (LookArg::WordPop, true) => (1, 40, 80.0),
-        (LookArg::WordPop, false) => (1, 40, 90.0),
-    };
-    let max_words = a.max_words.unwrap_or(def_words).max(1);
-    let max_chars = a.max_chars.unwrap_or(def_chars).max(4);
+    let pre = look_preset(look, vertical);
+    let max_words = a.max_words.unwrap_or(pre.max_words).max(1);
+    let max_chars = a.max_chars.unwrap_or(pre.max_chars).max(4);
     let cues: Vec<(f64, f64, Vec<(f64, f64, String)>)> =
         make_cues(&words, max_words, max_chars).into_iter().map(|(s0, e0, ws)| (s0, e0, ws.iter().map(|w| (w.start, w.end, w.text.clone())).collect())).collect();
-    let mut style = TextStyle { size: a.size.unwrap_or(def_size), ..TextStyle::default() };
+    let mut style = pre.style;
+    if let Some(sz) = a.size {
+        style.size = sz;
+    }
     if let Some(f) = &a.font {
         style.font = f.clone();
     }
     if let Some(c) = &a.color {
         style.color = color(c)?;
     }
-    match look {
-        LookArg::Subtitle => {
-            style.weight = 600;
-            style.background = Some((Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }, 12.0));
-        }
-        LookArg::Highlight | LookArg::WordPop => {
-            style.weight = 800;
-            style.stroke = Some((Rgba::BLACK, 6.0));
-            style.uppercase = true;
-        }
-    }
     if let Some(u) = a.uppercase {
         style.uppercase = u;
     }
-    let highlight = match (&a.highlight_color, look) {
-        (Some(c), _) => Some(color(c)?),
-        (None, LookArg::Highlight) => Rgba::hex("#ffd60a"),
-        _ => None,
+    let highlight = match &a.highlight_color {
+        Some(c) => Some(color(c)?),
+        None => pre.highlight,
     };
-    let position = a.position.unwrap_or(if vertical { [0.5, 0.72] } else { [0.5, 0.86] });
+    let position = a.position.unwrap_or(pre.position);
     let name = a.name.clone().unwrap_or_else(|| "Captions".into());
     let burn_in = a.burn_in.unwrap_or(true);
     let n_cues = cues.len();
@@ -536,11 +565,7 @@ pub(crate) fn add_captions(ctx: &Ctx, args: J) -> Result<Op, String> {
             name: name.clone(),
             language: "en".into(),
             style: style.clone(),
-            look: match look {
-                LookArg::Subtitle => CaptionLook::Subtitle,
-                LookArg::Highlight => CaptionLook::Highlight,
-                LookArg::WordPop => CaptionLook::WordPop,
-            },
+            look: look.core(),
             highlight,
             position,
             cues: list,
