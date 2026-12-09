@@ -60,8 +60,8 @@ jobs:
         with:
           shared-key: windows-msvc
           cache-on-failure: true
-          # Only main and this branch write the cache; others read it.
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/windows-build' }}
+          # Only main and this branch write the cache (not dispatches of another ref); others read it.
+          save-if: ${{ !inputs.ref && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/windows-build') }}
 
       - name: FFmpeg 8.1 (BtbN shared)
         run: |
