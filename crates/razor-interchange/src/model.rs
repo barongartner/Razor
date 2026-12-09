@@ -733,13 +733,17 @@ impl Timeline {
 // ---------------------------------------------------------------------------------------------
 // Import: interchange timeline to a Razor sequence.
 
+/// Most audio streams a document can give one media file on import.
+const MAX_AUDIO_STREAMS: u32 = 64;
+
 fn make_info(x: &XMedia, used_end: Time) -> MediaInfo {
     let rate = x.rate.unwrap_or(Rate::FPS_30);
     let (w, h) = x.size.unwrap_or((1920, 1080));
     let video = x.has_video.then(|| VideoInfo { width: w, height: h, rate, bit_depth: 8, stream_index: 0, ..Default::default() });
     let first_audio = if x.has_video { 1 } else { 0 };
     let audio = if x.has_audio() {
-        (0..x.audio_streams.max(1))
+        // The count comes from the document; a corrupt one must not allocate billions.
+        (0..x.audio_streams.clamp(1, MAX_AUDIO_STREAMS))
             .map(|i| AudioInfo { stream_index: first_audio + i, sample_rate: x.audio_rate, channels: x.audio_channels, codec: String::new() })
             .collect()
     } else {

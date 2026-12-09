@@ -835,3 +835,17 @@ fn real_media_is_found_and_relinked() {
         assert_same(&before, &got, fmt, &moved);
     }
 }
+
+/// A document claiming billions of audio streams used to make import allocate one
+/// `AudioInfo` per stream and abort the whole app with an out-of-memory error.
+#[test]
+fn absurd_audio_stream_count_does_not_abort() {
+    let fx = cut_project(Rate::FPS_29_97);
+    let out = export_sequence(&fx.p, fx.seq, Format::Fcpxml).unwrap();
+    let doc = out.text.replace("audioSources=\"1\"", "audioSources=\"4000000000\"");
+    assert_ne!(doc, out.text, "sample has no audioSources to corrupt");
+    let (q, _) = import(&doc, Format::Fcpxml, Rate::FPS_29_97);
+    for m in &q.media {
+        assert!(m.info.audio.len() <= 64, "{} audio streams", m.info.audio.len());
+    }
+}
