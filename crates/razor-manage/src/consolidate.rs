@@ -620,7 +620,8 @@ pub fn execute(p: &Project, plan: &Plan, tools: &Tools, helper: Option<&Helper>,
     }
     std::fs::create_dir_all(o.dest.join("Media")).ctx(|| format!("making {}", o.dest.display()))?;
     let mut warnings = plan.warnings.clone();
-    let mut meter = Meter::new(Stage::Copy, plan.estimated_bytes + plan.helper_bytes, plan.media.len() + plan.extras.len() + plan.mattes.len());
+    let files: usize = plan.media.iter().filter(|m| m.action != Action::Missing).map(|m| m.pieces.len().max(1)).sum();
+    let mut meter = Meter::new(Stage::Copy, plan.estimated_bytes + plan.helper_bytes, files + plan.extras.len() + plan.mattes.len());
     let mut outs: HashMap<MediaId, MediaOut> = HashMap::new();
     let job_stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     for (n, mp) in plan.media.iter().enumerate() {
