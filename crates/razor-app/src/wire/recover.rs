@@ -14,8 +14,8 @@
 //!   `request_restart`, and closes the window; `main` opens a new device and runs the app again
 //!   on it (new compositor, monitors, scopes, egui renderer), which shows a quiet status line.
 //! - `RAZOR_FAULT=<kind>@<frame>[,<kind>@<frame>...]` (or the script step `fault:<kind>`) injects
-//!   failures to prove all of this: `configure` (a real failing `Surface::configure`, through an
-//!   unsupported present mode; falls back to the exact crash error through the handler),
+//!   failures to prove all of this: `configure` (the real crash: a worker thread submits GPU work
+//!   while the UI configures the surface every frame, so wgpu's idle wait fails),
 //!   `configure-idle` (the crash's own error text through the handler), `acquire` (frame
 //!   timeouts through `on_surface_status`), `validation` (a real invalid call on the device),
 //!   `lost` (a real `Device::destroy`, which fires wgpu's device-lost callback) and `panic` (a
@@ -79,18 +79,20 @@ fn guard() -> &'static Mutex<SurfaceGuard> {
     G.get_or_init(Default::default)
 }
 
-fn egui_ctx() -> &'static OnceLock<egui::Context> {
-    static C: OnceLock<egui::Context> = OnceLock::new();
+fn egui_ctx() -> &'static Mutex<Option<egui::Context>> {
+    static C: Mutex<Option<egui::Context>> = Mutex::new(None);
     &C
 }
 
-/// The app's egui context, so a skipped frame can ask for the next one.
+/// The app's egui context, so a skipped frame can ask for the next one (a new one after a
+/// device recreation).
 pub fn set_context(ctx: &egui::Context) {
-    let _ = egui_ctx().set(ctx.clone());
+    *egui_ctx().lock().unwrap_or_else(|p| p.into_inner()) = Some(ctx.clone());
 }
 
 fn repaint_after(d: Duration) {
-    if let Some(c) = egui_ctx().get() {
+    let c = egui_ctx().lock().ok().and_then(|c| c.clone());
+    if let Some(c) = c {
         if d.is_zero() {
             c.request_repaint();
         } else {
@@ -161,7 +163,7 @@ impl Reconfig {
             self.pending = true;
             self.restore_next = false;
             let wait = self.backoff.fail(now);
-            eprintln!("Razor: surface configure failed (try {}); configuring again in {} ms", self.backoff.failures(), wait.as_millis());
+            eprintln!("Razor: surface needs configuring again (try {}); in {} ms", self.backoff.failures(), wait.as_millis());
         } else if !self.pending && self.backoff.failures() > 0 && self.last_retry.is_some_and(|t| now.saturating_duration_since(t) > QUIET) {
             self.backoff.succeed();
         }
@@ -177,6 +179,7 @@ impl Reconfig {
         }
         self.pending = false;
         self.last_retry = Some(now);
+        eprintln!("Razor: configuring the surface again");
         if current != base {
             (Some(base), None)
         } else {
@@ -191,6 +194,20 @@ pub fn frame(re: &mut Reconfig, frame: &mut eframe::Frame, ctx: &egui::Context) 
     let Some(current) = frame.wgpu_surface_config() else {
         return;
     };
+    // The `configure` fault: a configure every frame while a worker submits (see `start_race`).
+    if racing() {
+        let base = *re.base.get_or_insert(current);
+        frame.set_wgpu_surface_config(if current == base { neighbour(base) } else { base });
+        ctx.request_repaint();
+        return;
+    }
+    // Race over: back to the wanted config.
+    if race_until().lock().ok().is_some_and(|mut r| r.take().is_some()) {
+        if let Some(base) = re.base.filter(|b| *b != current) {
+            frame.set_wgpu_surface_config(base);
+            ctx.request_repaint();
+        }
+    }
     let failed = health::take_surface_retry();
     let (set, again) = re.step(Instant::now(), failed, current);
     if let Some(c) = set {
@@ -293,36 +310,29 @@ pub fn due_faults(n: u64) -> Vec<Fault> {
 pub const IDLE_ERROR: &str = "Validation Error\n\nCaused by:\n  In Surface::configure\n    Failed to wait for GPU to come idle before reconfiguring the Surface\n";
 
 /// Fire one fault. `device`: the UI's device. Returns a line for the log.
-pub fn fire(fault: Fault, frame: &mut eframe::Frame, device: Option<&wgpu::Device>, adapter: Option<&wgpu::Adapter>, instance: Option<&wgpu::Instance>) -> String {
+pub fn fire(fault: Fault, rs: Option<&eframe::egui_wgpu::RenderState>) -> String {
     match fault {
-        Fault::Configure => {
-            // A real failing Surface::configure: ask eframe for a present mode the surface
-            // doesn't have (wgpu rejects explicit modes it can't do).
-            let mode = unsupported_present_mode(frame, adapter, instance);
-            match (mode, frame.wgpu_surface_config()) {
-                (Some(m), Some(cur)) => {
-                    frame.set_wgpu_surface_config(SurfaceConfig { present_mode: m, ..cur });
-                    format!("surface configure with unsupported present mode {m:?}")
-                }
-                _ => {
-                    health::report("surface (injected)", health::classify_message(health::ErrorKind::Validation, IDLE_ERROR), IDLE_ERROR);
-                    "no unsupported present mode here; reported the idle-wait error instead".into()
-                }
+        Fault::Configure => match rs {
+            Some(rs) => {
+                start_race(&rs.device, &rs.queue, RACE_FOR);
+                format!("{} s of GPU submits from a worker thread while the UI configures the surface every frame", RACE_FOR.as_secs())
             }
-        }
+            None => "no device".into(),
+        },
         Fault::ConfigureIdle => {
             health::report("surface (injected)", health::classify_message(health::ErrorKind::Validation, IDLE_ERROR), IDLE_ERROR);
             "Surface::configure idle-wait error".into()
         }
         Fault::Acquire => {
             let actions: Vec<SurfaceAction> = (0..5).map(|_| handle_acquire(AcquireStatus::Timeout)).collect();
-            // A reconfigure from the guard goes through the same retry as a failed configure.
+            // eframe only acts on the real callback; here a reconfigure goes through the same
+            // retry as a failed configure.
             if actions.iter().any(|a| *a != SurfaceAction::Skip) {
-                health::report("surface (injected)", health::GpuErrorClass::SurfaceConfigure, "acquire timeouts: reconfigure");
+                health::request_surface_retry();
             }
             format!("5 frame timeouts: {actions:?}")
         }
-        Fault::Validation => match device {
+        Fault::Validation => match rs.map(|r| &r.device) {
             Some(d) => {
                 let _b = d.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("RAZOR_FAULT validation"),
@@ -334,7 +344,7 @@ pub fn fire(fault: Fault, frame: &mut eframe::Frame, device: Option<&wgpu::Devic
             }
             None => "no device".into(),
         },
-        Fault::Lost => match device {
+        Fault::Lost => match rs.map(|r| &r.device) {
             Some(d) => {
                 d.destroy();
                 let _ = d.poll(wgpu::PollType::Poll);
@@ -346,13 +356,58 @@ pub fn fire(fault: Fault, frame: &mut eframe::Frame, device: Option<&wgpu::Devic
     }
 }
 
-fn unsupported_present_mode(frame: &eframe::Frame, adapter: Option<&wgpu::Adapter>, instance: Option<&wgpu::Instance>) -> Option<wgpu::PresentMode> {
-    let (adapter, instance) = (adapter?, instance?);
-    // A second surface on the window only to read its capabilities (never configured).
-    let target = unsafe { wgpu::SurfaceTargetUnsafe::from_display_and_window(frame, frame) }.ok()?;
-    let surface = unsafe { instance.create_surface_unsafe(target) }.ok()?;
-    let caps = surface.get_capabilities(adapter);
-    [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate, wgpu::PresentMode::FifoRelaxed].into_iter().find(|m| !caps.present_modes.contains(m))
+/// How long the `configure` fault races.
+const RACE_FOR: Duration = Duration::from_secs(3);
+
+fn race_until() -> &'static Mutex<Option<Instant>> {
+    static R: Mutex<Option<Instant>> = Mutex::new(None);
+    &R
+}
+
+fn racing() -> bool {
+    race_until().lock().ok().and_then(|r| *r).is_some_and(|t| Instant::now() < t)
+}
+
+/// The crash on Baron's PC, for real: wgpu's `Surface::configure` waits for the GPU to go idle
+/// and fails when another thread submitted meanwhile (the playback compositor does that). A
+/// worker submits clears of a 2K texture back to back while `frame` makes eframe configure the
+/// surface on every UI frame.
+fn start_race(device: &wgpu::Device, queue: &wgpu::Queue, len: Duration) {
+    let until = Instant::now() + len;
+    *race_until().lock().unwrap_or_else(|p| p.into_inner()) = Some(until);
+    let (device, queue) = (device.clone(), queue.clone());
+    let _ = std::thread::Builder::new().name("razor-fault-race".into()).spawn(move || {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("RAZOR_FAULT race"),
+            size: wgpu::Extent3d { width: 2048, height: 2048, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let mut n = 0u64;
+        while Instant::now() < until {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let _p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                });
+            }
+            queue.submit([enc.finish()]);
+            n += 1;
+        }
+        eprintln!("Razor: RAZOR_FAULT race done ({n} submits)");
+    });
 }
 
 // The app side.
@@ -372,7 +427,7 @@ pub fn app_frame(app: &mut RazorApp, ctx: &egui::Context, frame: &mut eframe::Fr
     if !faults.is_empty() {
         let rs = frame.wgpu_render_state().cloned();
         for f in faults {
-            let what = fire(f, frame, rs.as_ref().map(|r| &r.device), rs.as_ref().map(|r| &r.adapter), rs.as_ref().map(|r| &r.instance));
+            let what = fire(f, rs.as_ref());
             eprintln!("Razor: RAZOR_FAULT {f:?} at UI frame {}: {what}", app.ui_frames);
         }
     }
@@ -436,7 +491,15 @@ pub fn restore(app: &mut RazorApp, r: Restart) {
     app.script = None;
     // The crash autosave of the device loss isn't a crash to offer back.
     app.crash_offer = None;
-    eprintln!("Razor: running on a new GPU device after: {}", r.reason);
+    let items = app.cx.project.sequence(app.cx.seq).map(|s| s.items().count()).unwrap_or(0);
+    eprintln!(
+        "Razor: running on a new GPU device after: {}. Project {} items, revision {}, undo {:?}, playhead {:.3} s",
+        r.reason,
+        items,
+        app.cx.project.revision,
+        app.cx.history.undo_label(),
+        app.cx.playhead.secs()
+    );
     app.status.set("The GPU reset. Razor made a new device; your edit is as it was.".into());
 }
 
