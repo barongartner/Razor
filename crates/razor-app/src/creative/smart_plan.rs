@@ -237,7 +237,7 @@ fn targets<'a>(s: &'a Sequence, sel: &[ItemId], kind: TrackKind) -> Vec<(&'a Tra
 }
 
 /// Build the plan and preview for one operation.
-pub fn preview(p: &Project, seq: SequenceId, sel: &[ItemId], playhead: Time, op: Op, prm: &Params, cache: &mut Cache) -> Preview {
+pub fn preview(p: &Project, seq: SequenceId, sel: &[ItemId], _playhead: Time, op: Op, prm: &Params, cache: &mut Cache) -> Preview {
     let Some(s) = p.sequence(seq) else { return Preview::problem("no sequence") };
     match op {
         Op::Silences => silences(p, s, sel, prm, cache),
@@ -248,13 +248,6 @@ pub fn preview(p: &Project, seq: SequenceId, sel: &[ItemId], playhead: Time, op:
         Op::TrimSpeech => trim_speech(p, s, sel, prm, cache),
         Op::Gaps => gaps(s, prm),
         Op::Scenes => scenes(p, s, sel, prm, cache),
-    }
-    .with_playhead(playhead)
-}
-
-impl Preview {
-    fn with_playhead(self, _t: Time) -> Preview {
-        self
     }
 }
 
@@ -267,6 +260,7 @@ fn silences(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
     let mut ranges = Vec::new();
     let (mut silences_n, mut fillers_n) = (0usize, 0usize);
     let mut seen = Vec::new();
+    let mut analysed = false;
     for (_, it) in &items {
         let media = it.media().unwrap();
         let sil = cache.silences(p, media);
@@ -282,6 +276,7 @@ fn silences(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
         if sil.is_none() && words.is_none() {
             continue;
         }
+        analysed = true;
         let opts = CutOptions {
             cut_silences: prm.cut_silences,
             cut_fillers: prm.cut_fillers && words.is_some(),
@@ -298,7 +293,7 @@ fn silences(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
     let ranges = razor_core::ops::smart::normalize_ranges(&ranges);
     let removed = razor_smart::ranges::total(&ranges);
     if ranges.is_empty() {
-        if out.missing.is_empty() {
+        if analysed {
             out.lines.push("Nothing to cut: no silences or filler words long enough.".into());
         }
         return out;

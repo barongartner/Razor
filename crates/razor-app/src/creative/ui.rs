@@ -35,7 +35,7 @@ pub fn helper_line(ui: &mut Ui) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 3.5, status_color(kind));
-        ui.label(dim(text));
+        ui.add(egui::Label::new(dim(text)).wrap());
     });
 }
 

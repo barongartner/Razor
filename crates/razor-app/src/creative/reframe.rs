@@ -104,6 +104,11 @@ pub struct State {
 }
 
 impl State {
+    /// Screenshot mode: 9:16, default camera.
+    pub fn start_for_script(&mut self, p: &Project, seq: SequenceId, target: Target, item: Option<ItemId>) {
+        self.target = Some(target);
+        self.start(p, seq, target, item, Aspect::VERTICAL, Preset::Default);
+    }
     fn start(&mut self, cx_p: &Project, seq: SequenceId, target: Target, item: Option<ItemId>, aspect: Aspect, preset: Preset) {
         let items: Vec<ItemId> = item.into_iter().collect();
         let queue = needs_detection(cx_p, seq, &items);

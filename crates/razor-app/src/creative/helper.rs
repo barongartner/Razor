@@ -57,7 +57,7 @@ pub fn describe() -> (String, egui_color::Kind) {
     match st {
         HelperState::Checking => (format!("Render helper {host}: checking"), egui_color::Kind::Info),
         HelperState::Up => (format!("Render helper {host}: online"), egui_color::Kind::Ok),
-        HelperState::Down => (format!("Render helper {host}: not reachable (jobs wait and fail cleanly)"), egui_color::Kind::Warn),
+        HelperState::Down => (format!("Render helper {host}: not reachable"), egui_color::Kind::Warn),
     }
 }
 

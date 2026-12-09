@@ -60,6 +60,9 @@ pub struct Wire {
     rev: u64,
     seq: Option<SequenceId>,
     pub cache: PathBuf,
+    /// Media count at the last analysis sync: a re-import of an analysed file reuses its
+    /// finished jobs without an event, so new media also triggers a sync.
+    synced_media: usize,
 }
 
 /// Connect everything. Without a wgpu render state (no GPU at all) the shell keeps its
@@ -168,6 +171,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         rev: u64::MAX,
         seq: None,
         cache,
+        synced_media: 0,
     });
 }
 
@@ -235,7 +239,8 @@ pub fn tick(app: &mut RazorApp) {
 
     // Analysis results land in the project as cache, not as an edit (undo must not lose them).
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
-        if ev.try_iter().count() > 0 {
+        if ev.try_iter().count() > 0 || app.cx.project.media.len() != w.synced_media {
+            w.synced_media = app.cx.project.media.len();
             a.queue.sync_project(&mut app.cx.project);
         }
     }

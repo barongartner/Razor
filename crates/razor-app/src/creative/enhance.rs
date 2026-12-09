@@ -180,7 +180,7 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
     if !roles.is_empty() {
         let n = roles.iter().filter(|r| r.1.is_some()).count();
         if cx.edit("Tag Audio Roles", |p| p.set_audio_roles(&roles)).is_some() {
-            cx.status(format!("Tagged {n} audio clips (dialogue, music, effects, ambience)"));
+            cx.status(format!("Tagged {n} audio clip{} (dialogue, music, effects, ambience)", if n == 1 { "" } else { "s" }));
         }
     }
 }

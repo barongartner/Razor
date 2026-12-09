@@ -30,6 +30,8 @@ pub struct State {
     pub previews: Option<razor_voice::Job<Vec<(String, PathBuf)>>>,
     pub previews_error: Option<String>,
     pub player: Option<Player>,
+    /// A script to put in the panel (screenshot mode, Ask AI).
+    pub draft: Option<String>,
 }
 
 pub fn generator(p: &Project) -> Generator {
@@ -116,6 +118,28 @@ impl Player {
     }
 }
 
+/// A small play / stop button (painted: the UI font has no media glyphs).
+fn play_button(ui: &mut Ui, enabled: bool, playing: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 18.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let p = ui.painter();
+    let bg = if resp.hovered() && enabled { theme::BG4 } else { theme::BG3 };
+    p.rect_filled(r, 3.0, bg);
+    let c = if !enabled {
+        theme::TEXT_DISABLED
+    } else if playing {
+        theme::ACCENT
+    } else {
+        theme::TEXT
+    };
+    let m = r.center();
+    if playing {
+        p.rect_filled(egui::Rect::from_center_size(m, vec2(7.0, 7.0)), 1.0, c);
+    } else {
+        p.add(egui::Shape::convex_polygon(vec![m + vec2(-3.0, -4.5), m + vec2(4.5, 0.0), m + vec2(-3.0, 4.5)], c, egui::Stroke::NONE));
+    }
+    resp
+}
+
 const MARKERS: &[(&str, &str)] = &[
     ("A blank line", "Paragraph pause"),
     ("Line break, no end punctuation", "Short beat (one line per shot)"),
@@ -162,6 +186,9 @@ impl Panel for VoiceoverPanel {
 
 impl VoiceoverPanel {
     fn draw(&mut self, ui: &mut Ui, cx: &mut AppCtx) {
+        if let Some(d) = cx.panels.creative.voice.draft.take() {
+            self.script = d;
+        }
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         ui.horizontal(|ui| {
             cui::title(ui, "Script");
@@ -210,7 +237,7 @@ impl VoiceoverPanel {
                     let playing = st.player.as_ref().map(|p| p.voice == v.id).unwrap_or(false);
                     let sample = g.preview_path(v);
                     let have = sample.exists();
-                    let b = ui.add_enabled(have || playing, egui::Button::new(small(if playing { "\u{25A0}" } else { "\u{25B6}" })).min_size(vec2(22.0, 18.0)));
+                    let b = play_button(ui, have || playing, playing);
                     let b = if have { b.on_hover_text("Play a sample") } else { b.on_disabled_hover_text("No sample yet: Make Samples runs on the helper") };
                     if b.clicked() {
                         if playing {
@@ -326,6 +353,65 @@ impl VoiceoverPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use razor_voice::helper::{HelperOutput, HelperWord};
+    use razor_voice::{JobCtx, JobPlan, Voice, VoiceError};
+    use std::path::Path;
+
+    /// Stands in for the helper: a silent 48 kHz WAV with a word every 0.4 s.
+    struct Fake;
+
+    fn write_wav(path: &Path, secs: f64) {
+        let n = (secs * 48000.0).round() as u32;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + n * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&48000u32.to_le_bytes());
+        b.extend_from_slice(&96000u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(n * 2).to_le_bytes());
+        b.resize(b.len() + n as usize * 2, 0);
+        std::fs::write(path, b).unwrap();
+    }
+
+    impl razor_voice::Backend for Fake {
+        fn synth(&self, plan: &JobPlan, wav: &Path, _: &JobCtx) -> Result<HelperOutput, VoiceError> {
+            let words: Vec<HelperWord> = plan.plain_text().split_whitespace().enumerate().map(|(i, w)| HelperWord { start: i as f64 * 0.4, end: i as f64 * 0.4 + 0.3, text: w.to_string() }).collect();
+            let duration = words.len() as f64 * 0.4 + 0.2;
+            write_wav(wav, duration);
+            Ok(HelperOutput { duration, sample_rate: 48000, words, voice: plan.voice.clone(), rate: plan.rate, model: "fake".into(), load_secs: 0.0, synth_secs: 0.1, rtf: 0.1, peak_mb: 1.0 })
+        }
+        fn previews(&self, _: &[&'static Voice], _: &Path, _: &JobCtx) -> Result<(), VoiceError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn generate_then_place_is_one_undo_step_with_captions() {
+        let dir = std::env::temp_dir().join(format!("razor-vo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let g = Generator::with_backend(&dir, std::sync::Arc::new(Fake));
+        let r = g.generate(&VoiceRequest::new("Meet Razor. It edits while you sleep.", "Heart", 1.0)).wait().unwrap();
+        assert_eq!(r.words.len(), 7);
+        let mut p = Project::new("t");
+        let seq = p.active_sequence.unwrap();
+        let mut h = razor_core::History::default();
+        let at = Time::from_secs(2.0);
+        let placed = h.apply("Add Voiceover", &mut p, |p| r.place(p, seq, &options(at, true))).unwrap();
+        assert!(placed.captions.is_some());
+        let s = p.sequence(seq).unwrap();
+        let it = s.item(placed.items[0]).unwrap();
+        assert_eq!(it.start, at);
+        assert!(p.media(placed.media).unwrap().analysis_done(razor_core::AnalysisKind::Transcript).is_some(), "the words become the clip's transcript");
+        assert!(h.undo(&mut p));
+        assert!(p.sequence(seq).unwrap().item(placed.items[0]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn captions_option() {
