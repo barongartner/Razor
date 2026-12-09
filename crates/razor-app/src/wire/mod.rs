@@ -61,6 +61,8 @@ pub struct Wire {
     rev: u64,
     seq: Option<SequenceId>,
     pub cache: PathBuf,
+    /// Last state seen per analysis job.
+    job_states: std::collections::HashMap<razor_analysis::jobs::JobId, razor_analysis::jobs::JobState>,
     /// What the Ask AI editor state was last built from.
     ai_state_key: Option<(SequenceId, razor_core::Time, u64, Vec<razor_core::ItemId>)>,
 }
@@ -168,6 +170,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         seq: None,
         cache,
         ai_state_key: None,
+        job_states: Default::default(),
     });
 }
 
@@ -239,8 +242,17 @@ pub fn tick(app: &mut RazorApp) {
     }
 
     // Analysis results land in the project as cache, not as an edit (undo must not lose them).
+    // Progress events (4 a second per running job) don't change what lands in the project;
+    // only a job whose state moved does.
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
-        if ev.try_iter().count() > 0 {
+        let mut moved = false;
+        for razor_analysis::jobs::JobEvent::Changed(j) in ev.try_iter() {
+            if w.job_states.get(&j.id) != Some(&j.state) {
+                w.job_states.insert(j.id, j.state);
+                moved = true;
+            }
+        }
+        if moved {
             a.queue.sync_project(&mut app.cx.project);
         }
     }
