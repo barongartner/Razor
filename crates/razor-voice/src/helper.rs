@@ -36,6 +36,9 @@ pub struct HelperConfig {
     pub key: PathBuf,
     /// Must speak mlkem768x25519 (OpenSSH 9.9+): Git for Windows' copy does.
     pub ssh: PathBuf,
+    /// The lock every heavy helper job holds (export, analysis and the rest share it), as the
+    /// helper's shell sees it.
+    pub lock: String,
 }
 
 fn home() -> PathBuf {
@@ -69,7 +72,7 @@ impl HelperConfig {
             .map(PathBuf::from)
             .find(|p| p.exists())
             .unwrap_or_else(|| PathBuf::from("ssh"));
-        HelperConfig { host, user, key: home().join(".ssh").join("render_helper"), ssh }
+        HelperConfig { host, user, key: home().join(".ssh").join("render_helper"), ssh, lock: "$HOME/razor-helper.lock".into() }
     }
 }
 
@@ -285,17 +288,32 @@ pub trait Backend: Send + Sync {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Stage(Stage),
+    /// In the queue: jobs holding or already waiting for the helper lock when this one joined,
+    /// or the free RAM it's waiting to see.
+    Waiting { ahead: Option<u32>, mem_mb: Option<u32> },
     Progress { done: u32, total: u32 },
     Done,
     Error(String),
 }
 
+impl Event {
+    /// What the progress line says while waiting.
+    pub fn waiting_note(ahead: Option<u32>, mem_mb: Option<u32>) -> Option<String> {
+        match (ahead, mem_mb) {
+            (_, Some(m)) => Some(format!("only {m} MB of RAM free")),
+            (Some(n), _) if n > 0 => Some(format!("{n} job{} ahead", if n == 1 { "" } else { "s" })),
+            _ => None,
+        }
+    }
+}
+
 /// Parse a helper output line. Lines without the `RAZOR ` prefix (Python warnings) are None.
 pub fn parse_event(line: &str) -> Option<Event> {
     let v: serde_json::Value = serde_json::from_str(line.trim().strip_prefix("RAZOR ")?).ok()?;
+    let num = |k: &str| v.get(k).and_then(|x| x.as_u64()).map(|x| x as u32);
     match v.get("event")?.as_str()? {
         "stage" => Some(Event::Stage(match v.get("stage")?.as_str()? {
-            "waiting" => Stage::Waiting,
+            "waiting" => return Some(Event::Waiting { ahead: num("ahead"), mem_mb: num("mem_mb") }),
             "loading" => Stage::Loading,
             "speaking" => Stage::Speaking,
             "finishing" => Stage::Finishing,
@@ -377,7 +395,7 @@ impl HelperBackend {
         let r = REMOTE_HOME;
         self.helper.run(&format!("mkdir -p {r} && cat > {r}/setup.sh"), Some(lf(SETUP_SCRIPT).as_bytes()))?;
         let mut last = String::new();
-        let code = self.helper.stream(&format!("flock $HOME/razor-helper.lock bash {r}/setup.sh 2>&1"), ctx.cancel_flag(), |line| {
+        let code = self.helper.stream(&format!("flock {} bash {r}/setup.sh 2>&1", self.helper.cfg.lock), ctx.cancel_flag(), |line| {
             if let Some(step) = line.strip_prefix("setup: ") {
                 ctx.note(step.to_string());
             }
@@ -394,9 +412,15 @@ impl HelperBackend {
     fn run_tts(&self, dir: &str, args: &str, ctx: &JobCtx) -> Result<(), VoiceError> {
         let mut error: Option<String> = None;
         let mut done = false;
-        let cmd = format!("bash {}/run_job.sh {dir} {args}", REMOTE_HOME);
+        let cmd = format!("RAZOR_VOICE_LOCK={} bash {}/run_job.sh {dir} {args}", self.helper.cfg.lock, REMOTE_HOME);
         let res = self.helper.stream(&cmd, ctx.cancel_flag(), |line| match parse_event(line) {
             Some(Event::Stage(s)) => ctx.stage(s),
+            Some(Event::Waiting { ahead, mem_mb }) => {
+                ctx.stage(Stage::Waiting);
+                if let Some(n) = Event::waiting_note(ahead, mem_mb) {
+                    ctx.note(n);
+                }
+            }
             Some(Event::Progress { done, total }) => ctx.progress(done, total),
             Some(Event::Done) => done = true,
             Some(Event::Error(e)) => error = Some(e),
@@ -422,7 +446,10 @@ impl HelperBackend {
 
     /// Stop a job's remote processes (a cancel) and remove its folder.
     fn kill(&self, dir: &str) {
-        let _ = self.helper.run(&format!("p=$(cat {dir}/pid 2>/dev/null) && {{ pkill -P $p; kill $p; }} 2>/dev/null; sleep 0.3; rm -rf {dir}"), None);
+        let _ = self.helper.run(
+            &format!("{{ kill $(cat {dir}/pid) ; pkill -P $(cat {dir}/wait.pid) ; }} 2>/dev/null; sleep 0.3; rm -rf {dir}; true"),
+            None,
+        );
     }
 
     fn cleanup(&self, dir: &str) {
@@ -482,6 +509,11 @@ mod tests {
     #[test]
     fn events_and_quoting() {
         assert_eq!(parse_event(r#"RAZOR {"event": "stage", "stage": "speaking"}"#), Some(Event::Stage(Stage::Speaking)));
+        assert_eq!(parse_event(r#"RAZOR {"event": "stage", "stage": "waiting", "ahead": 4}"#), Some(Event::Waiting { ahead: Some(4), mem_mb: None }));
+        assert_eq!(Event::waiting_note(Some(4), None).unwrap(), "4 jobs ahead");
+        assert_eq!(Event::waiting_note(Some(1), None).unwrap(), "1 job ahead");
+        assert_eq!(Event::waiting_note(Some(0), None), None);
+        assert_eq!(Event::waiting_note(Some(1), Some(800)).unwrap(), "only 800 MB of RAM free");
         assert_eq!(parse_event(r#"RAZOR {"event": "progress", "done": 2, "total": 5}"#), Some(Event::Progress { done: 2, total: 5 }));
         assert_eq!(parse_event(r#"RAZOR {"event": "error", "message": "RuntimeError: boom"}"#), Some(Event::Error("RuntimeError: boom".into())));
         assert_eq!(parse_event(r#"RAZOR {"event": "done", "duration": 1.0}"#), Some(Event::Done));

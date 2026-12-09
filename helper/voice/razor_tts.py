@@ -121,7 +121,7 @@ def tokens_to_ps(tokens):
 
 # Cut points, strongest first: sentence ends (with the ellipsis), then colons and semicolons,
 # then commas and the long dash (U+2014). A closing bracket or curly quote stays with its text.
-def waterfall_last(tokens, next_count, waterfall=("!.?…", ":;", ",—"), bumps=(")", "”")):
+def waterfall_last(tokens, next_count, waterfall=("!.?\u2026", ":;", ",\u2014"), bumps=(")", "\u201d")):
     for w in waterfall:
         z = next((i for i, t in reversed(list(enumerate(tokens))) if t.phonemes in set(w)), None)
         if z is None:
