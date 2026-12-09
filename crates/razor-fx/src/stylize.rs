@@ -44,9 +44,18 @@ impl VideoPass for StylizeFx {
             }
             ids::MOSAIC => {
                 let cell = (p.f("size") * sc).max(1.0);
+                if cell <= 1.0 {
+                    // One-pixel cells are the picture itself.
+                    kit.copy(ctx.encoder, input, output);
+                    return Ok(());
+                }
                 (Prog::Mosaic, [[cell, cell, w * 0.5, h * 0.5], [p.b("sharp_colors") as u32 as f32, 0.0, 0.0, 0.0]])
             }
             ids::POSTERIZE => (Prog::Posterize, [[p.f("levels").round().clamp(2.0, 255.0), 0.0, 0.0, 0.0], [0.0; 4]]),
+            ids::INVERT if p.f("mix") <= 0.0 => {
+                kit.copy(ctx.encoder, input, output);
+                return Ok(());
+            }
             ids::INVERT => {
                 let mask = match p.s("channel") {
                     "red" => [1.0, 0.0, 0.0, 0.0],

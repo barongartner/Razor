@@ -330,6 +330,11 @@ impl VideoPass for BlurFx {
             ids::DROP_SHADOW => {
                 let color = p.color("color");
                 let opacity = (p.f("opacity") / 100.0).clamp(0.0, 1.0) * color.a;
+                if opacity <= 0.0 && !p.b("shadow_only") {
+                    // An invisible shadow under the picture: skip the shadow passes and blur.
+                    kit.copy(ctx.encoder, input, output);
+                    return Ok(());
+                }
                 let dir = p.f("direction").to_radians();
                 let dist = p.f("distance") * sc;
                 let sigma = p.f("softness").max(0.0) * sc / 2.0;

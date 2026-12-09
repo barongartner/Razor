@@ -53,6 +53,14 @@ impl DistortFx {
     }
 
     fn draw_affine(&self, ctx: &mut PassCtx, input: &Frame, output: &Frame, a: Affine, crop: [f32; 4], flip: [bool; 2], px_scale: f32) {
+        // Nothing moves (an untouched Transform, a still Stabilize frame): copy, no shader.
+        let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
+        let identity = near(a.m[0][0], 1.0) && near(a.m[1][1], 1.0) && near(a.m[0][1], 0.0) && near(a.m[1][0], 0.0) && near(a.t[0], 0.0) && near(a.t[1], 0.0);
+        let uncropped = crop[0] <= 0.0 && crop[1] <= 0.0 && crop[2] >= input.width as f32 && crop[3] >= input.height as f32;
+        if identity && uncropped && flip == [false, false] && (input.width, input.height) == (output.width, output.height) {
+            self.kit.copy(ctx.encoder, input, output);
+            return;
+        }
         let px = px_scale.abs().max(1e-6);
         let params = [
             [a.m[0][0], a.m[0][1], a.t[0], px.min(64.0)],

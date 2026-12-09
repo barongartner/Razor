@@ -464,3 +464,22 @@ fn hard_drop_shadow_matches_cpu() {
         }
     }
 }
+
+/// Settings that change nothing leave the picture bit-exact (and skip the shader).
+#[test]
+fn neutral_settings_are_exact_copies() {
+    let mut env = Env::new();
+    let img = pattern_a(61, 37);
+    let input = env.upload(&img);
+    let cases = [
+        fx(ids::TRANSFORM, &[]),
+        fx(ids::TRANSFORM, &[("position", Value::Vec2([0.25, 0.5])), ("anchor", Value::Vec2([0.25, 0.5]))]),
+        fx(ids::MOSAIC, &[("size", fl(1.0))]),
+        fx(ids::INVERT, &[("mix", fl(0.0))]),
+        fx(ids::DROP_SHADOW, &[("opacity", fl(0.0)), ("softness", fl(30.0))]),
+    ];
+    for e in &cases {
+        let out = env.effect(e, &input, 1.0);
+        assert!(out.px == img.px, "{} at neutral settings changed the picture by {}", e.kind, out.max_diff(&img));
+    }
+}
