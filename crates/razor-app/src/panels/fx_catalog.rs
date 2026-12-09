@@ -147,7 +147,7 @@ pub fn entry(id: &str) -> Option<Entry> {
         "razor.audio.chorus" | "razor.audio.flanger" | "razor.audio.phaser" => e(AudioEffects, "Modulation", Preview::None),
         "razor.audio.reverb" | "razor.audio.delay" | "razor.audio.stereo_width" => e(AudioEffects, "Space", Preview::None),
         "razor.audio.saturation" | "razor.audio.bitcrusher" => e(AudioEffects, "Character", Preview::None),
-        "razor.audio.gain" | "razor.audio.mono" | "razor.audio.loudness_match" => e(AudioEffects, "Utility", Preview::None),
+        "razor.audio.gain" | "razor.audio.channels" | "razor.audio.mono" | "razor.audio.loudness_match" => e(AudioEffects, "Utility", Preview::None),
         "razor.audio.enhance_speech" | "razor.audio.isolate_voice" => e(AudioEffects, "AI (Helper)", Preview::None),
         _ => return None,
     };

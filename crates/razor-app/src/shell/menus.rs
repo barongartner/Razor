@@ -285,7 +285,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             let ranged = matches!(cx.source, Some((_, Some(i), Some(o))) if o > i);
             b.cmd("Make Subclip", MenuCmd::MakeSubclip, ranged);
             b.sep();
-            b.todo("Audio Channels...");
+            b.cmd("Audio Channels...", MenuCmd::Item(crate::items::Cmd::AudioChannels), has_sel && !busy);
             let (pics, fitted, differs) = crate::items::frame_size_state(cx);
             b.push("Scale to Frame Size", (pics && !busy).then_some(MenuCmd::Item(crate::items::Cmd::ScaleToFrame(!fitted))), String::new(), Some(fitted));
             b.cmd("Set to Frame Size", MenuCmd::Item(crate::items::Cmd::SetToFrame), differs && !busy);

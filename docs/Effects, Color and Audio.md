@@ -66,7 +66,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 
 ### Everything at a glance
 
-120 entries in the registry.
+121 entries in the registry.
 
 | Name | Id | Section | Helper pass |
 |---|---|---|---|
@@ -160,6 +160,7 @@ These are part of Razor but aren't effects, so they don't appear in the tables:
 | Bokeh | `razor.extra_gen.bokeh` | Generators |  |
 | Grid | `razor.extra_gen.grid` | Generators |  |
 | Gain | `razor.audio.gain` | Audio effects |  |
+| Audio Channels | `razor.audio.channels` | Audio effects |  |
 | Parametric EQ | `razor.audio.eq` | Audio effects |  |
 | Compressor | `razor.audio.compressor` | Audio effects |  |
 | Limiter | `razor.audio.limiter` | Audio effects |  |
@@ -1395,6 +1396,16 @@ Plain gain in dB.
 | Setting | Default | Range | Keyframes | What it does |
 |---|---|---|---|---|
 | Gain | 0 | -96 to 24 dB | yes |  |
+
+#### Audio Channels
+
+`razor.audio.channels`, Audio
+
+Which source channels the clip plays (Clip > Audio Channels): stereo as recorded, left or right on both sides (one mic per channel), mono (both summed) or swap.
+
+| Setting | Default | Range | Keyframes | What it does |
+|---|---|---|---|---|
+| Channels | stereo | stereo, left, right, mono, swap | no | stereo, left, right, mono or swap. |
 
 #### Parametric EQ
 

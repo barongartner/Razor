@@ -56,6 +56,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "razor.volume",
     "razor.pan",
     "razor.audio.gain",
+    "razor.audio.channels",
     "razor.audio.eq",
     "razor.audio.compressor",
     "razor.audio.limiter",
@@ -98,6 +99,7 @@ pub fn make_builtin(kind: &str, rate: f64, channels: usize, max_block: usize) ->
         "razor.volume" => Box::new(Volume::new("level", rate)),
         "razor.audio.gain" => Box::new(Volume::new("gain", rate)),
         "razor.pan" => Box::new(Pan::default()),
+        "razor.audio.channels" => Box::new(Channels),
         "razor.audio.eq" => Box::new(Eq::new(rate, channels)),
         "razor.audio.compressor" => Box::new(Compressor::new(rate, channels)),
         "razor.audio.limiter" => Box::new(Limiter::new(rate, channels)),
@@ -385,6 +387,33 @@ impl Processor for Pan {
     }
 }
 
+/// `razor.audio.channels`: which source channels play (Clip > Audio Channels). Works on the
+/// first two channels; anything else passes through.
+pub struct Channels;
+
+impl Processor for Channels {
+    fn process(&mut self, e: &EffectInstance, _ctx: &Ctx, buf: &mut Planar) {
+        if buf.channels < 2 {
+            return;
+        }
+        let mode = crate::dsp::ps(e, "mode", "stereo");
+        let (l, r) = buf.pair_mut(0, 1);
+        match mode {
+            "left" => r.copy_from_slice(l),
+            "right" => l.copy_from_slice(r),
+            "mono" => {
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    let m = 0.5 * (*a + *b);
+                    *a = m;
+                    *b = m;
+                }
+            }
+            "swap" => l.swap_with_slice(r),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +436,26 @@ mod tests {
         for id in IMPLEMENTED {
             assert!(registry::get(id).is_some(), "{id} not registered");
             assert!(!registry::is_prerendered_audio(id), "{id} is pre-rendered by razor-enhance; don't also process it live");
+        }
+    }
+
+    #[test]
+    fn channels_map_left_right_mono_and_swap() {
+        let d = registry::get("razor.audio.channels").unwrap();
+        let mut e = d.instantiate(razor_core::EffectId(1));
+        let ctx = Ctx { rate: 48000.0, t: razor_core::Time::ZERO };
+        let run = |e: &EffectInstance| {
+            let mut b = Planar::new(2, 4);
+            b.set_len(2, 4);
+            b.ch_mut(0).copy_from_slice(&[1.0, 1.0, 1.0, 1.0]);
+            b.ch_mut(1).copy_from_slice(&[0.0, 0.5, 0.0, 0.5]);
+            Channels.process(e, &ctx, &mut b);
+            (b.ch(0)[1], b.ch(1)[1])
+        };
+        assert_eq!(run(&e), (1.0, 0.5));
+        for (m, want) in [("left", (1.0, 1.0)), ("right", (0.5, 0.5)), ("mono", (0.75, 0.75)), ("swap", (0.5, 1.0))] {
+            e.params.insert("mode".into(), Param::new(Value::Choice(m.into())));
+            assert_eq!(run(&e), want, "{m}");
         }
     }
 

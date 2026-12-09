@@ -2,6 +2,8 @@
 //! without a mouse. Returns a step to run again next frame while something is still working.
 //!
 //! - `rename:<name>`: type `<name>` into the open Rename dialog and press Rename
+//! - `channels:<stereo|left|right|mono|swap|dual>`: pick that in the open Audio Channels
+//!   dialog and press OK
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -18,6 +20,13 @@ pub fn run(app: &mut RazorApp, step: &str, _ctx: &egui::Context) -> Option<Strin
             }
             None => eprintln!("script: the Rename dialog isn't open"),
         },
+        "channels" => {
+            if app.items.channels.open.is_none() {
+                eprintln!("script: the Audio Channels dialog isn't open");
+            } else if channels::apply(app, arg) {
+                app.items.channels.open = None;
+            }
+        }
         "rename-target" => {
             let s = app.cx.sequence();
             let t = match arg.split_once(':').map(|x| x.0).unwrap_or(arg) {

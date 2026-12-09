@@ -62,6 +62,8 @@
 //!   out again for a new canvas
 //! - `source_marks.rs`: source monitor in and out marks per media file
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
+//! - `channels.rs`: Audio Channels (stereo, left, right, mono, swap as the clip's
+//!   `razor.audio.channels` effect) and dual mono (a linked right channel copy)
 //! - `frame_size.rs`: Scale to Frame Size (the transform's fit switch) and Set to Frame Size
 //!   (native size with Scale set to fit)
 //! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
@@ -73,6 +75,7 @@ mod bin_extras;
 mod holds;
 mod compare;
 mod extras;
+mod channels;
 mod folders;
 mod frame_size;
 mod index;
@@ -114,6 +117,7 @@ pub use auditions::*;
 pub use bin_extras::*;
 pub use holds::*;
 pub use captions::*;
+pub use channels::*;
 pub use compare::*;
 pub use cut::*;
 pub use edit3pt::*;
