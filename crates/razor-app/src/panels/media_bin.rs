@@ -417,7 +417,9 @@ impl MediaBin {
             ui.add_space(4.0);
             let (r, _) = ui.allocate_exact_size(vec2(14.0, ROW_H), Sense::hover());
             style::paint_icon(ui.painter(), r, Icon::Search, style::dim(ui));
-            let w = (ui.available_width() - 184.0).max(80.0);
+            // Room on the right for the count and view buttons, plus the size slider in
+            // thumbnail view (it used to draw over the search box).
+            let w = (ui.available_width() - if self.view == View::Grid { 190.0 } else { 184.0 }).max(80.0);
             let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(self.footage.hint()).font(style::small()).desired_width(w));
             self.footage.enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -429,6 +431,7 @@ impl MediaBin {
                     self.view = View::List;
                 }
                 if self.view == View::Grid {
+                    ui.spacing_mut().slider_width = 60.0;
                     ui.add(egui::Slider::new(&mut self.thumb, 84.0..=260.0).show_value(false)).on_hover_text("Thumbnail size");
                 }
                 if ui.available_width() > 48.0 {

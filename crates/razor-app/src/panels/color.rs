@@ -81,6 +81,18 @@ fn apply_adds(cx: &mut AppCtx, adds: &mut Vec<(ItemId, &'static str)>) {
     }
 }
 
+/// Add the looks effect already set to the picked look (one undo step), so the first click on
+/// a look shows it instead of adding the effect at "None".
+fn add_looks(cx: &mut AppCtx, adds: &mut Vec<(ItemId, &'static str, String)>) {
+    let seq = cx.seq;
+    for (item, kind, look) in adds.drain(..) {
+        cx.edit(&format!("Look: {}", style::pretty(&look)), |p| {
+            let e = p.add_effect(seq, item, kind, None)?;
+            p.set_param(seq, item, e, "look", Value::Choice(look.clone()), None)
+        });
+    }
+}
+
 fn no_clip(ui: &mut Ui) {
     style::empty_note(ui, "No clip to grade", "Select a video clip, or park the playhead over one.");
 }
@@ -295,6 +307,8 @@ impl ColorCurves {
 pub struct ColorTools {
     acts: Vec<ParamAction>,
     adds: Vec<(ItemId, &'static str)>,
+    /// A look picked on a clip without the looks effect: add it set to that look.
+    look_adds: Vec<(ItemId, &'static str, String)>,
     browse: Option<Browse>,
     lut_dir: PathBuf,
     luts: Option<Vec<PathBuf>>,
@@ -309,6 +323,7 @@ impl Default for ColorTools {
         ColorTools {
             acts: Vec::new(),
             adds: Vec::new(),
+            look_adds: Vec::new(),
             browse: None,
             lut_dir: PathBuf::from(r"F:\Space\Razor\LUTs"),
             luts: None,
@@ -382,6 +397,7 @@ impl Panel for ColorTools {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, cx));
         param_ui::apply_actions(cx, ui.ctx(), &mut self.acts, &mut self.browse);
         apply_adds(cx, &mut self.adds);
+        add_looks(cx, &mut self.look_adds);
         let seq = cx.seq;
         if std::mem::take(&mut self.copy) {
             if let Some(it) = cx.project.sequence(seq).and_then(|s| graded_item(s, cx)) {
@@ -433,7 +449,7 @@ impl ColorTools {
                                 let to = param_ui::with_value(&p, None, Value::Choice(c.to_string()), s.settings.rate);
                                 self.acts.push(ParamAction::Set { owner: Owner::Effect { item: item.id, effect: e.id }, name: "look".into(), change: Change::Commit { from: p, to }, label: format!("Look: {}", style::pretty(c)) });
                             }
-                            None => self.adds.push((item.id, ld.id)),
+                            None => self.look_adds.push((item.id, ld.id, c.to_string())),
                         }
                     }
                 }
@@ -560,6 +576,34 @@ impl Panel for Scopes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_look_click_sets_the_look() {
+        let mut cx = AppCtx::new(Project::new("t"));
+        let seq = cx.seq;
+        let v1 = cx.sequence().video_tracks[0].id;
+        let g = cx.project.new_effect("razor.gen.solid").unwrap();
+        let it = Item {
+            id: cx.project.alloc(),
+            name: "x".into(),
+            start: Time::ZERO,
+            duration: Time::from_secs(2.0),
+            kind: ItemKind::Generator(g),
+            effects: cx.project.intrinsic_effects(true, false),
+            enabled: true,
+            link: None,
+            group: None,
+            label: Label::None,
+            markers: vec![],
+        };
+        let id = cx.edit("a", |p| p.place_item(seq, v1, it, ops::PlaceMode::Overwrite)).unwrap();
+        let ld = color_effects().find(|d| d.params.iter().any(|p| p.name == "look" && p.hint == Hint::Choice)).unwrap();
+        let look = ld.param_desc("look").unwrap().choices.iter().find(|c| **c != "none").unwrap().to_string();
+        add_looks(&mut cx, &mut vec![(id, ld.id, look.clone())]);
+        let e = cx.sequence().item(id).unwrap().effect(ld.id).unwrap();
+        assert_eq!(e.params.get("look").map(|p| p.value.as_str().to_string()), Some(look));
+        assert_eq!(cx.history.undo_labels().count(), 2, "adding the look is one undo step");
+    }
 
     #[test]
     fn grade_copies_with_fresh_ids() {
