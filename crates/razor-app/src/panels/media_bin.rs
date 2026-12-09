@@ -6,6 +6,7 @@
 
 use super::dialogs::{self, Pending};
 use super::edit;
+use super::analysis_status;
 use super::hooks::Picture;
 use super::style::{self, Icon, ROW_H};
 use super::MediaDrag;
@@ -278,59 +279,41 @@ fn audio_text(m: &MediaItem) -> String {
     }
 }
 
-fn analysis_letter(k: AnalysisKind) -> Option<&'static str> {
-    Some(match k {
-        AnalysisKind::Transcript => "T",
-        AnalysisKind::Silences => "S",
-        AnalysisKind::Scenes => "C",
-        AnalysisKind::Beats => "B",
-        AnalysisKind::Loudness => "L",
-        _ => return None,
-    })
+/// The proxy and analysis glyph, left-aligned in `r` under the Status header.
+/// Returns the hover card's lines and the area that shows the card.
+fn paint_status(ui: &Ui, r: Rect, m: &MediaItem, cx: &AppCtx) -> (Vec<analysis_status::Line>, Rect) {
+    let g = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 8.0), vec2(16.0, 16.0));
+    (analysis_status::paint(ui, g, m, cx.panels.hooks.analysis.as_deref()), g.expand(3.0))
 }
 
-/// Proxy and analysis badges, right-aligned in `r`. Returns the tooltip text.
-fn paint_status(ui: &Ui, r: Rect, m: &MediaItem) -> String {
-    let p = ui.painter();
-    let mut x = r.left() + 2.0;
-    let mut tip = String::new();
-    let badge = |x: &mut f32, txt: &str, c: Color32| {
-        let w = 12.0 + 5.0 * (txt.len() as f32 - 1.0);
-        let b = Rect::from_min_size(pos2(*x, r.center().y - 6.5), vec2(w, 13.0));
-        p.rect_stroke(b, 3.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
-        p.text(b.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(9.0), c);
-        *x += w + 2.0;
-    };
-    if let Some(px) = &m.proxy {
-        badge(&mut x, "P", style::job_color(px.status));
-        tip.push_str(&format!("Proxy {}x{}: {:?}\n", px.width, px.height, px.status));
+/// Show the analysis card while the pointer is on the status glyph.
+fn status_card(resp: egui::Response, m: &MediaItem, lines: &[analysis_status::Line], hot: Rect) -> egui::Response {
+    if resp.hover_pos().map(|p| hot.contains(p)).unwrap_or(false) {
+        resp.on_hover_ui_at_pointer(|ui| analysis_status::card(ui, m, lines))
+    } else {
+        resp
     }
-    for (k, a) in &m.analysis {
-        if let Some(l) = analysis_letter(*k) {
-            badge(&mut x, l, style::job_color(a.status));
-        }
-        tip.push_str(&format!("{k:?}: {:?}{}\n", a.status, a.error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default()));
-    }
-    if m.offline {
-        badge(&mut x, "OFF", style::BAD);
-        tip.push_str("File is missing: relink it\n");
-    }
-    tip
 }
 
-/// Which of `COLS` fit next to a readable name column, most useful first.
-pub fn visible_columns(width: f32) -> [bool; 7] {
-    const PRIORITY: [usize; 7] = [0, 6, 1, 2, 5, 3, 4];
-    const NAME_MIN: f32 = 150.0;
+/// Which of `COLS` fit next to a name column at least `name_min` wide (the widest name in
+/// view, within limits), most useful first. Status comes first: it's one glyph wide.
+pub fn visible_columns(width: f32, name_min: f32) -> [bool; 7] {
+    const PRIORITY: [usize; 7] = [6, 0, 1, 2, 5, 3, 4];
     let mut show = [false; 7];
     let mut used = 0.0;
     for i in PRIORITY {
-        if NAME_MIN + used + COLS[i].2 + 8.0 <= width {
+        if name_min + used + COLS[i].2 + 8.0 <= width {
             show[i] = true;
             used += COLS[i].2;
         }
     }
     show
+}
+
+/// What the name column asks for: the widest name among the first rows plus the label stripe
+/// and kind glyph in front of it, between 120 and 260 so a long name can't starve the rest.
+fn name_min(name_widths: impl Iterator<Item = f32>) -> f32 {
+    (name_widths.fold(0.0f32, f32::max) + 24.0 + 12.0).clamp(120.0, 260.0)
 }
 
 const COLS: [(SortCol, &str, f32); 7] = [
@@ -340,7 +323,7 @@ const COLS: [(SortCol, &str, f32); 7] = [
     (SortCol::Codec, "Codec", 60.0),
     (SortCol::Audio, "Audio", 66.0),
     (SortCol::Rating, "Rating", 46.0),
-    (SortCol::Status, "Status", 74.0),
+    (SortCol::Status, "Status", 48.0),
 ];
 
 impl Panel for MediaBin {
@@ -409,10 +392,10 @@ impl Panel for MediaBin {
                 let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("media_drag_tag"));
                 let p = ui.ctx().layer_painter(layer);
                 let txt = if d.media.len() == 1 { cx.project.media(d.media[0]).map(|m| m.name.clone()).unwrap_or_default() } else { format!("{} clips", d.media.len()) };
-                let g = p.layout_no_wrap(txt, style::small(), Color32::WHITE);
+                let g = p.layout_no_wrap(txt, style::small(), crate::theme::TEXT_ON_ACCENT);
                 let r = Rect::from_min_size(pos + vec2(14.0, 10.0), g.size() + vec2(10.0, 6.0));
                 p.rect_filled(r, 3.0, style::ACCENT);
-                p.galley(r.min + vec2(5.0, 3.0), g, Color32::WHITE);
+                p.galley(r.min + vec2(5.0, 3.0), g, crate::theme::TEXT_ON_ACCENT);
             }
         }
         self.apply(cx);
@@ -649,7 +632,7 @@ impl MediaBin {
         ui.add_enabled_ui(jobs, |ui| {
             ui.menu_button("Analyze on Helper", |ui| {
                 for k in [AnalysisKind::Transcript, AnalysisKind::Silences, AnalysisKind::Scenes, AnalysisKind::Beats, AnalysisKind::Loudness] {
-                    if ui.button(format!("{k:?}")).clicked() {
+                    if ui.button(analysis_status::kind_name(k)).clicked() {
                         self.acts.push(Act::Analyze(ids.clone(), k));
                         ui.close();
                     }
@@ -692,7 +675,8 @@ impl MediaBin {
     fn list(&mut self, ui: &mut Ui, cx: &AppCtx) {
         let rate = cx.sequence().settings.rate;
         let w = ui.available_width();
-        let show = visible_columns(w);
+        let widths = self.rows.iter().take(200).filter_map(|&i| cx.project.media.get(i)).map(|m| ui.painter().layout_no_wrap(m.name.clone(), style::small(), Color32::WHITE).size().x);
+        let show = visible_columns(w, name_min(widths));
         let fixed: f32 = COLS.iter().zip(show).filter(|(_, on)| *on).map(|(c, _)| c.2).sum();
         let name_w = (w - fixed - 8.0).max(120.0);
         // Header.
@@ -805,8 +789,8 @@ impl MediaBin {
                 // Status always gets drawn (it's the proxy and analysis state); when its column
                 // doesn't fit it overlays the end of the name cell.
                 let st_x = if show[6] { x } else { rect.left() + name_w - COLS[6].2 };
-                let tip = paint_status(ui, Rect::from_min_size(pos2(st_x, rect.top()), vec2(COLS[6].2, row_h)), m);
-                let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+                let (lines, hot) = paint_status(ui, Rect::from_min_size(pos2(st_x, rect.top()), vec2(COLS[6].2, row_h)), m, cx);
+                let resp = status_card(resp, m, &lines, hot);
                 self.row_interact(ui, cx, &resp, m);
                 resp.context_menu(|ui| self.media_menu(ui, cx, m));
             }
@@ -895,12 +879,12 @@ impl MediaBin {
                         let g = p.layout_no_wrap(m.name.clone(), style::small(), col);
                         p.with_clip_rect(name_r).galley(name_r.min, g, col);
                         let st = Rect::from_min_size(pos2(rect.left() - 2.0, name_r.bottom()), vec2(tile_w, 15.0));
-                        let tip = paint_status(ui, st, m);
+                        let (lines, hot) = paint_status(ui, st, m, cx);
                         if m.rating != Rating::None {
                             let rr = Rect::from_center_size(pos2(rect.right() - 8.0, st.center().y), vec2(12.0, 12.0));
                             style::paint_icon(p, rr, if m.rating == Rating::Favorite { Icon::Star } else { Icon::Reject }, if m.rating == Rating::Favorite { style::WARN } else { style::BAD });
                         }
-                        let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+                        let resp = status_card(resp, m, &lines, hot);
                         self.row_interact(ui, cx, &resp, m);
                         resp.context_menu(|ui| self.media_menu(ui, cx, m));
                     }
@@ -1089,10 +1073,20 @@ mod tests {
 
     #[test]
     fn columns_drop_by_priority() {
-        assert_eq!(visible_columns(2000.0), [true; 7]);
-        let narrow = visible_columns(150.0 + 84.0 + 74.0 + 10.0);
-        assert_eq!(narrow, [true, false, false, false, false, false, true], "duration and status first");
-        assert_eq!(visible_columns(100.0), [false; 7]);
+        assert_eq!(visible_columns(2000.0, 150.0), [true; 7]);
+        let narrow = visible_columns(150.0 + 84.0 + 48.0 + 10.0, 150.0);
+        assert_eq!(narrow, [true, false, false, false, false, false, true], "status and duration first");
+        assert_eq!(visible_columns(100.0, 150.0), [false; 7]);
+        // A longer name keeps its room and pushes optional columns out instead.
+        let long = visible_columns(150.0 + 84.0 + 48.0 + 10.0, 200.0);
+        assert_eq!(long, [false, false, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn name_column_fits_the_widest_name() {
+        assert_eq!(name_min([40.0, 70.0].into_iter()), 120.0);
+        assert_eq!(name_min([180.0].into_iter()), 216.0);
+        assert_eq!(name_min([900.0].into_iter()), 260.0);
     }
 
     #[test]

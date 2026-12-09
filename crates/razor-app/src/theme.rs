@@ -50,7 +50,11 @@ pub const ACCENT_HOVER: Color32 = hex(0xF7BA5C);
 pub const ACCENT_DEEP: Color32 = hex(0xD9922A);
 pub const ACCENT_MUTED: Color32 = hex(0x392E20);
 pub const DANGER: Color32 = hex(0xF0453F);
+/// `status.error` as text: brighter so it reads on dark panels.
+pub const DANGER_TEXT: Color32 = hex(0xFF6B64);
 pub const OK: Color32 = hex(0x3CCB6E);
+/// `status.info`: helper job running, tips.
+pub const INFO: Color32 = hex(0x6FA8FF);
 /// Snap line: ice blue so it never reads as the playhead.
 pub const SNAP: Color32 = hex(0x7CD8FF);
 /// Claude's color: clips the Ask AI panel touched.
@@ -272,7 +276,7 @@ pub fn apply(ctx: &egui::Context) {
         v.selection.bg_fill = alpha(ACCENT, 0.35);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         v.warn_fg_color = hex(0xE8D13A);
-        v.error_fg_color = hex(0xFF6B64);
+        v.error_fg_color = DANGER_TEXT;
         v.grid.striped = true;
         v.slider_trailing_fill = true;
         v.indent_has_left_vline = false;

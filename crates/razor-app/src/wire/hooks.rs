@@ -493,6 +493,21 @@ impl AnalysisJobs for AnalysisHook {
     fn make_proxy(&mut self, media: MediaId) {
         self.0.submit(media, JobKind::Proxy);
     }
+    fn progress(&self, media: MediaId, kind: Option<AnalysisKind>) -> Option<f32> {
+        let want = match kind {
+            None => JobKind::Proxy,
+            Some(k) => job_kind(k)?,
+        };
+        let found = std::cell::Cell::new(None);
+        self.0.queue.any(|j| {
+            let hit = j.media.id == media && std::mem::discriminant(&j.kind) == std::mem::discriminant(&want) && !j.state.is_finished();
+            if hit {
+                found.set(Some(j.progress.clamp(0.0, 1.0)));
+            }
+            hit
+        });
+        found.get()
+    }
 }
 
 // ---- transcripts --------------------------------------------------------------------------

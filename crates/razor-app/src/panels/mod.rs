@@ -17,6 +17,7 @@
 pub mod bin_project;
 pub mod hooks;
 
+mod analysis_status;
 mod ask_ai;
 mod captions;
 mod color;
