@@ -878,7 +878,8 @@ impl MediaBin {
                         let col = if m.offline { style::BAD } else { style::text(ui) };
                         let g = p.layout_no_wrap(m.name.clone(), style::small(), col);
                         p.with_clip_rect(name_r).galley(name_r.min, g, col);
-                        let st = Rect::from_min_size(pos2(rect.left() - 2.0, name_r.bottom()), vec2(tile_w, 15.0));
+                        // paint_status insets its glyph 6 px; this lines it up with the name.
+                        let st = Rect::from_min_size(pos2(rect.left() - 6.0, name_r.bottom()), vec2(tile_w, 16.0));
                         let (lines, hot) = paint_status(ui, st, m, cx);
                         if m.rating != Rating::None {
                             let rr = Rect::from_center_size(pos2(rect.right() - 8.0, st.center().y), vec2(12.0, 12.0));
