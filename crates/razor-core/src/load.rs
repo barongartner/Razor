@@ -562,7 +562,7 @@ fn salvage_media(v: &Value, dropped: &mut Vec<String>) -> Result<crate::media::M
     m.markers = list(kids.get("markers"), "marker", &ctx, dropped);
     if let Some(Value::Object(a)) = kids.get("analysis") {
         for (k, x) in a {
-            // A kind of analysis this build doesn't have is an unknown field (kept), not damage.
+            // A kind of analysis this build doesn't have shows up as an unknown field.
             if read::<crate::media::AnalysisKind>(&Value::String(k.clone())).is_err() {
                 continue;
             }
@@ -685,6 +685,13 @@ fn salvage_project(v: &Value, version: u32, dropped: &mut Vec<String>) -> Projec
     p
 }
 
+/// True when `out` with `fields` put back still reads as a project.
+fn reads_with(out: &Value, fields: &[UnknownField]) -> bool {
+    let mut v = out.clone();
+    UnknownFields(fields.to_vec()).merge_into(&mut v);
+    serde_json::from_value::<Project>(v).is_ok()
+}
+
 impl Project {
     /// Load project JSON robustly. See the module docs. Errors only when there's nothing to
     /// open: not JSON at all, not a project, a newer format (unless `allow_newer`), or unknown
@@ -727,11 +734,22 @@ impl Project {
         let mut p = salvage_project(&v, version, &mut rep.dropped);
 
         let out = serde_json::to_value(&p).unwrap_or(Value::Null);
-        let unknown = find_unknown(&v, &out);
-        rep.unknown_fields = unknown.iter().map(|u| u.describe()).collect();
+        let mut unknown = find_unknown(&v, &out);
         if opts.unknown == UnknownPolicy::Reject && !unknown.is_empty() {
-            return Err(LoadError::UnknownFields(rep.unknown_fields));
+            return Err(LoadError::UnknownFields(unknown.iter().map(|u| u.describe()).collect()));
         }
+        // Keep only what the model can carry: a key inside a map with a fixed set of keys (an
+        // analysis kind this build doesn't have) would make the saved file unreadable here.
+        if !unknown.is_empty() && !reads_with(&out, &unknown) {
+            unknown.retain(|f| {
+                let ok = reads_with(&out, std::slice::from_ref(f));
+                if !ok {
+                    rep.dropped.push(format!("{} (from a newer Razor; this one can't keep it)", f.describe()));
+                }
+                ok
+            });
+        }
+        rep.unknown_fields = unknown.iter().map(|u| u.describe()).collect();
         p.unknown = UnknownFields(unknown);
 
         if opts.repair {

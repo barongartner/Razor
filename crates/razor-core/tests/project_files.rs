@@ -117,7 +117,6 @@ fn unknown_fields_survive_a_round_trip() {
     let media = original.media[0].id.0;
     let mut want = vec![
         "cloud_sync".to_string(),
-        format!("media[id {media}].analysis.depth"),
         format!("media[id {media}].info.video.hdr_metadata"),
         format!("sequences[id {seq}].color_space"),
         format!("sequences[id {seq}].video_tracks[id {}].items[id {first}].glow", original.sequences[0].video_tracks[0].id.0),
@@ -125,13 +124,16 @@ fn unknown_fields_survive_a_round_trip() {
     ];
     want.sort();
     assert_eq!(names, want);
-    assert!(rep.repaired.is_empty() && rep.dropped.is_empty(), "{:?}", rep.lines());
+    assert!(rep.repaired.is_empty(), "{:?}", rep.lines());
+    // An analysis kind this build doesn't have can't be carried (the analysis map only takes
+    // known kinds): it's reported as dropped instead of breaking the next load.
+    assert_eq!(rep.dropped, [format!("media[id {media}].analysis.depth (from a newer Razor; this one can't keep it)")]);
 
     // Saved back, every one is still there.
     let saved: Value = serde_json::from_str(&p.to_json()).unwrap();
     assert_eq!(saved["cloud_sync"]["account"], 7);
     assert_eq!(saved["sequences"][0]["color_space"], "rec2020");
-    assert_eq!(saved["media"][0]["analysis"]["depth"]["status"], "done");
+    assert!(saved["media"][0]["analysis"].get("depth").is_none());
     assert_eq!(saved["media"][0]["info"]["video"]["hdr_metadata"]["max_cll"], 1000);
 
     // Edits move things around: the field follows its clip by id; a deleted clip takes its
@@ -147,7 +149,7 @@ fn unknown_fields_survive_a_round_trip() {
     assert_eq!(kept["glow"], 0.25);
     // And it reloads with the same unknown fields minus the deleted clip's.
     let (_, rep2) = Project::load_robust(&p.to_json(), &LoadOptions::default()).unwrap();
-    assert_eq!(rep2.unknown_fields.len(), 5);
+    assert_eq!(rep2.unknown_fields.len(), 4);
 }
 
 #[test]
