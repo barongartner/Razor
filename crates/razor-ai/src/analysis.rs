@@ -42,6 +42,8 @@ pub struct Beats {
     pub beats: Vec<f64>,
     pub downbeats: Vec<f64>,
     pub bpm: Option<f64>,
+    /// 0..1 when the analysis reports it; below about 0.3 the grid is not a steady pulse.
+    pub confidence: Option<f64>,
 }
 
 const FLICKS: f64 = FLICKS_PER_SECOND as f64;
@@ -238,7 +240,8 @@ pub fn parse_beats(v: &Value) -> Option<Beats> {
         .unwrap_or_default();
     downbeats.sort_by(f64::total_cmp);
     let bpm = ["bpm", "tempo"].iter().find_map(|k| v.get(*k).and_then(|x| x.as_f64()));
-    Some(Beats { beats, downbeats, bpm })
+    let confidence = v.get("confidence").and_then(|x| x.as_f64());
+    Some(Beats { beats, downbeats, bpm, confidence })
 }
 
 pub fn parse_loudness(v: &Value) -> Option<Loudness> {
@@ -257,7 +260,7 @@ pub fn parse_loudness(v: &Value) -> Option<Loudness> {
     };
     let mut l = Loudness {
         integrated_lufs: num(&["integrated_lufs", "integrated", "input_i", "i", "lufs"]),
-        range_lu: num(&["range_lu", "lra", "loudness_range", "input_lra"]),
+        range_lu: num(&["range_lu", "lra", "loudness_range", "input_lra", "range"]),
         true_peak_db: num(&["true_peak_db", "true_peak", "tp", "input_tp", "peak_db"]),
         series: Vec::new(),
     };
@@ -274,10 +277,15 @@ pub fn parse_loudness(v: &Value) -> Option<Loudness> {
                     l.series.push((t, y));
                 }
             } else if let Some(y) = x.as_f64() {
-                // Plain list: assume the analysis default of one value per 0.1 s unless the file
-                // says otherwise.
-                let step = v.get("interval").or_else(|| v.get("step")).and_then(|s| s.as_f64()).unwrap_or(0.1);
-                l.series.push((i as f64 * step, y));
+                // Plain list. razor-analysis writes `step` and value i covers the window ending at
+                // (i + 1) * step; other writers give `interval` starting at 0 (default 0.1 s).
+                match v.get("step").and_then(|s| s.as_f64()) {
+                    Some(step) => l.series.push(((i + 1) as f64 * step, y)),
+                    None => {
+                        let step = v.get("interval").and_then(|s| s.as_f64()).unwrap_or(0.1);
+                        l.series.push((i as f64 * step, y));
+                    }
+                }
             }
         }
     }
@@ -482,6 +490,29 @@ mod tests {
         let l = parse_loudness(&json!({"input_i": "-18.2", "input_lra": 6.1, "input_tp": -1.5, "short_term": [-20.0, -19.0]})).unwrap();
         assert_eq!(l.integrated_lufs, Some(-18.2));
         assert_eq!(l.series, vec![(0.0, -20.0), (0.1, -19.0)]);
+    }
+
+    /// The exact shapes razor-analysis writes (razor_analysis::formats, version 1).
+    #[test]
+    fn razor_analysis_formats() {
+        let t = json!({"version": 1, "model": "small.en", "language": "en", "language_prob": 1.0, "duration": 61.2,
+            "segments": [{"start": 0.0, "end": 4.1, "text": "Hello there.", "no_speech_prob": 0.01,
+                "words": [{"start": 0.0, "end": 0.42, "text": "Hello", "prob": 0.98}, {"start": 0.5, "end": 0.9, "text": "there.", "prob": 0.9}]}]});
+        let t = parse_transcript(&t).unwrap();
+        assert_eq!(t.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["Hello", "there."]);
+        let s = json!({"version": 1, "threshold_db": -40.0, "min_duration": 0.3, "noise_floor_db": -60.0, "speech_level_db": -20.0,
+            "ranges": [{"start": 1.0, "end": 2.0, "level_db": -55.0}], "level_step": 0.01, "levels": [-20.0, -60.0], "duration": 4.0});
+        assert_eq!(parse_ranges(&s).unwrap(), vec![(1.0, 2.0)]);
+        let sc = json!({"version": 1, "threshold": 10.0, "cuts": [{"t": 3.2, "score": 40.0}], "candidates": [{"t": 1.0, "score": 4.0}, {"t": 3.2, "score": 40.0}], "duration": 9.0, "frames": 270});
+        assert_eq!(parse_scenes(&sc).unwrap(), vec![3.2]);
+        let b = json!({"version": 1, "bpm": 128.0, "confidence": 0.8, "beats_per_bar": 4, "beats": [0.1, 0.57], "downbeats": [0.1], "onsets": [0.1, 0.3], "duration": 5.0});
+        let b = parse_beats(&b).unwrap();
+        assert_eq!((b.bpm, b.confidence, b.beats.len()), (Some(128.0), Some(0.8), 2));
+        let l = json!({"version": 1, "integrated": -16.5, "range": 7.2, "sample_peak_db": -1.0, "true_peak_db": -0.7, "max_momentary": -9.0,
+            "max_short_term": -11.0, "step": 0.1, "short_term": [-18.0, -17.0], "momentary": [-15.0], "duration": 5.0});
+        let l = parse_loudness(&l).unwrap();
+        assert_eq!((l.integrated_lufs, l.range_lu, l.true_peak_db), (Some(-16.5), Some(7.2), Some(-0.7)));
+        assert_eq!(l.series, vec![(0.1, -18.0), (0.2, -17.0)]);
     }
 
     #[test]

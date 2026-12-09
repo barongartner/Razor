@@ -457,7 +457,7 @@ pub(crate) fn find_beats(ctx: &Ctx, args: J) -> Result<Reply, String> {
         let v = load(ctx, &p, id, AnalysisKind::Beats)?.ok_or_else(|| format!("{id} has no beat analysis yet"))?;
         let b = analysis::parse_beats(&v).ok_or("beat file has no beats I can read")?;
         return Ok(Reply::json(json!({
-            "media": id.to_string(), "times": "source seconds", "bpm": b.bpm,
+            "media": id.to_string(), "times": "source seconds", "bpm": b.bpm, "confidence": b.confidence,
             "beats": b.beats.iter().copied().filter(|t| keep(*t)).map(r3).collect::<Vec<_>>(),
             "downbeats": b.downbeats.iter().copied().filter(|t| keep(*t)).map(r3).collect::<Vec<_>>(),
         })));
@@ -473,7 +473,14 @@ pub(crate) fn find_beats(ctx: &Ctx, args: J) -> Result<Reply, String> {
             v.sort_by(f64::total_cmp);
             v
         };
-        out.push(json!({"item": x.item.to_string(), "media": x.media.to_string(), "bpm": b.bpm.map(|v| r3(v * x.rate)), "beats": map(&b.beats), "downbeats": map(&b.downbeats)}));
+        let mut o = json!({"item": x.item.to_string(), "media": x.media.to_string(), "bpm": b.bpm.map(|v| r3(v * x.rate)), "beats": map(&b.beats), "downbeats": map(&b.downbeats)});
+        if let Some(c) = b.confidence {
+            o["confidence"] = json!(r3(c));
+            if c < 0.3 {
+                o["warning"] = json!("low confidence: no steady pulse, don't trust this grid");
+            }
+        }
+        out.push(o);
     }
     if out.is_empty() {
         return Ok(Reply::text("no audio on this sequence has beat analysis yet (list_media shows analysis status)"));

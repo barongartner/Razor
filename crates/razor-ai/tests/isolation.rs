@@ -31,7 +31,7 @@ fn editor_claude_sees_none_of_barons_setup() {
     let (runner, rx) = Runner::new(cfg);
     runner.send(PROBE, None).unwrap();
     let mut text = String::new();
-    loop {
+    let context_tokens = loop {
         match rx.recv_timeout(Duration::from_secs(180)).expect("no answer in 3 minutes") {
             AiEvent::Session { id, model, razor_tools, mcp_status } => println!("session {id}, model {model}, razor tools {razor_tools}, mcp [{mcp_status}]"),
             AiEvent::Text(t) => text.push_str(&t),
@@ -47,12 +47,12 @@ fn editor_claude_sees_none_of_barons_setup() {
                     s.wall_ms,
                     s.first_output_ms
                 );
-                break;
+                break s.input_tokens + s.cache_read_tokens + s.cache_write_tokens;
             }
             AiEvent::Error(e) => panic!("run failed: {e}"),
             _ => {}
         }
-    }
+    };
     runner.shutdown();
     // What Claude Code says it loaded.
     std::thread::sleep(Duration::from_millis(500));
@@ -68,7 +68,14 @@ fn editor_claude_sees_none_of_barons_setup() {
             }
         }
     }
-    let upper = text.to_uppercase();
-    assert!(upper.contains("NONE"), "something leaked into the context: {text}");
-    assert!(!text.contains("Baron"), "the editor Claude knows Baron's name, so his CLAUDE.md or memory leaked: {text}");
+    // Claude Code always adds a short reminder (the date) and an SDK line before the custom
+    // prompt, so the probe may quote those. What must not be there: his CLAUDE.md and memory
+    // (thousands of tokens each, and they name him), hooks, skills or plugins.
+    for leak in ["Baron", "Atlas", "Laneway", "Mustangs", "MEMORY", "Operating Manual", "bus_hook"] {
+        assert!(!text.contains(leak), "{leak} reached the editor Claude: {text}");
+    }
+    let budget = if std::env::var("RAZOR_ISO_APPEND").is_ok() { 40_000 } else { 3_000 };
+    assert!(context_tokens < budget, "context is {context_tokens} tokens; something big was loaded");
+    assert!(log.contains("Registered 0 hooks") || !log.contains("Registered"), "user hooks were registered");
+    assert!(!log.contains("bus_hook"), "Baron's bus hook ran");
 }

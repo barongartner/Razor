@@ -272,12 +272,37 @@ pub fn schema<T: JsonSchema>() -> Arc<Map<String, J>> {
     });
     let schema = settings.into_generator().into_root_schema_for::<T>();
     let mut v = serde_json::to_value(schema).expect("schema serializes");
+    // Optional fields are simply left out, so `null` alternatives are noise: drop them.
     fn strip(v: &mut J) {
         match v {
             J::Object(o) => {
                 for k in ["format", "title", "$schema"] {
                     if o.get(k).map(|x| x.is_string()).unwrap_or(false) {
                         o.remove(k);
+                    }
+                }
+                if o.get("default").map(|d| d.is_null()).unwrap_or(false) {
+                    o.remove("default");
+                }
+                if let Some(J::Array(types)) = o.get_mut("type") {
+                    types.retain(|t| t != "null");
+                    if types.len() == 1 {
+                        let t = types.remove(0);
+                        o.insert("type".into(), t);
+                    }
+                }
+                if let Some(J::Array(e)) = o.get_mut("enum") {
+                    e.retain(|x| !x.is_null());
+                }
+                if let Some(J::Array(any)) = o.get_mut("anyOf") {
+                    any.retain(|s| s.get("type").map(|t| t != "null").unwrap_or(true));
+                    if any.len() == 1 {
+                        if let Some(J::Object(only)) = any.pop() {
+                            o.remove("anyOf");
+                            for (k, x) in only {
+                                o.entry(k).or_insert(x);
+                            }
+                        }
                     }
                 }
                 for (_, x) in o.iter_mut() {

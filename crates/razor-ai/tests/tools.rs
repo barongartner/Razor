@@ -52,11 +52,15 @@ fn schemas_are_complete_objects() {
         assert_eq!(t.input_schema.get("type").and_then(|x| x.as_str()), Some("object"), "{}", t.name);
         assert!(!schema.contains("$ref"), "{} schema has refs: {schema}", t.name);
         assert!(!schema.contains("\"format\""), "{} schema has format", t.name);
+        assert!(!schema.contains("null"), "{} schema still has null alternatives: {schema}", t.name);
         assert!(t.description.as_ref().map(|d| d.len() > 40).unwrap_or(false), "{} needs a real description", t.name);
         // No em or en dashes anywhere Claude reads.
         assert!(!schema.contains('\u{2014}') && !schema.contains('\u{2013}'));
     }
     println!("{} tools, {} bytes of schema and description", list.len(), total);
+    if let Ok(path) = std::env::var("RAZOR_DUMP_TOOLS") {
+        std::fs::write(path, serde_json::to_string_pretty(&list).unwrap()).unwrap();
+    }
     // Each edit tool's args parse from an example, so the schema matches what the code reads.
     let split = tools::find("split").unwrap().input_schema();
     assert!(split["properties"].get("at").is_some());
