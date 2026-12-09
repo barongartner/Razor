@@ -166,7 +166,15 @@ fn video_info(input: &Input, i: usize) -> VideoInfo {
     }
 }
 
+/// Canvas size of a HEIF/AVIF tile grid (iPhone photos are 512x512 tiles). FFmpeg 7.1 and
+/// later only (stream groups); older FFmpeg reports the first tile's size.
+#[cfg(not(ffmpeg_7_1))]
+pub(crate) fn tile_grid_size(_input: &Input) -> Option<(u32, u32)> {
+    None
+}
+
 /// Canvas size of a HEIF/AVIF tile grid (iPhone photos are 512x512 tiles).
+#[cfg(ffmpeg_7_1)]
 pub(crate) fn tile_grid_size(input: &Input) -> Option<(u32, u32)> {
     unsafe {
         let ctx = &*input.ctx;

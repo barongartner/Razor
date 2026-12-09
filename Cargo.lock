@@ -3081,6 +3081,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "ffmpeg-sys-next",
  "image",
  "parking_lot 0.13.0",
  "razor-core",
