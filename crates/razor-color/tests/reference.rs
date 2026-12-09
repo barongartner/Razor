@@ -266,3 +266,29 @@ fn extreme_params_stay_finite() {
     }
     assert!(bad.is_empty(), "non-finite output: {bad:#?}");
 }
+
+/// Waveform and parade have no empty or doubled columns (every output column
+/// gathers the same share of frame columns), at widths above and below the sampled column count.
+#[test]
+fn portrait_scopes_have_even_columns() {
+    let mut scopes = Scopes::new(gpu());
+    for (w, h, kind, out_w) in [
+        (1080u32, 1920u32, ScopeKind::Waveform, 600u32),
+        (1080, 1920, ScopeKind::Waveform, 512),
+        (1080, 1920, ScopeKind::Parade, 900),
+        (1920, 1080, ScopeKind::Waveform, 1024),
+    ] {
+        let px: Vec<[f32; 4]> = (0..w * h)
+            .map(|i| {
+                let y = (i / w) as f32 / h as f32;
+                [y, 0.5 * y, 1.0 - y, 1.0]
+            })
+            .collect();
+        let frame = upload(gpu(), w, h, &px);
+        let s = scopes.compute(gpu(), &frame, kind, out_w, 256);
+        let cols = if kind == ScopeKind::Parade { 4..out_w / 3 - 4 } else { 4..out_w - 4 };
+        let sums: Vec<u32> = cols.map(|x| (0..256u32).map(|y| s.pixels[((y * out_w + x) * 4 + 1) as usize] as u32).sum()).collect();
+        let (lo, hi) = (*sums.iter().min().unwrap() as f32, *sums.iter().max().unwrap() as f32);
+        assert!(hi / lo < 1.03, "{} of {w}x{h} at {out_w}: columns vary {lo}..{hi}", kind.name());
+    }
+}
