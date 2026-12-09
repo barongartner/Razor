@@ -22,6 +22,7 @@ mod make;
 mod media;
 mod read;
 mod smart;
+mod structure;
 mod text;
 
 use crate::analysis::JsonCache;
@@ -226,8 +227,17 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "freeze_frame", edit::Freeze, edit::freeze_frame, "Hold the frame at a timeline time for `duration` seconds, inserted at that point (later material moves right)."),
     tool!(edit "rate_stretch", edit::RateStretch, edit::rate_stretch, "Make an item last `duration` seconds by changing its speed, keeping the same source range. Linked items stretch too."),
     tool!(edit "set_canvas", edit::SetCanvas, edit::set_canvas, "Change the sequence frame size and/or frame rate. Presets: 9:16 (1080x1920), 16:9 (1920x1080), 1:1 (1080x1080), 4:5 (1080x1350). Footage keeps its transform; set razor.transform fit to fill to make wide footage cover a vertical frame."),
-    tool!(edit "nest", edit::Nest, edit::nest, "Turn items into a nested sequence (compound clip) that sits where they were as one item. Every item on a track between the first start and last end must be included."),
-    tool!(edit "add_marker", edit::AddMarker, edit::add_marker, "Add a sequence marker at a timeline time (standard, chapter, todo or beat), with optional name, note, color and duration."),
+    tool!(edit "add_marker", edit::AddMarker, edit::add_marker, "Add a marker at a timeline time (standard, chapter, todo or beat) with optional name, note, color and duration. With item it is a clip marker that moves with the clip."),
+    // Sequences and structure
+    tool!(read "list_sequences", structure::ListSequences, structure::list_sequences, "Every sequence (id, name, canvas, fps, duration, which is active, nested uses) and the bin's adjustment layers."),
+    tool!(edit "sequence", structure::SequenceArgs, structure::sequence, "Sequences: new (empty, same settings as the current one), rename, switch (make active; later tools default to it) or duplicate."),
+    tool!(edit "nest", structure::Nest, structure::nest, "Nest items (and their linked items) into a new sequence that sits where they were as one nested clip."),
+    tool!(edit "unnest", structure::Unnest, structure::unnest, "Break a nested clip apart: its contents go back on the timeline in its place."),
+    tool!(edit "add_sequence_clip", structure::AddSequenceClip, structure::add_sequence_clip, "Place a whole sequence as a nested clip in another sequence."),
+    tool!(edit "add_adjustment_layer", structure::AddAdjustment, structure::add_adjustment_layer, "Add an adjustment layer (an empty video item whose effects apply to everything below it). Then add_effect on it."),
+    tool!(edit "frame_hold", structure::FrameHold, structure::frame_hold, "Frame holds. add: the clip holds the frame at `at` from there to its end (sound keeps playing). insert_segment: a 2 s hold of that frame goes in at `at`."),
+    tool!(edit "group", structure::Group, structure::group, "Group items so they select and move together, or ungroup them."),
+    tool!(edit "edit_marker", structure::EditMarker, structure::edit_marker, "Change or delete a sequence marker (or a clip marker with item): time, name, note, kind (chapter...), color, duration."),
     // Effects and audio
     tool!(edit "add_effect", fx::AddEffect, fx::add_effect, "Add an effect from list_effects to an item. Returns the new effect id and its parameters with defaults, ready for set_param."),
     tool!(edit "remove_effect", fx::RemoveEffect, fx::remove_effect, "Remove an effect from an item by effect id (or registry id). Built-in transform, opacity, volume and pan can't be removed; set their parameters instead."),
@@ -744,6 +754,12 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "enhance_speech" | "isolate_voice" => format!("{} on {} items", name.replace('_', " "), n("items")),
         "normalize_loudness" => format!("normalize to {} LUFS", f("target_lufs").unwrap_or(-14.0)),
         "export_timeline" => format!("export {}", s("format").unwrap_or_default()),
+        "sequence" => format!("{} sequence{}", s("action").unwrap_or_default(), s("name").or_else(|| s("sequence")).map(|x| format!(" {x}")).unwrap_or_default()),
+        "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
+        "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
+        "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),
+        "add_adjustment_layer" => format!("adjustment layer at {}", f("start").map(t).unwrap_or_default()),
+        "add_marker" | "edit_marker" => format!("{} {}", name.replace('_', " "), s("name").or_else(|| s("marker")).unwrap_or_default()).trim_end().to_string(),
         _ => name.replace('_', " "),
     }
 }

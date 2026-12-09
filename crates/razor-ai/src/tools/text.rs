@@ -342,7 +342,7 @@ fn title_item(p: &Project, text: &str, start: Time, dur: Time, title: Title) -> 
 }
 
 /// Lowest unlocked video track above V1 with nothing in `r`; a new track on top otherwise.
-fn free_video_track(p: &mut Project, seq: SequenceId, r: TimeRange) -> Result<TrackId, String> {
+pub(crate) fn free_video_track(p: &mut Project, seq: SequenceId, r: TimeRange) -> Result<TrackId, String> {
     let s = p.seq(seq).map_err(e2s)?;
     for t in s.video_tracks.iter().skip(1) {
         if !t.locked && !t.items.iter().any(|i| i.range().overlaps(r)) {
