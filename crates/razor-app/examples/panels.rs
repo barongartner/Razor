@@ -47,6 +47,22 @@ mod gaps {
         #[derive(Default)]
         pub struct Compare;
     }
+    /// Auto Color and Match Color need the app's grader hook; the example has none.
+    pub mod grade {
+        use crate::ctx::AppCtx;
+        pub fn targets(cx: &AppCtx) -> Vec<razor_core::ItemId> {
+            cx.selection.items.clone()
+        }
+        pub fn auto_color(_: &mut AppCtx) -> bool {
+            false
+        }
+        pub fn match_color(_: &mut AppCtx, _: razor_color::auto::Reference) -> bool {
+            false
+        }
+        pub fn match_all(_: &mut AppCtx) -> bool {
+            false
+        }
+    }
 }
 mod wire {
     pub fn cache_dir(_: &razor_core::Project) -> std::path::PathBuf {

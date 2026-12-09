@@ -6,9 +6,12 @@
 //! tool threads, not the UI thread.
 
 use crate::math::*;
+#[cfg(feature = "gpu")]
 use crate::shared::COLOR_WGSL;
+#[cfg(feature = "gpu")]
 use crate::util::map_read;
 use razor_core::Value;
+#[cfg(feature = "gpu")]
 use razor_gpu::{Frame, Gpu, wgpu};
 
 /// Statistics of one frame. Oklab is computed from linear Rec.709; histograms bin the display
@@ -102,11 +105,13 @@ impl ColorStats {
 }
 
 /// Reusable GPU stats pass (keeps its pipeline). `frame_stats` builds one per call.
+#[cfg(feature = "gpu")]
 pub struct StatsComputer {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
 }
 
+#[cfg(feature = "gpu")]
 impl StatsComputer {
     pub fn new(gpu: &Gpu) -> StatsComputer {
         let d = &gpu.device;
@@ -202,6 +207,7 @@ impl StatsComputer {
 
 /// Stats of a frame on the GPU. Blocks until the GPU is done (tens of ms the first time while
 /// the shader compiles); keep a `StatsComputer` around for repeated calls.
+#[cfg(feature = "gpu")]
 pub fn frame_stats(gpu: &Gpu, frame: &Frame) -> ColorStats {
     StatsComputer::new(gpu).compute(gpu, frame)
 }

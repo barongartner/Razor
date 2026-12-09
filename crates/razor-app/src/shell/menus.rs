@@ -397,8 +397,9 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.cmd("Curves", MenuCmd::ShowPanel("Curves".into()), true);
             b.cmd("Scopes", MenuCmd::ShowPanel(pages::SCOPES.into()), true);
             b.sep();
-            b.todo("Auto Color");
-            b.todo("Match Color...");
+            b.cmd("Auto Color", MenuCmd::Gap(crate::gaps::Cmd::AutoColor), !busy);
+            b.cmd("Match Color...", MenuCmd::ShowPanel(pages::COLOR.into()), true);
+            b.cmd("Match All Clips to This One", MenuCmd::Gap(crate::gaps::Cmd::MatchAll), !busy);
             b.cmd("Apply LUT...", MenuCmd::AddEffect { kind: "razor.color.lut", panel: pages::COLOR }, !busy);
         }
         "Audio" => {

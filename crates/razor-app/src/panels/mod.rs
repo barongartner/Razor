@@ -20,7 +20,7 @@ pub mod hooks;
 mod analysis_status;
 mod ask_ai;
 pub(crate) mod captions;
-mod color;
+pub mod color;
 pub(crate) mod dialogs;
 mod edit;
 mod effects_browser;
@@ -57,6 +57,8 @@ pub struct Shared {
     pub creative: crate::creative::Shared,
     /// Text to put in the effects browser's search box next frame (shot scripts).
     pub effects_search: Option<String>,
+    /// What the last Auto Color or Match Color did (the Color page shows it).
+    pub grade_note: Option<String>,
 }
 
 /// One parameter of one effect on one item.

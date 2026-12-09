@@ -1,6 +1,9 @@
 //! `RAZOR_SHOT_DO` steps for this module (`gap:<step>`), so each feature can be walked without
 //! a mouse. Returns a step to run again next frame while something is still working.
 //!
+//! - `auto-color`, `match:<V1@secs>` (match the selected clips, or the graded one, to that
+//!   clip), `match-all` (everything to the graded clip); each waits until it's written and
+//!   prints the Basic Correction of every video clip
 //! - `revert` (open File > Revert To...), `revert-pick:<row>`, `revert-view`, `revert-restore`,
 //!   `revert-back`
 //! - `ws-save:<name>`, `ws:<name>`, `ws-delete:<name>`, `ws-reset`, `ws-prompt` (Save As)
@@ -69,6 +72,43 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
                     app.cx.edit("Add Black & White", |p| p.add_effect(seq, i, "razor.color.bw", None).map(|_| ()));
                 }
                 None => eprintln!("script: no video clip at {arg}"),
+            }
+        }
+        "auto-color" => {
+            grade::auto_color(&mut app.cx);
+            return Some("gap:grade-wait".into());
+        }
+        "match-all" => {
+            grade::match_all(&mut app.cx);
+            return Some("gap:grade-wait".into());
+        }
+        "match" => {
+            let Some((tr, t)) = arg.split_once('@') else { return None };
+            let t = Time::from_secs(t.parse().unwrap_or(0.0));
+            let s = app.cx.sequence();
+            let n: usize = tr.get(1..).and_then(|n| n.parse().ok()).unwrap_or(1);
+            match s.video_tracks.get(n.saturating_sub(1)).and_then(|tr| tr.item_at(t).map(|i| tr.items[i].id)) {
+                Some(item) => {
+                    grade::match_color(&mut app.cx, razor_color::auto::Reference::Item { item, at: None });
+                    return Some("gap:grade-wait".into());
+                }
+                None => eprintln!("script: no video clip at {arg}"),
+            }
+        }
+        "grade-wait" => {
+            if app.cx.panels.hooks.grader.as_ref().and_then(|g| g.progress()).is_some() {
+                return Some("gap:grade-wait".into());
+            }
+            grade::frame(app);
+            eprintln!("script: grade: {}", app.cx.panels.grade_note.clone().unwrap_or_default());
+            let s = app.cx.sequence();
+            for (ti, tr) in s.video_tracks.iter().enumerate() {
+                for it in &tr.items {
+                    if let Some(e) = it.effect(razor_color::auto::BASIC) {
+                        let m = if it.effect(razor_color::auto::MATCH).is_some() { " + Match Color" } else { "" };
+                        eprintln!("script: V{}@{:.2} {}: {:?}{m}", ti + 1, it.start.secs(), it.name, razor_color::auto::BasicParams::of_effect(e));
+                    }
+                }
             }
         }
         "duck" => menu(app, ctx, Cmd::AutoDuck),

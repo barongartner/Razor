@@ -5,6 +5,7 @@
 
 pub mod ai;
 pub mod gpu;
+pub mod grade;
 pub mod hooks;
 pub mod monitor;
 pub mod perf;
@@ -168,6 +169,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     h.export = Some(Box::new(export));
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
     h.previews = Some(Box::new(previews::Previews::new(&gpu, ctx.clone(), cache.clone())));
+    h.grader = Some(Box::new(grade::Grader::new(&gpu, ctx.clone())));
 
     app.wire = Some(Wire {
         rt,
