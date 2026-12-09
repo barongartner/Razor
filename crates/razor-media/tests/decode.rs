@@ -153,7 +153,12 @@ fn exact_seek_matches_sequential_decode() {
 fn vfr_seeks_follow_real_timestamps() {
     let p = media("VFR 360p.mp4");
     let info = probe(&p).unwrap();
-    assert_eq!(info.video.as_ref().unwrap().rate, Rate::FPS_30, "mixed 30/15 fps clip keeps its base rate");
+    // A clip that switches from 30 to 15 fps has no single true rate: FFmpeg 8.1 reports a
+    // base rate of 30, FFmpeg 7.1 (the helper) 24. Either way it must be a standard rate in
+    // range; seeking below uses the real timestamps, not the rate.
+    let rate = info.video.as_ref().unwrap().rate;
+    assert!(rate.den == 1 || rate.den == 1001, "{rate:?}");
+    assert!((15.0..=30.0).contains(&rate.fps()), "{rate:?}");
     let seq = sequential(&p, &sw());
     assert_eq!(seq.len(), 45);
     // First second at 30 fps, then 15 fps (frames last twice as long).
