@@ -387,3 +387,80 @@ fn transform_identity_and_flips_are_exact_at_odd_sizes() {
         }
     }
 }
+
+/// Pixel effects that work on straight color give the same straight color at every alpha (a
+/// darker or lighter result on soft edges is a premultiplied-alpha mistake). Rows: alpha 1, 0.5,
+/// 0.1; each column one color, repeated 3 px wide so neighbourhood taps see the same color.
+#[test]
+fn pixel_effects_are_the_same_at_every_alpha() {
+    let mut env = Env::new();
+    let colors = [[0.9, 0.2, 0.1], [0.1, 0.8, 0.25], [0.5, 0.5, 0.5], [0.05, 0.1, 0.9], [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [0.85, 0.62, 0.5]];
+    let alphas = [1.0f32, 0.5, 0.1];
+    let (w, h) = (colors.len() as u32 * 3, alphas.len() as u32 * 3);
+    let mut img = Img::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let c = colors[(x / 3) as usize];
+            let a = alphas[(y / 3) as usize];
+            img.set(x, y, [c[0] * a, c[1] * a, c[2] * a, a]);
+        }
+    }
+    let img = q16(img);
+    let input = env.upload(&img);
+    let cases = [
+        fx(ids::POSTERIZE, &[("levels", fl(7.0))]),
+        fx(ids::INVERT, &[("channel", ch("luma"))]),
+        fx(ids::LUMA_KEY, &[("threshold", fl(30.0)), ("softness", fl(20.0))]),
+        fx(ids::CHROMA_KEY, &[]),
+        fx(ids::SHARPEN, &[("amount", fl(80.0))]),
+    ];
+    for e in &cases {
+        let out = env.effect(e, &input, 1.0);
+        for (i, _) in colors.iter().enumerate() {
+            let x = i as u32 * 3 + 1;
+            let full = out.at(x, 1);
+            for (r, a) in alphas.iter().enumerate().skip(1) {
+                let o = out.at(x, r as u32 * 3 + 1);
+                let k = o[3] / full[3].max(1e-6);
+                assert!((k - a).abs() < 4e-3 || (full[3] < 1e-4 && o[3] < 1e-4), "{}: alpha {a} scaled the matte by {k}", e.kind);
+                if o[3] > 1e-3 {
+                    for c in 0..3 {
+                        let (s1, s2) = (full[c] / full[3], o[c] / o[3]);
+                        assert!((s1 - s2).abs() < 3e-3 / a * (1.0 + s1.abs()), "{} column {i}: straight {s1} at alpha 1, {s2} at alpha {a}", e.kind);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Drop shadow: a hard shadow is the input's alpha moved by the distance, in the shadow color,
+/// under the input (premultiplied over).
+#[test]
+fn hard_drop_shadow_matches_cpu() {
+    let mut env = Env::new();
+    let (w, h) = (61u32, 37u32);
+    let mut img = Img::new(w, h);
+    for y in 8..20 {
+        for x in 10..30 {
+            img.set(x, y, [0.8, 0.8, 0.8, 1.0]);
+        }
+    }
+    for x in 10..30 {
+        img.set(x, 20, [0.4, 0.4, 0.4, 0.5]);
+    }
+    let input = env.upload(&img);
+    let color = Rgba { r: 0.2, g: 0.1, b: 0.6, a: 1.0 };
+    let e = fx(ids::DROP_SHADOW, &[("direction", fl(90.0)), ("distance", fl(5.0)), ("softness", fl(0.0)), ("opacity", fl(100.0)), ("color", Value::Color(color))]);
+    let out = env.effect(&e, &input, 1.0);
+    for y in 0..h {
+        for x in 0..w {
+            let c = img.at(x, y);
+            let sa = if x >= 5 { img.at(x - 5, y)[3] } else { 0.0 };
+            let sh = [color.r * sa, color.g * sa, color.b * sa, sa];
+            let want: [f32; 4] = [0, 1, 2, 3].map(|k| c[k] + sh[k] * (1.0 - c[3]));
+            let o = out.at(x, y);
+            assert!((0..4).all(|k| (o[k] - want[k]).abs() < 3e-3), "shadow at {x},{y}: {o:?} want {want:?}");
+        }
+    }
+}

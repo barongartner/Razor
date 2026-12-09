@@ -169,6 +169,9 @@ fn grades_are_the_same_at_every_alpha() {
         effect("razor.color.qualifier", &[("exposure", f(1.0)), ("hue_on", Value::Bool(false))]),
         effect("razor.color.creative", &[("look", Value::Choice(looks::LOOK_NAMES[0].into())), ("faded_film", f(40.0))]),
         effect("razor.color.auto", &[("gain_r", f(1.2)), ("black", f(0.05)), ("gamma", f(1.3))]),
+        effect("razor.color.curves", &[("master", Value::Curve(razor_core::Curve { points: vec![[0.0, 0.1], [0.5, 0.6], [1.0, 0.9]], periodic: false }))]),
+        effect("razor.color.hue_curves", &[("hue_sat", Value::Curve(razor_core::Curve { points: vec![[0.0, 0.8], [0.5, 0.3]], periodic: true }))]),
+        effect("razor.color.match", &[("src_a", f(0.02)), ("ref_a", f(-0.01)), ("src_l_std", f(0.1)), ("ref_l_std", f(0.15)), ("match_luma", Value::Bool(true))]),
     ];
     for e in &cases {
         let out = run(e, w, h, &px);
