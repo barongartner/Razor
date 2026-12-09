@@ -837,6 +837,34 @@ impl Renderer {
         }
     }
 
+    /// One decoded frame, already upright, fitted into `target` on black (the source monitor,
+    /// razor-engine's `Compositor::render_single`). `None` draws black.
+    pub fn render_single_into(&mut self, frame: Option<&Frame>, target: &Frame) -> anyhow::Result<()> {
+        struct One<'a>(Option<&'a Frame>);
+        impl FrameSources for One<'_> {
+            fn frame(&self, _: MediaId, _: Time) -> Option<&Frame> {
+                self.0
+            }
+        }
+        let graph = FrameGraph {
+            width: target.width,
+            height: target.height,
+            rate: Rate::FPS_30,
+            time: Time::ZERO,
+            background: Rgba::BLACK,
+            layers: vec![Layer {
+                item: ItemId(0),
+                track: TrackId(0),
+                local: Time::ZERO,
+                duration: Time::ZERO,
+                source: LayerSource::Media { media: MediaId(0), time: Time::ZERO, blend: FrameBlend::Nearest, rate: 1.0 },
+                effects: Vec::new(),
+            }],
+            captions: Vec::new(),
+        };
+        self.render_into(&graph, &One(frame), target, 1.0)
+    }
+
     /// Read a frame back as straight-alpha RGBA8, tightly packed. Blocks until the GPU is
     /// done: worker threads only (export, thumbnails, the AI look tool, tests).
     pub fn read_rgba8(&mut self, frame: &Frame) -> anyhow::Result<Vec<u8>> {

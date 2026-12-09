@@ -968,6 +968,22 @@ fn perf_three_layers_and_a_title() {
 }
 
 #[test]
+fn single_frame_fits_on_black() {
+    let mut guard = env();
+    let e: &mut Env = &mut guard;
+    let s = card(e);
+    let target = e.r.frame(360, 640);
+    e.r.render_single_into(s.frames.get(&MediaId(1)), &target).unwrap();
+    let px = e.r.read_rgba8(&target).unwrap();
+    let shot = Shot { w: 360, h: 640, px };
+    assert_eq!(shot.at(180, 20), [0, 0, 0, 255], "letterbox is black");
+    assert!(shot.at(20, 320)[0] > 200, "the card's red bar fills the left of the middle: {:?}", shot.at(20, 320));
+    e.r.render_single_into(None, &target).unwrap();
+    assert_eq!(e.r.read_rgba8(&target).unwrap()[..4], [0, 0, 0, 255]);
+    e.r.recycle(target);
+}
+
+#[test]
 fn first_layer_blends_over_the_background() {
     let mut guard = env();
     let e: &mut Env = &mut guard;
