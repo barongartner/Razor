@@ -80,6 +80,7 @@ fn fill_graph(p: &Project, seq: SequenceId, t: Time, depth: u32, out: &mut Frame
                 text: q.text.clone(),
                 words: q.words.iter().map(|w| (w.text.clone(), w.start <= t)).collect(),
                 progress,
+                current_word_age: q.words.iter().rev().find(|w| w.start <= t).map(|w| t - w.start),
             });
         } else {
             let d = &mut out.captions[n];
@@ -90,6 +91,7 @@ fn fill_graph(p: &Project, seq: SequenceId, t: Time, depth: u32, out: &mut Frame
             d.look = c.look;
             d.highlight = c.highlight;
             d.position = c.position;
+            d.current_word_age = q.words.iter().rev().find(|w| w.start <= t).map(|w| t - w.start);
             set_string(&mut d.text, &q.text);
             d.words.truncate(q.words.len());
             for (i, w) in q.words.iter().enumerate() {
