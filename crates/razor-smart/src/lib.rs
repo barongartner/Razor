@@ -25,6 +25,7 @@
 //! scene cuts.
 
 pub mod beat_cut;
+pub mod broll;
 pub mod chapters;
 pub mod cleanup;
 pub mod grid;
@@ -41,6 +42,7 @@ mod integration;
 #[cfg(test)]
 mod testutil;
 
+pub use broll::{BrollCandidate, BrollCue, BrollMiss, BrollOptions, BrollPlan, BrollShot, occupied, plan_broll};
 pub use chapters::{Chapter, ChapterOptions, ChapterPlan, auto_chapters};
 pub use beat_cut::{Cut, CutSnap, MontageClip, MontageOptions, MontagePlan, SnapOptions, assemble_montage, snap_cuts, snap_track, track_cuts};
 pub use cleanup::{GapOptions, SpeechTrimOptions, find_gaps, remove_gaps_plan, scene_split_plan, scene_splits, speech_trims, trim_to_speech_plan};
