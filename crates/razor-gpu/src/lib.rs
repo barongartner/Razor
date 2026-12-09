@@ -9,6 +9,13 @@
 //!   never deal with masks.
 //! - Passes are created once and cache pipelines; per-frame allocation goes through
 //!   `TexturePool` so playback never allocates on the hot path.
+//! - Uniforms: take them from `ctx.pool.uniform(gpu, bytes)`, not from one buffer rewritten
+//!   with `queue.write_buffer` per `apply` (a pass that runs twice in one frame would see its
+//!   last values twice; writes land before the frame's single submit).
+//! - A pass's `input` and `output` are always `FRAME_FORMAT`. Uploaded media frames handed to
+//!   the compositor may also be `Rgba8Unorm` (8-bit sources: same values, half the memory and
+//!   bandwidth), and frames that are only drawn and sampled carry `FRAME_USAGE_RENDER` (no
+//!   storage binding, which is much slower on the R7). Pass outputs keep `FRAME_USAGE`.
 //!
 //! The render agent owns this crate and may extend it. Changes to `VideoPass` or `PassCtx`
 //! must stay source-compatible or be coordinated (see CLAUDE.md, "Shared contracts").
@@ -75,13 +82,18 @@ impl Frame {
     }
     /// A frame with other usages (`FRAME_USAGE_RENDER` for draw-and-sample-only frames).
     pub fn with_usage(gpu: &Gpu, width: u32, height: u32, label: &str, usage: wgpu::TextureUsages) -> Frame {
+        Frame::with_format(gpu, width, height, label, FRAME_FORMAT, usage)
+    }
+    /// Media frames only: 8-bit sources upload to `Rgba8Unorm` (same values, half the memory
+    /// and bandwidth). Anything handed to a pass is `FRAME_FORMAT`.
+    pub fn with_format(gpu: &Gpu, width: u32, height: u32, label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> Frame {
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: FRAME_FORMAT,
+            format,
             usage,
             view_formats: &[],
         });
@@ -207,10 +219,18 @@ impl TexturePool {
         self.get_with(gpu, width, height, FRAME_USAGE_RENDER)
     }
     fn get_with(&mut self, gpu: &Gpu, width: u32, height: u32, usage: wgpu::TextureUsages) -> Frame {
-        if let Some(i) = self.free.iter().position(|f| f.width == width && f.height == height && f.texture.usage() == usage) {
+        self.get_format(gpu, width, height, FRAME_FORMAT, usage)
+    }
+    /// Any format and usage (media frames in `Rgba8Unorm`).
+    pub fn get_format(&mut self, gpu: &Gpu, width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> Frame {
+        if let Some(i) = self
+            .free
+            .iter()
+            .position(|f| f.width == width && f.height == height && f.texture.usage() == usage && f.texture.format() == format)
+        {
             return self.free.swap_remove(i);
         }
-        Frame::with_usage(gpu, width, height, "pooled frame", usage)
+        Frame::with_format(gpu, width, height, "pooled frame", format, usage)
     }
     /// Return a frame from `get` or `get_render` (it remembers which).
     pub fn put(&mut self, f: Frame) {

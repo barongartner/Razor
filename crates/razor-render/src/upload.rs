@@ -22,6 +22,7 @@ struct PlaneSet {
 
 pub struct Uploader {
     pipeline: wgpu::RenderPipeline,
+    pipeline8: wgpu::RenderPipeline,
     ubo_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
     ring: UniformRing,
@@ -60,10 +61,11 @@ impl Uploader {
         let tex_layout = gfx::texture_layout(gpu, &[Slot::Uint, Slot::Uint, Slot::Uint], "razor upload planes");
         let src = format!("{}\n{}", include_str!("shaders/convert.wgsl"), tone_map_wgsl);
         let module = gfx::shader(gpu, "razor convert", &src);
-        let pipeline = gfx::pipeline(
-            gpu,
-            gfx::PipeDesc { label: "razor convert", module: &module, vs: "vs", fs: "fs", layouts: &[&ubo_layout, &tex_layout], format: FRAME_FORMAT, blend: None, strip: false },
-        );
+        let mk = |format| {
+            gfx::pipeline(gpu, gfx::PipeDesc { label: "razor convert", module: &module, vs: "vs", fs: "fs", layouts: &[&ubo_layout, &tex_layout], format, blend: None, strip: false })
+        };
+        let pipeline = mk(FRAME_FORMAT);
+        let pipeline8 = mk(wgpu::TextureFormat::Rgba8Unorm);
         let ring = UniformRing::new(gpu, &ubo_layout);
         let dummy_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("razor dummy plane"),
@@ -76,25 +78,38 @@ impl Uploader {
             view_formats: &[],
         });
         let dummy = dummy_tex.create_view(&Default::default());
-        Uploader { pipeline, ubo_layout, tex_layout, ring, planes: HashMap::new(), dummy, binds: BindCache::new(gpu) }
+        Uploader { pipeline, pipeline8, ubo_layout, tex_layout, ring, planes: HashMap::new(), dummy, binds: BindCache::new(gpu) }
     }
 
-    /// Upload into a new frame of the upright size.
+    /// Texture format an uploaded frame should use: `Rgba8Unorm` for 8-bit SDR sources (same
+    /// values, half the memory and bandwidth; on the R7 that's most of a preview frame's cost),
+    /// `FRAME_FORMAT` for 10-bit and HDR sources so grading keeps their precision. The
+    /// compositor samples either.
+    pub fn target_format(f: &CpuFrame) -> wgpu::TextureFormat {
+        if f.format.bits() > 8 || f.transfer != Transfer::Sdr { FRAME_FORMAT } else { wgpu::TextureFormat::Rgba8Unorm }
+    }
+
+    /// Upload into a new frame of the upright size, in `target_format`.
     pub fn upload(&mut self, gpu: &Gpu, f: &CpuFrame) -> anyhow::Result<Frame> {
         let (w, h) = f.display_size();
-        let out = Frame::with_usage(gpu, w, h, "uploaded frame", razor_gpu::FRAME_USAGE_RENDER);
+        let out = Frame::with_format(gpu, w, h, "uploaded frame", Self::target_format(f), razor_gpu::FRAME_USAGE_RENDER);
         self.upload_into(gpu, f, &out)?;
         Ok(out)
     }
 
-    /// Upload into an existing frame (from a pool; `Renderer::frame` hands out the right kind,
-    /// without `STORAGE_BINDING`, which is slower to sample on the R7). `out` must be the
-    /// upright size. Submits its own small command buffer, so the planes can be reused by the
-    /// next call right away.
+    /// Upload into an existing frame (`Renderer::media_frame` hands out the right kind from a
+    /// pool: `target_format`, no `STORAGE_BINDING`). `out` must be the upright size and
+    /// `FRAME_FORMAT` or `Rgba8Unorm`. Submits its own small command buffer, so the planes can
+    /// be reused by the next call right away.
     pub fn upload_into(&mut self, gpu: &Gpu, f: &CpuFrame, out: &Frame) -> anyhow::Result<()> {
         f.validate()?;
         let (dw, dh) = f.display_size();
         anyhow::ensure!(out.width == dw && out.height == dh, "upload target is {}x{}, frame is {}x{}", out.width, out.height, dw, dh);
+        let pipeline = match out.texture.format() {
+            FRAME_FORMAT => &self.pipeline,
+            wgpu::TextureFormat::Rgba8Unorm => &self.pipeline8,
+            other => anyhow::bail!("can't upload into a {other:?} frame"),
+        };
         let key = (f.format, f.width, f.height);
         if !self.planes.contains_key(&key) {
             // Formats and sizes change rarely (a new clip); keep a handful.
@@ -162,7 +177,7 @@ impl Uploader {
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("razor upload") });
         {
             let mut rp = gfx::begin(&mut enc, &out.view, None);
-            rp.set_pipeline(&self.pipeline);
+            rp.set_pipeline(pipeline);
             rp.set_bind_group(0, &self.ring.bind, &[off]);
             rp.set_bind_group(1, &bg, &[]);
             rp.draw(0..3, 0..1);

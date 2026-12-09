@@ -371,16 +371,51 @@ fn upload_hlg_tone_maps_to_sdr() {
     f.transfer = Transfer::Hlg;
     let px = upload_read(&mut e, &f);
     save_png(format!(r"{OUT}\upload_hlg.png"), 640, 360, &px).unwrap();
+    // CPU reference of the same chain (BT.2020 YCbCr, HLG inverse OETF, OOTF for 1000 nits,
+    // BT.2020 to 709, 203 nits to SDR white, shoulder, gamma 2.4) at the middle of each bar.
+    // zscale puts SDR white near 100 nits when it made this HLG file, so the result is darker
+    // than the SDR source by design (BT.2408 maps 203 nits to SDR white).
+    let (w, h) = (640usize, 360usize);
+    let s16 = |o: usize| u16::from_le_bytes([raw[o * 2], raw[o * 2 + 1]]) as f64;
     let src = read("src.rgba");
-    let d = mean_abs_diff(&px, &src);
-    eprintln!("hlg vs sdr source: {d:.2}");
-    assert!(d < 25.0, "HLG tone map far from the SDR source: {d}");
-    // Without tone mapping it would look washed out; check that it differs.
-    f.transfer = Transfer::Sdr;
-    let flat = upload_read(&mut e, &f);
-    let d2 = mean_abs_diff(&flat, &src);
-    eprintln!("hlg shown as sdr: {d2:.2}");
-    assert!(d < d2, "tone mapping should beat showing HLG raw ({d} vs {d2})");
+    for x in [50usize, 160, 270, 370, 480, 590] {
+        let y = 200usize;
+        let yv = s16(y * w + x);
+        let u = s16(w * h + (y / 2) * (w / 2) + x / 2);
+        let v = s16(w * h + w * h / 4 + (y / 2) * (w / 2) + x / 2);
+        let (yn, cb, cr) = ((yv - 64.0) / 876.0, (u - 512.0) / 896.0, (v - 512.0) / 896.0);
+        let (kr, kb) = (0.2627, 0.0593);
+        let r = yn + 2.0 * (1.0 - kr) * cr;
+        let b = yn + 2.0 * (1.0 - kb) * cb;
+        let g = (yn - kr * r - kb * b) / (1.0 - kr - kb);
+        let inv = |e: f64| {
+            let e = e.clamp(0.0, 1.0);
+            if e <= 0.5 { e * e / 3.0 } else { (((e - 0.55991073) / 0.17883277).exp() + 0.28466892) / 12.0 }
+        };
+        let lin = [inv(r), inv(g), inv(b)];
+        let ys = (0.2627 * lin[0] + 0.6780 * lin[1] + 0.0593 * lin[2]).max(1e-6);
+        let nits = lin.map(|c| 1000.0 * ys.powf(0.2) * c);
+        let m = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]];
+        let mut l709 = [0.0f64; 3];
+        for i in 0..3 {
+            l709[i] = ((m[i][0] * nits[0] + m[i][1] * nits[1] + m[i][2] * nits[2]) / 203.0).max(0.0);
+        }
+        let l = (0.2126 * l709[0] + 0.7152 * l709[1] + 0.0722 * l709[2]).max(1e-6);
+        let sh = if l <= 0.6 { l } else { 0.6 + 0.4 * (1.0 - (-(l - 0.6) / 0.4).exp()) };
+        let want = l709.map(|c| ((c * sh / l).min(1.0).powf(1.0 / 2.4) * 255.0).round() as i32);
+        let i = (y * w + x) * 4;
+        let got = [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32];
+        for c in 0..3 {
+            assert!((got[c] - want[c]).abs() <= 4, "bar at x={x}: got {got:?}, reference {want:?}");
+        }
+        // Same hue as the SDR source: the strongest channel matches.
+        let s = &src[i..i + 3];
+        let top = |p: &[i32]| (0..3).max_by_key(|&c| p[c]).unwrap();
+        let s_i: Vec<i32> = s.iter().map(|&v| v as i32).collect();
+        if s_i.iter().filter(|&&v| v > 200).count() == 1 {
+            assert_eq!(top(&got), top(&s_i), "bar at x={x}: hue changed {got:?} vs source {s_i:?}");
+        }
+    }
 }
 
 #[test]
@@ -425,6 +460,15 @@ fn transform_fit_fill_and_friends() {
         "transform_misc",
     );
     assert_eq!(misc.w, 540);
+    // fit "none": the 640x360 card at native size on a 1920x1080 sequence covers a third of the
+    // width, centered (Premiere import with Scale to Frame Size off).
+    let none = shoot(&mut e, &graph(1920, 1080, vec![media(1, vec![xform(&[("fit", Value::Choice("none".into()))])])]), &s, 960, 540, "transform_none");
+    let bgc = none.at(300, 270);
+    assert!(bgc[0] < 30 && bgc[2] < 35, "outside the native-size card is background: {bgc:?}");
+    let inside = none.at(340, 270);
+    assert!(inside != bgc, "card starts at x=320 of 960: {inside:?}");
+    let right = none.at(650, 270);
+    assert!(right[0] < 30 && right[2] < 35, "card ends at x=640 of 960: {right:?}");
     sheet("transform_sheet", &[fit, fill, misc]);
 }
 
@@ -508,18 +552,18 @@ fn masks_feather_invert_and_modes() {
     let c = a.at(320, 180);
     assert!(c[0] > 240 && c[1] < 20 && c[2] < 20, "center red: {c:?}");
     let k = a.at(10, 10);
-    assert!(!(k[0] > 240 && k[1] < 20), "corner untouched: {k:?}");
+    assert!(!(k[0] > 240 && k[1] < 20 && k[2] < 20), "corner untouched: {k:?}");
     let b = shoot(&mut e, &with_mask(vec![mask_shape(MaskKind::Rect, [0.3, 0.3, 0.4, 0.4], 0.0, MaskMode::Add, true)]), &s, 640, 360, "mask_rect_invert");
     let k = b.at(10, 10);
-    assert!(k[0] > 240 && k[1] < 20, "inverted rect paints the corner: {k:?}");
+    assert!(k[0] > 240 && k[1] < 20 && k[2] < 20, "inverted rect paints the corner: {k:?}");
     let mut pen = mask_shape(MaskKind::Pen, [0.0; 4], 20.0, MaskMode::Add, false);
     pen.points = vec![[0.5, 0.1], [0.9, 0.9], [0.1, 0.9]];
     let hole = mask_shape(MaskKind::Ellipse, [0.42, 0.55, 0.16, 0.25], 10.0, MaskMode::Subtract, false);
     let c = shoot(&mut e, &with_mask(vec![pen, hole]), &s, 640, 360, "mask_pen_subtract");
     let inside = c.at(320, 300);
-    assert!(inside[0] > 240 && inside[1] < 20, "triangle red: {inside:?}");
+    assert!(inside[0] > 240 && inside[1] < 20 && inside[2] < 20, "triangle red: {inside:?}");
     let hole_px = c.at(320, 240);
-    assert!(!(hole_px[0] > 240 && hole_px[1] < 20), "subtracted hole shows the card: {hole_px:?}");
+    assert!(!(hole_px[0] > 240 && hole_px[1] < 20 && hole_px[2] < 20), "subtracted hole shows the card: {hole_px:?}");
     let i1 = mask_shape(MaskKind::Rect, [0.1, 0.1, 0.5, 0.8], 0.0, MaskMode::Add, false);
     let i2 = mask_shape(MaskKind::Ellipse, [0.3, 0.1, 0.6, 0.8], 0.0, MaskMode::Intersect, false);
     let d = shoot(&mut e, &with_mask(vec![i1, i2]), &s, 640, 360, "mask_intersect");
@@ -560,19 +604,21 @@ fn matte_mask_follows_the_source_frame() {
     };
     let a = shoot(&mut e, &mk("matte", 0.0), &s, 540, 960, "matte_mask");
     let right = a.at(400, 480);
-    assert!(right[0] > 240 && right[1] < 20, "white matte side is red: {right:?}");
+    assert!(right[0] > 240 && right[1] < 20 && right[2] < 20, "white matte side is red: {right:?}");
     let left = a.at(140, 480);
-    assert!(!(left[0] > 240 && left[1] < 20), "black matte side shows the card: {left:?}");
+    assert!(!(left[0] > 240 && left[1] < 20 && left[2] < 20), "black matte side shows the card: {left:?}");
     let letterbox = a.at(400, 100);
     assert!(letterbox[0] < 40, "outside the picture the matte is empty: {letterbox:?}");
     let b = shoot(&mut e, &mk("matte", 60.0), &s, 540, 960, "matte_mask_feather");
-    // Feather softens the edge both ways: more red just left of it, less just right of it.
-    let redness = |p: [u8; 4]| p[0] as i32 - (p[1] as i32 + p[2] as i32) / 2;
-    assert!(redness(b.at(262, 480)) > redness(a.at(262, 480)) + 20, "feather spreads red left: {:?} vs {:?}", b.at(262, 480), a.at(262, 480));
-    assert!(redness(b.at(280, 480)) < redness(a.at(280, 480)) - 20, "feather pulls red back right: {:?} vs {:?}", b.at(280, 480), a.at(280, 480));
+    // Feather softens the edge both ways. Left of it the card is yellow, so red shows as less
+    // green; right of it the hard mask is pure red, so the feather lets some card back in.
+    let (l0, l1) = (a.at(264, 480), b.at(264, 480));
+    assert!((l1[1] as i32) < l0[1] as i32 - 8, "feather spreads red left: {l1:?} vs {l0:?}");
+    let (r0, r1) = (a.at(278, 480), b.at(278, 480));
+    assert!(r1[1] as i32 + r1[2] as i32 > r0[1] as i32 + r0[2] as i32 + 8, "feather lets the card back right: {r1:?} vs {r0:?}");
     let c = shoot(&mut e, &mk("missing", 0.0), &s, 540, 960, "");
     let r = c.at(400, 480);
-    assert!(!(r[0] > 240 && r[1] < 20), "missing matte masks nothing: {r:?}");
+    assert!(!(r[0] > 240 && r[1] < 20 && r[2] < 20), "missing matte masks nothing: {r:?}");
     sheet("matte_sheet", &[a, b]);
 }
 
@@ -833,33 +879,13 @@ fn bind_groups_stay_flat_during_playback() {
 }
 
 /// 1080x1920 reel: a full-bleed 1080p clip, two picture-in-picture 1080p clips (one rotated
-/// and see-through), and a stroked, shadowed title. Prints CPU and GPU time per frame.
+/// and see-through), and a stroked, shadowed title. Prints CPU and GPU time per frame, with the
+/// media frames stored as Rgba8Unorm (8-bit sources, the default) and as Rgba16Float (10-bit).
 #[test]
 fn perf_three_layers_and_a_title() {
     let mut guard = env();
-    let mut e: &mut Env = &mut guard;
+    let e: &mut Env = &mut guard;
     let (w, h) = (1920u32, 1080u32);
-    let mut s = StillSources::default();
-    let mut upload_ms = Vec::new();
-    for k in 0..3u64 {
-        // Synthetic NV12 1080p frames.
-        let mut y = vec![0u8; (w * h) as usize];
-        for (i, v) in y.iter_mut().enumerate() {
-            let (x, yy) = (i as u32 % w, i as u32 / w);
-            *v = (16 + ((x / 8 + yy / 8 + k as u32 * 20) % 219)) as u8;
-        }
-        let uv = vec![128u8 + k as u8 * 20; (w * h / 2) as usize];
-        let data = [y, uv].concat();
-        let f = cpu_frame(&data, PixelFormat::Nv12, w, h);
-        let out = e.r.frame(w, h);
-        for _ in 0..3 {
-            let t = std::time::Instant::now();
-            e.up.upload_into(&e.gpu, &f, &out).unwrap();
-            e.gpu.wait();
-            upload_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-        }
-        s.frames.insert(MediaId(10 + k), out);
-    }
     let mut st = style(110.0);
     st.stroke = Some((Rgba::BLACK, 8.0));
     st.shadow = Some(Shadow { color: Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.7 }, offset: [6.0, 8.0], blur: 14.0 });
@@ -873,40 +899,95 @@ fn perf_three_layers_and_a_title() {
             title_layer(title("GAME DAY", st, [0.5, 0.12]), 1.0, 3.0),
         ],
     );
-    let target = e.r.frame(1080, 1920);
-    for _ in 0..10 {
-        e.r.render_into(&g, &s, &target, 1.0).unwrap();
-    }
-    e.gpu.wait();
-    let n = 120;
-    let mut cpu = Vec::new();
-    let mut total = Vec::new();
-    for _ in 0..n {
-        let t = std::time::Instant::now();
-        e.r.render_into(&g, &s, &target, 1.0).unwrap();
-        cpu.push(e.r.stats.cpu_ms);
+    let mut results = Vec::new();
+    for format in [wgpu::TextureFormat::Rgba8Unorm, razor_gpu::FRAME_FORMAT] {
+        let mut s = StillSources::default();
+        let mut upload_ms = Vec::new();
+        for k in 0..3u64 {
+            // Synthetic NV12 1080p frames.
+            let mut y = vec![0u8; (w * h) as usize];
+            for (i, v) in y.iter_mut().enumerate() {
+                let (x, yy) = (i as u32 % w, i as u32 / w);
+                *v = (16 + ((x / 8 + yy / 8 + k as u32 * 20) % 219)) as u8;
+            }
+            let uv = vec![128u8 + k as u8 * 20; (w * h / 2) as usize];
+            let data = [y, uv].concat();
+            let f = cpu_frame(&data, PixelFormat::Nv12, w, h);
+            let out = e.r.media_frame(w, h, format);
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                e.up.upload_into(&e.gpu, &f, &out).unwrap();
+                e.gpu.wait();
+                upload_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            s.frames.insert(MediaId(10 + k), out);
+        }
+        let target = e.r.frame(1080, 1920);
+        for _ in 0..10 {
+            e.r.render_into(&g, &s, &target, 1.0).unwrap();
+        }
         e.gpu.wait();
-        total.push(t.elapsed().as_secs_f64() * 1000.0);
+        let n = 120;
+        let mut cpu = Vec::new();
+        let mut total = Vec::new();
+        for _ in 0..n {
+            let t = std::time::Instant::now();
+            e.r.render_into(&g, &s, &target, 1.0).unwrap();
+            cpu.push(e.r.stats.cpu_ms);
+            e.gpu.wait();
+            total.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            e.r.render_into(&g, &s, &target, 1.0).unwrap();
+        }
+        e.gpu.wait();
+        let pipelined = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2]
+        };
+        let (c, tt) = (med(&mut cpu), med(&mut total));
+        let p95 = total[total.len() * 95 / 100];
+        eprintln!(
+            "PERF {} media {format:?}: 1080x1920, 3 x 1080p layers + title: cpu record {c:.2} ms, render+wait median {tt:.2} ms (p95 {p95:.2}), pipelined {pipelined:.2} ms/frame, nv12 1080p upload+wait median {:.2} ms",
+            e.gpu.describe(),
+            med(&mut upload_ms)
+        );
+        if format == wgpu::TextureFormat::Rgba8Unorm {
+            let px = e.r.read_rgba8(&target).unwrap();
+            save_png(format!(r"{OUT}\perf_frame.png"), 1080, 1920, &px).unwrap();
+        }
+        e.r.recycle(target);
+        for (_, f) in s.frames.drain() {
+            e.r.recycle(f);
+        }
+        results.push(pipelined);
     }
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-        e.r.render_into(&g, &s, &target, 1.0).unwrap();
+    assert!(results.iter().all(|&p| p < 50.0), "pipelined frame times {results:?} ms");
+}
+
+#[test]
+fn first_layer_blends_over_the_background() {
+    let mut guard = env();
+    let e: &mut Env = &mut guard;
+    // Half-transparent red still stretched over the whole frame, on a blue-ish background:
+    // the fast path (no read of the cleared frame) must match normal "over".
+    let red: Vec<u8> = (0..32 * 32).flat_map(|_| [255u8, 0, 0, 128]).collect();
+    let mut s = StillSources::default();
+    s.frames.insert(MediaId(1), e.up.upload(&e.gpu, &CpuFrame::rgba(32, 32, &red)).unwrap());
+    let mut g = graph(640, 360, vec![media(1, vec![xform(&[("fit", Value::Choice("stretch".into()))])])]);
+    g.background = Rgba::rgb(0.2, 0.4, 0.6);
+    let shot = shoot(e, &g, &s, 320, 180, "");
+    let c = shot.at(160, 90);
+    let a = 128.0 / 255.0;
+    let want = [(1.0 * a + 0.2 * (1.0 - a)) * 255.0, (0.4 * (1.0 - a)) * 255.0, (0.6 * (1.0 - a)) * 255.0];
+    for k in 0..3 {
+        assert!((c[k] as f64 - want[k]).abs() <= 2.5, "pixel {c:?}, want {want:?}");
     }
-    e.gpu.wait();
-    let pipelined = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
-    let med = |v: &mut Vec<f64>| {
-        v.sort_by(|a, b| a.total_cmp(b));
-        v[v.len() / 2]
-    };
-    let (c, tt) = (med(&mut cpu), med(&mut total));
-    let p95 = total[total.len() * 95 / 100];
-    eprintln!(
-        "PERF {}: 1080x1920, 3 x 1080p layers + title: cpu record {c:.2} ms, render+wait median {tt:.2} ms (p95 {p95:.2}), pipelined {pipelined:.2} ms/frame, nv12 1080p upload+wait median {:.2} ms",
-        e.gpu.describe(),
-        med(&mut upload_ms)
-    );
-    let px = e.r.read_rgba8(&target).unwrap();
-    save_png(format!(r"{OUT}\perf_frame.png"), 1080, 1920, &px).unwrap();
-    e.r.recycle(target);
-    assert!(pipelined < 50.0, "pipelined frame time {pipelined} ms");
+    // Same picture through the normal path (a second, partial layer first breaks the fast path).
+    let mut g2 = g.clone();
+    g2.layers.insert(0, media(1, vec![xform(&[("scale", Value::Float(1.0)), ("position", Value::Vec2([0.02, 0.02]))])]));
+    let shot2 = shoot(e, &g2, &s, 320, 180, "");
+    assert_eq!(shot2.at(160, 90), c);
 }

@@ -93,8 +93,10 @@ impl Xf {
     }
 }
 
-/// Size of the item frame in output pixels for a source of `src` sequence pixels.
-/// `canvas` is the output size and `px` output pixels per sequence pixel (preview scale).
+/// Size of the item frame in output pixels for a source of `src` pixels (upright size, after
+/// rotation). `canvas` is the output size and `px` output pixels per sequence pixel (preview
+/// scale). `Fit::None` is one source pixel per sequence pixel at 100% scale (Premiere with
+/// Scale to Frame Size off, what razor-prproj imports); fit uses min(canvas/src), fill max.
 pub fn fit_size(fit: Fit, src: [f64; 2], canvas: [f64; 2], px: f64) -> [f64; 2] {
     let (sw, sh) = (src[0].max(1e-9), src[1].max(1e-9));
     match fit {

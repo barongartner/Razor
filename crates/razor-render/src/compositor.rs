@@ -104,6 +104,7 @@ struct LayerU {
     src_uv: [f32; 4],
     p: [f32; 4],
     p2: [f32; 4],
+    bg: [f32; 4],
 }
 
 #[repr(C)]
@@ -166,6 +167,10 @@ pub struct Renderer {
     core: Core,
     text: TextEngine,
     p_over: wgpu::RenderPipeline,
+    p_over_bg: wgpu::RenderPipeline,
+    /// The target that was just cleared and not drawn on yet, and its clear color.
+    fresh: Option<wgpu::TextureView>,
+    fresh_bg: [f32; 4],
     p_blend: wgpu::RenderPipeline,
     p_mask: wgpu::RenderPipeline,
     p_shape: wgpu::RenderPipeline,
@@ -237,6 +242,10 @@ impl Renderer {
             &gpu,
             gfx::PipeDesc { label: "razor layer blend", module: &module, vs: "vs", fs: "fs_blend", layouts: &[&layouts.ubo, &layouts.f1, &layouts.f1], format: FRAME_FORMAT, blend: None, strip: true },
         );
+        let p_over_bg = gfx::pipeline(
+            &gpu,
+            gfx::PipeDesc { label: "razor layer over bg", module: &module, vs: "vs", fs: "fs_over_bg", layouts: &[&layouts.ubo, &layouts.f1], format: FRAME_FORMAT, blend: None, strip: true },
+        );
         let mmod = gfx::shader(&gpu, "razor mask", include_str!("shaders/mask.wgsl"));
         let p_mask = gfx::pipeline(
             &gpu,
@@ -260,6 +269,9 @@ impl Renderer {
             core,
             text,
             p_over,
+            p_over_bg,
+            fresh: None,
+            fresh_bg: [0.0; 4],
             p_blend,
             p_mask,
             p_shape,
@@ -336,9 +348,15 @@ impl Renderer {
         self.core.pool.put(f);
     }
 
-    /// A pooled frame of this size (for uploads), returned with `recycle`.
+    /// A pooled `FRAME_FORMAT` frame of this size (render targets), returned with `recycle`.
     pub fn frame(&mut self, width: u32, height: u32) -> Frame {
         self.core.pool.get_render(&self.core.gpu, width, height)
+    }
+
+    /// A pooled frame to upload media into: `format` from `Uploader::target_format`
+    /// (`Rgba8Unorm` for 8-bit SDR, `FRAME_FORMAT` otherwise). Returned with `recycle`.
+    pub fn media_frame(&mut self, width: u32, height: u32, format: wgpu::TextureFormat) -> Frame {
+        self.core.pool.get_format(&self.core.gpu, width, height, format, razor_gpu::FRAME_USAGE_RENDER)
     }
 
     /// Render into `target` (any `FRAME_USAGE` frame, e.g. the viewer's texture). `scale` is
@@ -376,6 +394,8 @@ impl Renderer {
         // only the top-level sequence fills its background color.
         let bg = if depth == 0 { clear_color(graph.background) } else { wgpu::Color::TRANSPARENT };
         gfx::begin(enc, &target.view, Some(bg));
+        self.fresh = Some(target.view.clone());
+        self.fresh_bg = [bg.r as f32, bg.g as f32, bg.b as f32, bg.a as f32];
         let canvas = [target.width as f64, target.height as f64];
         let g = G { canvas, px: canvas[0] / graph.width.max(1) as f64, scale, rate: graph.rate, sources, depth };
         for layer in &graph.layers {
@@ -549,6 +569,17 @@ impl Renderer {
             };
             let inp = cur.as_ref().unwrap_or(input);
             let out = self.core.pool.get(&self.core.gpu, input.width, input.height);
+            // Stabilize reads its per-frame solve by media time (razor-fx contract).
+            let stab;
+            let e_in: &ResolvedEffect = match &layer.source {
+                LayerSource::Media { time, .. } if e.kind == "razor.distort.stabilize" => {
+                    let mut c = e.clone();
+                    c.params.insert("_source_time".to_string(), Value::Float(time.secs()));
+                    stab = c;
+                    &stab
+                }
+                _ => e,
+            };
             let res = {
                 let mut ctx = PassCtx {
                     gpu: &self.core.gpu,
@@ -560,7 +591,7 @@ impl Renderer {
                     rate: g.rate,
                     pool: &mut self.core.pool,
                 };
-                pass.apply(&mut ctx, e, inp, &out)
+                pass.apply(&mut ctx, e_in, inp, &out)
             };
             if let Err(err) = res {
                 self.warn(&e.kind, || format!("{} failed: {err:#}", e.kind));
@@ -761,6 +792,15 @@ impl Renderer {
         let out_x = ax[0] * (src.rect[2] - src.rect[0]);
         let out_y = ax[1] * (src.rect[3] - src.rect[1]);
         let minify = (tex_x / out_x.max(1e-9)).max(tex_y / out_y.max(1e-9));
+        // First draw on a just-cleared target that covers all of it: blend over the known
+        // clear color in the shader instead of reading the target back.
+        let fresh = self.fresh.as_ref() == Some(&target.view);
+        if fresh {
+            self.fresh = None;
+        }
+        let vb = geom::bounds(&m, vis);
+        let covers = m.b == 0.0 && m.c == 0.0 && vb[0] <= 1e-3 && vb[1] <= 1e-3 && vb[2] >= canvas[0] - 1e-3 && vb[3] >= canvas[1] - 1e-3;
+        let over_bg = fresh && blend == 0 && covers;
         let u = LayerU {
             m0: f4([m.a, m.b, m.c, m.d]),
             m1: f4([m.e, m.f, canvas[0], canvas[1]]),
@@ -770,13 +810,14 @@ impl Renderer {
             src_uv: f4(src.uv),
             p: [opacity.clamp(0.0, 1.0), blend as f32, xf.flip_h as u32 as f32, xf.flip_v as u32 as f32],
             p2: [minify as f32, 1.0 / src.tex[0].max(1) as f32, 1.0 / src.tex[1].max(1) as f32, 0.0],
+            bg: self.fresh_bg,
         };
         let off = self.core.ring.push(&u);
         let sbg = self.core.bind(L_F1, &[&src.view]);
         self.stats.draws += 1;
         if blend == 0 {
             let mut rp = gfx::begin(enc, &target.view, None);
-            rp.set_pipeline(&self.p_over);
+            rp.set_pipeline(if over_bg { &self.p_over_bg } else { &self.p_over });
             rp.set_bind_group(0, &self.core.ring.bind, &[off]);
             rp.set_bind_group(1, &sbg, &[]);
             rp.draw(0..4, 0..1);

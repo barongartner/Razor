@@ -20,6 +20,8 @@ struct LayerU {
     p: vec4<f32>,
     // minification (source texels per output pixel), texel width, texel height, unused
     p2: vec4<f32>,
+    // fs_over_bg: the premultiplied background the target was just cleared to
+    bg: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: LayerU;
@@ -82,6 +84,14 @@ fn layer_color(uv: vec2<f32>) -> vec4<f32> {
 @fragment
 fn fs_over(i: VOut) -> @location(0) vec4<f32> {
     return layer_color(i.uv);
+}
+
+// First layer covering a freshly cleared frame: "over" the known background color, written
+// without blending, so the GPU never reads the frame back (saves a full-frame read).
+@fragment
+fn fs_over_bg(i: VOut) -> @location(0) vec4<f32> {
+    let c = layer_color(i.uv);
+    return c + u.bg * (1.0 - c.a);
 }
 
 fn soft_light(cb: f32, cs: f32) -> f32 {
