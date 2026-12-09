@@ -18,7 +18,12 @@ pub mod project;
 pub mod registry;
 pub mod sequence;
 pub mod time;
+pub mod validate;
 pub mod value;
+pub mod versions;
+
+#[cfg(test)]
+pub(crate) mod testutil;
 
 pub use graph::*;
 pub use history::History;
@@ -28,6 +33,7 @@ pub use project::*;
 pub use sequence::*;
 pub use time::*;
 pub use value::*;
+pub use versions::{VersionInfo, VersionStore};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {
