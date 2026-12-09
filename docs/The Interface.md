@@ -4,7 +4,7 @@ How Razor's window is laid out, what's in each menu, and how to move panels arou
 
 ## Pages
 
-Razor has six pages, like Resolve. Switch with the tabs in the middle of the status bar, the Window menu, or Shift+1 to Shift+6.
+Razor has six pages, like Resolve. Switch with the tabs in the middle of the status bar, Window > Workspaces, or Shift+1 to Shift+6.
 
 | Page | Key | For |
 |---|---|---|
@@ -56,6 +56,8 @@ Along the bottom of the window:
 - **Right:** save state: "Saving...", "Edited", "Saved", or "Not saved yet" for a project that's never been saved.
 
 The window title shows the project name with a `*` when there are unsaved changes. The menu bar shows it too, with an amber dot.
+
+To see how fast Razor is drawing, turn on **View > Developer > Show Frame Times** (or set `RAZOR_FRAME_TIMES=1`). The status bar then shows the UI and timeline frame times and your GPU.
 
 ## Panels
 

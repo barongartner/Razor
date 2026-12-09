@@ -2,25 +2,7 @@
 
 Razor is a video editor for your PC. It works like Premiere, with Premiere's shortcuts, and it has an Ask AI box where Claude can edit the timeline for you. This page takes you from install to a finished Instagram Reel.
 
-## A note on these docs
-
-Razor is still being built. The edit engine, effects, audio, import and the render helper are done and tested, and these docs describe what they actually do. The app's window is still being written, so **anything about the UI is subject to change**: page and panel names, where buttons sit, menu wording, the export dialog, and any shortcut beyond the core Premiere set in `Shortcuts.md`. That warning covers every page in this folder, so the other pages don't repeat it.
-
-## What's in this folder
-
-| Page | Read it for |
-|---|---|
-| Getting Started.md | This page. Install, import, first edit, first export. |
-| The Interface.md | Pages, menus, Help search, and moving panels around. |
-| The Cut Page.md | The fast way to cut a sequence together. |
-| Editing.md | Every tool and edit, with diagrams, plus templates, voiceover and smart edits. |
-| Media and Projects.md | Bins, keywords, search, auditions, keeping projects safe, the project manager, Premiere import. |
-| Exporting.md | Presets, custom settings, the queue and how exports are checked. |
-| Effects, Color and Audio.md | Every effect, transition, generator, color tool and audio effect, with every setting. |
-| Ask AI.md | What Claude can do on your timeline, and prompts that work. |
-| The Render Helper.md | What runs on the laundry-room box and what to do when it's off. |
-| Shortcuts.md | The full keyboard reference. |
-| Troubleshooting.md | When something doesn't play, link, connect or answer. |
+This page is part of the [User Guide](User%20Guide.md), which has the contents and a note on what may still change.
 
 ## Install
 
