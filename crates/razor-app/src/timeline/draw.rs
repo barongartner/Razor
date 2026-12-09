@@ -272,6 +272,13 @@ impl TimelineView {
                 _ => {}
             }
         }
+        // Audio clips: volume line, keyframes, fade ramps and handles (gaps/audio_clip.rs).
+        if kind == TrackKind::Audio && tall && !offline {
+            if let Some(track) = cx.sequence().track_of(it.id) {
+                let hovered = matches!(self.hover, Some((Hit::Item { item, .. }, _)) if item == it.id);
+                crate::gaps::audio_clip::paint(&p.with_clip_rect(content.intersect(reg.tracks)), track, it, content, |t| map.x(t), selected, hovered);
+            }
+        }
         if offline {
             let x = r.left().max(reg.tracks.left()) + 6.0;
             if let Some(g) = fit_text(p, "Media offline", theme::medium(10.0), theme::TEXT_ON_CLIP, vis_rect.right() - 2.0 - x) {

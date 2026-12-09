@@ -39,7 +39,10 @@ mod shell {
     }
 }
 /// `AppCtx::compare` belongs to the shell's program monitor; the panels never touch it.
+#[path = "../src/gaps"]
 mod gaps {
+    #[path = "audio_clip.rs"]
+    pub mod audio_clip;
     pub mod compare {
         #[derive(Default)]
         pub struct Compare;
