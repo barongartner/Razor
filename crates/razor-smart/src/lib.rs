@@ -1,0 +1,51 @@
+//! Smart editing for Razor: the algorithms behind Remix, cut to the beat, silence and filler
+//! cutting, multicam SmartSwitch, cleanup and the highlights picker. The UI and the Ask AI
+//! tools call these.
+//!
+//! Every function here is pure and deterministic: plain inputs in (beat times, silence ranges,
+//! transcript words, loudness curves, razor-core sequences), a plan out. Nothing touches a
+//! project or a file. Each result converts to a `razor_core::ops::smart::SmartPlan`, which the
+//! caller applies with `Project::apply_smart_plan` inside one `History` transaction, so a whole
+//! smart edit is one undo step.
+//!
+//! | Module | What |
+//! |---|---|
+//! | `remix` | Retime a song to a target length on bar boundaries with crossfades. |
+//! | `beat_cut` | Snap cuts to beats; energy-aware beat montages. |
+//! | `silence` | Silence and filler word removal with padding, never mid-word. |
+//! | `multicam` | Pick angles from who's talking: min shot length, reactions, wide shots. |
+//! | `cleanup` | Remove gaps, split at scene cuts, trim shots to their speech. |
+//! | `highlights` | Score moments and pick the best for a reel of a set length. |
+//!
+//! Auto ducking is razor-audio's; it isn't repeated here.
+//!
+//! Analysis results (razor-analysis) reach these functions as plain values: `Envelope` for
+//! any sampled curve (loudness in dB, crowd energy, motion, novelty), `BeatGrid` for beats,
+//! `TimeRange` lists for silences, `razor_core::Word` for the transcript, `Time` lists for
+//! scene cuts.
+
+pub mod beat_cut;
+pub mod cleanup;
+pub mod grid;
+pub mod highlights;
+pub mod multicam;
+pub mod ranges;
+pub mod remix;
+pub mod signal;
+pub mod silence;
+
+#[cfg(test)]
+mod integration;
+#[cfg(test)]
+mod testutil;
+
+pub use beat_cut::{Cut, CutSnap, MontageClip, MontageOptions, MontagePlan, SnapOptions, assemble_montage, snap_cuts, snap_track, track_cuts};
+pub use cleanup::{GapOptions, SpeechTrimOptions, find_gaps, remove_gaps_plan, scene_split_plan, scene_splits, speech_trims, trim_to_speech_plan};
+pub use grid::BeatGrid;
+pub use highlights::{Highlight, HighlightOptions, HighlightOrder, HighlightPlan, HighlightSource, pick_highlights};
+pub use multicam::{AngleRole, AngleTrack, SwitchOptions, SwitchPlan, SwitchReason, SwitchShot, smart_switch};
+pub use remix::{Music, RemixMethod, RemixOptions, RemixPlan, remix};
+pub use signal::{Envelope, Norm};
+pub use silence::{CutOptions, CutPlan, CutReason, CutSummary, Removal, plan_cuts};
+
+pub use razor_core::ops::smart::{AngleSwitch, AssemblyClip, CutMove, ItemTrim, Segment, SmartEdit, SmartPlan, SmartReport};
