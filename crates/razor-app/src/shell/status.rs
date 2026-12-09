@@ -7,6 +7,9 @@ use crate::theme;
 use eframe::egui::{self, pos2, vec2, Align2, CornerRadius, Rect, Sense, Stroke};
 use std::time::{Duration, Instant};
 
+/// Width of one page tab in the middle of the bar.
+const PAGE_W: f32 = 84.0;
+
 pub const STATUS_HOLD: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
@@ -63,16 +66,32 @@ pub fn bar(ui: &mut egui::Ui, status: &StatusLine, info: &StatusInfo) -> Option<
     p.rect_filled(rect, CornerRadius::ZERO, theme::BG0);
     p.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, theme::LINE));
 
-    // Status message, fading out at the end of its hold.
+    // The page tabs sit in the middle; the message and the busy dots stay left of them.
+    let tabs_left = rect.center().x - PAGE_W * Page::ALL.len() as f32 / 2.0;
+    let dots_x = tabs_left - 30.0;
+
+    // Status message, fading out at the end of its hold. A long one ends in an ellipsis before
+    // the page tabs (before the busy dots when they show); the whole text is its tooltip.
     if let Some(left) = status.remaining() {
         let a = (left.as_secs_f32() / 1.0).clamp(0.0, 1.0);
         let c = theme::alpha(theme::TEXT, 0.25 + 0.75 * a);
-        let clip = Rect::from_min_max(rect.min, pos2(rect.center().x - 230.0, rect.bottom()));
-        p.with_clip_rect(clip).text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, &status.message, theme::body(11.5), c);
+        let x0 = rect.left() + 10.0;
+        let max_w = (if info.busy { dots_x - 10.0 } else { tabs_left - 12.0 }) - x0;
+        if max_w > 20.0 {
+            let mut job = egui::text::LayoutJob::single_section(status.message.clone(), egui::TextFormat::simple(theme::body(11.5), c));
+            job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+            let g = p.layout_job(job);
+            let r = Rect::from_min_size(pos2(x0, rect.center().y - g.size().y / 2.0), g.size());
+            let cut = g.elided;
+            p.galley(r.min, g, c);
+            if cut {
+                ui.interact(r, ui.scope_id().with("status_msg"), Sense::hover()).on_hover_text(&status.message);
+            }
+        }
     }
     if info.busy {
         let t = ui.input(|i| i.time) as f32;
-        let x = rect.center().x - 250.0;
+        let x = dots_x;
         for k in 0..3 {
             let a = ((t * 4.0 - k as f32).sin() * 0.5 + 0.5).clamp(0.2, 1.0);
             p.circle_filled(pos2(x + k as f32 * 7.0, rect.center().y), 2.0, theme::alpha(theme::ACCENT, a));
@@ -82,7 +101,7 @@ pub fn bar(ui: &mut egui::Ui, status: &StatusLine, info: &StatusInfo) -> Option<
 
     // Pages.
     let mut picked = None;
-    let w = 84.0;
+    let w = PAGE_W;
     let total = w * Page::ALL.len() as f32;
     let mut x = rect.center().x - total / 2.0;
     for page in Page::ALL {
