@@ -679,11 +679,14 @@ impl Export {
         grid(ui, "video_grid", |ui| {
             // Codec, bit depth.
             label(ui, "Codec");
-            let codecs: Vec<(VideoCodec, String)> = custom::video_codecs(container)
+            let mut codecs: Vec<(VideoCodec, String)> = custom::video_codecs(container)
                 .into_iter()
                 .filter(|c| *c == v.codec || custom::video_available(*c))
                 .map(|c| (c, c.label().to_string()))
                 .collect();
+            if !codecs.iter().any(|c| c.0 == v.codec) {
+                codecs.push((v.codec, format!("{} (not in {})", v.codec.label(), container.extension().to_uppercase())));
+            }
             let mut c = v.codec;
             if combo(ui, "vcodec", 164.0, &mut c, &codecs) {
                 custom::set_video_codec(v, c);
@@ -973,13 +976,16 @@ impl Export {
         let Some(a) = w.audio.as_mut() else { return };
         grid(ui, "audio_grid", |ui| {
             label(ui, "Codec");
-            let codecs: Vec<(AudioCodec, String)> = custom::audio_codecs(container)
+            let mut codecs: Vec<(AudioCodec, String)> = custom::audio_codecs(container)
                 .into_iter()
                 .filter(|c| *c == a.codec || custom::audio_available(*c))
                 .map(|c| (c, c.label().to_string()))
                 .collect();
+            if !codecs.iter().any(|c| c.0 == a.codec) {
+                codecs.push((a.codec, format!("{} (not in {})", a.codec.label(), container.extension().to_uppercase())));
+            }
             let mut c = a.codec;
-            ui.add_enabled_ui(codecs.len() > 1, |ui| {
+            ui.add_enabled_ui(codecs.len() > 1 || !custom::audio_codecs(container).contains(&a.codec), |ui| {
                 if combo(ui, "acodec", 164.0, &mut c, &codecs) {
                     custom::set_audio_codec(a, c);
                 }
