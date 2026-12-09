@@ -422,7 +422,10 @@ impl MediaBin {
             // Room on the right for the footage toggle, the count and view buttons, plus the
             // size slider in thumbnail view (it used to draw over the search box).
             let w = (ui.available_width() - if self.view == View::Grid { 254.0 } else { 184.0 }).max(80.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(self.footage.hint()).font(style::small()).desired_width(w));
+            // At the default bin width the long hint was cut to "Search na...": a short one there,
+            // the whole hint on hover.
+            let hint = if w < 170.0 { self.footage.hint_short() } else { self.footage.hint() };
+            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).font(style::small()).desired_width(w)).on_hover_text(self.footage.hint());
             self.footage.enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.footage.toggle_ui(ui);

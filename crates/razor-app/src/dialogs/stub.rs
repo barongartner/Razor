@@ -22,6 +22,9 @@ pub mod search {
         pub fn hint(&self) -> &'static str {
             "Search name, notes, path"
         }
+        pub fn hint_short(&self) -> &'static str {
+            "Search"
+        }
         pub fn take_request(&mut self, _cx: &mut AppCtx, _search: &mut String) {}
         pub fn results_ui(&mut self, _ui: &mut Ui, _cx: &mut AppCtx, _query: &str) {}
     }
