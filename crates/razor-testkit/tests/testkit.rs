@@ -33,10 +33,17 @@ fn manifest_media_info_is_sane() {
             MediaKind::Image => assert_eq!(mi.duration, Time::MAX, "{}", a.id),
             _ => assert!((mi.duration.secs() - a.duration).abs() < 0.01, "{}", a.id),
         }
-        if let (Some(_), Some(f)) = (&mi.video, &a.video) {
-            assert_eq!(mi.display_size(), Some(if f.rotation % 180 == 90 { (f.height, f.width) } else { (f.width, f.height) }), "{}", a.id);
+        if let (Some(v), Some(f)) = (&mi.video, &a.video) {
+            // Sample aspect ratio and rotation both applied, as ffprobe measured.
+            assert_eq!(mi.display_size(), Some((f.display_width, f.display_height)), "{}", a.id);
+            assert_eq!(v.vfr, f.vfr, "{}", a.id);
         }
     }
+    let hdv = razor_testkit::asset(id::HDV_ANAMORPHIC).unwrap();
+    assert_eq!(hdv.media_info.video.as_ref().unwrap().sar, Sar::new(4, 3));
+    assert_eq!(hdv.media_info.display_size(), Some((1920, 1080)));
+    let vfr = razor_testkit::asset(id::PHONE_VFR).unwrap().media_info.video.clone().unwrap();
+    assert!(vfr.vfr && vfr.avg_fps > 30.0 && vfr.avg_fps < 60.0 && vfr.max_fps == 60.0, "{vfr:?}");
     let hevc = razor_testkit::asset(id::IPHONE_HEVC_4K_VERTICAL).unwrap();
     assert_eq!(hevc.media_info.display_size(), Some((2160, 3840)));
     assert_eq!(hevc.media_info.video.as_ref().unwrap().rotation, 90);
