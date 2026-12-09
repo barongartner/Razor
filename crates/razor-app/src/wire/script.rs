@@ -19,7 +19,8 @@
 //!   action name from the keymap (`MarkIn`, `Insert`, `Undo`, `PageColor`...) or one of
 //!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
-//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`
+//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll`, `state:<label>`,
+//!   `save:<file>` (File > Save to that path)
 //!   (prints tracks, marks, playhead and the undo label) and `snap:<name>` (screenshot to
 //!   `<shot>.<name>.png` without closing).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
@@ -443,6 +444,11 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        "save" => {
+            app.cx.project_path = Some(PathBuf::from(arg));
+            app.save(false, ctx);
+            return Some(Step::Wait(30));
+        }
         "snap" => {
             let base = std::env::var("RAZOR_SHOT").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("shot.png"));
             let stem = base.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
