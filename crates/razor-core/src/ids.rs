@@ -46,4 +46,5 @@ ids! {
     RatedRangeId => "rr",
     PresetId => "fp",
     FolderId => "tf",
+    BinItemId => "bi",
 }

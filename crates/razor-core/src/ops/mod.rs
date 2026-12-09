@@ -23,6 +23,9 @@
 //! - `scenes.rs`: split clips at scene cuts
 //! - `media.rs`: import, bins, smart bins, search, relink, ratings, labels, notes, media
 //!   markers, subclips
+//! - `holds.rs`: Add Frame Hold and Insert Frame Hold Segment (Premiere's frame holds)
+//! - `bin_extras.rs`: new sequences, adjustment layers kept in the bin, sequences dropped as
+//!   nested clips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
 //! - `params.rs`: whole-parameter edits (inspector drags and the keyframe editor make one undo
@@ -64,6 +67,8 @@
 
 pub(crate) mod common;
 mod auditions;
+mod bin_extras;
+mod holds;
 mod compare;
 mod extras;
 mod folders;
@@ -102,6 +107,8 @@ mod timeline;
 mod voiceover;
 
 pub use auditions::*;
+pub use bin_extras::*;
+pub use holds::*;
 pub use captions::*;
 pub use compare::*;
 pub use cut::*;

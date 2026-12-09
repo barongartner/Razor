@@ -132,6 +132,10 @@ pub struct Project {
     /// opened again and undo like any other mark (`ops/source_marks.rs`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_marks: std::collections::BTreeMap<MediaId, (Option<Time>, Option<Time>)>,
+    /// Adjustment layers made in the bin (File > New > Adjustment Layer), dragged onto a
+    /// track as often as wanted (`ops/bin_extras.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjustment_layers: Vec<crate::ops::AdjustmentLayerDef>,
 }
 
 impl Project {
@@ -157,6 +161,7 @@ impl Project {
             effect_presets: Vec::new(),
             audio_roles: Vec::new(),
             source_marks: Default::default(),
+            adjustment_layers: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
