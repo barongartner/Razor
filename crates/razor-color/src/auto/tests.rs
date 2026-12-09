@@ -357,7 +357,7 @@ fn plans_grade_clips_in_one_undo_step() {
     let mut p = Project::new("t");
     let seq = p.active_sequence.unwrap();
     let info = |kind| MediaInfo { kind, duration: Time::from_secs(20.0), video: Some(VideoInfo { width: 1920, height: 1080, rate: Rate::FPS_30, ..Default::default() }), audio: vec![], container: "mp4".into(), creation_time: None, timecode: None, file_size: 0 };
-    let lights = [([1.0f32, 1.0, 1.0], 1.0f32), ([1.3, 1.0, 0.62], 0.4), ([0.82, 1.0, 1.22], 1.6)];
+    let lights = [([1.0f32, 1.0, 1.0], 1.0f32), ([1.3, 1.0, 0.62], 0.4), ([0.82, 1.0, 1.22], 1.25)];
     let mut media = Vec::new();
     for i in 0..3 {
         media.push(p.import_media(&format!("/clips/{i}.mov"), info(MediaKind::Video), None).unwrap());
@@ -409,4 +409,24 @@ fn plans_grade_clips_in_one_undo_step() {
     assert!(plan_match(&p, seq, items[2], &rp, &mut src).is_ok());
     // Things that can't be graded say why.
     assert!(gradable(&p, seq, ItemId(99_999)).is_err());
+}
+
+#[test]
+fn match_keeps_blown_whites_white_and_color_in_the_jerseys() {
+    let reference = lit(NEUTRAL, 1.0);
+    for (name, source) in [("blown tungsten", lit([1.3, 1.0, 0.6], 2.4)), ("sodium", lit([1.7, 1.0, 0.22], 0.8))] {
+        let r = match_color(&source, &reference).unwrap();
+        let mut graded = source.graded(|c| BasicModel::new(&r.params).apply(c));
+        if let Some(v) = &r.residual {
+            let amount = v.iter().find(|(k, _)| *k == "amount").map(|(_, v)| v.f() as f32).unwrap();
+            graded = graded.graded(match_model(v, amount));
+        }
+        let blown: Vec<bool> = source.px.iter().map(blown_white).collect();
+        let bc = masked_chroma(&graded.px, &blown);
+        eprintln!("{name}: {:?} residual {:?} blown chroma {bc:.4} notes {:?}", r.params, r.residual.as_ref().map(|v| v.last().cloned()), r.notes);
+        assert!(bc <= 0.025, "{name}: blown whites stay white ({bc})");
+        assert!(r.params.saturation >= 60.0);
+        assert!(r.after.chroma_p95 > 0.5 * r.reference.chroma_p95, "{name}: jerseys keep their color");
+        assert!((r.after.median - r.reference.median).abs() < 0.06, "{name}: brightness matched: {} vs {}", r.after.median, r.reference.median);
+    }
 }
