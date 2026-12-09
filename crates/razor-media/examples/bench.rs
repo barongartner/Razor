@@ -37,8 +37,8 @@ fn main() -> anyhow::Result<()> {
             proxy::bitrate(&info) as f64 / 1e6
         );
         let configs = [
-            ("software", DecoderOptions { hw: HwDecode::Off, threads, proxy: false }),
-            ("d3d11va", DecoderOptions { hw: HwDecode::D3d11va { adapter }, threads, proxy: false }),
+            ("software", DecoderOptions { hw: HwDecode::Off, threads, ..Default::default() }),
+            ("d3d11va", DecoderOptions { hw: HwDecode::D3d11va { adapter }, threads, ..Default::default() }),
         ];
         for (name, opts) in configs {
             let t0 = Instant::now();

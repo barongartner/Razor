@@ -120,7 +120,7 @@ pub fn thumbnails(media: &Path, cache_dir: &Path, spec: ThumbSpec, cancel: &dyn 
 /// Decode and write the strip. Uses fast keyframe seeks (one decoded frame per thumbnail)
 /// and two decode threads, so it stays light in the background.
 pub fn build_thumbnails(media: &Path, cache_dir: &Path, spec: ThumbSpec, cancel: &dyn Fn() -> bool) -> Result<ThumbIndex> {
-    let mut dec = VideoDecoder::open(media, &DecoderOptions { hw: HwDecode::Off, threads: 2, proxy: false })?;
+    let mut dec = VideoDecoder::open(media, &DecoderOptions { hw: HwDecode::Off, threads: 2, ..Default::default() })?;
     let info = dec.info().clone();
     let (dw, dh) = if info.rotation.rem_euclid(180) == 90 { (info.height, info.width) } else { (info.width, info.height) };
     let tile_h = spec.height.max(8);

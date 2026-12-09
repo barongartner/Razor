@@ -167,15 +167,16 @@ impl FrameCache {
         self.inner.lock().covering(media, proxy, t).is_some()
     }
 
-    /// The cached frame of `media` closest to `t`, for showing something while the exact
-    /// frame decodes (scrubbing). Does not count as a use.
+    /// The cached frame of `media` closest to `t` (by distance to the time it shows), for
+    /// showing something while the exact frame decodes (scrubbing). Does not count as a use.
     pub fn nearest(&self, media: MediaId, proxy: bool, t: Time) -> Option<VideoFrame> {
         let g = self.inner.lock();
         let below = g.by_time.range((media, proxy, Time(i64::MIN))..=(media, proxy, t)).next_back();
         let above = g.by_time.range((media, proxy, t)..=(media, proxy, Time(i64::MAX))).next();
         let pick = match (below, above) {
             (Some(b), Some(a)) => {
-                if t < b.1.frame.pts + b.1.frame.duration || (t - b.0.2) <= (a.0.2 - t) { b } else { a }
+                let gap_below = (t - (b.1.frame.pts + b.1.frame.duration)).max(Time::ZERO);
+                if gap_below <= a.0.2 - t { b } else { a }
             }
             (Some(b), None) => b,
             (None, Some(a)) => a,

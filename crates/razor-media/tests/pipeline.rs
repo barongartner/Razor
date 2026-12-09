@@ -56,7 +56,7 @@ fn cache_lru_and_lookups() {
 fn pool_decodes_caches_and_cancels() {
     let path = media("H264 1080p30.mp4");
     let cache = Arc::new(FrameCache::new(256 << 20));
-    let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, decoder: DecoderOptions { hw: HwDecode::Off, threads: 2, proxy: false } }, cache.clone());
+    let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, decoder: DecoderOptions { hw: HwDecode::Off, threads: 2, ..Default::default() } }, cache.clone());
     let (tx, rx) = crossbeam_channel::unbounded();
     let m = MediaId(7);
     let req = |t: Time, lane: u64| FrameRequest { media: m, path: path.clone(), proxy: false, time: t, accuracy: Accuracy::Exact, lane, priority: 0 };
@@ -147,12 +147,16 @@ fn waveform_builds_saves_and_reads() {
     assert_eq!(w.sample_rate, 48000);
     assert_eq!(w.channels, 2);
     assert!((w.duration().secs() - 5.0).abs() < 0.05, "{}", w.duration());
-    assert!(w.levels.len() >= 3);
+    // 937 buckets of 256, then 235 of 1024; a third level would be under 64 buckets.
+    assert_eq!(w.levels.len(), 2);
+    assert_eq!(w.levels[0].buckets(2) as u64, w.total_samples.div_ceil(256));
     let mut out = Vec::new();
     w.peaks(TimeRange::new(Time::from_secs(1.0), Time::from_secs(4.0)), 300, &mut out);
     assert_eq!(out.len(), 300);
+    // The sine source is 1/8 full scale; `-ac 2` upmixed it at -3 dB per channel.
+    let amp = 0.125 * std::f32::consts::FRAC_1_SQRT_2;
     for (lo, hi) in &out {
-        assert!((hi - 0.125).abs() < 0.01 && (lo + 0.125).abs() < 0.01, "({lo}, {hi})");
+        assert!((hi - amp).abs() < 0.005 && (lo + amp).abs() < 0.005, "({lo}, {hi})");
     }
     let file = waveform_path(&p, None, &dir);
     assert!(file.exists());

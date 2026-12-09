@@ -7,7 +7,7 @@ use razor_core::{MediaKind, Rate, Time, TimeRange};
 use razor_media::*;
 
 fn sw() -> DecoderOptions {
-    DecoderOptions { hw: HwDecode::Off, threads: 4, proxy: false }
+    DecoderOptions { hw: HwDecode::Off, threads: 4, ..Default::default() }
 }
 
 /// Every frame of a file in order: (pts, duration, pixel hash).
@@ -176,6 +176,10 @@ fn fast_seek_gives_keyframes_and_recovers() {
     let p = media("H264 1080p30.mp4");
     let seq = sequential(&p, &sw());
     let mut d = VideoDecoder::open(&p, &sw()).unwrap();
+    // Keyframes every 2 s. MP4 indexes decode times (2 frames early with B-frames); the
+    // decoder corrects for that from the first packet.
+    assert_eq!(d.keyframe_before(Time::from_secs(4.0)), Some(Time::from_secs(4.0)));
+    assert_eq!(d.keyframe_before(Time::from_secs(3.99)), Some(Time::from_secs(2.0)));
     let t = Time::from_secs(5.5);
     let kf = d.keyframe_before(t).unwrap();
     let before = d.stats().frames_decoded;
@@ -197,7 +201,7 @@ fn fast_seek_gives_keyframes_and_recovers() {
 #[test]
 fn hardware_decode_matches_its_own_sequential_decode() {
     let p = media("H264 1080p30.mp4");
-    let hw = DecoderOptions { hw: HwDecode::Auto, threads: 0, proxy: false };
+    let hw = DecoderOptions { hw: HwDecode::Auto, threads: 0, ..Default::default() };
     let mut d = VideoDecoder::open(&p, &hw).unwrap();
     let f = d.seek_to(Time::from_secs(2.0)).unwrap();
     eprintln!("hw requested {}, active {}, layout {:?}", d.hw_requested(), d.hw_active(), f.layout);
@@ -206,13 +210,30 @@ fn hardware_decode_matches_its_own_sequential_decode() {
         return;
     }
     assert_eq!(f.layout, PixelLayout::Nv12);
-    let seq = sequential(&p, &hw);
+    // Sequential reference, also on the hardware.
+    let mut r = VideoDecoder::open(&p, &hw).unwrap();
+    let mut seq = vec![r.seek_to(Time::ZERO).map(|f| (f.pts, f.duration, f.pixel_hash())).unwrap()];
+    while let Some(f) = r.next_frame().unwrap() {
+        seq.push((f.pts, f.duration, f.pixel_hash()));
+    }
     assert_eq!(seq.len(), 300);
+    if r.stats().hw_fallbacks > 0 {
+        // The GPU is shared with every other test on this machine; a driver error mid-run
+        // switches to software, which is the designed behaviour but makes hashes incomparable.
+        eprintln!("reference decoder fell back to software: {:?}", r.hw_error());
+        return;
+    }
     let mut rng = Lcg(99);
     for _ in 0..15 {
         let t = Time::from_frames((rng.next() % 300) as i64, Rate::FPS_30);
         let f = d.seek_to(t).unwrap();
-        assert_eq!(f.pixel_hash(), seq[expected_at(&seq, t)].2);
+        if d.stats().hw_fallbacks > 0 {
+            eprintln!("fell back to software mid-test: {:?}", d.hw_error());
+            assert_eq!(f.layout, PixelLayout::Yuv420p);
+            return;
+        }
+        assert_eq!(f.layout, PixelLayout::Nv12);
+        assert_eq!(f.pixel_hash(), seq[expected_at(&seq, t)].2, "hardware seek to {t}");
     }
     // Hardware and software pictures agree to within decoder rounding.
     let mut s = VideoDecoder::open(&p, &sw()).unwrap();

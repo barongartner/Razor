@@ -19,11 +19,13 @@ pub struct DecoderOptions {
     pub threads: usize,
     /// Marks every frame `from_proxy` (set when opening a proxy file).
     pub proxy: bool,
+    /// Exact seeks skip decoding non-reference frames that show well before the target.
+    pub skip_nonref: bool,
 }
 
 impl Default for DecoderOptions {
     fn default() -> Self {
-        DecoderOptions { hw: HwDecode::Auto, threads: 0, proxy: false }
+        DecoderOptions { hw: HwDecode::Auto, threads: 0, proxy: false, skip_nonref: true }
     }
 }
 
@@ -52,6 +54,8 @@ pub struct DecodeStats {
     pub frames_decoded: u64,
     pub seeks: u64,
     pub hw_frames: u64,
+    /// Times hardware decoding failed and the decoder reopened in software.
+    pub hw_fallbacks: u64,
 }
 
 #[derive(Clone)]
@@ -93,6 +97,10 @@ pub struct VideoDecoder {
     skip_before: Option<i64>,
     /// Highest pts whose frame may have been skipped in the current seek.
     skipped_max: Option<i64>,
+    /// Keyframe presentation time minus its index timestamp (see `keyframe_before`).
+    index_lead: i64,
+    /// Why hardware decoding was dropped, if it was.
+    hw_error: Option<String>,
     stats: DecodeStats,
 }
 
@@ -146,6 +154,8 @@ impl VideoDecoder {
             has_index,
             skip_before: None,
             skipped_max: None,
+            index_lead: 0,
+            hw_error: None,
             stats: DecodeStats::default(),
         };
         // Only our stream gets demuxed.
@@ -158,7 +168,36 @@ impl VideoDecoder {
             return Err(anyhow!("out of memory"));
         }
         d.open_codec(true)?;
+        d.learn_lead_at_open();
         Ok(d)
+    }
+
+    /// Read the first keyframe packet to learn the index lead, then rewind. Without this the
+    /// first seek into a B-frame MP4 would land one keyframe late and have to step back.
+    fn learn_lead_at_open(&mut self) {
+        if !self.has_index || self.info.still {
+            return;
+        }
+        unsafe {
+            for _ in 0..64 {
+                if ffi::av_read_frame(self.input.ctx, self.pkt) < 0 {
+                    break;
+                }
+                let p = &*self.pkt;
+                let ours = p.stream_index as usize == self.stream;
+                let (key, pts) = (p.flags & ffi::AV_PKT_FLAG_KEY != 0, p.pts);
+                ffi::av_packet_unref(self.pkt);
+                if !ours {
+                    continue;
+                }
+                if key && pts != ffi::AV_NOPTS_VALUE {
+                    self.learn_index_lead(pts);
+                }
+                break;
+            }
+            let _ = ffi::avformat_seek_file(self.input.ctx, self.stream as i32, i64::MIN, i64::MIN, i64::MAX, 0);
+        }
+        self.reset_after_seek();
     }
 
     fn wants_hw(&self, codec_id: ffi::AVCodecID) -> Option<u32> {
@@ -227,15 +266,48 @@ impl VideoDecoder {
     pub fn hw_requested(&self) -> bool {
         self.hw_device.is_some()
     }
+    /// The error that made this decoder drop hardware decoding, if one did.
+    pub fn hw_error(&self) -> Option<&str> {
+        self.hw_error.as_deref()
+    }
     /// pts of the last frame handed out, if the decoder knows where it is.
     pub fn position(&self) -> Option<Time> {
         self.last.as_ref().map(|d| d.frame.pts)
     }
 
-    /// Source time of the keyframe at or before `t`, from the container index.
+    /// Source time of the keyframe at or before `t`, from the container index. Exact once the
+    /// decoder has seen a keyframe (MP4/MOV index decode times, which run ahead of the
+    /// presentation time when there are B-frames; the decoder learns the gap).
     pub fn keyframe_before(&self, t: Time) -> Option<Time> {
         let ts = self.origin_ts + time_to_ts(t.max(Time::ZERO), self.tb);
-        self.input.index_keyframe_before(self.stream, ts).map(|k| ts_to_time(k - self.origin_ts, self.tb))
+        self.keyframe_ts_before(ts).map(|k| ts_to_time(k - self.origin_ts, self.tb))
+    }
+
+    /// Presentation timestamp of the index keyframe at or before `ts`.
+    fn keyframe_ts_before(&self, ts: i64) -> Option<i64> {
+        self.input.index_keyframe_before(self.stream, ts - self.index_lead).map(|k| k + self.index_lead)
+    }
+
+    /// Learn how far index timestamps run ahead of presentation for keyframes.
+    fn learn_index_lead(&mut self, key_ts: i64) {
+        if !self.has_index {
+            return;
+        }
+        if let Some(e) = self.input.index_keyframe_before(self.stream, key_ts) {
+            let lead = key_ts - e;
+            if lead > self.index_lead && lead < time_to_ts(Time::from_secs(1.0), self.tb) {
+                self.index_lead = lead;
+            }
+        }
+    }
+
+    /// Fix a frame's duration once the next frame's pts is known. Containers store decode-order
+    /// durations, which are wrong for reordered frames in variable-rate video.
+    fn settle(&self, d: &mut Decoded, next: &Decoded) {
+        if next.ts > d.ts {
+            d.dur = next.ts - d.ts;
+            d.frame.duration = ts_to_time(next.ts - self.origin_ts, self.tb) - d.frame.pts;
+        }
     }
 
     // ---- packet and frame plumbing ----
@@ -399,6 +471,9 @@ impl VideoDecoder {
                 from_proxy: self.opts.proxy,
                 data: Arc::new(data),
             };
+            if keyframe {
+                self.learn_index_lead(ts);
+            }
             Ok(Decoded { frame, ts, dur })
         }
     }
@@ -437,7 +512,7 @@ impl VideoDecoder {
             let dst = pool.get()?;
             let jpeg = matches!(pix_fmt((*src).format), ffi::AVPixelFormat::AV_PIX_FMT_YUVJ411P | ffi::AVPixelFormat::AV_PIX_FMT_YUVJ440P);
             let color = ColorInfo::from_av((*src).colorspace, (*src).color_primaries, (*src).color_trc, (*src).color_range, PixelLayout::Yuv420p, h as u32, jpeg);
-            if let Err(e) = scaler.run(src, dst, color, ffi::SwsFlags::SWS_POINT as i32) {
+            if let Err(e) = scaler.run(src, dst, color, crate::frame::SWS_POINT) {
                 let mut d = dst;
                 ffi::av_frame_free(&mut d);
                 return Err(e);
@@ -466,6 +541,8 @@ impl VideoDecoder {
         match f(self) {
             Ok(v) => Ok(v),
             Err(e) if self.hw_device.is_some() => {
+                self.stats.hw_fallbacks += 1;
+                self.hw_error = Some(format!("{e:#}"));
                 self.fall_back_to_software().map_err(|e2| anyhow!("{e}; software fallback failed: {e2}"))?;
                 f(self)
             }
@@ -514,7 +591,7 @@ impl VideoDecoder {
     /// True when decoding forward from `pos` to `target` is cheaper than seeking.
     fn forward_is_cheaper(&self, pos: i64, target: i64) -> bool {
         if self.has_index {
-            match self.input.index_keyframe_before(self.stream, target) {
+            match self.keyframe_ts_before(target) {
                 Some(kf) => kf <= pos,
                 None => true,
             }
@@ -545,7 +622,7 @@ impl VideoDecoder {
     fn seek_exact(&mut self, target: i64, cancel: &dyn Fn() -> bool) -> Result<Option<VideoFrame>> {
         // Frames more than three frame durations before the target can't be the answer in
         // constant-rate video; variable-rate gaps are caught below and redone without skipping.
-        self.skip_before = Some(target - 3 * self.nominal_dur);
+        self.skip_before = self.opts.skip_nonref.then(|| target - 3 * self.nominal_dur);
         self.skipped_max = None;
         let r = self.seek_pass(target, cancel, false);
         self.skip_before = None;
@@ -574,6 +651,7 @@ impl VideoDecoder {
                 best = Some(l);
             }
         } else {
+            // Container seeks take presentation timestamps (MOV shifts to decode time itself).
             self.seek_ts(target, target)?;
         }
         let mut retries = 0;
@@ -602,7 +680,7 @@ impl VideoDecoder {
                 if retries < 6 && moved {
                     retries += 1;
                     landed = Some(d.ts);
-                    let kf = self.input.index_keyframe_before(self.stream, d.ts).unwrap_or(d.ts);
+                    let kf = self.keyframe_ts_before(d.ts).unwrap_or(d.ts);
                     let max = kf.min(d.ts) - 1;
                     if self.seek_ts(target.min(max), max).is_ok() {
                         continue;
@@ -611,10 +689,25 @@ impl VideoDecoder {
                 best = Some(d);
                 break;
             }
+            if let Some(b) = best.as_mut() {
+                self.settle(b, &d);
+            }
             self.pending = Some(d);
             break;
         }
         best.map(Some).ok_or_else(|| anyhow!("no frames in {}", self.path.display()))
+    }
+
+    /// Hand out `cur`, decoding one frame ahead so its duration is exact.
+    fn emit(&mut self, mut cur: Decoded) -> Result<VideoFrame> {
+        if self.pending.is_none() {
+            self.pending = self.decode_next()?;
+        }
+        if let Some(next) = self.pending.take() {
+            self.settle(&mut cur, &next);
+            self.pending = Some(next);
+        }
+        Ok(self.finish(cur))
     }
 
     /// Next frame after the last one handed out, or None at the end.
@@ -637,24 +730,19 @@ impl VideoDecoder {
             loop {
                 match self.decode_next()? {
                     Some(d) if d.ts <= after => continue,
-                    Some(d) => {
-                        let f = d.frame.clone();
-                        self.last = Some(d);
-                        return Ok(Some(f));
-                    }
+                    Some(d) => return self.emit(d).map(Some),
                     None => return Ok(None),
                 }
             }
         }
         let d = match self.pending.take() {
-            Some(p) => Some(p),
-            None => self.decode_next()?,
+            Some(p) => p,
+            None => match self.decode_next()? {
+                Some(d) => d,
+                None => return Ok(None),
+            },
         };
-        Ok(d.map(|d| {
-            let f = d.frame.clone();
-            self.last = Some(d);
-            f
-        }))
+        self.emit(d).map(Some)
     }
 
     /// Fast, inexact seek for scrubbing: the keyframe at or before `t` (or the frame already
@@ -670,7 +758,7 @@ impl VideoDecoder {
         if self.resume_after.is_none()
             && let Some(l) = &self.last
             && l.ts <= target
-            && self.input.index_keyframe_before(self.stream, target).is_some_and(|kf| kf <= l.ts)
+            && self.keyframe_ts_before(target).is_some_and(|kf| kf <= l.ts)
         {
             return Ok(l.frame.clone());
         }

@@ -584,6 +584,11 @@ impl Drop for FramePool {
     }
 }
 
+// swscale flag values. FFmpeg 8 makes these an enum (`SwsFlags`), FFmpeg 7 (the render
+// helper) has plain defines, so they're spelled out here to build against both.
+pub(crate) const SWS_BICUBIC: i32 = 4;
+pub(crate) const SWS_POINT: i32 = 0x10;
+
 fn sws_colorspace(m: Matrix) -> i32 {
     match m {
         Matrix::Bt601 => ffi::SWS_CS_ITU601 as i32,
@@ -671,7 +676,7 @@ impl RgbaConverter {
         }
         let dst = self.pool.as_ref().unwrap().get()?;
         let out = unsafe { FrameData::from_raw(dst) };
-        unsafe { self.scaler.run(frame.data.as_ptr(), dst, frame.color, ffi::SwsFlags::SWS_BICUBIC as i32)? };
+        unsafe { self.scaler.run(frame.data.as_ptr(), dst, frame.color, SWS_BICUBIC)? };
         let mut img = image::RgbaImage::new(sw, sh);
         let d = unsafe { &*out.as_ptr() };
         let row = sw as usize * 4;
