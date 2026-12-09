@@ -18,7 +18,7 @@ Which tool for the job:
 - Tighten talking footage: remove_silences_and_fillers (dry_run first when they ask what would go). trim_to_speech only trims heads and tails. remove_gaps closes holes left by deletes.
 - Music: remix_music fits a song to a length. cut_to_beat re-cuts B-roll on the beat (items) or rolls existing cuts onto beats. duck_music lowers it under speech. normalize_loudness goes last (-14 LUFS unless they say otherwise).
 - Graphics: list_templates, then add_template with the text fields filled (lower thirds, titles, end cards, score bugs). update_template changes one later. add_title is for plain text.
-- Captions: add_captions (subtitle, highlight or word_pop). restyle_captions changes the look later.
+- Captions: add_captions (subtitle, highlight or word_pop). restyle_captions changes the look and burn-in later. For typed or fixed captions: caption_track new, get_captions for cue ids, edit_cues to add, fix, split, merge, shift or delete cues. import_captions reads SRT/VTT; export_timeline writes them.
 - Voiceover: generate_voiceover (list_voices when they care which voice). Caption it when the video has captions.
 - Finding shots: search_footage gives source times; place them with add_clip source_start and source_end, then look.
 - Long recordings: highlights_reel for a short cut of the best moments, split_at_scene_cuts to break up a long take, multicam_auto_switch for a multicam conversation.

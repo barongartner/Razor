@@ -16,6 +16,7 @@
 //!   that name an item, the sequence that holds it).
 
 mod ai;
+mod cues;
 mod cutpage;
 mod edit;
 mod fx;
@@ -256,6 +257,10 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "edit_title", text::EditTitle, text::edit_title, "Change a title's text, style, position or animation. Only the fields you pass change."),
     tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line as a graphic item. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
     tool!(edit "add_captions", text::AddCaptions, text::add_captions, "Make a caption track from the transcript of what is audible on the timeline (or of `items`), split into short cues. look: subtitle (plain line), highlight (big words, current word colored) or word_pop (one word at a time). Replaces an earlier track with the same name."),
+    tool!(read "get_captions", cues::GetCaptions, cues::get_captions, "Cues of a caption track as [id, start, end, text] in timeline seconds."),
+    tool!(edit "caption_track", cues::CaptionTrackArgs, cues::caption_track, "Caption tracks: new (empty, for typed captions), delete, rename, enable or disable."),
+    tool!(edit "edit_cues", cues::EditCues, cues::edit_cues, "Edit caption cues in one step: add, edit (text/timing), delete, split, merge with the next, shift."),
+    tool!(edit "import_captions", cues::ImportCaptions, cues::import_captions, "Import an .srt or .vtt file as a new caption track."),
     // Templates and voiceover
     tool!(read "list_templates", make::ListTemplates, make::list_templates, "Motion graphics templates (lower thirds, titles, callouts, end cards...) with their fields and defaults. id: one template in full."),
     tool!(edit "add_template", make::AddTemplate, make::add_template, "Put a template on the timeline with field values. Its layers go on video tracks above what's there."),
@@ -761,6 +766,8 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "sequence" => format!("{} sequence{}", s("action").unwrap_or_default(), s("name").or_else(|| s("sequence")).map(|x| format!(" {x}")).unwrap_or_default()),
         "source_edit" => format!("{} {}{}", s("mode").unwrap_or_default().replace('_', " "), s("media").or_else(|| s("source_sequence")).unwrap_or_default(), f("at").map(|x| format!(" at {}", t(x))).unwrap_or_default()),
         "close_up" => format!("close up at {}", f("at").map(t).unwrap_or_default()),
+        "edit_cues" => format!("edit cues{}", s("track").map(|x| format!(" on {x}")).unwrap_or_default()),
+        "import_captions" => format!("import captions {}", s("path").map(|x| x.rsplit(['/', '\\']).next().unwrap_or("").to_string()).unwrap_or_default()),
         "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
         "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
         "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),

@@ -369,3 +369,83 @@ fn cut_page_edits() {
     assert!(e.fails("close_up", json!({"at": 50.0})).contains("no shot"));
     assert!(e.fails("swap_clips", json!({"items": [s(e.f.clip1.0), s(e.broll)]})).contains("own track"));
 }
+
+// ---------------------------------------------------------------- captions ----
+
+#[test]
+fn captions_by_hand_import_export_burn_in() {
+    let e = setup("cues");
+    let r = e.case("caption_track", json!({"action": "new", "name": "English"}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        assert_eq!(s.captions.len(), 1);
+        assert_eq!(s.captions[0].name, "English");
+        assert_eq!(s.captions[0].id.to_string(), r["new"].as_str().unwrap());
+    });
+    let _ = r;
+    e.keep("caption_track", json!({"action": "new", "name": "English"}));
+    let r = e.case("edit_cues", json!({"add": [{"start": 0.5, "end": 2.0, "text": "So today we are"}, {"start": 2.5, "end": 5.0, "text": "going to cut this video down."}]}), |p, r| {
+        let t = &p.sequence(e.f.seq).unwrap().captions[0];
+        assert_eq!(t.cues.len(), 2);
+        assert_eq!((t.cues[0].start, t.cues[0].end), (Time::from_secs(0.5), Time::from_secs(2.0)));
+        assert_eq!(r["new"].as_array().unwrap().len(), 2);
+    });
+    let _ = r;
+    e.keep("edit_cues", json!({"add": [{"start": 0.5, "end": 2.0, "text": "So today we are"}, {"start": 2.5, "end": 5.0, "text": "going to cut this video down."}]}));
+    let cues = e.run_read("get_captions", json!({}));
+    let q1 = cues["cues"][0][0].as_str().unwrap().to_string();
+    let q2 = cues["cues"][1][0].as_str().unwrap().to_string();
+    assert_eq!(cues["cues"][1][3], json!("going to cut this video down."));
+    e.case("edit_cues", json!({"edit": [{"cue": q1, "text": "So today, we're", "end": 2.2}], "delete": [q2.clone()]}), |p, _| {
+        let t = &p.sequence(e.f.seq).unwrap().captions[0];
+        assert_eq!(t.cues.len(), 1);
+        assert_eq!((t.cues[0].text.as_str(), t.cues[0].end), ("So today, we're", Time::from_secs(2.2)));
+    });
+    e.case("edit_cues", json!({"split": [q2.clone(), 3.5]}), |p, _| {
+        let t = &p.sequence(e.f.seq).unwrap().captions[0];
+        assert_eq!(t.cues.len(), 3);
+        assert_eq!(t.cues[2].start, Time::from_secs(3.5));
+    });
+    e.case("edit_cues", json!({"merge": q1.clone()}), |p, _| {
+        let t = &p.sequence(e.f.seq).unwrap().captions[0];
+        assert_eq!(t.cues.len(), 1);
+        assert_eq!(t.cues[0].end, Time::from_secs(5.0));
+    });
+    e.case("edit_cues", json!({"shift": 1.0}), |p, r| {
+        let t = &p.sequence(e.f.seq).unwrap().captions[0];
+        assert_eq!(t.cues[0].start, Time::from_secs(1.5));
+        assert_eq!(r["shifted_by"], json!(1.0));
+    });
+    // Burn-in toggle and SRT round trip.
+    e.case("restyle_captions", json!({"burn_in": false}), |p, _| {
+        assert!(!p.sequence(e.f.seq).unwrap().captions[0].burn_in);
+    });
+    let path = e.f.dir.join("eval-cues.srt");
+    let out = e.run_read("export_timeline", json!({"format": "srt", "path": path.to_string_lossy()}));
+    assert_eq!(out["ok"], json!(true));
+    let vtt = e.f.dir.join("eval-cues.vtt");
+    e.run_read("export_timeline", json!({"format": "vtt", "path": vtt.to_string_lossy()}));
+    assert!(std::fs::read_to_string(&vtt).unwrap().starts_with("WEBVTT"));
+    e.case("import_captions", json!({"path": path.to_string_lossy(), "name": "Reimported"}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        assert_eq!(s.captions.len(), 2);
+        let t = &s.captions[1];
+        assert_eq!(t.name, "Reimported");
+        assert_eq!(t.cues.len(), 2);
+        assert_eq!(t.cues[1].text, "going to cut this video down.");
+        assert_eq!(r["cues"], json!(2));
+    });
+    e.case("caption_track", json!({"action": "delete", "track": "English"}), |p, _| {
+        assert!(p.sequence(e.f.seq).unwrap().captions.is_empty());
+    });
+    // Validation.
+    assert!(e.fails("edit_cues", json!({})).contains("nothing to do"));
+    assert!(e.fails("edit_cues", json!({"add": [{"start": 3.0, "end": 2.0, "text": "x"}]})).contains("end after"));
+    assert!(e.fails("edit_cues", json!({"add": [{"start": 1.0, "end": 1.5, "text": "overlap"}]})).len() > 0);
+    assert!(e.fails("edit_cues", json!({"delete": ["q99999"]})).contains("no cue"));
+    assert!(e.fails("caption_track", json!({"action": "delete", "track": "Nope"})).contains("no caption track"));
+    assert!(e.fails("import_captions", json!({"path": "/nope/x.srt"})).contains("can't read"));
+    assert!(e.fails("import_captions", json!({"path": "/nope/x.txt"})).contains(".srt or .vtt"));
+    let junk = e.f.dir.join("junk.srt");
+    std::fs::write(&junk, "hello\nthere\n").unwrap();
+    assert!(e.fails("import_captions", json!({"path": junk.to_string_lossy()})).contains("no captions"));
+}
