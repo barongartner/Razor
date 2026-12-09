@@ -269,3 +269,25 @@ fn generators_match_cpu() {
     }
     let _ = all_ids(EffectKind::Generator, &["razor.gen."]);
 }
+
+#[test]
+fn transitions_are_exactly_a_at_zero_and_b_at_one() {
+    let mut env = Env::new();
+    let (w, h) = (61, 37);
+    let ai = pattern_a(w, h);
+    let bi = pattern_b(w, h);
+    let a = env.upload(&ai);
+    let b = env.upload(&bi);
+    let mut bad = Vec::new();
+    for kind in transition_ids() {
+        let params = tparams(kind, &[]);
+        for (p, want) in [(0.0, &ai), (1.0, &bi)] {
+            let got = env.transition(kind, &params, p, Some(&a), Some(&b), w, h);
+            let d = got.max_diff(want);
+            if d > F16 * 1.5 {
+                bad.push(format!("{kind} at {p}: max diff {d}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
