@@ -35,6 +35,7 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 | razor-import | iPhone and camera import over USB (Shell, originals only, read-only on the device), checksum-verified copies and the import manifest, card offload (clone). |
 | razor-ai | MCP tools for Claude and the claude runner. |
 | razor-app | The `Razor.exe` UI. |
+| razor-manage | Project manager: collect and copy, consolidate and trim with handles (stream copy, or exact to ProRes/DNxHR/H.264 on the helper), unused, duplicate and missing media, batch relink, archive and restore, space report, safe cache cleaning. |
 
 ## Shared contracts
 
@@ -51,5 +52,5 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 - FreeCast may be holding the only working `h264_amf` session; never open a second AMF session while it runs. Default encoder is x264.
 - No throwaway `.py` files. Inline Python via heredoc only.
 - Never touch FreeCast, Atlas or any other project.
-- Commit on your branch with author Baron. Don't push.
+- Commit on your branch with author Baron (`Baron <barongartner@gmail.com>`, so his GitHub graph counts it). Agents on Baron's PC don't push; the integrator merges and pushes. Cloud sessions push their own `cloud/<name>` branch to origin (that's how their work gets merged) and never push to main.
 - Verify visuals by looking at frames (save a PNG and read it). FFmpeg-style tools exit 0 on broken output.

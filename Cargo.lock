@@ -2911,7 +2911,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
- "razor-analysis",
  "razor-core",
  "rmcp",
  "schemars",
@@ -3023,17 +3022,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-enhance"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "razor-core",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "razor-export"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ffmpeg-next",
- "razor-audio",
  "razor-core",
- "razor-engine",
- "razor-gpu",
- "razor-media",
- "razor-render",
  "serde",
  "serde_json",
 ]
@@ -3088,6 +3094,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-manage"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "razor-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "razor-media"
 version = "0.1.0"
 dependencies = [
@@ -3096,6 +3113,18 @@ dependencies = [
  "ffmpeg-next",
  "image",
  "parking_lot 0.13.0",
+ "razor-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "razor-prproj"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "quick-xml 0.42.0",
  "razor-core",
  "serde",
  "serde_json",
