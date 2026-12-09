@@ -141,8 +141,8 @@ pub fn export_range(s: &Sequence, mode: RangeMode, work: Option<TimeRange>) -> O
     (!r.is_empty()).then_some(r)
 }
 
-/// Where exports go unless the user picks a folder: next to the saved project, else the
-/// Videos folder (`home/Videos` when the system doesn't name one). Always absolute.
+/// Where exports go unless the user picks a folder: next to the saved project, else `videos`
+/// (Razor's Exports folder on F:, or the user's Videos folder off Baron's PC) (`home/Videos` when the system doesn't name one). Always absolute.
 pub fn default_folder(project: Option<&Path>, videos: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
     let abs = |p: PathBuf| if p.is_absolute() { Some(p) } else { std::env::current_dir().ok().map(|c| c.join(p)) };
     project
@@ -327,7 +327,7 @@ impl Panel for Export {
             self.folder_auto = true;
         }
         if self.folder_auto {
-            let d = default_folder(cx.project_path.as_deref(), directories::UserDirs::new().and_then(|u| u.video_dir().map(Path::to_path_buf)), directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()));
+            let d = default_folder(cx.project_path.as_deref(), crate::shell::paths::exports_dir().or_else(|| directories::UserDirs::new().and_then(|u| u.video_dir().map(Path::to_path_buf))), directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()));
             self.folder = d.to_string_lossy().into_owned();
         }
         let Some(q) = cx.panels.hooks.export.as_ref() else {
