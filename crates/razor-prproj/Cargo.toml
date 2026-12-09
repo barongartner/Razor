@@ -1,0 +1,13 @@
+[package]
+name = "razor-prproj"
+edition.workspace = true
+version.workspace = true
+description = "Opens Adobe Premiere Pro projects (.prproj) as Razor projects, with an import report of everything that didn't map, and reads Premiere keyboard shortcut files (.kys)."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+flate2 = "1"
+quick-xml = "0.42"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -22,6 +22,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | Relink missing media | Core | |
 | iPhone and camera import over USB: originals only, checksum-verified, skips what's already in, bins by the day it was shot | Core | |
 | Card offload: clone a card to several drives with checksums, resumable, with a report | Next | |
+| Project manager: collect files and copy, consolidate and trim with handles, remove unused, find duplicates, archive and restore, clean caches | Next | Yes |
 | Background analysis on the helper: transcript, silences, scene cuts, beats, loudness | Core | |
 | Smart bins (auto-filled by type, rating, label or search) | Next | |
 | Search footage by what's said in it (transcript search) | Next | |
