@@ -12,7 +12,9 @@
 //! shell/shot.rs) render screenshots and benchmarks; RAZOR_SHOT_SIZE=<w>x<h> sizes the screenshot window.
 //! RAZOR_FAULT=<configure|configure-idle|acquire|validation|lost|panic>@<frame>,... injects GPU
 //! failures and a crash to prove recovery (wire/recover.rs); RAZOR_GPU_STRICT=1 keeps wgpu's
-//! panicking error handler.
+//! panicking error handler; RAZOR_GPU_RELAUNCH=1 answers a lost device with a new process on the
+//! crash autosave (`--reopen-autosave <file> [--as <project>]`, the fallback when eframe can't
+//! start again) instead of a new device in this one.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -203,13 +205,35 @@ fn main() {
 
     let shot = shell::shot::ShotPlan::from_env();
     let mut path: Option<PathBuf> = args.get(1).filter(|a| !a.starts_with('-')).map(PathBuf::from);
+    // A self-restart after a lost GPU device (wire/recover.rs `relaunch`): the crash autosave,
+    // saved to the original file. It isn't a crash to offer back.
+    let reopen = wire::recover::reopen_args(&args);
+    let mut reopened = None;
+    let mut reopen_view = None;
+    if let Some((file, original)) = &reopen {
+        reopen_view = wire::recover::ViewFile::read(file);
+        match Project::load(file) {
+            Ok(p) => {
+                eprintln!("Razor: reopened {} after a GPU reset", file.display());
+                shell::crash::dismiss();
+                reopened = Some(p);
+                path = original.clone();
+            }
+            Err(e) => eprintln!("Razor: couldn't reopen {}: {e}", file.display()),
+        }
+    }
     if let Some(s) = &shot {
         if let Some(p) = &s.project {
             path = Some(p.clone());
         }
     }
     let mut project = None;
-    if let Some(n) = shot.as_ref().and_then(|s| s.demo) {
+    if let Some(mut p) = reopened {
+        // Unsaved until Baron saves it.
+        p.revision += 1;
+        project = Some(p);
+    }
+    if let Some(n) = shot.as_ref().and_then(|s| s.demo).filter(|_| project.is_none()) {
         if let Some(prober) = shell::import::FfprobeProber::find() {
             match shell::demo::build(&prober, n) {
                 Ok(p) => project = Some(p),
@@ -256,6 +280,8 @@ fn main() {
             ..Default::default()
         };
         let carry = restored.take();
+        let view = reopen_view.take();
+        let restarting = carry.as_ref().map(|r| (r.autosave.clone(), r.path.clone()));
         let res = eframe::run_native(
             "Razor",
             options,
@@ -263,6 +289,8 @@ fn main() {
                 let mut app = app::RazorApp::new(cc, project, path, shot, gpu_ctx2);
                 if let Some(r) = carry {
                     wire::recover::restore(&mut app, r);
+                } else if let Some(v) = view {
+                    v.apply(&mut app);
                 }
                 Ok(Box::new(app))
             }),
@@ -272,6 +300,10 @@ fn main() {
         if let Some(r) = wire::recover::take_restart() {
             // The old app's runtime and workers stop on drop; give them a moment to let go.
             wire::recover::wait_released(std::time::Duration::from_secs(3));
+            // RAZOR_GPU_RELAUNCH=1: take the fallback (a new process) instead, to prove it.
+            if std::env::var_os("RAZOR_GPU_RELAUNCH").is_some_and(|v| v != "0") && wire::recover::relaunch(r.autosave.as_deref(), r.path.as_deref()) {
+                std::process::exit(0);
+            }
             if r.attempts <= wire::recover::MAX_RESTARTS {
                 eprintln!("Razor: reopening the editor on a new GPU device (attempt {})", r.attempts);
                 project = r.project.clone();
@@ -285,6 +317,13 @@ fn main() {
         }
         if let Err(e) = res {
             eprintln!("Razor: {e}");
+            // eframe couldn't start again on the new device: a fresh process on the crash
+            // autosave instead, and this one leaves quietly.
+            if let Some((autosave, original)) = restarting {
+                if wire::recover::relaunch(autosave.as_deref(), original.as_deref()) {
+                    std::process::exit(0);
+                }
+            }
             std::process::exit(1);
         }
         break;

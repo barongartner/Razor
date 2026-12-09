@@ -238,6 +238,8 @@ pub struct Restart {
     pub attempts: u32,
     /// The screenshot run continues on the new device (its script isn't run again).
     pub shot: Option<crate::shell::shot::ShotPlan>,
+    /// The crash autosave written at the loss (the self-restart fallback reopens it).
+    pub autosave: Option<PathBuf>,
     /// Where Baron was: the page, every page's dock layout, the selection, the source clip and
     /// the timeline view.
     pub view: ViewState,
@@ -355,6 +357,99 @@ pub fn wait_released(within: Duration) -> Vec<&'static str> {
         eprintln!("Razor: still holding the old device after {} ms: {}", t0.elapsed().as_millis(), left.join(", "));
     }
     left
+}
+
+/// Where Baron was, next to the crash autosave (`<autosave>.view.json`), for the self-restart
+/// fallback: the new process reopens the page, sequence, playhead and selection. (Dock layouts
+/// are in Razor's settings, which the old app saves as its window closes.)
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub struct ViewFile {
+    pub page: String,
+    pub seq: razor_core::SequenceId,
+    pub playhead: razor_core::Time,
+    #[serde(default)]
+    pub items: Vec<razor_core::ItemId>,
+    #[serde(default)]
+    pub media: Vec<razor_core::MediaId>,
+}
+
+impl ViewFile {
+    pub fn path(autosave: &std::path::Path) -> PathBuf {
+        autosave.with_extension("view.json")
+    }
+    fn of(app: &RazorApp) -> ViewFile {
+        ViewFile {
+            page: app.page.key().to_string(),
+            seq: app.cx.seq,
+            playhead: app.cx.playhead,
+            items: app.cx.selection.items.clone(),
+            media: app.cx.selection.media.clone(),
+        }
+    }
+    fn write(&self, autosave: &std::path::Path) {
+        if let Ok(s) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(autosave), s);
+        }
+    }
+    pub fn read(autosave: &std::path::Path) -> Option<ViewFile> {
+        serde_json::from_str(&std::fs::read_to_string(Self::path(autosave)).ok()?).ok()
+    }
+    /// On the new process's app, right after `RazorApp::new`.
+    pub fn apply(self, app: &mut RazorApp) {
+        if let Some(p) = crate::shell::pages::Page::from_key(&self.page) {
+            app.set_page(p);
+        }
+        if app.cx.project.sequence(self.seq).is_some() {
+            app.cx.seq = self.seq;
+        }
+        app.cx.playhead = self.playhead;
+        app.cx.selection.items = self.items;
+        app.cx.selection.media = self.media;
+        app.status.set("The GPU reset. Razor restarted on your edit; undo history starts here.".into());
+    }
+}
+
+/// The fallback when eframe can't start again on the new device: run Razor.exe anew on the crash
+/// autosave (`--reopen-autosave <file> [--as <project>]`) and let this process exit quietly.
+/// The new process has the project (unsaved, Save goes to the original file) but not the undo
+/// history. Returns false when there's nothing to reopen or the launch failed.
+pub fn relaunch(autosave: Option<&std::path::Path>, original: Option<&std::path::Path>) -> bool {
+    let (Some(a), Ok(exe)) = (autosave, std::env::current_exe()) else {
+        return false;
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--reopen-autosave").arg(a);
+    if let Some(o) = original {
+        cmd.arg("--as").arg(o);
+    }
+    // Faults were for this process, and a scripted run's steps aren't run again (as on a new
+    // device in-process): the new process only takes the screenshot.
+    cmd.env_remove("RAZOR_FAULT");
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy();
+        if k.starts_with("RAZOR_SHOT_") && k != "RAZOR_SHOT_SIZE" && k != "RAZOR_SHOT_RECOVER" {
+            cmd.env_remove(k.as_ref());
+        }
+    }
+    match cmd.spawn() {
+        Ok(_) => {
+            eprintln!("Razor: started a new Razor on {}", a.display());
+            true
+        }
+        Err(e) => {
+            eprintln!("Razor: couldn't start a new Razor ({e}); the crash autosave has the project: {}", a.display());
+            false
+        }
+    }
+}
+
+/// `--reopen-autosave <file> [--as <project>]` (see `relaunch`): the project to open and the
+/// path Save goes to.
+pub fn reopen_args(args: &[String]) -> Option<(PathBuf, Option<PathBuf>)> {
+    let i = args.iter().position(|a| a == "--reopen-autosave")?;
+    let file = PathBuf::from(args.get(i + 1)?);
+    let original = args.iter().position(|a| a == "--as").and_then(|j| args.get(j + 1)).map(PathBuf::from);
+    Some((file, original))
 }
 
 /// Device recreations in a row before Razor stops trying (and exits with the crash autosave).
@@ -605,6 +700,9 @@ fn begin_restart(app: &mut RazorApp, ctx: &egui::Context, reason: &str) {
     if let Some(w) = &app.gpu_watch {
         w.retire();
     }
+    if let Some(a) = &files.autosave {
+        ViewFile::of(app).write(a);
+    }
     track_retired(app);
     request_restart(Restart {
         project: app.cx.project.clone(),
@@ -616,6 +714,7 @@ fn begin_restart(app: &mut RazorApp, ctx: &egui::Context, reason: &str) {
         reason: reason.to_string(),
         attempts,
         shot: app.shooter.as_ref().map(|s| s.plan.clone()),
+        autosave: files.autosave.clone(),
         view: ViewState::of(app),
     });
     app.gpu_restarting = true;
@@ -924,6 +1023,31 @@ mod tests {
         }
         let _ = gc.gpu.device.poll(wgpu::PollType::Poll);
         assert!(gc.watch.is_lost(), "the app must see the loss to make a new device");
+    }
+
+    #[test]
+    fn reopen_arguments() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(reopen_args(&a(&["Razor", "--reopen-autosave", "x.razorproj"])), Some((PathBuf::from("x.razorproj"), None)));
+        assert_eq!(
+            reopen_args(&a(&["Razor", "--reopen-autosave", "x.razorproj", "--as", "F:/p.razorproj"])),
+            Some((PathBuf::from("x.razorproj"), Some(PathBuf::from("F:/p.razorproj"))))
+        );
+        assert_eq!(reopen_args(&a(&["Razor", "p.razorproj"])), None);
+    }
+
+    #[test]
+    fn view_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("razor-view-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let autosave = dir.join("Untitled 2026-12-09.razorproj");
+        let mut p = razor_core::Project::new("t");
+        let seq = p.add_sequence("S", Default::default());
+        let v = ViewFile { page: "color".into(), seq, playhead: razor_core::Time::from_secs(2.5), items: vec![], media: vec![] };
+        v.write(&autosave);
+        assert_eq!(ViewFile::path(&autosave).file_name().unwrap().to_string_lossy(), "Untitled 2026-12-09.view.json");
+        assert_eq!(ViewFile::read(&autosave), Some(v));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
