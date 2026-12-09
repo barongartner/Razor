@@ -47,7 +47,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         y = y + u.st.xyz * (1.0 - wh) + u.ht.xyz * wh;
         l = from_log(y);
     }
-    l = vibrance_lin(l, u.a.w);
-    l = saturate_lin(l, u.b.x);
-    return finish(to_disp(l), c.a);
+    return finish(saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.b.x), c.a);
 }

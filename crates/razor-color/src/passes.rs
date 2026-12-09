@@ -403,8 +403,51 @@ impl VideoPass for Creative {
 
 // ---- razor.color.qualifier -----------------------------------------------------------------
 
+/// Two single-channel matte textures of one size. Reused across applies: commands run in order,
+/// so a later layer's matte never overwrites one an earlier draw still has to read.
+struct Mattes {
+    w: u32,
+    h: u32,
+    a: wgpu::TextureView,
+    b: wgpu::TextureView,
+}
+
 struct Qualifier {
     s: Arc<Shared>,
+    mattes: Mutex<Vec<Mattes>>,
+}
+
+impl Qualifier {
+    fn mattes(&self, w: u32, h: u32) -> (wgpu::TextureView, wgpu::TextureView) {
+        let mut list = self.mattes.lock().unwrap();
+        if let Some(m) = list.iter().find(|m| m.w == w && m.h == h) {
+            return (m.a.clone(), m.b.clone());
+        }
+        let make = || {
+            self.s
+                .gpu
+                .device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("razor-color matte"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: MATTE_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        // A handful of sizes at most (preview, export, a nested sequence); drop the oldest.
+        if list.len() >= 4 {
+            list.remove(0);
+        }
+        let m = Mattes { w, h, a: make(), b: make() };
+        let out = (m.a.clone(), m.b.clone());
+        list.push(m);
+        out
+    }
 }
 
 impl VideoPass for Qualifier {
@@ -424,26 +467,22 @@ impl VideoPass for Qualifier {
             .v4(g("hue_center").rem_euclid(360.0) / 360.0, g("hue_width") / 720.0, g("hue_soft") / 360.0, on("hue_on"))
             .v4(g("sat_center") / 100.0, g("sat_width") / 200.0, g("sat_soft") / 100.0, on("sat_on"))
             .v4(g("luma_center") / 100.0, g("luma_width") / 200.0, g("luma_soft") / 100.0, on("luma_on"));
-        let (w, h) = (input.width, input.height);
-        let matte = ctx.pool.get(ctx.gpu, w, h);
-        self.s.draw(ctx.encoder, Shader::QualMatte, &input.view, &[], &mu.data, &matte.view);
+        let (matte, tmp) = self.mattes(input.width, input.height);
+        self.s.draw(ctx.encoder, Shader::QualMatte, &input.view, &[], &mu.data, &matte);
         let sigma = g("matte_blur") * ctx.scale * 0.5;
         if sigma >= 0.3 {
             let taps = (sigma * 3.0).ceil().min(64.0);
-            let tmp = ctx.pool.get(ctx.gpu, w, h);
             let hu = U::new().v4(1.0, 0.0, taps, sigma);
-            self.s.draw(ctx.encoder, Shader::QualBlur, &matte.view, &[], &hu.data, &tmp.view);
+            self.s.draw(ctx.encoder, Shader::QualBlur, &matte, &[], &hu.data, &tmp);
             let vu = U::new().v4(0.0, 1.0, taps, sigma);
-            self.s.draw(ctx.encoder, Shader::QualBlur, &tmp.view, &[], &vu.data, &matte.view);
-            ctx.pool.put(tmp);
+            self.s.draw(ctx.encoder, Shader::QualBlur, &tmp, &[], &vu.data, &matte);
         }
         let wb = white_balance(temp as f64, tint as f64);
         let au = U::new()
             .m3(&wb)
             .v4(exposure.exp2(), sat / 100.0, hue_shift.to_radians(), 0.0)
             .v4(g("clean_black") / 200.0, g("clean_white") / 200.0, on("invert"), if show { 1.0 } else { 0.0 });
-        self.s.draw(ctx.encoder, Shader::QualApply, &input.view, &[Bind::View(&matte.view)], &au.data, &output.view);
-        ctx.pool.put(matte);
+        self.s.draw(ctx.encoder, Shader::QualApply, &input.view, &[Bind::View(&matte)], &au.data, &output.view);
         Ok(())
     }
 }
@@ -600,7 +639,7 @@ pub(crate) fn build(s: &Arc<Shared>) -> Vec<Box<dyn VideoPass>> {
         Box::new(HueCurves { s: s(), cache: Mutex::new(BakeCache::new(32)) }),
         Box::new(Lut { s: s(), cache: Mutex::new(LutCache::default()) }),
         Box::new(Creative { s: s(), looks: LOOK_NAMES.iter().map(|_| OnceLock::new()).collect() }),
-        Box::new(Qualifier { s: s() }),
+        Box::new(Qualifier { s: s(), mattes: Mutex::new(Vec::new()) }),
         Box::new(Vignette { s: s() }),
         Box::new(Bw { s: s() }),
         Box::new(Tint { s: s() }),

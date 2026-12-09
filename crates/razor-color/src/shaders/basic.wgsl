@@ -1,5 +1,5 @@
 // razor.color.basic: white balance, exposure (linear), contrast and tone zones (log),
-// vibrance and saturation (linear).
+// vibrance and saturation (display values around Rec.709 luma).
 
 struct P {
     wb0: vec4<f32>,
@@ -27,7 +27,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let w_b = 1.0 - smoothstep(0.0, 0.35, t);
     y = y + vec3<f32>(u.b.x * w_h + u.b.y * w_s + u.b.z * w_w + u.b.w * w_b);
     l = from_log(y);
-    l = vibrance_lin(l, u.a.w);
-    l = saturate_lin(l, u.a.z);
-    return finish(to_disp(l), c.a);
+    let d = saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.a.z);
+    return finish(d, c.a);
 }

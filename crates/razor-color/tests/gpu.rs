@@ -15,7 +15,9 @@ const MEDIA: &str = r"F:\Space\Razor\TestMedia\color";
 
 fn gpu() -> Option<&'static Gpu> {
     static G: OnceLock<Option<Gpu>> = OnceLock::new();
-    G.get_or_init(|| match razor_gpu::open(None) {
+    // RAZOR_GPU=dx12 or vulkan picks the backend (default: wgpu's choice).
+    let prefer = std::env::var("RAZOR_GPU").ok();
+    G.get_or_init(|| match razor_gpu::open(prefer.as_deref()) {
         Ok(g) => {
             eprintln!("GPU: {} ({:?})", g.adapter_info.name, g.adapter_info.backend);
             Some(g)
@@ -626,6 +628,14 @@ fn scopes_render_and_are_fast() {
     // Speed at preview size (960x540 frame) on this GPU, every scope per frame.
     let hockey = load_png("hockey.png");
     let frame = upload(g, hockey.w, hockey.h, &hockey.px);
+    // Let the GPU clock up first (it idles low).
+    let t = Instant::now();
+    while t.elapsed().as_secs_f64() < 1.0 {
+        let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        scopes.encode(&mut enc, &frame, ScopeKind::Waveform, 512, 256);
+        g.queue.submit([enc.finish()]);
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+    }
     for kind in ScopeKind::ALL {
         let (w, h) = if kind == ScopeKind::Vectorscope { (384, 384) } else { (512, 256) };
         let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -675,28 +685,42 @@ fn pass_timings() {
         effect("razor.color.curves", &[("master", curve(&[[0.0, 0.0], [0.3, 0.25], [1.0, 1.0]], false))]),
         effect("razor.color.hue_curves", &[("hue_sat", curve(&[[0.0, 0.5], [0.33, 0.2], [1.0, 0.5]], true))]),
         effect("razor.color.creative", &[("look", Value::Choice("teal_orange".into())), ("sharpen", f(30.0))]),
+        effect("razor.color.qualifier", &[("saturation", f(140.0)), ("matte_blur", f(0.0))]),
         effect("razor.color.qualifier", &[("saturation", f(140.0)), ("matte_blur", f(6.0))]),
+        effect("razor.color.qualifier", &[("saturation", f(140.0)), ("matte_blur", f(30.0))]),
         effect("razor.color.vignette", &[("amount", f(-40.0))]),
         effect("razor.color.match", &[("ref_l", f(0.55))]),
     ];
     let out = Frame::new(g, w, h, "timing out");
     let mut pool = TexturePool::default();
+    // n applies in one submission, then one wait: GPU time per apply without submit latency.
+    let mut go = |e: &ResolvedEffect, n: usize| {
+        let t = Instant::now();
+        let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        for _ in 0..n {
+            let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
+            pass_for(&e.kind).apply(&mut ctx, e, &frame, &out).unwrap();
+        }
+        g.queue.submit([enc.finish()]);
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+    };
+    let empty = go(&effect("razor.color.basic", &[]), 1);
+    eprintln!("submit + wait of a copy-only frame: {empty:.2} ms");
+    // The R7 idles at low clocks; keep it busy for a second first so the numbers are what
+    // playback sees, not the clock ramp.
+    let t = Instant::now();
+    while t.elapsed().as_secs_f64() < 1.5 {
+        go(&cases[0], 20);
+    }
+    // Baseline: a plain texture copy (what an effect at its defaults does) moves the same bytes
+    // as a color pass, so it shows what the memory alone costs on this card.
+    let copy_ms = (0..3).map(|_| go(&effect("razor.color.basic", &[]), 40)).fold(f64::MAX, f64::min);
+    let bytes = (w * h * 8 * 2) as f64;
+    eprintln!("1080p frame copy: {copy_ms:.2} ms ({:.1} GB/s effective)", bytes / (copy_ms / 1000.0) / 1e9);
     for e in &cases {
-        let mut go = |n: usize| {
-            let t = Instant::now();
-            for _ in 0..n {
-                let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-                {
-                    let mut ctx = PassCtx { gpu: g, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut pool };
-                    pass_for(&e.kind).apply(&mut ctx, e, &frame, &out).unwrap();
-                }
-                g.queue.submit([enc.finish()]);
-                let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-            }
-            t.elapsed().as_secs_f64() * 1000.0 / n as f64
-        };
-        let first = go(1);
-        let ms = go(20);
-        eprintln!("{} at 1080p: {ms:.2} ms per frame (first call {first:.1} ms)", e.kind);
+        let first = go(e, 1);
+        let ms = (0..3).map(|_| go(e, 40)).fold(f64::MAX, f64::min);
+        eprintln!("{} at 1080p: {ms:.2} ms per apply (first call incl. submit {first:.1} ms) {:?}", e.kind, e.params.get("matte_blur"));
     }
 }

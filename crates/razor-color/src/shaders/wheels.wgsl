@@ -20,6 +20,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     d = d + u.lift.xyz * (vec3<f32>(1.0) - d);
     d = d * u.gain.xyz;
     d = sign(d) * pow(abs(d), u.gamma.xyz);
-    l = saturate_lin(to_lin(d), u.sat.x);
-    return finish(to_disp(l), c.a);
+    return finish(saturate_disp(d, u.sat.x), c.a);
 }

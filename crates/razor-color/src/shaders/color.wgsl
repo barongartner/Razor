@@ -120,23 +120,28 @@ fn rotate2(v: vec2<f32>, a: f32) -> vec2<f32> {
     return vec2<f32>(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
-// Saturation in linear light around Rec.709 luminance.
-fn saturate_lin(l: vec3<f32>, k: f32) -> vec3<f32> {
-    let y = dot(l, LUMA);
-    return vec3<f32>(y) + (l - vec3<f32>(y)) * k;
+// Saturation on display values around Rec.709 luma (Y'), the way NLE saturation sliders work.
+// Scaling Oklab chroma instead extrapolates near-gamut colors (a bright orange jersey) far out of
+// gamut, and the clip then turns them red; this clips to a vivid orange.
+fn saturate_disp(d: vec3<f32>, k: f32) -> vec3<f32> {
+    if (k == 1.0) {
+        return d;
+    }
+    let y = dot(d, LUMA);
+    return vec3<f32>(y) + (d - vec3<f32>(y)) * k;
 }
 
 // Vibrance: boosts low-saturation colors more and holds back skin hues when boosting.
-fn vibrance_lin(l: vec3<f32>, v: f32) -> vec3<f32> {
+fn vibrance_disp(d: vec3<f32>, v: f32) -> vec3<f32> {
     if (v == 0.0) {
-        return l;
+        return d;
     }
-    let mx = max(l.r, max(l.g, l.b));
-    let mn = min(l.r, min(l.g, l.b));
+    let mx = max(d.r, max(d.g, d.b));
+    let mn = min(d.r, min(d.g, d.b));
     let s = clamp((mx - mn) / max(mx, 1e-6), 0.0, 1.0);
-    let h = hue_of(l);
+    let h = hue_of(d);
     let skin = smoothstep(0.0, 0.03, h) * (1.0 - smoothstep(0.09, 0.14, h));
     let protect = select(1.0, 1.0 - 0.7 * skin, v > 0.0);
     let k = 1.0 + v * (1.0 - s) * (1.0 - s) * protect;
-    return saturate_lin(l, max(k, 0.0));
+    return saturate_disp(d, max(k, 0.0));
 }

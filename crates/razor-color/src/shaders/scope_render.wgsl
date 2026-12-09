@@ -55,8 +55,16 @@ fn trace_intensity(c: f32) -> f32 {
     return 1.0 - exp(-c * u.b.y);
 }
 
+// Output column `x` of a `bins`-wide strip gathers a varying number of sampled frame columns
+// (960 into 512 alternates 1 and 2). Scale its counts to the average so the trace has no stripes.
+fn column_weight(x: f32, bins: f32) -> f32 {
+    let per = u.a.x / (bins * u.b.x);
+    let n = ceil((x + 1.0) * per) - ceil(x * per);
+    return select(per / n, 0.0, n < 0.5);
+}
+
 fn waveform(p: vec2<f32>) -> vec3<f32> {
-    let i = trace_intensity(count_at(u32(p.x), u32(p.y)));
+    let i = trace_intensity(count_at(u32(p.x), u32(p.y)) * column_weight(floor(p.x), u.a.z));
     var col = BG + vec3<f32>(0.42, 0.9, 0.52) * i + vec3<f32>(0.45) * i * i;
     return mix(col, GRID, value_grid(p.y));
 }
@@ -72,7 +80,7 @@ fn parade(p: vec2<f32>) -> vec3<f32> {
     }
     var col = BG;
     if (p.x < sw * 3.0) {
-        let i = trace_intensity(count_at(u32(p.x), u32(p.y)));
+        let i = trace_intensity(count_at(u32(p.x), u32(p.y)) * column_weight(floor(p.x) - k * sw, sw));
         col = BG + tint * i * 0.95 + vec3<f32>(0.35) * i * i;
     }
     col = mix(col, GRID, value_grid(p.y));
@@ -140,7 +148,8 @@ fn histogram(p: vec2<f32>) -> vec3<f32> {
         col = mix(col, GRID, line(p.x - u.a.z * f32(i) / 4.0) * 0.18);
     }
     let fill = step(vec3<f32>(f), min(h.xyz, vec3<f32>(1.0)));
-    col = col + vec3<f32>(0.82, 0.16, 0.14) * fill.x * 0.75 + vec3<f32>(0.14, 0.75, 0.2) * fill.y * 0.75 + vec3<f32>(0.18, 0.32, 0.95) * fill.z * 0.75;
+    // Dim enough that all three overlapping read as gray, so the luma outline stands out.
+    col = col + vec3<f32>(0.82, 0.16, 0.14) * fill.x * 0.5 + vec3<f32>(0.14, 0.75, 0.2) * fill.y * 0.5 + vec3<f32>(0.18, 0.32, 0.95) * fill.z * 0.5;
     // Luma as a light outline over the colors.
     let lum_top = (1.0 - min(h.w, 1.0)) * u.a.w;
     col = mix(col, vec3<f32>(0.92), line(p.y - lum_top) * 0.85);

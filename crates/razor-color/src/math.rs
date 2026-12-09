@@ -3,7 +3,7 @@
 //!
 //! Working spaces:
 //! - Display: Rec.709 / sRGB gamma-encoded values, what frames hold (see razor-gpu).
-//! - Linear: the sRGB EOTF decoded, Rec.709 primaries. Exposure, white balance, saturation.
+//! - Linear: the sRGB EOTF decoded, Rec.709 primaries. Exposure, white balance, vignette.
 //! - Log: the ACEScct curve applied to linear Rec.709. Contrast, tone zones, offset. Middle gray
 //!   (0.18) sits at `PIVOT`, one stop is 1/17.52.
 //! - Oklab: perceptual lightness and opponent color. Hue curves, qualifier grade, match color.

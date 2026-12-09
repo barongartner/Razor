@@ -43,6 +43,18 @@ macro_rules! shaders {
     };
 }
 
+/// Single-channel scratch format for mattes (a quarter of a frame's bandwidth).
+pub(crate) const MATTE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
+impl Shader {
+    fn target(self) -> wgpu::TextureFormat {
+        match self {
+            Shader::QualMatte | Shader::QualBlur => MATTE_FORMAT,
+            _ => FRAME_FORMAT,
+        }
+    }
+}
+
 shaders! {
     Basic => "basic.wgsl" [],
     Wheels => "wheels.wgsl" [],
@@ -262,7 +274,7 @@ fn build_pipe(gpu: &Gpu, s: Shader) -> FsPipe {
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: FRAME_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState { format: s.target(), blend: None, write_mask: wgpu::ColorWrites::ALL })],
         }),
         multiview_mask: None,
         cache: None,

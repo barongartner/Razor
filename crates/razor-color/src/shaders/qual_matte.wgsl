@@ -8,11 +8,11 @@ struct P {
 };
 @group(0) @binding(2) var<uniform> u: P;
 
-fn band(d: f32, half: f32, soft: f32) -> f32 {
+fn band(d: f32, hw: f32, soft: f32) -> f32 {
     if (soft <= 1e-5) {
-        return select(0.0, 1.0, d <= half);
+        return select(0.0, 1.0, d <= hw);
     }
-    return 1.0 - smoothstep(half, half + soft, d);
+    return 1.0 - smoothstep(hw, hw + soft, d);
 }
 
 @fragment

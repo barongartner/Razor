@@ -62,7 +62,7 @@ pub(crate) fn map_read(gpu: &Gpu, buf: &wgpu::Buffer) -> Vec<u8> {
     });
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     rx.recv().expect("map callback").expect("map buffer");
-    let v = slice.get_mapped_range().to_vec();
+    let v = slice.get_mapped_range().expect("mapped range").to_vec();
     buf.unmap();
     v
 }

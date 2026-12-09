@@ -9,9 +9,10 @@
 //!   `razor.color.match` and `razor.color.auto`.
 //! - `CubeLut` parses and writes .cube files; `looks::look_cube` exports the built-in looks.
 //!
-//! Grading math works in sensible spaces, not raw RGB: exposure, white balance and saturation in
+//! Grading math works in sensible spaces, not raw RGB: exposure and white balance in
 //! linear light; contrast, tone zones and offset in a log (ACEScct) curve pivoting on middle
-//! gray; hue work in Oklab. See `math.rs`.
+//! gray; hue work in Oklab; saturation on display values around luma like an NLE slider. See
+//! `math.rs`.
 
 pub mod cube;
 pub mod looks;
