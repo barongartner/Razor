@@ -371,42 +371,26 @@ fn upload_hlg_tone_maps_to_sdr() {
     f.transfer = Transfer::Hlg;
     let px = upload_read(&mut e, &f);
     save_png(format!(r"{OUT}\upload_hlg.png"), 640, 360, &px).unwrap();
-    // CPU reference of the same chain (BT.2020 YCbCr, HLG inverse OETF, OOTF for 1000 nits,
-    // BT.2020 to 709, 203 nits to SDR white, shoulder, gamma 2.4) at the middle of each bar.
-    // zscale puts SDR white near 100 nits when it made this HLG file, so the result is darker
-    // than the SDR source by design (BT.2408 maps 203 nits to SDR white).
+    // CPU reference: razor-colorspace's to_display (HLG inverse OETF, OOTF for 1000 nits,
+    // BT.2020 to 709 with gamut compression, BT.2390 roll-off, gamma 2.4) on the same Y'CbCr at
+    // the middle of each bar. zscale puts SDR white near 100 nits when it made this HLG file,
+    // so the result is darker than the SDR source by design (BT.2408 maps 203 nits to white).
+    let params = Uploader::default_conversion(&f);
+    assert!(!params.is_identity());
     let (w, h) = (640usize, 360usize);
-    let s16 = |o: usize| u16::from_le_bytes([raw[o * 2], raw[o * 2 + 1]]) as f64;
+    let s16 = |o: usize| u16::from_le_bytes([raw[o * 2], raw[o * 2 + 1]]) as f32 / 1023.0;
     let src = read("src.rgba");
     for x in [50usize, 160, 270, 370, 480, 590] {
         let y = 200usize;
         let yv = s16(y * w + x);
         let u = s16(w * h + (y / 2) * (w / 2) + x / 2);
         let v = s16(w * h + w * h / 4 + (y / 2) * (w / 2) + x / 2);
-        let (yn, cb, cr) = ((yv - 64.0) / 876.0, (u - 512.0) / 896.0, (v - 512.0) / 896.0);
-        let (kr, kb) = (0.2627, 0.0593);
-        let r = yn + 2.0 * (1.0 - kr) * cr;
-        let b = yn + 2.0 * (1.0 - kb) * cb;
-        let g = (yn - kr * r - kb * b) / (1.0 - kr - kb);
-        let inv = |e: f64| {
-            let e = e.clamp(0.0, 1.0);
-            if e <= 0.5 { e * e / 3.0 } else { (((e - 0.55991073) / 0.17883277).exp() + 0.28466892) / 12.0 }
-        };
-        let lin = [inv(r), inv(g), inv(b)];
-        let ys = (0.2627 * lin[0] + 0.6780 * lin[1] + 0.0593 * lin[2]).max(1e-6);
-        let nits = lin.map(|c| 1000.0 * ys.powf(0.2) * c);
-        let m = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]];
-        let mut l709 = [0.0f64; 3];
-        for i in 0..3 {
-            l709[i] = ((m[i][0] * nits[0] + m[i][1] * nits[1] + m[i][2] * nits[2]) / 203.0).max(0.0);
-        }
-        let l = (0.2126 * l709[0] + 0.7152 * l709[1] + 0.0722 * l709[2]).max(1e-6);
-        let sh = if l <= 0.6 { l } else { 0.6 + 0.4 * (1.0 - (-(l - 0.6) / 0.4).exp()) };
-        let want = l709.map(|c| ((c * sh / l).min(1.0).powf(1.0 / 2.4) * 255.0).round() as i32);
+        let rgb = razor_colorspace::YuvMatrix::Bt2020.to_rgb(yv, u, v, false, 10);
+        let want = razor_colorspace::to_display(rgb, &params).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as i32);
         let i = (y * w + x) * 4;
         let got = [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32];
         for c in 0..3 {
-            assert!((got[c] - want[c]).abs() <= 4, "bar at x={x}: got {got:?}, reference {want:?}");
+            assert!((got[c] - want[c]).abs() <= 2, "bar at x={x}: got {got:?}, reference {want:?}");
         }
         // Same hue as the SDR source: the strongest channel matches.
         let s = &src[i..i + 3];

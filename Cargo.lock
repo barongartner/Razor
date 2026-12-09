@@ -3011,6 +3011,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-fonts"
+version = "0.1.0"
+
+[[package]]
 name = "razor-fx"
 version = "0.1.0"
 dependencies = [
@@ -3114,8 +3118,12 @@ dependencies = [
  "cosmic-text",
  "glyphon",
  "image",
+ "razor-colorspace",
  "razor-core",
+ "razor-fonts",
  "razor-gpu",
+ "razor-media",
+ "razor-templates",
  "wgpu",
 ]
 
@@ -3158,6 +3166,7 @@ dependencies = [
  "cosmic-text",
  "png",
  "razor-core",
+ "razor-fonts",
  "serde",
  "serde_json",
 ]

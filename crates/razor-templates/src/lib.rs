@@ -18,6 +18,9 @@ pub mod fonts;
 #[cfg(feature = "preview")]
 pub mod raster;
 
+#[cfg(feature = "preview")]
+pub mod preview;
+
 pub use razor_core::ops::{Fields, PlacedTemplate, TemplateInstance};
 pub use razor_core::template::*;
 
