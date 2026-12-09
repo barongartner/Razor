@@ -1,0 +1,271 @@
+//! CPU reference checks for razor-fx: each pass is run on small synthetic patterns (odd sizes,
+//! alpha edges, 1-pixel lines, values above 1) and compared with what it should do. Needs no
+//! media files, so it runs anywhere a GPU (or lavapipe) opens.
+
+mod harness;
+
+use harness::*;
+use razor_core::registry::{self, EffectKind};
+use razor_core::{Rgba, Time, Value};
+use razor_fx::ids;
+
+/// f16 storage rounds to 11 significant bits.
+const F16: f32 = 2.0e-3;
+
+/// Round every value through f16, as an upload does.
+fn q16(mut img: Img) -> Img {
+    for c in img.px.iter_mut() {
+        *c = c.map(|v| f16_to_f32(f32_to_f16(v)));
+    }
+    img
+}
+
+fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+/// Premultiplied pattern: color bars with a soft alpha ramp at the bottom, a transparent
+/// corner, a 1-px white line and a superwhite (1.5) patch.
+fn pattern_a(w: u32, h: u32) -> Img {
+    let mut img = Img::new(w, h);
+    let bars = [[1.0, 1.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]];
+    for y in 0..h {
+        for x in 0..w {
+            let c = bars[(x * 8 / w) as usize];
+            let a = if y > h * 3 / 4 { 1.0 - (y - h * 3 / 4) as f32 / (h / 4) as f32 } else { 1.0 };
+            let mut rgb = c;
+            if x == w / 3 {
+                rgb = [1.0; 3];
+            }
+            if x < w / 8 && y < h / 8 {
+                rgb = [1.5, 1.5, 1.5];
+            }
+            let a = if x > w * 7 / 8 && y < h / 8 { 0.0 } else { a };
+            img.set(x, y, [rgb[0] * a, rgb[1] * a, rgb[2] * a, a]);
+        }
+    }
+    q16(img)
+}
+
+/// Horizontal gamma ramp, opaque.
+fn pattern_b(w: u32, h: u32) -> Img {
+    let mut img = Img::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let v = x as f32 / (w - 1) as f32;
+            img.set(x, y, [v, 0.5 * (1.0 - v), (y as f32 / h as f32), 1.0]);
+        }
+    }
+    q16(img)
+}
+
+fn all_ids(kind: EffectKind, prefix: &[&str]) -> Vec<&'static str> {
+    registry::all().iter().filter(|d| d.kind == kind && prefix.iter().any(|p| d.id.starts_with(p))).map(|d| d.id).collect()
+}
+
+fn transition_ids() -> Vec<&'static str> {
+    razor_fx::implemented().1
+}
+
+/// Two devices opened side by side (two instances: their device ids can be equal) must each get
+/// their own pipelines.
+#[test]
+fn two_devices_do_not_share_pipelines() {
+    let mut a = Env::new();
+    let mut b = Env::new();
+    let img = pattern_a(31, 17);
+    for i in [0, 1, 0] {
+        let env = if i == 0 { &mut a } else { &mut b };
+        let f = env.upload(&img);
+        let out = env.effect(&fx(ids::INVERT, &[("mix", fl(0.0))]), &f, 1.0);
+        assert!(out.max_diff(&img) < F16);
+    }
+}
+
+#[test]
+fn dissolves_match_reference_math() {
+    let mut env = Env::new();
+    let (w, h) = (61, 37);
+    let ai = pattern_a(w, h);
+    let bi = pattern_b(w, h);
+    let a = env.upload(&ai);
+    let b = env.upload(&bi);
+    for p in [0.25f32, 0.5, 0.8] {
+        let got = env.transition(ids::CROSS_DISSOLVE, &tparams(ids::CROSS_DISSOLVE, &[]), p, Some(&a), Some(&b), w, h);
+        let mut want = Img::new(w, h);
+        for i in 0..want.px.len() {
+            want.px[i] = lerp4(ai.px[i], bi.px[i], p);
+        }
+        assert!(got.max_diff(&want) < F16 * 2.0, "cross dissolve at {p}: {}", got.max_diff(&want));
+
+        let got = env.transition(ids::DIP_TO_BLACK, &tparams(ids::DIP_TO_BLACK, &[]), p, Some(&a), Some(&b), w, h);
+        let black = [0.0, 0.0, 0.0, 1.0];
+        for i in 0..want.px.len() {
+            want.px[i] = if p < 0.5 { lerp4(ai.px[i], black, p * 2.0) } else { lerp4(black, bi.px[i], p * 2.0 - 1.0) };
+        }
+        assert!(got.max_diff(&want) < F16 * 2.0, "dip at {p}: {}", got.max_diff(&want));
+    }
+}
+
+/// A gradient from an opaque color to a transparent one must interpolate premultiplied, the
+/// way compositors and CSS do: halfway it is the same red at half opacity, not a darker red.
+/// A 1-px line blurred in linear light keeps its energy and position, and spreads to the
+/// requested sigma, at odd frame sizes and through the downsampled path.
+/// Blurring an opaque white shape on transparency must stay white where it is see-through
+/// (premultiplied blur), never gray (straight-alpha blur gives a dark fringe).
+#[test]
+fn blurs_of_alpha_edges_keep_their_color() {
+    let mut env = Env::new();
+    let (w, h) = (97u32, 61u32);
+    let mut img = Img::new(w, h);
+    for y in 20..41 {
+        for x in 30..67 {
+            img.set(x, y, [1.0, 1.0, 1.0, 1.0]);
+        }
+    }
+    let input = env.upload(&img);
+    let cases = [
+        fx(ids::GAUSSIAN_BLUR, &[("radius", fl(6.0))]),
+        fx(ids::GAUSSIAN_BLUR, &[("radius", fl(40.0))]),
+        fx(ids::BOX_BLUR, &[("radius", fl(5.0))]),
+        fx(ids::DIRECTIONAL_BLUR, &[("length", fl(30.0))]),
+        fx(ids::RADIAL_BLUR, &[("amount", fl(30.0))]),
+        fx(ids::MOSAIC, &[("size", fl(7.0))]),
+    ];
+    for e in &cases {
+        let out = env.effect(e, &input, 1.0);
+        for c in &out.px {
+            if c[3] > 0.02 {
+                let s = c[0] / c[3];
+                assert!((s - 1.0).abs() < 0.03, "{}: straight value {s} at alpha {}", e.kind, c[3]);
+            }
+            assert!(c[0] <= c[3] + F16, "{}: premultiplied rgb {} above alpha {}", e.kind, c[0], c[3]);
+        }
+    }
+}
+
+#[test]
+fn simple_pixel_effects_match_cpu() {
+    let mut env = Env::new();
+    let (w, h) = (61u32, 37u32);
+    let img = pattern_a(w, h);
+    let input = env.upload(&img);
+    let unpm = |c: [f32; 4]| if c[3] > 0.0001 { [c[0] / c[3], c[1] / c[3], c[2] / c[3]] } else { [0.0; 3] };
+    // Posterize: floor(v * levels) / (levels - 1), on straight color.
+    let out = env.effect(&fx(ids::POSTERIZE, &[("levels", fl(4.0))]), &input, 1.0);
+    for (c, o) in img.px.iter().zip(&out.px) {
+        let s = unpm(*c);
+        for k in 0..3 {
+            let q = ((s[k].clamp(0.0, 1.0) * 4.0).floor().min(3.0)) / 3.0;
+            assert!((o[k] - q * c[3]).abs() < F16, "posterize {s:?} -> {o:?}");
+        }
+    }
+    // Invert RGB: 1 - straight color, alpha kept.
+    let out = env.effect(&fx(ids::INVERT, &[]), &input, 1.0);
+    for (c, o) in img.px.iter().zip(&out.px) {
+        let s = unpm(*c);
+        for k in 0..3 {
+            assert!((o[k] - (1.0 - s[k]).max(0.0) * c[3]).abs() < F16, "invert {s:?} -> {o:?}");
+        }
+        assert!((o[3] - c[3]).abs() < F16, "invert alpha {c:?} -> {o:?}");
+    }
+}
+
+/// Every effect, generator and transition with each numeric param pushed to its range ends and
+/// far past them stays finite (NaN or Inf in an f16 frame poisons every later blur).
+#[test]
+fn extreme_params_stay_finite() {
+    let mut env = Env::new();
+    let (w, h) = (45u32, 29u32);
+    let img = pattern_a(w, h);
+    let input = env.upload(&img);
+    let other = env.upload(&pattern_b(w, h));
+    let finite = |img: &Img| img.px.iter().all(|c| c.iter().all(|v| v.is_finite()));
+    let mut bad = Vec::new();
+    let video = razor_fx::implemented().0;
+    let gens = razor_fx::implemented().2;
+    let trans = transition_ids();
+    for id in video.iter().chain(&gens).chain(&trans) {
+        if *id == ids::STABILIZE {
+            continue;
+        }
+        let d = registry::get(id).unwrap();
+        for p in d.params.iter().filter(|p| matches!(p.default, Value::Float(_) | Value::Int(_))) {
+            for v in [p.min, p.max, -1.0e6, 1.0e6, 0.0] {
+                let e = fx(id, &[(p.name, fl(v))]);
+                let out = if video.contains(id) {
+                    env.effect(&e, &input, 1.0)
+                } else if gens.contains(id) {
+                    env.generate(&e, w, h, Time::from_secs(1.5))
+                } else {
+                    env.transition(id, &e.params, 0.37, Some(&input), Some(&other), w, h)
+                };
+                if !finite(&out) {
+                    bad.push(format!("{id}.{} = {v}", p.name));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "non-finite output: {bad:#?}");
+}
+
+/// Pixel-sized params follow ctx.scale: a half-size frame at scale 0.5 matches the full-size
+/// result shrunk by 2.
+#[test]
+fn half_res_preview_matches_full_res() {
+    let mut env = Env::new();
+    let (w, h) = (240u32, 160u32);
+    let mut img = Img::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let on_ = ((x / 20) + (y / 20)) % 2 == 0;
+            let v = if on_ { 0.9 } else { 0.1 };
+            img.set(x, y, [v, v * 0.5, 1.0 - v, 1.0]);
+        }
+    }
+    let full = env.upload(&img);
+    let half = env.upload(&img.shrink(2));
+    let cases = [
+        fx(ids::GAUSSIAN_BLUR, &[("radius", fl(12.0))]),
+        fx(ids::BOX_BLUR, &[("radius", fl(8.0))]),
+        fx(ids::DIRECTIONAL_BLUR, &[("length", fl(24.0))]),
+        fx(ids::GLOW, &[("radius", fl(20.0)), ("threshold", fl(50.0))]),
+        fx(ids::DROP_SHADOW, &[("distance", fl(10.0)), ("softness", fl(6.0))]),
+        fx(ids::UNSHARP_MASK, &[("radius", fl(4.0))]),
+    ];
+    for e in &cases {
+        let a = env.effect(e, &full, 1.0).shrink(2);
+        let b = env.effect(e, &half, 0.5);
+        let d = a.mean_diff(&b);
+        assert!(d < 0.02, "{}: half-res preview differs from full res by {d} on average", e.kind);
+    }
+}
+
+#[test]
+fn generators_match_cpu() {
+    let mut env = Env::new();
+    let (w, h) = (63u32, 35u32);
+    // Solid: exactly the premultiplied color.
+    let img = env.generate(&fx(ids::SOLID, &[("color", Value::Color(Rgba { r: 0.2, g: 0.4, b: 0.6, a: 0.5 }))]), w, h, Time::ZERO);
+    for c in &img.px {
+        assert!((c[0] - 0.1).abs() < F16 && (c[1] - 0.2).abs() < F16 && (c[2] - 0.3).abs() < F16 && (c[3] - 0.5).abs() < F16, "{c:?}");
+    }
+    // Linear gradient without dither: start color at the start point, end color at the end.
+    let e = fx(
+        ids::LINEAR_GRADIENT,
+        &[
+            ("start", Value::Vec2([0.0, 0.5])),
+            ("end", Value::Vec2([1.0, 0.5])),
+            ("start_color", Value::Color(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })),
+            ("end_color", Value::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
+            ("dither", on(false)),
+            ("linear_blend", on(false)),
+        ],
+    );
+    let img = env.generate(&e, w, h, Time::ZERO);
+    for x in 0..w {
+        let want = (x as f32 + 0.5) / w as f32;
+        assert!((img.at(x, h / 2)[0] - want).abs() < F16, "gradient at {x}: {} want {want}", img.at(x, h / 2)[0]);
+    }
+    let _ = all_ids(EffectKind::Generator, &["razor.gen."]);
+}

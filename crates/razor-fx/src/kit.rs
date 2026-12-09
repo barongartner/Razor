@@ -143,11 +143,15 @@ struct Profiler {
 }
 
 /// One Kit per device, shared by the effect, transition and generator passes.
+///
+/// `Device` equality only compares ids inside one wgpu instance, and every `razor_gpu::open`
+/// makes its own instance, so two devices can compare equal. The `adapter_info` Arc is shared
+/// by every clone of one `Gpu` and is distinct per open, so it tells the devices apart.
 pub(crate) fn kit(gpu: &Gpu) -> Arc<Kit> {
     static KITS: Mutex<Vec<Weak<Kit>>> = Mutex::new(Vec::new());
     let mut kits = KITS.lock().unwrap_or_else(|e| e.into_inner());
     kits.retain(|k| k.strong_count() > 0);
-    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| k.gpu.device == gpu.device) {
+    if let Some(k) = kits.iter().filter_map(|k| k.upgrade()).find(|k| k.gpu.device == gpu.device && Arc::ptr_eq(&k.gpu.adapter_info, &gpu.adapter_info)) {
         return k;
     }
     let k = Arc::new(Kit::new(gpu));
