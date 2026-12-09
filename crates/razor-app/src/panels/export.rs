@@ -41,6 +41,9 @@ pub struct Export {
     work: Option<Preset>,
     range: RangeMode,
     folder: String,
+    /// `folder` is the default (the project's folder or Videos), not one the user chose, so it
+    /// follows the project when it's saved somewhere.
+    folder_auto: bool,
     /// File name without extension; may hold tokens like {sequence}.
     name: String,
     location: ExportWhere,
@@ -66,6 +69,7 @@ impl Default for Export {
             work: None,
             range: RangeMode::Whole,
             folder: String::new(),
+            folder_auto: true,
             name: "{sequence}".into(),
             location: ExportWhere::Helper,
             verify: true,
@@ -135,6 +139,21 @@ pub fn export_range(s: &Sequence, mode: RangeMode, work: Option<TimeRange>) -> O
         RangeMode::WorkArea => work?,
     };
     (!r.is_empty()).then_some(r)
+}
+
+/// Where exports go unless the user picks a folder: next to the saved project, else the
+/// Videos folder (`home/Videos` when the system doesn't name one). Always absolute.
+pub fn default_folder(project: Option<&Path>, videos: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    let abs = |p: PathBuf| if p.is_absolute() { Some(p) } else { std::env::current_dir().ok().map(|c| c.join(p)) };
+    project
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .and_then(abs)
+        .or_else(|| videos.and_then(abs))
+        .or_else(|| home.clone().map(|h| h.join("Videos")).and_then(abs))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Output path: folder, the expanded name, the container's extension.
@@ -290,6 +309,7 @@ impl Panel for Export {
             if let Some(p) = res {
                 if let Some(d) = p.parent() {
                     self.folder = d.to_string_lossy().into_owned();
+                    self.folder_auto = false;
                 }
                 if let Some(n) = p.file_stem() {
                     self.name = n.to_string_lossy().into_owned();
@@ -300,10 +320,15 @@ impl Panel for Export {
             self.folder_pick = None;
             if let Some(p) = res {
                 self.folder = p.to_string_lossy().into_owned();
+                self.folder_auto = false;
             }
         }
-        if self.folder.is_empty() {
-            self.folder = directories::UserDirs::new().and_then(|u| u.video_dir().map(|v| v.join("NEW"))).unwrap_or_else(|| PathBuf::from(".")).to_string_lossy().into_owned();
+        if self.folder.trim().is_empty() {
+            self.folder_auto = true;
+        }
+        if self.folder_auto {
+            let d = default_folder(cx.project_path.as_deref(), directories::UserDirs::new().and_then(|u| u.video_dir().map(Path::to_path_buf)), directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()));
+            self.folder = d.to_string_lossy().into_owned();
         }
         let Some(q) = cx.panels.hooks.export.as_ref() else {
             style::empty_note(ui, "Export not connected", "The render queue isn't hooked up in this build, so there's nothing to export with yet.");
@@ -1123,7 +1148,9 @@ impl Export {
             ui.label(RichText::new(txt).font(style::mono()).color(style::dim(ui)));
         });
         line(ui, "Folder", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width((ui.available_width() - 30.0).min(460.0)));
+            if ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width((ui.available_width() - 30.0).min(460.0))).changed() {
+                self.folder_auto = false;
+            }
             if style::icon_button(ui, Icon::Folder, false, "Choose a folder").clicked() && self.folder_pick.is_none() {
                 self.folder_pick = Some(dialogs::pick_folder(ui.ctx(), "Export to"));
             }
@@ -1270,6 +1297,18 @@ mod tests {
         assert_eq!(w, Some(TimeRange::new(Time::from_secs(1.0), Time::from_secs(10.0))));
         assert_eq!(export_range(s, RangeMode::WorkArea, w), w);
         assert_eq!(export_range(s, RangeMode::WorkArea, work_area(s, &[])), None);
+    }
+
+    #[test]
+    fn exports_default_next_to_the_project_or_in_videos_never_relative() {
+        let root = std::env::temp_dir();
+        let proj = root.join("Shoot").join("Edit.razor");
+        assert_eq!(default_folder(Some(&proj), Some(root.join("Videos")), None), root.join("Shoot"));
+        assert_eq!(default_folder(None, Some(root.join("Vids")), Some(root.join("home"))), root.join("Vids"));
+        assert_eq!(default_folder(None, None, Some(root.join("home"))), root.join("home").join("Videos"));
+        // A bare file name (no folder) or a relative one never leaves a relative path.
+        assert!(default_folder(Some(Path::new("Edit.razor")), None, None).is_absolute());
+        assert!(default_folder(Some(Path::new("rel/Edit.razor")), None, None).is_absolute());
     }
 
     #[test]

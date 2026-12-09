@@ -127,3 +127,20 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 - The app reopens on the last page used (Export), which surprised me once; probably intended.
 - Export output defaults to a relative "./Sequence 1.mp4".
 - The source monitor clock isn't frame-snapped (stops at 2.416 s), so source marks can land between frames.
+
+## Gap pass (cloud/gap-edit, 2026-12-09)
+
+The Core editing rows marked missing or partial above, built and walked in the real app under Xvfb (CPU adapter) with `RAZOR_SHOT_DO` steps and xdotool, every screenshot read. Test clips were made with ffmpeg (testsrc2 and SMPTE bars with frame numbers burned in, sine tone), not real footage, so Features.md isn't ticked yet.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Several sequences in tabs | works | File > New > Sequence (Ctrl+N) and the + on the tab strip open "Sequence N" in a tab after the current one, with the current settings. Clicking a tab switches; each sequence keeps its playhead and zoom (51.6 pps came back after visiting another). Double-click renamed a tab to "Interview" with typed keys, Ctrl+Z put "Sequence 2" back. Middle click and the X close a tab (the sequence stays in the bin); right-click has Rename, Duplicate, Close, Close Others, Delete Sequence. Undo of New Sequence while it's open falls back to the active sequence. Sequences and their tabs survive save and reopen. |
+| Sequences in the bin | works | The All view lists sequences and adjustment layers above the media (the open one in the accent color). Double-click opens a sequence; dragging "Nested Sequence 1" onto V2 at 12 s with the mouse made a linked nested clip on V2/A2. |
+| Nested sequences | works | Clip > Nest on a linked clip made "Nested Sequence 1" (V1/A1 nested); double-clicking the nested clip with the mouse at about 3 s opened it in a tab at 00:00:02:27. Clip > Open Nested Sequence and the clip menu do the same. Undo of Nest restores the clips. |
+| Adjustment layers | works | File > New > Adjustment Layer puts one in the bin; a real mouse drag onto V2 at 2 s placed a 5 s adjustment layer; Invert on it turned the whole program picture negative, letterbox included. |
+| Append, Replace | works | Clip > Append to End (F10) put the source's 1.000 to 2.533 range after the last clip. Clip > Replace With Clip > From Source Monitor swapped b for a under the selection (video and sound), keeping timing; undo puts b back. |
+| Grouping | works | Ctrl+G grouped a and b; a real click on b then selected all four parts. Ctrl+Shift+G ungroups. |
+| Freeze frame | works | Clip > Video Options > Add Frame Hold at 4 s: a plays 0 to 4, then holds frame 4.000 to 10 s, sound untouched. Insert Frame Hold Segment put a 2 s hold at 4 s and pushed the rest 2 s later. Both in the clip menu. |
+| Source monitor marks on frames | works (fixed) | After playing the source and stopping, the clock read frame 117; srcseek 2.4167 lands on frame 73; Mark Out sets frame 74; Go to End lands on the last frame (299). |
+| Timeline zoom across pages | works (fixed) | Cause: the first fit happened on whichever page drew the timeline first (the Color page's wide timeline gave the Edit page 90 pps, hiding half the sequence). A fitted timeline now fits each page's width (Color 90, Edit 51.6); a hand zoom (82.6) stays exactly across Color and Audio. |
+| Export output folder | works (fixed) | Unsaved: /root/Videos (home/Videos when the system names no Videos folder). After saving to proj/Gap Test.razor the folder follows to that folder. Typed or picked folders stay. |

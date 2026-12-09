@@ -271,6 +271,11 @@ pub struct TimelineView {
     trace_at: Option<std::time::Instant>,
     /// Sequence tabs and the playhead and zoom of sequences in the background.
     pub tabs: seq_tabs::SeqTabs,
+    /// (pps, scroll, width) right after fitting the sequence. While pps and scroll are still
+    /// those, the view counts as "fitted" and fits again when the panel width changes (another
+    /// page's timeline), so a fitted sequence stays whole on every page. Any zoom or scroll
+    /// by hand ends it, and that zoom is then kept as is on every page.
+    fitted: Option<(f64, f64, f32)>,
 }
 
 impl Default for TimelineView {
@@ -320,6 +325,7 @@ impl Default for TimelineView {
             trace: std::env::var("RAZOR_TIMELINE_TRACE").map(|v| !v.is_empty() && v != "0").unwrap_or(false),
             trace_at: None,
             tabs: Default::default(),
+            fitted: None,
         }
     }
 }
@@ -654,6 +660,15 @@ impl TimelineView {
         self.hl.extend(cx.highlight.iter().copied());
 
         let width = reg.tracks.width().max(1.0);
+        if let Some((pps, scroll, w)) = self.fitted {
+            // A fit still gliding there counts as fitted; the glide ends within rounding of it.
+            let moved = (pps - self.pps).abs() > pps * 1e-6 || (scroll - self.scroll).abs() > 1e-4;
+            if self.zoom_anim.is_none() && moved {
+                self.fitted = None;
+            } else if (w - width).abs() > 0.5 {
+                self.fit_pending = true;
+            }
+        }
         if self.fit_pending || self.chrome.fit_always {
             self.fit_pending = false;
             let (pps, scroll) = geom::fit(cx.sequence().duration(), width);
@@ -666,6 +681,7 @@ impl TimelineView {
                 self.zoom_window(reg.tracks.left(), scroll, pps);
             }
             self.fit_now = false;
+            self.fitted = Some((pps, scroll, width));
         }
         if let Some(f) = self.zoom_request.take() {
             let px = self.map(&reg).x(cx.playhead);

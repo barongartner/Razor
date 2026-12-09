@@ -663,7 +663,10 @@ pub fn dump_state(app: &RazorApp, label: &str) {
         out += &format!("\n  meters master {:?} momentary {:?} true peak {:?}", m.master().map(|m| m.peak_db), l.as_ref().map(|l| l.momentary), l.as_ref().map(|l| l.true_peak));
     }
     if let Some((m, i, o)) = app.cx.source {
-        out += &format!("\n  source {m} at {} in {:?} out {:?} playing {}", f(app.cx.source_time), i.map(f), o.map(f), app.source.playing);
+        let r = app.source_rate();
+        // Whole frames show as "frame N"; anything between frames shows its remainder.
+        let fr = |t: Time| if t.floor_frame(r) == t { format!("frame {}", t.frame(r)) } else { format!("between frames ({} flicks past {})", (t - t.floor_frame(r)).0, t.frame(r)) };
+        out += &format!("\n  source {m} at {} ({}) in {:?} out {:?} playing {}", f(app.cx.source_time), fr(app.cx.source_time), i.map(fr), o.map(fr), app.source.playing);
     }
     for (k, tracks) in [("V", &seq.video_tracks), ("A", &seq.audio_tracks)] {
         for (n, tr) in tracks.iter().enumerate() {
