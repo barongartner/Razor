@@ -45,9 +45,12 @@ impl History {
             return false;
         }
         let Some(entry) = self.pending.take() else { return false };
-        let mut before_cmp = entry.before.clone();
-        before_cmp.revision = project.revision;
-        if before_cmp == *project {
+        // Compare without the revision, and without cloning the snapshot to do it.
+        let rev = project.revision;
+        project.revision = entry.before.revision;
+        let same = entry.before == *project;
+        project.revision = rev;
+        if same {
             return false;
         }
         project.revision += 1;
