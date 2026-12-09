@@ -87,7 +87,8 @@ impl egui_dock::TabViewer for DockViewer<'_> {
     fn title(&mut self, tab: &mut String) -> WidgetText {
         let t = match tab.as_str() {
             PROGRAM => format!("Program: {}", self.cx.sequence().name),
-            TIMELINE => self.cx.sequence().name.clone(),
+            // The sequence tabs under it name the sequence.
+            TIMELINE => "Timeline".to_string(),
             _ => tab.clone(),
         };
         WidgetText::from(egui::RichText::new(t).font(theme::medium(12.0)))
