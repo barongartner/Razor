@@ -10,7 +10,8 @@
 //! - `RAZOR_SHOT_CUT=<secs>`: add an edit (split) at that time on the targeted tracks.
 //! - `RAZOR_SHOT_PLAY=<secs>`: play for that long, then stop (logs the frames the engine drew).
 //! - `RAZOR_SHOT_EXPORT=<out.mp4>`: queue an export through the Export hook
-//!   (`RAZOR_SHOT_PRESET`, default `youtube_1080p`) and wait for it.
+//!   (`RAZOR_SHOT_PRESET`, default `youtube_1080p`: a preset id, a preset as JSON, or a .json
+//!   file holding one, for custom settings) and wait for it.
 //! - `RAZOR_SHOT_AI=<secs>`: Ask AI self-test without the claude CLI. Calls razor-ai's tools
 //!   through the real tool server and `EditorHost`, in one History transaction like a chat
 //!   message: `get_project`, `split` at that time, then `look` there (the JPEG is written next
@@ -184,7 +185,33 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             Step::Export(out, preset) => {
                 let seq = app.cx.seq;
                 let range = TimeRange::new(Time::ZERO, app.cx.sequence().duration());
-                let req = ExportRequest { preset, sequence: seq, range, output: out.clone(), location: ExportWhere::Local };
+                // A preset id, a preset as JSON, or a .json file holding one (custom settings).
+                let found = app.cx.panels.hooks.export.as_ref().and_then(|q| q.presets().iter().find(|p| p.id == preset).map(|p| p.preset.clone()));
+                let parsed = found.map(Ok).unwrap_or_else(|| {
+                    let text = if preset.trim_start().starts_with('{') { Ok(preset.clone()) } else { std::fs::read_to_string(&preset).map_err(|e| format!("preset {preset}: {e}")) };
+                    text.and_then(|t| serde_json::from_str::<razor_export::Preset>(&t).map_err(|e| format!("preset {preset}: {e}")))
+                });
+                let p = match parsed {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("script: {e}");
+                        continue;
+                    }
+                };
+                let src = razor_export::SourceFormat::from(&app.cx.sequence().settings);
+                let summary = razor_export::custom::summary(&p, &src);
+                eprintln!("script: exporting with {summary}");
+                let out = razor_export::export::with_extension(&out, &p);
+                let req = ExportRequest {
+                    preset: p,
+                    sequence: seq,
+                    range,
+                    output: out.clone(),
+                    location: ExportWhere::Local,
+                    verify: true,
+                    captions: Default::default(),
+                    summary,
+                };
                 let project = app.cx.project.clone();
                 match app.cx.panels.hooks.export.as_mut().map(|q| q.add(&project, req)) {
                     Some(Ok(id)) => {

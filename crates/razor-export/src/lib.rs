@@ -15,9 +15,13 @@
 //! - `helper`: the Windows-side runner that ships a job to the helper and brings the file back.
 //! - `queue`: runs exports one at a time.
 //! - `captions`: SRT sidecars.
+//! - `custom`: the settings model behind the custom export settings (valid combinations,
+//!   validation messages, size estimate, file name tokens, My Presets).
+//! - `loudness`: BS.1770 integrated loudness, for normalizing an export to a LUFS target.
 //! - `testkit`: synthetic renderers (moving pattern with frame numbers, tone with beeps).
 
 pub mod captions;
+pub mod custom;
 pub mod decode;
 pub mod encode;
 pub mod export;
@@ -25,6 +29,7 @@ pub mod ff;
 pub mod gif;
 pub mod helper;
 pub mod job;
+pub mod loudness;
 pub mod preset;
 pub mod queue;
 pub mod render;

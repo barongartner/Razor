@@ -517,34 +517,12 @@ struct DemoExport {
 
 impl DemoExport {
     fn new() -> DemoExport {
-        let p = |id: &str, name: &str, group: &str, c: &str, vc: &str, w: u32, h: u32, vk: u32, ac: &str, ak: u32| ExportPreset {
-            id: id.into(),
-            name: name.into(),
-            group: group.into(),
-            container: c.into(),
-            video_codec: vc.into(),
-            width: w,
-            height: h,
-            rate: None,
-            video_kbps: vk,
-            audio_codec: ac.into(),
-            audio_kbps: ak,
-            sample_rate: 48000,
-        };
         DemoExport {
-            presets: vec![
-                p("reel", "Instagram Reel", "Social", "mp4", "H.264", 1080, 1920, 12000, "AAC", 256),
-                p("tiktok", "TikTok", "Social", "mp4", "H.264", 1080, 1920, 10000, "AAC", 192),
-                p("yt1080", "YouTube 1080p", "Social", "mp4", "H.264", 1920, 1080, 16000, "AAC", 320),
-                p("yt4k", "YouTube 4K", "Social", "mp4", "H.264", 3840, 2160, 45000, "AAC", 320),
-                p("square", "Square 1080", "Social", "mp4", "H.264", 1080, 1080, 10000, "AAC", 256),
-                p("prores", "ProRes 422 HQ Master", "Masters", "mov", "ProRes 422 HQ", 0, 0, 0, "PCM", 1536),
-                p("wav", "Audio Only (WAV)", "Audio", "wav", "", 0, 0, 0, "PCM 24-bit", 2304),
-            ],
+            presets: razor_export::preset::builtin().iter().map(ExportPreset::new).collect(),
             jobs: vec![
-                ExportJob { id: 1, name: "Warmup Teaser.mp4".into(), output: r"C:\Users\Baron\Videos\NEW\Warmup Teaser.mp4".into(), location: ExportWhere::Helper, state: JobState::Done },
-                ExportJob { id: 2, name: "Game 3 Reel.mp4".into(), output: r"C:\Users\Baron\Videos\NEW\Game 3 Reel.mp4".into(), location: ExportWhere::Helper, state: JobState::Running { progress: 0.42, eta_secs: Some(95.0) } },
-                ExportJob { id: 3, name: "Game 3 Master.mov".into(), output: r"C:\Users\Baron\Videos\NEW\Game 3 Master.mov".into(), location: ExportWhere::Local, state: JobState::Queued },
+                ExportJob { id: 1, name: "Warmup Teaser.mp4".into(), output: r"C:\Users\Baron\Videos\NEW\Warmup Teaser.mp4".into(), location: ExportWhere::Helper, state: JobState::Done, summary: "H.264 1080x1920 30 fps CRF 19, AAC 320k 48 kHz, MP4".into(), verify: true },
+                ExportJob { id: 2, name: "Game 3 Reel.mp4".into(), output: r"C:\Users\Baron\Videos\NEW\Game 3 Reel.mp4".into(), location: ExportWhere::Helper, state: JobState::Running { progress: 0.42, eta_secs: Some(95.0) }, summary: "H.264 1080x1920 30 fps CRF 19, AAC 320k 48 kHz, MP4".into(), verify: true },
+                ExportJob { id: 3, name: "Game 3 Master.mov".into(), output: r"C:\Users\Baron\Videos\NEW\Game 3 Master.mov".into(), location: ExportWhere::Local, state: JobState::Queued, summary: "Apple ProRes 1920x1080 30 fps 422 HQ 10-bit, PCM 24-bit, MOV".into(), verify: true },
             ],
         }
     }
@@ -556,7 +534,7 @@ impl ExportQueue for DemoExport {
     }
     fn add(&mut self, _project: &Project, req: ExportRequest) -> Result<u64, String> {
         let id = self.jobs.len() as u64 + 1;
-        self.jobs.push(ExportJob { id, name: req.output.file_name().unwrap_or_default().to_string_lossy().into_owned(), output: req.output, location: req.location, state: JobState::Queued });
+        self.jobs.push(ExportJob { id, name: req.output.file_name().unwrap_or_default().to_string_lossy().into_owned(), output: req.output, location: req.location, state: JobState::Queued, summary: req.summary, verify: req.verify });
         Ok(id)
     }
     fn jobs(&self) -> &[ExportJob] {

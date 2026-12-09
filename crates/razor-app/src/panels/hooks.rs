@@ -94,22 +94,27 @@ pub trait MeterSource {
 pub struct ExportPreset {
     pub id: String,
     pub name: String,
-    /// Shown as a group header in the list ("Social", "Masters", "Audio").
+    /// Shown as a group header in the list ("My Presets", "Social", "Master", "Audio").
     pub group: String,
     /// File extension without the dot ("mp4", "mov", "wav").
     pub container: String,
-    /// Empty for audio-only presets.
-    pub video_codec: String,
-    /// 0 means the sequence's size.
-    pub width: u32,
-    pub height: u32,
-    /// None means the sequence's rate.
-    pub rate: Option<Rate>,
-    pub video_kbps: u32,
-    /// Empty for video-only presets.
-    pub audio_codec: String,
-    pub audio_kbps: u32,
-    pub sample_rate: u32,
+    /// The whole preset: what the custom settings start from and edit.
+    pub preset: razor_export::Preset,
+    /// Saved by the user (My Presets): can be renamed and deleted.
+    pub user: bool,
+}
+
+impl ExportPreset {
+    pub fn new(p: &razor_export::Preset) -> ExportPreset {
+        ExportPreset {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            group: p.group.clone(),
+            container: p.container.extension().to_string(),
+            preset: p.clone(),
+            user: razor_export::custom::is_user(p),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -120,20 +125,42 @@ pub enum ExportWhere {
     Local,
 }
 
+/// What happens to the sequence's caption tracks.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CaptionChoice {
+    /// Write an SRT next to the file for every enabled caption track.
+    pub sidecar: bool,
+    /// Draw captions into the picture: Some(true) burns every track in, Some(false) none,
+    /// None keeps each track's own setting.
+    pub burn_in: Option<bool>,
+}
+
+impl Default for CaptionChoice {
+    fn default() -> Self {
+        CaptionChoice { sidecar: true, burn_in: None }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportRequest {
-    pub preset: String,
+    /// The full settings to export with: a stored preset or the custom settings built on one.
+    pub preset: razor_export::Preset,
     pub sequence: SequenceId,
     pub range: TimeRange,
     pub output: PathBuf,
     pub location: ExportWhere,
+    /// Decode the written file and compare frames against the render.
+    pub verify: bool,
+    pub captions: CaptionChoice,
+    /// One line for the queue ("H.265 1280x720 30 fps CRF 26, AAC 320k, MKV").
+    pub summary: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum JobState {
     Queued,
     Running { progress: f32, eta_secs: Option<f32> },
-    /// Rendered, and the frame-by-frame check against the preview passed.
+    /// Rendered (and checked, when the job asked for it).
     Done,
     Failed(String),
     Cancelled,
@@ -146,10 +173,15 @@ pub struct ExportJob {
     pub output: PathBuf,
     pub location: ExportWhere,
     pub state: JobState,
+    /// The settings the job runs with, one line.
+    pub summary: String,
+    /// The written file was checked frame by frame.
+    pub verify: bool,
 }
 
 /// The export queue owned by razor-export.
 pub trait ExportQueue {
+    /// Built-in presets and the user's own ("My Presets" group).
     fn presets(&self) -> &[ExportPreset];
     /// Queue a render of a snapshot of `project`. Returns the job id.
     fn add(&mut self, project: &Project, req: ExportRequest) -> Result<u64, String>;
@@ -160,6 +192,20 @@ pub trait ExportQueue {
     fn clear_finished(&mut self);
     /// Refresh `jobs()` from the queue. The shell calls it once per frame.
     fn poll(&mut self) {}
+    /// Save `preset` under My Presets as `name` (replacing the user preset of that name).
+    /// Returns its id.
+    fn save_preset(&mut self, preset: &razor_export::Preset, name: &str) -> Result<String, String> {
+        let _ = (preset, name);
+        Err("Saving presets isn't connected".into())
+    }
+    fn rename_preset(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let _ = (id, name);
+        Err("Renaming presets isn't connected".into())
+    }
+    fn delete_preset(&mut self, id: &str) -> Result<(), String> {
+        let _ = id;
+        Err("Deleting presets isn't connected".into())
+    }
 }
 
 /// What the Claude runner reports while it works on a message.

@@ -5,7 +5,8 @@
 //! chews on frame k, and nothing is allocated per frame.
 
 use crate::encode::{Encoder, EncoderInfo, EncoderSetup};
-use crate::preset::{ColorTags, Container, PixFmt, Preset};
+use crate::loudness::{self, Gain, Normalized};
+use crate::preset::{ColorTags, Container, PixFmt, Preset, RateControl, VideoCodec};
 use crate::render::{AudioRenderer, FrameRenderer, FrameTarget, PixelLayout};
 use crate::still;
 use crate::timing::{self, Layout, SourceFormat, Timing};
@@ -147,6 +148,12 @@ pub struct ExportReport {
     /// Where the time went.
     #[serde(default)]
     pub times: StageTimes,
+    /// Loudness normalization, when the preset asked for it.
+    #[serde(default)]
+    pub loudness: Option<Normalized>,
+    /// Encoded in two passes.
+    #[serde(default)]
+    pub two_pass: bool,
 }
 
 /// Where an export's time went, in seconds (0 for a stage that didn't run). Rendering and
@@ -352,7 +359,7 @@ pub fn export(
         return Ok(report);
     }
     let out_rate = geom_rate.map(|g| g.1).unwrap_or(req.source.rate);
-    let out_sr = p.audio.as_ref().and_then(|a| a.sample_rate).unwrap_or(req.source.sample_rate);
+    let out_sr = p.audio.as_ref().map(|a| a.output_rate(req.source.sample_rate)).unwrap_or(req.source.sample_rate);
     let timing = Timing::new(req.range, out_rate, out_sr, has_video);
     let layout = video.as_deref().map(|r| render_layout(p, r)).unwrap_or(PixelLayout::Rgba8);
     let audio_in = if p.audio.is_some() { audio.as_deref().map(|a| (a.sample_rate(), a.channels())) } else { None };
@@ -360,6 +367,66 @@ pub fn export(
         bail!("{} is audio only and there's no audio renderer", p.name);
     }
     let geom = geom_rate.map(|g| g.0);
+
+    // Loudness normalization: measure the whole range first, then encode with one gain.
+    let mut normalized = None;
+    let mut gained: Option<Gain> = None;
+    if let (Some(t), true) = (p.audio.as_ref().and_then(|a| a.normalize), audio_in.is_some()) {
+        let a = audio.take().unwrap();
+        let rate = a.sample_rate();
+        let start = req.range.start.samples(rate);
+        let n = (req.range.end.samples(rate) - start).max(0) as u64;
+        progress(&ProgressMeter::new(Stage::Preparing, 0).at(0));
+        let (lufs, peak) = loudness::measure(&mut *a, start, n, || cancel.is_cancelled())?;
+        let g = loudness::gain_db(lufs, peak, t);
+        normalized = Some(Normalized { measured_lufs: lufs, peak_db: peak, gain_db: g, target_lufs: t.lufs });
+        gained = Some(Gain { inner: a, gain: 10f32.powf(g as f32 / 20.0) });
+    }
+    let mut audio: Option<&mut dyn crate::render::AudioRenderer> = match gained.as_mut() {
+        Some(g) => Some(g),
+        None => audio.map(|a| a as &mut dyn crate::render::AudioRenderer),
+    };
+
+    // Two-pass: a first pass over every frame (video only, thrown away) writes the encoder's
+    // statistics; the real encode below reads them.
+    let two_pass = p.video.as_ref().map(|v| matches!(v.rate_control, RateControl::TwoPass { .. })).unwrap_or(false);
+    let stats = stats_path(&req.output);
+    let pass2;
+    let p = if two_pass {
+        let p1 = pass_preset(p, 1, &stats);
+        let tmp = pass1_path(&req.output);
+        let setup1 = EncoderSetup {
+            path: &tmp,
+            preset: &p1,
+            width: geom.map(|g| g.out_w).unwrap_or(0),
+            height: geom.map(|g| g.out_h).unwrap_or(0),
+            rate: out_rate,
+            src_layout: layout,
+            audio_in: None,
+            audio_samples: 0,
+            seq_audio: (req.source.sample_rate, req.source.channels),
+        };
+        let enc1 = match Encoder::open(&setup1).with_context(|| format!("opening the first pass {}", tmp.display())) {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                remove_stats(&stats);
+                return Err(e);
+            }
+        };
+        let color = p.video.as_ref().map(|v| v.color).unwrap_or_default();
+        let mut first = |pr: &Progress| progress(&half(pr, 0));
+        let r = run_pipeline(enc1, &timing, geom, layout, color, video.as_deref_mut(), None, cancel, &mut first);
+        let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = r {
+            remove_stats(&stats);
+            return Err(e.context("first pass"));
+        }
+        pass2 = pass_preset(p, 2, &stats);
+        &pass2
+    } else {
+        p
+    };
     let setup = EncoderSetup {
         path: &req.output,
         preset: p,
@@ -371,10 +438,21 @@ pub fn export(
         audio_samples: timing.samples,
         seq_audio: (req.source.sample_rate, req.source.channels),
     };
-    let encoder = Encoder::open(&setup).with_context(|| format!("opening {}", req.output.display()))?;
+    let encoder = Encoder::open(&setup).with_context(|| format!("opening {}", req.output.display()));
+    let encoder = match encoder {
+        Ok(e) => e,
+        Err(e) => {
+            remove_stats(&stats);
+            return Err(e);
+        }
+    };
 
     let color = p.video.as_ref().map(|v| v.color).unwrap_or_default();
-    let result = run_pipeline(encoder, &timing, geom, layout, color, video.as_deref_mut(), if audio_in.is_some() { audio.as_deref_mut() } else { None }, cancel, progress);
+    let mut second = |pr: &Progress| progress(&if two_pass { half(pr, 1) } else { pr.clone() });
+    let result = run_pipeline(encoder, &timing, geom, layout, color, video.as_deref_mut(), if audio_in.is_some() { audio.as_deref_mut() } else { None }, cancel, &mut second);
+    if two_pass {
+        remove_stats(&stats);
+    }
     let (info, times) = match result {
         Ok(r) => r,
         Err(e) => {
@@ -392,6 +470,8 @@ pub fn export(
         height: setup.height,
         encoders: info,
         times,
+        loudness: normalized,
+        two_pass,
         ..Default::default()
     };
     if let Some(opts) = &req.verify {
@@ -406,6 +486,64 @@ pub fn export(
     report.elapsed_secs = start.elapsed().as_secs_f64();
     progress(&ProgressMeter::new(Stage::Done, 1).at(1));
     Ok(report)
+}
+
+/// Where the two-pass statistics go: next to the output.
+pub fn stats_path(output: &Path) -> PathBuf {
+    let mut s = output.as_os_str().to_owned();
+    s.push(".2pass.log");
+    PathBuf::from(s)
+}
+
+fn pass1_path(output: &Path) -> PathBuf {
+    let ext = output.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    output.with_extension(format!("pass1.{ext}"))
+}
+
+/// Delete the statistics files x264 and x265 leave (`.log`, `.log.mbtree`, `.log.cutree`,
+/// `.log.temp`).
+fn remove_stats(stats: &Path) {
+    for suffix in ["", ".mbtree", ".cutree", ".temp", ".mbtree.temp", ".cutree.temp"] {
+        let mut s = stats.as_os_str().to_owned();
+        s.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(s));
+    }
+}
+
+/// `p` set up for pass `pass` (1 or 2) of a two-pass encode with statistics in `stats`.
+pub fn pass_preset(p: &Preset, pass: u32, stats: &Path) -> Preset {
+    let mut q = p.clone();
+    if let Some(v) = q.video.as_mut() {
+        let path = stats.to_string_lossy().into_owned();
+        match v.codec {
+            VideoCodec::H265 => {
+                // Quoted: av_get_token takes the path literally (Windows paths have ':' and '\\').
+                let extra = format!("pass={pass}:stats='{}'", path.replace('\'', ""));
+                let params = match v.options.get("x265-params").filter(|e| !e.is_empty()) {
+                    Some(e) => format!("{e}:{extra}"),
+                    None => extra,
+                };
+                v.options.insert("x265-params".into(), params);
+            }
+            _ => {
+                v.options.insert("flags".into(), format!("+pass{pass}"));
+                v.options.insert("stats".into(), path);
+            }
+        }
+    }
+    q
+}
+
+/// Progress of one pass of a two-pass encode as progress over both.
+fn half(pr: &Progress, pass: u64) -> Progress {
+    let mut q = pr.clone();
+    q.total = pr.total * 2;
+    q.done = pr.done + pass * pr.total;
+    if pass == 0 {
+        // The second pass takes about as long as the first.
+        q.eta_secs = pr.eta_secs.map(|e| e + pr.elapsed_secs + e);
+    }
+    q
 }
 
 /// Sequence sample index (at `rate`) where output frame `k` starts.
