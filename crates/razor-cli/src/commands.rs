@@ -676,7 +676,9 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         let job = tmp(&format!("export-demo-{renderer}.json"));
         std::fs::write(&job, serde_json::to_string(&json!({"project": proj, "preset": preset, "range": [1.0, 3.5], "output": out})).unwrap()).unwrap();
-        let (r, l) = run_cmd(&["export", job.to_str().unwrap(), "--renderer", renderer]);
+        // RAZOR_TEST_ADAPTER picks the adapter like tests/gpu.rs (CI runs on lavapipe).
+        let adapter = std::env::var("RAZOR_TEST_ADAPTER").ok().filter(|a| !a.is_empty()).unwrap_or_else(|| "auto".into());
+        let (r, l) = run_cmd(&["export", job.to_str().unwrap(), "--renderer", renderer, "--adapter", &adapter]);
         r.unwrap();
         let done = l.last().unwrap();
         assert_eq!(done["event"], "done");
@@ -698,7 +700,8 @@ mod tests {
         export_demo("cpu");
     }
 
-    /// Needs a GPU (the helper's HD 8570): `RAZOR_GPU_TESTS=1`, as in tests/gpu.rs.
+    /// Needs a GPU (the helper's HD 8570, or lavapipe with RAZOR_TEST_ADAPTER=cpu):
+    /// `RAZOR_GPU_TESTS=1`, as in tests/gpu.rs.
     #[test]
     #[cfg_attr(windows, ignore)]
     fn export_encodes_and_verifies_the_demo_on_the_gpu() {
