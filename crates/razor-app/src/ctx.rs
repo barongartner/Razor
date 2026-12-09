@@ -138,6 +138,12 @@ impl AppCtx {
     pub fn status(&mut self, msg: impl Into<String>) {
         self.commands.push(Command::Status(msg.into()));
     }
+    /// The project's name as the title bar shows it: the file's name once it has one (a file
+    /// renamed outside Razor, or saved by path, keeps its old internal name), else the
+    /// project's own name.
+    pub fn display_name(&self) -> String {
+        self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| self.project.name.clone())
+    }
     pub fn dirty(&self) -> bool {
         self.project.revision != self.saved_revision
     }

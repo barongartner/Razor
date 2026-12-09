@@ -575,7 +575,7 @@ impl MediaBin {
     fn tree(&mut self, ui: &mut Ui, cx: &AppCtx) {
         egui::ScrollArea::vertical().id_salt("bins_scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let resp = self.folder_row(ui, 0, Folder::All, &cx.project.name, Icon::Folder, None);
+            let resp = self.folder_row(ui, 0, Folder::All, &cx.display_name(), Icon::Folder, None);
             resp.context_menu(|ui| {
                 if ui.button("New Bin").clicked() {
                     self.acts.push(Act::NewBin(None));

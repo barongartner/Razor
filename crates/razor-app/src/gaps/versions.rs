@@ -305,7 +305,7 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     let mut open = true;
     let mut act: Option<(bool, Row)> = None;
     let now = now_ms();
-    let name = app.cx.project.name.clone();
+    let name = app.cx.display_name();
     let st = &mut app.gaps.versions;
     egui::Window::new("Revert To")
         .id(egui::Id::unique("razor-revert-to"))

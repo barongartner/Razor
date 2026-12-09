@@ -998,7 +998,7 @@ impl RazorApp {
             self.settings_dirty = true;
         }
         if let Some(what) = self.confirm.clone() {
-            let name = self.cx.project.name.clone();
+            let name = self.cx.display_name();
             let mut choice = None;
             egui::Modal::new(egui::Id::new("confirm-save")).show(ctx, |ui| {
                 ui.set_width(340.0);
@@ -1108,7 +1108,7 @@ impl RazorApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let name = self.cx.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| self.cx.project.name.clone());
+        let name = self.cx.display_name();
         let t = format!("Razor - {name}{}", if self.cx.dirty() { " *" } else { "" });
         if t != self.title_shown {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
