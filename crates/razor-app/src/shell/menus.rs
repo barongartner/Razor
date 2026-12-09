@@ -31,27 +31,41 @@ impl M<'_> {
     fn item(&mut self, ui: &mut egui::Ui, a: Action, enabled: bool) {
         self.item_label(ui, a, a.label(), enabled);
     }
-    fn item_label(&mut self, ui: &mut egui::Ui, a: Action, label: &str, enabled: bool) {
+    fn item_label(&mut self, ui: &mut egui::Ui, a: Action, label: &str, enabled: bool) -> egui::Response {
         let b = egui::Button::new(label).shortcut_text(RichText::new(self.keymap.text(a)).color(theme::TEXT_FAINT));
-        if ui.add_enabled(enabled, b).clicked() {
+        let r = ui.add_enabled(enabled, b);
+        if r.clicked() {
             self.out.push(MenuCmd::Act(a));
             ui.close();
         }
+        r
     }
     fn check(&mut self, ui: &mut egui::Ui, a: Action, on: bool) {
-        let label = if on { format!("{}  \u{2713}", a.label()) } else { a.label().to_string() };
-        let b = egui::Button::new(label).shortcut_text(RichText::new(self.keymap.text(a)).color(theme::TEXT_FAINT));
-        if ui.add(b).clicked() {
-            self.out.push(MenuCmd::Act(a));
-            ui.close();
-        }
+        let r = self.item_label(ui, a, a.label(), true);
+        tick(ui, &r, a.label(), on);
     }
-    fn cmd(&mut self, ui: &mut egui::Ui, label: &str, c: MenuCmd) {
-        if ui.button(label).clicked() {
+    fn cmd(&mut self, ui: &mut egui::Ui, label: &str, c: MenuCmd) -> egui::Response {
+        let r = ui.button(label);
+        if r.clicked() {
             self.out.push(c);
             ui.close();
         }
+        r
     }
+}
+
+/// A painted check mark after a menu label. The UI fonts have no check glyph on every machine
+/// (egui's own fallback has none), so a text mark showed as an empty box.
+fn tick(ui: &egui::Ui, r: &egui::Response, label: &str, on: bool) {
+    if !on {
+        return;
+    }
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, theme::TEXT).size().x);
+    let x = r.rect.left() + ui.spacing().button_padding.x + w + 8.0;
+    let y = r.rect.center().y;
+    let pts = vec![pos2(x, y), pos2(x + 3.0, y + 3.0), pos2(x + 9.0, y - 4.0)];
+    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::ACCENT)));
 }
 
 pub struct MenuState<'a> {
@@ -139,8 +153,8 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             ui.menu_button("Canvas", |ui| {
                 for (label, w, h) in [("9:16 Vertical (1080 x 1920)", 1080, 1920), ("16:9 (1920 x 1080)", 1920, 1080), ("16:9 4K (3840 x 2160)", 3840, 2160), ("1:1 Square (1080 x 1080)", 1080, 1080), ("4:5 Portrait (1080 x 1350)", 1080, 1350)] {
                     let cur = cx.sequence().settings.width == w && cx.sequence().settings.height == h;
-                    let txt = if cur { format!("{label}  \u{2713}") } else { label.to_string() };
-                    m.cmd(ui, &txt, MenuCmd::Canvas(w, h));
+                    let r = m.cmd(ui, label, MenuCmd::Canvas(w, h));
+                    tick(ui, &r, label, cur);
                 }
             });
             m.cmd(ui, "Add Video Track", MenuCmd::AddTrack(TrackKind::Video));
@@ -175,8 +189,9 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
         });
         ui.menu_button("Window", |ui| {
             for p in Page::ALL {
-                let txt = if p == st.page { format!("{} Page  \u{2713}", p.label()) } else { format!("{} Page", p.label()) };
-                m.item_label(ui, p.action(), &txt, true);
+                let txt = format!("{} Page", p.label());
+                let r = m.item_label(ui, p.action(), &txt, true);
+                tick(ui, &r, &txt, p == st.page);
             }
             ui.separator();
             ui.label(RichText::new("Panels").color(theme::TEXT_FAINT).small());
