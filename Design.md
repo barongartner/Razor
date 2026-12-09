@@ -222,7 +222,7 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 | Audio track height | 48 default, 24 collapsed, 160 max |
 | Clip name strip | 16 px |
 | Clip trim handle hit zone | 6 px each side of an edge |
-| Splitter | 2 px drawn, 6 px hit zone |
+| Splitter | 2 px drawn (4 px while hovered or dragged), 6 px hit zone |
 | Scrollbar | 8 px, floating; thumb `#3A3D45`, hover `#4A4E57` |
 
 ## Corner radii
@@ -240,7 +240,42 @@ Spacing steps: **2, 4, 6, 8, 12, 16, 24, 32** px. Nothing in between.
 
 - Panels are flat. Only things that float over the window get a shadow: menus, popovers, tooltips, dialogs, toasts. Shadow: offset 0, 4; blur 16; `#000000` at 50%. Plus a 1 px `border.default` edge.
 - Hover fades 80 ms. Popovers and menus open in 120 ms. The playhead, scrubbing, trimming and dragging never animate; they follow the pointer on the same frame.
-- The focused panel gets a 1 px `accent` outline at 55%.
+- The focused panel gets a 1 px `accent` outline at 55%, and its active tab a 2 px `accent` cap along the top.
+- Floating panel windows get the floating shadow, a 1 px frame and 6 px corners; their tab strip is the title bar.
+
+## Docking
+
+Panels dock like Premiere and Resolve. The look lives in `theme::dock_style`; the behavior in the vendored egui_dock (`vendor/egui_dock/RAZOR.md`) and `shell/dock.rs`.
+
+| Thing | Look |
+|---|---|
+| Tab strip | 28 px of `bg.raised`, `border.subtle` hairline along the bottom except under the active tab |
+| Tab | `body` size in medium weight, 12 px padding each side, 72 px minimum, 4 px top corners, 1 px apart |
+| Tab at rest | `bg.raised`, `text.secondary` |
+| Tab hovered | `bg.control`, `text.primary` |
+| Active tab | `bg.panel` (runs into the panel body), `text.primary` |
+| Close button | 20 px slot always reserved; the X (7 px, `text.tertiary`, `text.primary` hovered on a 16 px `bg.hover` square, radius 3) shows only on the active or hovered tab |
+| Overflow button | 24 px at the right of a strip whose tabs don't fit: a double chevron that opens a menu of every tab in the group |
+| Splitter | `bg.app` at rest, `border.strong` hovered, `accent` while dragged |
+| Smallest panel | 180 x 96; monitors 440 x 220; the timeline 420 x 150 |
+
+While a tab is dragged:
+
+| Thing | Look |
+|---|---|
+| Panel under the pointer | 1 px `accent` outline, plus 1 px guides at `accent` 22% splitting it into five zones: a center and four edge bands (30% of the shorter side, 36 to 140 px) |
+| Drop area | The exact area the panel will take (half the panel for an edge, all of it for the center) filled with `accent.wash`, 2 px `accent` border |
+| Drop label | A pill on the drop area (`bg.popover`, 1 px `accent` border, radius 4, `body` medium): Dock Left, Dock Right, Dock Top, Dock Bottom, Add as Tab, Float. It moves clear of the dragged tab |
+| Tab strip slot | The strip filled with `accent.wash`, a ghost tab the dragged tab's width at the slot, and a 2 px `accent` marker with 4 px triangles top and bottom |
+| Float | Ctrl while dragging, or dragging off the dock: a window outline (2 px `accent`, radius 8) where it will open, labelled Float |
+
+Behavior:
+
+- Center adds the panel as a tab; an edge splits the panel in half on that side. Dropping a tab back on its own slot does nothing. The dropped panel takes focus.
+- Splitters follow the pointer and stop at each side's minimum; resizing the window never squeezes a panel below its minimum either (when the window is too small for every minimum, panels share the space in proportion to them). Double-click a splitter to return it to the page's default split.
+- Middle-click a tab to close it. Right-click a tab for Close Panel, Close Other Panels in Group, Float Panel, Undock Panel Group (Dock Panel on a floating one), Maximize Panel and Reset Page Layout.
+- ` (grave) maximizes the panel under the pointer to fill the page, or the focused one; ` again restores. Also in Window.
+- Every page keeps its own layout, floating windows included. Layouts save when they change and come back on restart. Window > Reset Page Layout returns the current page to its default.
 
 ## Icons
 

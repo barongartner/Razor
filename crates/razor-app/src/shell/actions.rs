@@ -263,6 +263,13 @@ impl RazorApp {
             Action::ToggleFullscreen => {
                 self.fullscreen_toggle(ctx);
             }
+            Action::MaximizePanel => {
+                let page = self.page;
+                let pointer = ctx.pointer_hover_pos();
+                if let Some(d) = self.docks.get(&page) {
+                    self.dock_ui.toggle(page, d, pointer);
+                }
+            }
             Action::NewProject => self.request(AfterConfirm::New, ctx),
             Action::OpenProject => self.request(AfterConfirm::Open(None), ctx),
             Action::Save => self.save(false, ctx),
@@ -285,6 +292,7 @@ impl RazorApp {
             MenuCmd::ShowPanel(name) => self.show_panel(&name),
             MenuCmd::ResetLayout => {
                 let p = self.page;
+                self.dock_ui.restore();
                 self.docks.insert(p, super::pages::default_layout(p));
                 self.mark_settings_dirty();
             }

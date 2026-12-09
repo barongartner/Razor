@@ -19,3 +19,4 @@ codegen-units = 4
 
 [patch.crates-io]
 ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
+egui_dock = { path = "vendor/egui_dock" }

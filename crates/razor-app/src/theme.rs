@@ -309,42 +309,67 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Dock styling to match.
+/// Dock styling to match (Design.md: Spacing and sizes, Color).
 pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
     let mut d = egui_dock::Style::from_egui(style);
     d.main_surface_border_stroke = Stroke::NONE;
     d.main_surface_border_rounding = CornerRadius::ZERO;
     d.dock_area_padding = None;
+
+    // Splitters: 2 px gutter of bg.app, 6 px hit zone, widening to 4 px on hover.
     d.separator.width = 2.0;
-    d.separator.extra = 120.0;
+    d.separator.extra_interact_width = 4.0;
+    d.separator.hover_width = 4.0;
+    d.separator.extra = 0.0;
+    d.separator.min_leaf_size = egui::vec2(160.0, 96.0);
     d.separator.color_idle = BG0;
     d.separator.color_hovered = LINE_STRONG;
     d.separator.color_dragged = ACCENT;
+
+    // Tab strip: 28 px of bg.raised with a border.subtle bottom edge.
     d.tab_bar.bg_fill = BG2;
     d.tab_bar.height = 28.0;
     d.tab_bar.hline_color = LINE_SOFT;
     d.tab_bar.corner_radius = CornerRadius::ZERO;
+    d.tab_bar.inner_margin = Margin { left: 2, right: 0, top: 0, bottom: 0 };
+    d.tab_bar.show_scroll_bar_on_overflow = false;
+
     d.tab.tab_body.bg_fill = BG1;
     d.tab.tab_body.stroke = Stroke::NONE;
     d.tab.tab_body.corner_radius = CornerRadius::ZERO;
     d.tab.tab_body.inner_margin = Margin::same(0);
-    d.tab.active.bg_fill = BG1;
-    d.tab.active.text_color = TEXT;
-    d.tab.active.outline_color = BG1;
-    d.tab.active.corner_radius = CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
-    d.tab.inactive.bg_fill = BG2;
-    d.tab.inactive.text_color = TEXT_DIM;
-    d.tab.inactive.outline_color = BG2;
-    d.tab.focused.bg_fill = BG1;
-    d.tab.focused.text_color = TEXT;
-    d.tab.focused.outline_color = BG1;
-    d.tab.hovered.bg_fill = BG4;
-    d.tab.hovered.text_color = TEXT;
-    d.tab.hovered.outline_color = BG4;
-    d.tab.hline_below_active_tab_name = true;
-    d.tab.tab_body.stroke = Stroke::NONE;
+    d.tab.spacing = 1.0;
+    d.tab.title_padding = 12.0;
+    d.tab.minimum_width = Some(72.0);
+    d.tab.close_button_on_hover = true;
+    // The active tab is the panel body color and runs into it; a hairline marks the rest.
+    d.tab.hline_below_active_tab_name = false;
+    let top = CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
+    let tab = |bg: Color32, text: Color32| egui_dock::TabInteractionStyle { outline_color: bg, corner_radius: top, bg_fill: bg, text_color: text };
+    d.tab.active = tab(BG1, TEXT);
+    d.tab.focused = tab(BG1, TEXT);
+    d.tab.inactive = tab(BG2, TEXT_DIM);
+    d.tab.hovered = tab(BG3, TEXT);
+    d.tab.active_with_kb_focus = tab(BG1, TEXT);
+    d.tab.focused_with_kb_focus = tab(BG1, TEXT);
+    d.tab.inactive_with_kb_focus = tab(BG3, TEXT);
+    // The focused panel: its active tab gets a 2 px accent cap and the panel a 1 px accent
+    // outline at 55%.
+    d.tab.focused_top_line = Stroke::new(2.0, ACCENT);
+    d.focused_leaf_stroke = Stroke::new(1.0, alpha(ACCENT, 0.55));
+
     d.buttons.close_tab_color = TEXT_FAINT;
     d.buttons.close_tab_active_color = TEXT;
-    d.overlay.selection_color = alpha(ACCENT, 0.18);
+    d.buttons.close_tab_bg_fill = BG4;
+
+    // Dragging a panel: Temper outline, accent.wash fill on the area it will take.
+    d.overlay.selection_color = alpha(ACCENT, 0.12);
+    d.drop.accent = ACCENT;
+    d.drop.fill = alpha(ACCENT, 0.12);
+    d.drop.zone_guide = alpha(ACCENT, 0.22);
+    d.drop.label_bg = POPOVER;
+    d.drop.label_text = TEXT;
+    d.drop.label_font = medium(12.0);
+    d.drop.float_size = egui::vec2(520.0, 340.0);
     d
 }

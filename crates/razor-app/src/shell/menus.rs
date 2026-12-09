@@ -366,6 +366,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.cmd("Reset Layout", MenuCmd::ResetLayout, true);
             b.check(Action::ToggleFullscreen, "Full Screen", st.fullscreen);
+            b.act(Action::MaximizePanel, true);
         }
         "Help" => {
             b.act(Action::ShortcutEditor, true);

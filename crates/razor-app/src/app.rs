@@ -8,7 +8,7 @@ use crate::panel::Panel;
 use crate::shell::dock::{self, DockViewer, Focus};
 use crate::shell::import::{self, Importer, MediaProber, Placement};
 use crate::shell::keymap::{Keymap, ShortcutEditor};
-use crate::shell::menus::{self, MenuState};
+use crate::shell::menus::{self, MenuCmd, MenuState};
 use crate::shell::pages::{self, Page};
 use crate::shell::project_io::{IoEvent, Pick, ProjectIo, Settings};
 use crate::shell::shot::{Shooter, ShotPlan, Stats};
@@ -18,7 +18,7 @@ use crate::timeline::script::{Script, ScriptKind};
 use crate::timeline::visuals::{ClipVisuals, NoVisuals};
 use crate::timeline::TimelineView;
 use eframe::egui::{self, Color32, Frame, Margin};
-use egui_dock::{DockArea, DockState};
+use egui_dock::DockState;
 use razor_core::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -57,6 +57,8 @@ pub struct RazorApp {
     pub shortcut_editor: ShortcutEditor,
     pub page: Page,
     pub docks: HashMap<Page, DockState<String>>,
+    /// Maximized panel and layout-change tracking for the docks.
+    pub dock_ui: dock::DockUi,
     pub focus: Focus,
     pub status: StatusLine,
     clock: Option<(Instant, Time, f64)>,
@@ -140,6 +142,7 @@ impl RazorApp {
             shortcut_editor: ShortcutEditor::default(),
             page,
             docks,
+            dock_ui: dock::DockUi::default(),
             focus: Focus::Timeline,
             status: StatusLine::default(),
             clock: None,
@@ -1022,6 +1025,7 @@ impl eframe::App for RazorApp {
         // The page.
         let mut monitor_actions = Vec::new();
         let style = theme::dock_style(&ctx.global_style());
+        let mut dock_cmds = Vec::new();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let page = self.page;
             let dock = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
@@ -1036,17 +1040,25 @@ impl eframe::App for RazorApp {
                 keymap: &self.keymap,
                 focus: &mut self.focus,
                 monitor_actions: &mut monitor_actions,
+                cmds: Vec::new(),
+                maximized: false,
             };
-            DockArea::new(dock)
-                .id(egui::Id::new(("razor-dock", page.key())))
-                .style(style)
-                .show_close_buttons(true)
-                .show_add_buttons(false)
-                .tab_context_menus(true)
-                .show_leaf_close_all_buttons(false)
-                .show_leaf_collapse_buttons(false)
-                .show_inside(ui, &mut viewer);
+            dock_cmds = dock::show(ui, page, dock, &mut self.dock_ui, &mut viewer, style);
         });
+        for c in dock_cmds {
+            if c == dock::DockCmd::ResetLayout {
+                self.menu_cmd(&ctx, MenuCmd::ResetLayout);
+            }
+        }
+        // Layouts are saved when they change (a drop, a resize, a menu pick), not just on exit.
+        if ctx.input(|i| i.pointer.any_released()) {
+            let page = self.page;
+            if let Some(d) = self.docks.get(&page)
+                && self.dock_ui.layout_changed(page, d)
+            {
+                self.settings_dirty = true;
+            }
+        }
 
         for (k, a) in monitor_actions {
             self.monitor_action(&ctx, k, a);
