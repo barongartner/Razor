@@ -53,6 +53,7 @@ impl FxChain {
         let mut c = FxChain { slots, latency: 0 };
         for s in c.slots.iter_mut() {
             s.proc.configure(&s.inst);
+            s.proc.maintain();
         }
         c.latency = c.slots.iter().map(|s| s.proc.latency()).sum();
         c
@@ -65,6 +66,11 @@ impl FxChain {
     fn reset(&mut self) {
         for s in self.slots.iter_mut() {
             s.proc.reset();
+        }
+    }
+    fn maintain(&mut self) {
+        for s in self.slots.iter_mut() {
+            s.proc.maintain();
         }
     }
     fn ids(&self) -> impl Iterator<Item = EffectId> + '_ {
@@ -169,6 +175,8 @@ struct Work {
     sbuf: Planar,
     tbus: Planar,
     mbus: Planar,
+    /// Some effect was reset since the last `Mixer::maintain`.
+    needs_maintain: bool,
 }
 
 pub struct Mixer {
@@ -201,6 +209,7 @@ impl Mixer {
                 sbuf: Planar::new(channels, MAX_BLOCK),
                 tbus: Planar::new(channels, MAX_BLOCK),
                 mbus: Planar::new(channels, MAX_BLOCK),
+                needs_maintain: false,
             },
             any_solo: false,
         }
@@ -339,6 +348,23 @@ impl Mixer {
         self.master.volume_db = g.master_volume_db;
     }
 
+    /// Housekeeping that must stay off the render path: effects rebuild what their resets
+    /// used up (fresh noise-removal models) and free what they retired. The mixer thread
+    /// calls this whenever it is ahead of the speakers; it does nothing when no effect has
+    /// been reset since the last call. `set_graph` does the same for the effects it builds.
+    pub fn maintain(&mut self) {
+        if !std::mem::take(&mut self.work.needs_maintain) {
+            return;
+        }
+        self.master.fx.maintain();
+        for t in self.tracks.iter_mut() {
+            t.fx.maintain();
+            for s in t.segs.iter_mut() {
+                s.fx.maintain();
+            }
+        }
+    }
+
     /// Forget all continuity (the next render starts fresh, as after a seek).
     pub fn reset(&mut self) {
         self.master.expected = None;
@@ -369,6 +395,7 @@ impl Mixer {
         let m = &mut self.master;
         let lat = m.fx.latency as i64;
         if m.expected != Some(t) {
+            self.work.needs_maintain = true;
             m.fx.reset();
             m.fader.reset();
             m.safety.reset();
@@ -467,6 +494,7 @@ fn tracks_sum(env: &Env, tracks: &mut [TrackNode], any_solo: bool, work: &mut Wo
 fn render_track(env: &Env, tr: &mut TrackNode, work: &mut Work, t: i64, n: usize) {
     let lat = tr.fx.latency as i64;
     if tr.expected != Some(t) {
+        work.needs_maintain = true;
         tr.fx.reset();
         tr.fader.reset();
         tr.panner.reset();
@@ -516,6 +544,7 @@ fn render_segment(env: &Env, s: &mut SegNode, work: &mut Work, t: i64, n: usize)
     let start = s.seg.start;
     let item_t = |ts: i64| Time::from_samples(ts, env.rate) - start;
     if s.expected != Some(t) {
+        work.needs_maintain = true;
         s.fx.reset();
         s.reader.reset();
         let mut p = 0;
@@ -873,5 +902,36 @@ pub(crate) mod tests {
         m.set_graph(&g);
         let o = render_all(&mut m, &prov, 0, 256, 256);
         assert!((o[0] - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn seeking_back_sounds_like_starting_there() {
+        // Every clip, track and master effect forgets what it heard before a seek: playing
+        // from X after playing elsewhere is identical to a fresh render from X, even when the
+        // engine seeks several times between graph updates.
+        let prov = VecProvider { data: sine(330.0, 6.0, 48000), channels: 1 };
+        let mut s = seg(1, 1, 0.0, 6.0, 0.0);
+        let mut t_fx = Vec::new();
+        let mut m_fx = Vec::new();
+        for (k, id) in crate::effects::IMPLEMENTED.iter().enumerate() {
+            s.effects.push(registry::get(id).unwrap().instantiate(EffectId(100 + k as u64)));
+            t_fx.push(registry::get(id).unwrap().instantiate(EffectId(200 + k as u64)));
+            m_fx.push(registry::get(id).unwrap().instantiate(EffectId(300 + k as u64)));
+        }
+        let mut g = graph_with(vec![s], vec![]);
+        g.tracks[0].effects = t_fx;
+        g.master_effects = m_fx;
+        let x = 3 * 48000 + 77;
+        let mut fresh = Mixer::new(48000, 2);
+        fresh.set_graph(&g);
+        let want = render_all(&mut fresh, &prov, x, 9600, 256);
+        let mut m = Mixer::new(48000, 2);
+        m.set_graph(&g);
+        for from in [0, 48000, 150000] {
+            render_all(&mut m, &prov, from, 24000, 256);
+            m.maintain();
+            let got = render_all(&mut m, &prov, x, 9600, 256);
+            assert!(got.iter().zip(&want).all(|(a, b)| a == b), "seek from {from}: state leaked across the seek");
+        }
     }
 }

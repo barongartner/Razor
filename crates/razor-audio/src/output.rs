@@ -367,6 +367,10 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
         // Idle: sleep until a command arrives (near-zero CPU when paused). Playing with a full
         // ring: wake about twice per block to top it up.
         let wait = if tr.active { Duration::from_millis(2) } else { Duration::from_millis(250) };
+        if !want_render {
+            // Ahead of the speakers: the moment for work that must stay off the render path.
+            mixer.maintain();
+        }
         let cmd = if want_render { rx.try_recv().ok() } else { rx.recv_timeout(wait).ok() };
         if let Some(cmd) = cmd {
             match cmd {

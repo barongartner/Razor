@@ -39,8 +39,11 @@ pub trait Processor: Send {
     /// Called after `make` and whenever the instance changes (graph update), before
     /// `latency` is read. Settings that change the processor's shape (lookahead) apply here.
     fn configure(&mut self, _e: &EffectInstance) {}
-    /// Forget all state (seek, discontinuity).
+    /// Forget all state (seek, discontinuity). Runs on the render path: must not allocate.
     fn reset(&mut self) {}
+    /// Housekeeping off the render path (graph loads, and whenever the mixer thread has
+    /// rendered far enough ahead): build whatever a later `reset` needs, free what it retired.
+    fn maintain(&mut self) {}
     /// Delay this processor adds, in frames. The mixer reads ahead by this much so the
     /// output stays lined up with the picture.
     fn latency(&self) -> usize {
