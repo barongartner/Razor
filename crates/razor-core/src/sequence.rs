@@ -16,6 +16,9 @@ pub struct SequenceSettings {
     pub sample_rate: u32,
     pub channels: u16,
     pub background: Rgba,
+    /// Working space and how HDR clips are tone mapped (see `color_mgmt`).
+    #[serde(default)]
+    pub color: crate::color_mgmt::SequenceColor,
 }
 
 impl Default for SequenceSettings {
@@ -27,6 +30,7 @@ impl Default for SequenceSettings {
             sample_rate: 48000,
             channels: 2,
             background: Rgba::BLACK,
+            color: Default::default(),
         }
     }
 }

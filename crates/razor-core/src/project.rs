@@ -28,6 +28,10 @@ pub struct ProjectSettings {
     /// Where proxies, analysis and render cache live for this project.
     pub cache_dir: String,
     pub default_sequence: SequenceSettings,
+    /// Per-media color overrides (HDR handling). Missing means defaults. Entries for removed
+    /// media are harmless: ids are never reused.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub media_color: std::collections::BTreeMap<MediaId, crate::color_mgmt::MediaColor>,
 }
 
 impl Default for ProjectSettings {
@@ -36,6 +40,7 @@ impl Default for ProjectSettings {
             proxy_mode: ProxyMode::Auto,
             cache_dir: r"F:\Space\Razor\Cache".into(),
             default_sequence: SequenceSettings::default(),
+            media_color: Default::default(),
         }
     }
 }

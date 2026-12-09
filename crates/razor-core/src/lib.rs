@@ -19,7 +19,9 @@
 //! - `versions`: the last N autosaves of a project in a folder
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
+//! - `color_mgmt`: working space, and how HDR clips are tone mapped per sequence and per clip
 
+pub mod color_mgmt;
 pub mod graph;
 pub mod history;
 pub mod ids;
@@ -37,6 +39,7 @@ pub mod versions;
 #[cfg(test)]
 pub(crate) mod testutil;
 
+pub use color_mgmt::*;
 pub use graph::*;
 pub use history::History;
 pub use ids::*;

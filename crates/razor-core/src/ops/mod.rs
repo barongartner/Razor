@@ -29,6 +29,7 @@
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
+//! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 
 pub(crate) mod common;
 mod captions;
@@ -45,6 +46,7 @@ mod sync;
 mod textedit;
 pub mod smart;
 mod segment;
+mod hdr;
 mod timeline;
 
 pub use captions::*;
