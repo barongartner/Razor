@@ -64,6 +64,7 @@
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 //! - `channels.rs`: Audio Channels (stereo, left, right, mono, swap as the clip's
 //!   `razor.audio.channels` effect) and dual mono (a linked right channel copy)
+//! - `clip_gain.rs`: clip gain (`razor.audio.gain` ahead of volume), what Audio > Normalize sets
 //! - `frame_size.rs`: Scale to Frame Size (the transform's fit switch) and Set to Frame Size
 //!   (native size with Scale set to fit)
 //! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
@@ -76,6 +77,7 @@ mod holds;
 mod compare;
 mod extras;
 mod channels;
+mod clip_gain;
 mod folders;
 mod frame_size;
 mod index;
@@ -118,6 +120,7 @@ pub use bin_extras::*;
 pub use holds::*;
 pub use captions::*;
 pub use channels::*;
+pub use clip_gain::*;
 pub use compare::*;
 pub use cut::*;
 pub use edit3pt::*;

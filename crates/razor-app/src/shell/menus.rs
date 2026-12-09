@@ -410,7 +410,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.act_l(Action::PageAudio, "Audio Page", st.page != Page::Audio);
             b.cmd("Audio Mixer", MenuCmd::ShowPanel(pages::MIXER.into()), true);
             b.sep();
-            b.todo("Normalize...");
+            b.cmd("Normalize...", MenuCmd::Item(crate::items::Cmd::Normalize), !busy);
             b.cmd("Auto Duck...", MenuCmd::Gap(crate::gaps::Cmd::AutoDuck), !busy);
             b.cmd("Enhance Speech", MenuCmd::AddEffect { kind: "razor.audio.enhance_speech", panel: pages::INSPECTOR }, !busy);
             b.sep();

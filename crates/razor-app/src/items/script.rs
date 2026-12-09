@@ -4,12 +4,14 @@
 //! - `rename:<name>`: type `<name>` into the open Rename dialog and press Rename
 //! - `channels:<stereo|left|right|mono|swap|dual>`: pick that in the open Audio Channels
 //!   dialog and press OK
+//! - `normalize:peak|lufs:<target>[:together]`: set the open Normalize dialog and run it
+//!   (waits until the clip gain is set)
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
 use super::*;
 
-pub fn run(app: &mut RazorApp, step: &str, _ctx: &egui::Context) -> Option<String> {
+pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String> {
     let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
     match verb {
         "rename" => match app.items.rename.open.clone() {
@@ -26,6 +28,38 @@ pub fn run(app: &mut RazorApp, step: &str, _ctx: &egui::Context) -> Option<Strin
             } else if channels::apply(app, arg) {
                 app.items.channels.open = None;
             }
+        }
+        "normalize" => {
+            if app.items.normalize.running.is_some() {
+                normalize::frame(app, ctx);
+                return Some(format!("item:{step}"));
+            }
+            let mut it = arg.split(':');
+            let st = &mut app.items.normalize;
+            match (it.next(), it.next().and_then(|v| v.parse::<f64>().ok())) {
+                (Some("peak"), Some(v)) => {
+                    st.mode = normalize::Mode::Peak;
+                    st.peak_db = v;
+                }
+                (Some("lufs"), Some(v)) => {
+                    st.mode = normalize::Mode::Loudness;
+                    st.lufs = v;
+                }
+                _ => {
+                    eprintln!("script: normalize:{arg}?");
+                    return None;
+                }
+            }
+            st.together = it.next() == Some("together");
+            normalize::start(app, ctx);
+            return Some("item:normalize-wait".into());
+        }
+        "normalize-wait" => {
+            if app.items.normalize.running.is_some() {
+                normalize::frame(app, ctx);
+                return Some("item:normalize-wait".into());
+            }
+            eprintln!("script: normalize: {}", app.items.normalize.last.clone().unwrap_or_default());
         }
         "rename-target" => {
             let s = app.cx.sequence();
