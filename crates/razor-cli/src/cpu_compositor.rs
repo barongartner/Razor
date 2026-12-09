@@ -1077,6 +1077,16 @@ mod tests {
         assert!((px[0] as i32 - want[0]).abs() <= 2, "{px:?} vs {want:?}");
         assert!((215..=240).contains(&px[0]), "{px:?}");
         assert_eq!(&px[4..8], &[0, 0, 0, 255]);
+        // Saturated colors too (the LUT's channel order and interpolation): within a few steps
+        // of the exact conversion.
+        for c in [[191u8, 0, 0], [0, 191, 0], [0, 0, 191], [191, 191, 0], [0, 191, 191], [255, 40, 200], [90, 60, 30]] {
+            let mut px = [c[0], c[1], c[2], 255];
+            t.apply(&mut px);
+            let want = razor_colorspace::to_display(c.map(|v| v as f32 / 255.0), &p).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as i32);
+            for k in 0..3 {
+                assert!((px[k] as i32 - want[k]).abs() <= 8, "{c:?}: LUT {px:?}, exact {want:?}");
+            }
+        }
         let sdr = ColorInfo { matrix: Matrix::Bt709, primaries: Primaries::Bt709, transfer: Transfer::Bt709, full_range: false };
         assert!(ToDisplay::new(&conversion_for_clip(&color_space(&sdr), &SequenceColor::default(), &MediaColor::default())).is_none());
     }

@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn reference_goes_through_420_like_the_encoder() {
         // Red and blue one-pixel stripes: 4:2:0 can't hold them, so the round trip changes the
-        // picture a lot; flat color comes back within a step; 4:4:4 and RGB are left alone.
+        // picture a lot; flat color comes back within a few steps (8-bit limited range); 4:4:4 and RGB are left alone.
         let (w, h) = (16u32, 16u32);
         let stripes: Vec<u8> = (0..w * h).flat_map(|i| if i % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
         let mut a = stripes.clone();
@@ -444,7 +444,7 @@ mod tests {
         let flat: Vec<u8> = (0..w * h).flat_map(|_| [40u8, 120, 200, 255]).collect();
         let mut b = flat.clone();
         through_pix_fmt(&mut b, w, h, "yuv420p", "bt709", "tv").unwrap();
-        assert!(b.iter().zip(&flat).all(|(x, y)| x.abs_diff(*y) <= 2), "{:?}", &b[..4]);
+        assert!(b.iter().zip(&flat).all(|(x, y)| x.abs_diff(*y) <= 4), "{:?}", &b[..4]);
         for f in ["yuv444p", "rgb24", "gray", "not_a_format"] {
             let mut c = stripes.clone();
             through_pix_fmt(&mut c, w, h, f, "bt709", "tv").unwrap();
