@@ -25,6 +25,8 @@
 //!   markers, subclips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
+//! - `extras.rs`: pruning and copying the data the files below keep beside the timeline
+//! - `auditions.rs`: Final Cut auditions, alternate takes switched in place, finalize
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -35,6 +37,8 @@
 //!   an "Original" marker holding the device path; says which need proxies and transcripts
 
 pub(crate) mod common;
+mod auditions;
+mod extras;
 mod captions;
 mod edit3pt;
 mod audio;
@@ -54,6 +58,7 @@ mod reframe;
 mod ingest;
 mod timeline;
 
+pub use auditions::*;
 pub use captions::*;
 pub use edit3pt::*;
 pub use ingest::*;

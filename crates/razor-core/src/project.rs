@@ -183,6 +183,7 @@ impl Project {
             mark_out: None,
             master_effects: Vec::new(),
             master_volume_db: 0.0,
+            auditions: Vec::new(),
         });
         id
     }

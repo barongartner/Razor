@@ -12,6 +12,16 @@
 //! - speed values are sane and remap keys are in time order
 //! - markers and caption cues are in order, cues never overlap
 //! - bins, subclips and multicam angles point at things that exist
+//! - auditions: take ids unique, takes fit the item's track and point at real sources
+//! - keyword and rated ranges sit inside their media; same keyword ranges never overlap, rated
+//!   ranges of one file never overlap
+//! - effect presets: unique names, registered effects of the preset's domain
+//! - track folders and groups: real tracks, one folder and one group per track, no loops
+//! - audio roles: only on audio tracks and items, custom roles and subroles are declared
+//!
+//! Entries keyed by an item (auditions, item roles) may outlive the item: older ops delete
+//! items without knowing about them. A stale entry is ignored by every reader and dropped by
+//! `Project::prune_stale`; it never makes a project invalid.
 
 use crate::ids::*;
 use crate::project::Project;
@@ -20,14 +30,14 @@ use crate::time::Time;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
-struct Check<'a> {
+pub(crate) struct Check<'a> {
     errs: &'a mut Vec<String>,
     seen: HashSet<(&'static str, u64)>,
     high: u64,
 }
 
 impl Check<'_> {
-    fn id(&mut self, kind: &'static str, v: u64, ctx: impl Display) {
+    pub(crate) fn id(&mut self, kind: &'static str, v: u64, ctx: impl Display) {
         if v >= self.high {
             self.errs.push(format!("{ctx}: {kind} id {v} is not below the id counter {}", self.high));
         }
@@ -35,7 +45,7 @@ impl Check<'_> {
             self.errs.push(format!("{ctx}: duplicate {kind} id {v}"));
         }
     }
-    fn err(&mut self, msg: String) {
+    pub(crate) fn err(&mut self, msg: String) {
         self.errs.push(msg);
     }
 }
@@ -131,6 +141,7 @@ impl Project {
         for s in &self.sequences {
             c.id("sequence", s.id.0, format!("sequence {}", s.name));
             self.validate_sequence(s, &mut c, &mut link_seq);
+            self.validate_auditions(s, &mut c);
         }
 
         // Nesting never loops.
@@ -259,7 +270,7 @@ impl Project {
         }
     }
 
-    fn validate_item_refs(&self, s: &Sequence, it: &Item, track: TrackKind, iname: &str, c: &mut Check) {
+    pub(crate) fn validate_item_refs(&self, s: &Sequence, it: &Item, track: TrackKind, iname: &str, c: &mut Check) {
         if let Some(sp) = it.speed() {
             if !sp.rate.is_finite() || sp.rate < 0.0 {
                 c.err(format!("{iname}: bad speed {}", sp.rate));

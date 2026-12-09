@@ -135,6 +135,7 @@ impl Project {
             }
         }
         self.media.retain(|m| !ids.contains(&m.id));
+        self.forget_media(ids);
         Ok(())
     }
 

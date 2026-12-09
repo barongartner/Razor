@@ -41,4 +41,9 @@ ids! {
     CaptionTrackId => "ct",
     CueId => "q",
     SubclipId => "sc",
+    TakeId => "tk",
+    KeywordRangeId => "kr",
+    RatedRangeId => "rr",
+    PresetId => "fp",
+    FolderId => "tf",
 }

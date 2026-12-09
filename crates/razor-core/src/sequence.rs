@@ -54,6 +54,9 @@ pub struct Sequence {
     pub master_effects: Vec<EffectInstance>,
     #[serde(default)]
     pub master_volume_db: f32,
+    /// Final Cut auditions: alternate takes for items in this sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auditions: Vec<crate::ops::Audition>,
 }
 
 impl Sequence {
