@@ -150,6 +150,34 @@ fn exposure_and_contrast_match_cpu() {
     }
 }
 
+/// Auto Color and Match Color solve against `auto::BasicModel` on the CPU; it has to be the
+/// same grade the GPU draws, for every slider.
+#[test]
+fn basic_model_matches_the_gpu_pass() {
+    use razor_color::auto::{BasicModel, BasicParams};
+    let sw: Vec<[f32; 3]> = swatches().into_iter().map(|c| c.map(|v| v.min(1.0))).collect();
+    let n = sw.len() as u32;
+    let cases = [
+        BasicParams { temperature: -60.0, tint: 15.0, ..Default::default() },
+        BasicParams { temperature: 45.0, tint: -30.0, exposure: 0.7, ..Default::default() },
+        BasicParams { exposure: -0.8, contrast: 35.0, whites: 40.0, blacks: -50.0, ..Default::default() },
+        BasicParams { highlights: -60.0, shadows: 55.0, saturation: 130.0, vibrance: 40.0, ..Default::default() },
+        BasicParams { exposure: 1.2, contrast: -25.0, temperature: -100.0, tint: 100.0, saturation: 70.0, vibrance: -30.0, highlights: 20.0, shadows: -20.0, whites: -10.0, blacks: 10.0 },
+    ];
+    for p in cases {
+        let vals = p.values();
+        let e = effect("razor.color.basic", &vals.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>());
+        let out = run(&e, n, 1, &opaque(&sw));
+        let m = BasicModel::new(&p);
+        for (c, o) in sw.iter().zip(&out) {
+            let want = m.apply(*c);
+            for k in 0..3 {
+                assert!(close(o[k], want[k], 6e-3), "{p:?} {c:?}: gpu {o:?} cpu {want:?}");
+            }
+        }
+    }
+}
+
 /// Straight colors in, so a pass that unpremultiplies, grades and re-premultiplies gives the
 /// same straight color at every alpha. A dark or bright fringe on soft edges means it doesn't.
 #[test]
