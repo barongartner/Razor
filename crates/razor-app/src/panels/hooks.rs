@@ -291,6 +291,43 @@ pub trait FontList {
 }
 
 /// Every hook the panels use. The shell fills these in at startup.
+/// What Auto Color or Match Color should grade.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GradeKind {
+    /// Auto Color on `items` (the playhead frame counts for a clip under it).
+    Auto { items: Vec<ItemId>, playhead: Time },
+    /// Match `items` to `reference`. `all`: "Match all clips to this one" (for the message).
+    Match { items: Vec<ItemId>, reference: razor_color::auto::Reference, all: bool },
+}
+
+/// A grade to measure, on a copy of the project.
+#[derive(Clone, Debug)]
+pub struct GradeJob {
+    pub project: std::sync::Arc<Project>,
+    pub seq: SequenceId,
+    pub kind: GradeKind,
+}
+
+/// A finished measurement: the plans to write (one undo step) and the clips that couldn't be
+/// graded, with why.
+#[derive(Clone, Debug)]
+pub struct GradeDone {
+    pub seq: SequenceId,
+    pub label: String,
+    pub is_match: bool,
+    pub plans: Vec<razor_color::auto::Plan>,
+    pub failed: Vec<(ItemId, String)>,
+}
+
+/// Auto Color and Match Color measure decoded frames, so they run on a worker with the GPU
+/// (`wire/grade.rs`). `start` returns at once (false while a job runs); `poll` hands back a
+/// finished job once; `progress` says what it's doing.
+pub trait Grader {
+    fn start(&self, job: GradeJob) -> bool;
+    fn poll(&self) -> Option<GradeDone>;
+    fn progress(&self) -> Option<String>;
+}
+
 #[derive(Default)]
 pub struct Hooks {
     pub frames: Option<Box<dyn FrameSource>>,
@@ -302,4 +339,5 @@ pub struct Hooks {
     pub analysis: Option<Box<dyn AnalysisJobs>>,
     pub fonts: Option<Box<dyn FontList>>,
     pub previews: Option<Box<dyn EffectPreviews>>,
+    pub grader: Option<Box<dyn Grader>>,
 }

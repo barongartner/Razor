@@ -4,7 +4,7 @@
 //! renderer behind the engine.)
 
 use razor_audio::AudioProvider;
-use razor_core::{AudioGraph, Layer, LayerSource, MediaId, MediaKind, Project, SequenceId, Time, TimeRange};
+use razor_core::{AudioGraph, ItemId, Layer, LayerSource, MediaId, MediaKind, Project, SequenceId, Time, TimeRange};
 use razor_gpu::{Frame, Gpu};
 use razor_media::{DecoderOptions, PixelLayout, RgbaConverter, VideoDecoder, VideoFrame};
 use razor_render::{ColorMatrix, CpuFrame, FrameSources, PixelFormat, Renderer, Rotation, Transfer, Uploader};
@@ -192,6 +192,39 @@ impl Offline {
     /// The sequence frame at `t`, drawn at `w` x `h`. Recycle it with `recycle`.
     pub fn render(&mut self, t: Time, w: u32, h: u32) -> anyhow::Result<Frame> {
         let graph = razor_core::resolve_frame(&self.project, self.seq, t).ok_or_else(|| anyhow::anyhow!("no sequence frame at {:.3}s", t.secs()))?;
+        self.render_graph(graph, w, h)
+    }
+
+    /// One clip drawn alone at timeline time `t` on a transparent canvas, as straight RGBA8.
+    /// `graded` keeps its color effects; without it they are off, and so is its opacity (the
+    /// picture its Basic Correction gets). For Auto Color and Match Color.
+    pub fn clip_rgba(&mut self, item: ItemId, t: Time, w: u32, h: u32, graded: bool) -> anyhow::Result<Vec<u8>> {
+        let mut graph = razor_core::resolve_frame(&self.project, self.seq, t).ok_or_else(|| anyhow::anyhow!("no sequence frame at {:.3}s", t.secs()))?;
+        graph.layers.retain(|l| l.item == item);
+        let Some(layer) = graph.layers.first_mut() else { anyhow::bail!("{item} isn't drawn at {:.3}s", t.secs()) };
+        if !graded {
+            layer.effects.retain(|e| e.kind != "razor.opacity" && razor_core::registry::get(&e.kind).map(|d| d.category != razor_core::registry::Category::Color).unwrap_or(true));
+        }
+        graph.captions.clear();
+        graph.background = razor_core::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+        let f = self.render_graph(graph, w, h)?;
+        let px = self.r.read_rgba8(&f);
+        self.r.recycle(f);
+        px
+    }
+
+    /// A media frame at source time `t` as decoded and uploaded (upright, in the working
+    /// space), straight RGBA8 scaled down to at most `max_w` wide. Returns (w, h, pixels).
+    pub fn media_rgba(&mut self, media: MediaId, t: Time, max_w: u32) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+        let v = self.decode(media, t).ok_or_else(|| anyhow::anyhow!("can't decode {media} at {:.3}s", t.secs()))?;
+        let f = self.up.frame(&mut self.r, &v)?;
+        let (w, h) = (f.width, f.height);
+        let px = self.r.read_rgba8(&f);
+        self.r.recycle(f);
+        Ok(shrink_rgba(&px?, w, h, max_w))
+    }
+
+    fn render_graph(&mut self, graph: razor_core::FrameGraph, w: u32, h: u32) -> anyhow::Result<Frame> {
         let mut want = Vec::new();
         graph_media(&graph.layers, &mut want);
         let mut src = Uploaded::default();
@@ -224,6 +257,34 @@ impl Offline {
         let h = ((w as f64 * s.1 as f64 / s.0.max(1) as f64).round() as u32).max(1);
         (w, h)
     }
+}
+
+/// Box-filter RGBA8 down to at most `max_w` wide (aspect kept). Returns (w, h, pixels).
+pub fn shrink_rgba(px: &[u8], w: u32, h: u32, max_w: u32) -> (u32, u32, Vec<u8>) {
+    if w <= max_w || w == 0 || h == 0 {
+        return (w, h, px.to_vec());
+    }
+    let k = w.div_ceil(max_w).max(1);
+    let (ow, oh) = (w / k, (h / k).max(1));
+    let mut out = vec![0u8; (ow * oh * 4) as usize];
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut acc = [0u32; 4];
+            for dy in 0..k {
+                for dx in 0..k {
+                    let o = (((y * k + dy) * w + x * k + dx) * 4) as usize;
+                    for c in 0..4 {
+                        acc[c] += px[o + c] as u32;
+                    }
+                }
+            }
+            let o = ((y * ow + x) * 4) as usize;
+            for c in 0..4 {
+                out[o + c] = (acc[c] / (k * k)) as u8;
+            }
+        }
+    }
+    (ow, oh, out)
 }
 
 fn frame_at(d: &mut Dec, t: Time) -> anyhow::Result<VideoFrame> {

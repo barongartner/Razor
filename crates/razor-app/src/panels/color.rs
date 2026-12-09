@@ -17,7 +17,24 @@ use crate::panel::Panel;
 use eframe::egui::{self, Id, Ui, vec2};
 use razor_core::registry::{self, Category, EffectDescriptor, EffectKind, Hint};
 use razor_core::*;
+use razor_color::auto::Reference;
 use std::path::PathBuf;
+
+/// What Match Color can match to: the other video clips on the timeline (as graded now) and
+/// stills in the project (frame grabs, photos).
+fn references(cx: &AppCtx, s: &Sequence, current: ItemId) -> Vec<(Reference, String)> {
+    let mut v: Vec<(Reference, String)> = Vec::new();
+    let mut clips: Vec<&Item> = s.video_tracks.iter().flat_map(|t| t.items.iter()).filter(|i| i.id != current && matches!(i.kind, ItemKind::Media { .. })).collect();
+    clips.sort_by_key(|i| i.start);
+    for it in clips {
+        let t = it.start.secs();
+        v.push((Reference::Item { item: it.id, at: None }, format!("{}  {}:{:04.1}", it.name, (t / 60.0) as u32, t % 60.0)));
+    }
+    for m in cx.project.media.iter().filter(|m| m.info.kind == MediaKind::Image && !m.offline) {
+        v.push((Reference::Media { media: m.id, at: Time::ZERO }, format!("Still: {}", m.name)));
+    }
+    v
+}
 
 /// The clip the color page grades.
 pub fn graded_item<'a>(s: &'a Sequence, cx: &AppCtx) -> Option<&'a Item> {
@@ -58,9 +75,10 @@ fn param_of<'a>(e: &'a EffectInstance, pd: &registry::ParamDescriptor, fallback:
     }
 }
 
-/// Effects whose params come from measuring a frame (razor_color::auto_params and
-/// match_params). Nothing in the app measures one yet, so adding them gives an identity grade:
-/// shown disabled rather than faked.
+/// Effects whose params come from measuring frames. Added bare they change nothing, so they
+/// get no "+" button: the Auto Color and Match Color buttons at the top of the Color panel
+/// measure the clip and write Basic Correction (and a filled-in Match Color when a match
+/// needs it).
 const MEASURED: [&str; 2] = ["razor.color.auto", "razor.color.match"];
 
 /// "Add <effect>" buttons for color effects with `hint` params that aren't on the clip yet.
@@ -72,7 +90,6 @@ fn add_buttons(ui: &mut Ui, item: &Item, want: impl Fn(&EffectDescriptor) -> boo
     ui.horizontal_wrapped(|ui| {
         for d in missing {
             if MEASURED.contains(&d.id) {
-                ui.add_enabled(false, egui::Button::new(format!("+ {}", d.name))).on_disabled_hover_text("Needs a frame measured to set it up; not built yet (the effect alone at its defaults changes nothing)");
                 continue;
             }
             if style::button(ui, &format!("+ {}", d.name)).on_hover_text(d.description).clicked() {
@@ -325,6 +342,16 @@ pub struct ColorTools {
     clipboard: Vec<EffectInstance>,
     paste: bool,
     copy: bool,
+    /// What Match Color matches to.
+    match_ref: Option<Reference>,
+    grade_req: Option<GradeReq>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum GradeReq {
+    Auto,
+    Match(Reference),
+    MatchAll,
 }
 
 impl Default for ColorTools {
@@ -340,6 +367,8 @@ impl Default for ColorTools {
             clipboard: Vec::new(),
             paste: false,
             copy: false,
+            match_ref: None,
+            grade_req: None,
         }
     }
 }
@@ -407,6 +436,18 @@ impl Panel for ColorTools {
         param_ui::apply_actions(cx, ui.ctx(), &mut self.acts, &mut self.browse);
         apply_adds(cx, &mut self.adds);
         add_looks(cx, &mut self.look_adds);
+        match self.grade_req.take() {
+            Some(GradeReq::Auto) => {
+                crate::gaps::grade::auto_color(cx);
+            }
+            Some(GradeReq::Match(r)) => {
+                crate::gaps::grade::match_color(cx, r);
+            }
+            Some(GradeReq::MatchAll) => {
+                crate::gaps::grade::match_all(cx);
+            }
+            None => {}
+        }
         let seq = cx.seq;
         if std::mem::take(&mut self.copy) {
             if let Some(it) = cx.project.sequence(seq).and_then(|s| graded_item(s, cx)) {
@@ -443,6 +484,7 @@ impl ColorTools {
                 }
             });
         });
+        self.auto_row(ui, cx, s, item);
         // Looks: one click sets the look choice of the effect that has one.
         if let Some(ld) = color_effects().find(|d| d.params.iter().any(|p| p.name == "look" && p.hint == Hint::Choice)) {
             let pd = ld.param_desc("look").unwrap();
@@ -491,6 +533,55 @@ impl ColorTools {
             ui.add_space(3.0);
         }
         add_buttons(ui, item, |d| !has_hint(d, Hint::Wheel) && !d.params.iter().all(|p| p.hint == Hint::Curve), &mut self.adds);
+    }
+
+    /// Auto Color, Match Color (with its reference) and Match All, then what the last one did.
+    fn auto_row(&mut self, ui: &mut Ui, cx: &AppCtx, s: &Sequence, item: &Item) {
+        let busy = cx.panels.hooks.grader.as_ref().and_then(|g| g.progress());
+        let connected = cx.panels.hooks.grader.is_some();
+        ui.label(egui::RichText::new("AUTO").font(egui::FontId::proportional(9.5)).color(style::dim(ui)));
+        let n = crate::gaps::grade::targets(cx).len();
+        ui.add_enabled_ui(busy.is_none() && connected, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let label = if n > 1 { format!("Auto Color ({n} clips)") } else { "Auto Color".to_string() };
+                if style::button(ui, &label)
+                    .on_hover_text("Measure frames across the clip and set its Basic Correction: white balance, exposure, contrast, black and white points, saturation. One undo step; every value stays editable below.")
+                    .clicked()
+                {
+                    self.grade_req = Some(GradeReq::Auto);
+                }
+                if style::button(ui, "Match All to This")
+                    .on_hover_text("Use this clip as the reference and match every other video clip in the sequence to it (Basic Correction on each, one undo step).")
+                    .clicked()
+                {
+                    self.grade_req = Some(GradeReq::MatchAll);
+                }
+            });
+            ui.horizontal(|ui| {
+                let refs = references(cx, s, item.id);
+                if self.match_ref.map(|r| !refs.iter().any(|(x, _)| *x == r)).unwrap_or(false) {
+                    self.match_ref = None;
+                }
+                let shown = self.match_ref.and_then(|r| refs.iter().find(|(x, _)| *x == r)).map(|(_, l)| l.clone()).unwrap_or_else(|| "Pick a reference".into());
+                egui::ComboBox::from_id_salt("razor-match-ref").width(ui.available_width() - 70.0).selected_text(egui::RichText::new(shown).font(style::small())).show_ui(ui, |ui| {
+                    for (r, l) in &refs {
+                        ui.selectable_value(&mut self.match_ref, Some(*r), egui::RichText::new(l).font(style::small()));
+                    }
+                });
+                ui.add_enabled_ui(self.match_ref.is_some(), |ui| {
+                    if style::button(ui, "Match").on_hover_text("Match the selected clips (or this one) to the reference: brightness spread and color balance, written as Basic Correction.").clicked() {
+                        if let Some(r) = self.match_ref {
+                            self.grade_req = Some(GradeReq::Match(r));
+                        }
+                    }
+                });
+            });
+        });
+        let note = busy.or_else(|| (!connected).then(|| "Auto Color needs the GPU (not connected)".to_string())).or_else(|| cx.panels.grade_note.clone());
+        if let Some(n) = note {
+            ui.label(egui::RichText::new(n).font(style::small()).color(style::dim(ui)));
+        }
+        style::rule(ui);
     }
 
     fn lut_library(&mut self, ui: &mut Ui, rc: &RowCtx, pd: &registry::ParamDescriptor, p: &Param) {
