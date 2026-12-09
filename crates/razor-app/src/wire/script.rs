@@ -60,6 +60,8 @@
 //!   `cuecommit`, `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` and `cuedrop`. Clip
 //!   keyframes: `key:V1@<secs>:<effect>:<param>:<local secs>:<value>`, `kfshow:V1@<secs>:
 //!   <effect>:<param>`, `kfdrag:V1@<secs>:<effect>:<param>:<key secs>:<+secs>[:hold]`, `kfdrop`.
+//!   `param:V1@<secs>:<effect>:<param>:<value>` sets an effect value (number, true/false or a
+//!   choice) as one undo step.
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -945,7 +947,7 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
         // kind>:<param>` picks the parameter the clip shows (its menu's Show Keyframes),
         // `kfdrag:V1@<secs>:<effect kind>:<param>:<key local secs>:<+secs>[:hold]` drags a
         // diamond and `kfdrop` lets go.
-        "key" | "kfshow" | "kfdrag" => {
+        "key" | "kfshow" | "kfdrag" | "param" => {
             let f: Vec<&str> = arg.split(':').collect();
             let (Some(spec), Some(kind), Some(param)) = (f.first(), f.get(1), f.get(2)) else {
                 eprintln!("script: bad {verb} {arg}");
@@ -965,6 +967,18 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
                 "key" => {
                     let (t, v) = (Time::from_secs(num(3)), num(4));
                     app.cx.edit("Add Keyframe", |p| p.set_keyframe(seq, item, effect, param, t, razor_core::Value::Float(v), razor_core::Interp::Linear));
+                }
+                "param" => {
+                    // param:V1@secs:<effect>:<param>:<value> sets a value the way the Inspector does.
+                    let raw = f.get(3).copied().unwrap_or("");
+                    let v = match (raw.parse::<f64>(), raw) {
+                        (Ok(x), _) => razor_core::Value::Float(x),
+                        (_, "true" | "false") => razor_core::Value::Bool(raw == "true"),
+                        _ => razor_core::Value::Choice(raw.to_string()),
+                    };
+                    let label = format!("Change {param}");
+                    let ok = app.cx.edit(&label, |p| p.set_param(seq, item, effect, param, v.clone(), None)).is_some();
+                    eprintln!("script: {param} = {raw} on {spec}: {ok}");
                 }
                 "kfshow" => app.timeline.show_keys(item, effect, param),
                 _ => {

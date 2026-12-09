@@ -306,13 +306,22 @@ fn silences(p: &Project, s: &Sequence, sel: &[ItemId], prm: &Params, cache: &mut
     out
 }
 
-/// The song: the selected audio clip, else the first audio clip whose media has beats.
+/// The song: the selected audio clip, else the audio clip with beats that is most likely the
+/// music bed: tagged Music first, then the longest on the timeline. Every clip with sound gets
+/// beat analysis, so "the first one with beats" was the camera audio on A1 (a 102 BPM grid
+/// read off a skater's mic) instead of the song on A2.
 fn music_item<'a>(p: &Project, s: &'a Sequence, sel: &[ItemId]) -> Option<(&'a Track, &'a Item)> {
     let audio: Vec<_> = media_items(s, Some(TrackKind::Audio)).collect();
+    let has_beats = |i: &Item| p.media(i.media().unwrap()).map(|m| m.analysis_done(AnalysisKind::Beats).is_some()).unwrap_or(false);
+    let music_role = |i: &Item| {
+        let own = s.item_roles.iter().find(|r| r.item == i.id).map(|r| r.role.role.clone());
+        let tagged = p.media(i.media().unwrap()).and_then(|m| m.audio_role.as_ref()).map(|r| r.role.clone());
+        own.or(tagged) == Some(razor_core::ops::RoleKind::Music)
+    };
     audio
         .iter()
         .find(|(_, i)| sel.contains(&i.id))
-        .or_else(|| audio.iter().find(|(_, i)| p.media(i.media().unwrap()).map(|m| m.analysis_done(AnalysisKind::Beats).is_some()).unwrap_or(false)))
+        .or_else(|| audio.iter().filter(|(_, i)| has_beats(i)).max_by_key(|(_, i)| (music_role(i), i.duration)))
         .or_else(|| audio.first())
         .copied()
 }
