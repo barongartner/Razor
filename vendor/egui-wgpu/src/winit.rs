@@ -630,6 +630,20 @@ impl Painter {
         let capture = !capture_data.is_empty();
         let mut vsync_sec = 0.0;
 
+        // Razor: on a lost device, skip the frame before touching the surface (a recreate,
+        // configure or acquire on the dead device can be a fatal wgpu error). Textures marked
+        // for freeing are still freed.
+        if let Some(render_state) = self.render_state.as_ref()
+            && render_state.renderer.read().device_lost()
+        {
+            let mut renderer = render_state.renderer.write();
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for id in textures_delta.free.drain() {
+                renderer.free_texture(&id);
+            }
+            return vsync_sec;
+        }
+
         // If the previous frame produced `CurrentSurfaceTexture::Lost`, the action match
         // below set `needs_recreate`. Recreate the surface now, before re-borrowing
         // `self.render_state` / `self.surfaces` for the rest of the paint.
@@ -669,7 +683,7 @@ impl Painter {
             pixels_per_point,
         };
 
-        let user_cmd_bufs = {
+        let (user_cmd_bufs, device_lost) = {
             let mut renderer = render_state.renderer.write();
             #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
             for (id, image_deltas) in textures_delta.set.drain() {
@@ -683,14 +697,27 @@ impl Painter {
                 }
             }
 
-            renderer.update_buffers(
+            let bufs = renderer.update_buffers(
                 &render_state.device,
                 &render_state.queue,
                 &mut encoder,
                 clipped_primitives,
                 &screen_descriptor,
-            )
+            );
+            (bufs, renderer.device_lost())
         };
+
+        // Razor: the device couldn't take this frame (it is lost). Don't acquire, draw or
+        // present; the app sees the loss (`Renderer::device_lost`, its device-lost callback)
+        // and makes a new device. Textures marked for freeing are still freed.
+        if device_lost {
+            let mut renderer = render_state.renderer.write();
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for id in textures_delta.free.drain() {
+                renderer.free_texture(&id);
+            }
+            return vsync_sec;
+        }
 
         if surface_state.needs_reconfigure {
             Self::configure_surface(surface_state, render_state, &self.config.surface);
@@ -707,7 +734,7 @@ impl Painter {
         };
 
         // `None` when there is no frame to present to. A capture is rendered to its own
-        // texture and copied back to the cpu, so it is served even then — that is how a hidden
+        // texture and copied back to the cpu, so it is served even then. That is how a hidden
         // window, which the compositor gives no surface texture, is screenshotted at all.
         let output_frame = match output_frame {
             wgpu::CurrentSurfaceTexture::Success(frame) => Some(frame),

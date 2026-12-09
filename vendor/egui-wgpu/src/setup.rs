@@ -172,7 +172,7 @@ pub type NativeAdapterSelectorMethod = Arc<
 pub struct WgpuSetupCreateNew {
     /// Descriptor for the wgpu instance.
     ///
-    /// Leave [`wgpu::InstanceDescriptor::display`] as `None` — use [`Self::display_handle`]
+    /// Leave [`wgpu::InstanceDescriptor::display`] as `None`; use [`Self::display_handle`]
     /// instead (injected at instance creation time).
     ///
     /// The most important field is [`wgpu::InstanceDescriptor::backends`], which controls
@@ -215,7 +215,7 @@ impl WgpuSetupCreateNew {
     /// one. Providing it unconditionally ensures your app works everywhere.
     ///
     /// If you don't have a display handle available, use [`Self::without_display_handle`]
-    /// instead — it will still work on the majority of platforms.
+    /// instead; it will still work on the majority of platforms.
     ///
     /// With winit, pass [`EventLoop::owned_display_handle`](winit::event_loop::EventLoop::owned_display_handle).
     pub fn from_display_handle(display_handle: impl EguiDisplayHandle) -> Self {
@@ -229,7 +229,7 @@ impl WgpuSetupCreateNew {
     ///
     /// A display handle is not required for headless operation (offscreen rendering, tests,
     /// compute-only workloads). It also isn't needed on most platforms even when presenting
-    /// to a window — only some configurations (e.g. Wayland on Linux with GLES) require one.
+    /// to a window; only some configurations (e.g. Wayland on Linux with GLES) require one.
     ///
     /// If you do have a display handle available, prefer [`Self::from_display_handle`] for
     /// maximum compatibility.

@@ -336,7 +336,7 @@ pub struct WgpuConfiguration {
     /// Called with the [`wgpu::CurrentSurfaceTexture`] result whenever acquiring a frame
     /// does not return [`wgpu::CurrentSurfaceTexture::Success`]. For
     /// [`wgpu::CurrentSurfaceTexture::Suboptimal`], egui uses the frame as-is and
-    /// defers surface reconfiguration to the next frame — the callback is not invoked
+    /// defers surface reconfiguration to the next frame; the callback is not invoked
     /// in that case either.
     pub on_surface_status:
         Arc<dyn Fn(&wgpu::CurrentSurfaceTexture) -> SurfaceErrorAction + Send + Sync>,
@@ -385,7 +385,7 @@ impl Default for WgpuConfiguration {
         Self {
             surface: SurfaceConfig::HIGH_THROUGHPUT,
 
-            // No display handle available at this point — callers should replace this with
+            // No display handle available at this point. Callers should replace this with
             // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
             wgpu_setup: WgpuSetup::without_display_handle(),
             on_surface_status: Arc::new(|status| match status {

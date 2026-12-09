@@ -268,6 +268,12 @@ pub struct Renderer {
     ///
     /// See also [`CallbackTrait`].
     pub callback_resources: CallbackResources,
+
+    /// Razor: the device is lost (an upload found no staging memory, or the app said so through
+    /// [`Self::mark_device_lost`]). Sticky: a lost device never comes back. Nothing is uploaded
+    /// or drawn any more, and the painter leaves the surface alone, until the app replaces the
+    /// whole render state with one on a new device.
+    device_lost: bool,
 }
 
 impl Renderer {
@@ -546,6 +552,7 @@ impl Renderer {
             samplers: HashMap::default(),
             options,
             callback_resources: CallbackResources::default(),
+            device_lost: false,
         }
     }
 
@@ -566,6 +573,11 @@ impl Renderer {
         screen_descriptor: &ScreenDescriptor,
     ) {
         profiling::function_scope!();
+
+        // Razor: nothing was uploaded (see `device_lost`).
+        if self.device_lost {
+            return;
+        }
 
         let pixels_per_point = screen_descriptor.pixels_per_point;
         let size_in_pixels = screen_descriptor.size_in_pixels;
@@ -1033,6 +1045,10 @@ impl Renderer {
         profiling::function_scope!();
 
         let screen_size_in_points = screen_descriptor.screen_size_in_points();
+        // Razor: nothing to upload to a lost device.
+        if self.device_lost {
+            return self.lose_frame();
+        }
 
         let uniform_buffer_content = UniformBuffer {
             screen_size_in_points,
@@ -1091,12 +1107,15 @@ impl Renderer {
                 NonZeroU64::new(required_index_buffer_size).unwrap(),
             );
 
+            // Razor: a lost device (or one out of memory) gives no staging buffer. Upstream
+            // panics here; skip the frame instead, so the app can make a new device.
             let Some(mut index_buffer_staging) = index_buffer_staging else {
-                panic!(
-                    "Failed to create staging buffer for index data. Index count: {index_count}. Required index buffer size: {required_index_buffer_size}. Actual size {} and capacity: {} (bytes)",
+                log::warn!(
+                    "Failed to create staging buffer for index data (device lost?), skipping the frame. Index count: {index_count}. Required index buffer size: {required_index_buffer_size}. Actual size {} and capacity: {} (bytes)",
                     self.index_buffer.buffer.size(),
                     self.index_buffer.capacity
                 );
+                return self.lose_frame();
             };
 
             let mut index_offset = 0;
@@ -1137,12 +1156,14 @@ impl Renderer {
                 NonZeroU64::new(required_vertex_buffer_size).unwrap(),
             );
 
+            // Razor: as for the index data above.
             let Some(mut vertex_buffer_staging) = vertex_buffer_staging else {
-                panic!(
-                    "Failed to create staging buffer for vertex data. Vertex count: {vertex_count}. Required vertex buffer size: {required_vertex_buffer_size}. Actual size {} and capacity: {} (bytes)",
+                log::warn!(
+                    "Failed to create staging buffer for vertex data (device lost?), skipping the frame. Vertex count: {vertex_count}. Required vertex buffer size: {required_vertex_buffer_size}. Actual size {} and capacity: {} (bytes)",
                     self.vertex_buffer.buffer.size(),
                     self.vertex_buffer.capacity
                 );
+                return self.lose_frame();
             };
 
             let mut vertex_offset = 0;
@@ -1188,6 +1209,27 @@ impl Renderer {
         }
 
         user_cmd_bufs
+    }
+
+    /// Razor: true once the device is lost (see the field). [`Self::render`] draws nothing and
+    /// the painter skips whole frames: no surface recreate, configure, acquire or present.
+    pub fn device_lost(&self) -> bool {
+        self.device_lost
+    }
+
+    /// Razor: the app learned that the device is lost (its device-lost callback or a lost-device
+    /// error). From now on frames are skipped; a surface operation on the dead device can be a
+    /// fatal wgpu error.
+    pub fn mark_device_lost(&mut self) {
+        self.device_lost = true;
+    }
+
+    /// Razor: give up on this frame's meshes (no staging memory: the device is lost).
+    fn lose_frame(&mut self) -> Vec<wgpu::CommandBuffer> {
+        self.device_lost = true;
+        self.index_buffer.slices.clear();
+        self.vertex_buffer.slices.clear();
+        Vec::new()
     }
 }
 
