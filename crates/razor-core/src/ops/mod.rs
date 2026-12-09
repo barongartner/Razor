@@ -27,6 +27,17 @@
 //! - `common.rs`: shared helpers (not public)
 //! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
 //!   track with its words as the transcript, plus optional captions
+//! - `extras.rs`: pruning and copying the data the files below keep beside the timeline
+//! - `auditions.rs`: Final Cut auditions, alternate takes switched in place, finalize
+//! - `keywords.rs`: keywords on media and source ranges, keyword collections (and the
+//!   `SmartRule::Keyword` smart bins), favorite and reject ranges
+//! - `presets.rs`: effect presets saved from an item and applied to others
+//! - `folders.rs`: track folders (nest, collapse, switches pass down) and track groups (shared
+//!   mute, solo and lock)
+//! - `roles.rs`: audio roles and subroles on tracks and items, and the stem plan export reads
+//! - `compare.rs`: compare two sequences (structured diff) and merge chosen changes
+//! - `index.rs`: the sequence index, one filtered query over items, markers, captions and
+//!   keywords with timeline times
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -44,6 +55,14 @@
 //! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 
 pub(crate) mod common;
+mod auditions;
+mod compare;
+mod extras;
+mod folders;
+mod index;
+mod keywords;
+mod presets;
+mod roles;
 mod captions;
 mod edit3pt;
 mod audio;
@@ -69,12 +88,19 @@ mod repair;
 mod timeline;
 mod voiceover;
 
+pub use auditions::*;
 pub use captions::*;
+pub use compare::*;
 pub use edit3pt::*;
+pub use folders::*;
+pub use index::*;
 pub use ingest::*;
 pub use repair::*;
 pub use items::*;
 pub use manage::*;
+pub use keywords::*;
+pub use presets::*;
+pub use roles::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;

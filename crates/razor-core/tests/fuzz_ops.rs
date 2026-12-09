@@ -1,8 +1,9 @@
 //! Randomized edit test. Several seeds each run hundreds of random edits (split, every trim
 //! mode, slip, slide, move, insert, overwrite, ripple delete, lift, extract, nest, unnest,
 //! speed, ramps, reverse, freeze, text edits, scene splits, three-point edits, replace,
-//! multicam, sync, paste, transitions, track locks and targets) on a project with real-looking
-//! media. After every edit:
+//! multicam, sync, paste, transitions, track locks and targets, auditions, keywords and rated
+//! ranges, roles, track folders and groups, effect presets, compare and merge) on a project
+//! with real-looking media. After every edit:
 //! - the project passes `Project::validate`
 //! - a failed edit left the project exactly as it was
 //! - undo gives back exactly the project before the edit, and redo the one after
@@ -114,7 +115,7 @@ const OPS: &[&str] = &[
     "split_at", "split_items", "trim", "slip", "slide", "move", "add_clip", "remove", "ripple_range", "nest", "unnest", "set_speed",
     "rate_stretch", "freeze", "close_gaps", "transition", "three_point", "lift_extract", "ramp", "reverse", "remove_ranges", "scenes",
     "duplicate", "insert_gap", "replace", "multicam", "switch_angle", "flatten", "title", "sync", "remap", "track_flags", "fit_to_fill",
-    "append", "link_group", "captions",
+    "append", "link_group", "captions", "audition", "keywords", "roles", "folders", "preset", "merge",
 ];
 
 fn run_op(p: &mut Project, w: &World, r: &mut Lcg, op: &str) -> EditResult<()> {
@@ -384,6 +385,132 @@ fn run_op(p: &mut Project, w: &World, r: &mut Lcg, op: &str) -> EditResult<()> {
                     p.split_cue(seq, ct, q, c.start + Time((c.end - c.start).0 / 2)).map(|_| ())
                 }
             }
+        }
+        "audition" => {
+            let id = any_item(r)?;
+            match r.below(6) {
+                0 => {
+                    let m = r.pick(&w.media).unwrap();
+                    let st = f(r.range(0, 300));
+                    let range = r.chance(50).then(|| TimeRange::at(st, f(r.range(10, 200))));
+                    p.add_audition_take_from_media(seq, id, m, range).map(|_| ())
+                }
+                1 => {
+                    let other = any_item(r)?;
+                    let remove = r.chance(50);
+                    p.add_audition_take_from_item(seq, id, other, remove).map(|_| ())
+                }
+                2 => p.duplicate_audition_take(seq, id).map(|_| ()),
+                3 => {
+                    let takes = p.audition_takes(seq, id)?;
+                    let tk = takes[r.below(takes.len() as u64) as usize].id;
+                    if r.chance(30) { p.remove_audition_take(seq, id, tk) } else { p.switch_audition_take(seq, id, tk) }
+                }
+                4 => {
+                    let fwd = r.chance(50);
+                    p.cycle_audition_take(seq, id, fwd).map(|_| ())
+                }
+                _ => p.finalize_audition(seq, id),
+            }
+        }
+        "keywords" => {
+            let m = r.pick(&w.media).unwrap();
+            let st = f(r.range(0, 900));
+            let range = r.chance(70).then(|| TimeRange::at(st, f(r.range(1, 300))));
+            let kw = ["Crowd", "goal", "Night", "fans"][r.below(4) as usize];
+            match r.below(5) {
+                0 | 1 => p.add_keyword(m, range, kw).map(|_| ()),
+                2 => p.remove_keyword(m, range, kw).map(|_| ()),
+                3 => {
+                    let rating = [Rating::Favorite, Rating::Reject, Rating::None][r.below(3) as usize];
+                    p.rate_range(m, range, rating).map(|_| ())
+                }
+                _ => {
+                    let to = ["Crowd", "Fans", "Stadium"][r.below(3) as usize];
+                    p.rename_keyword(kw, to)
+                }
+            }
+        }
+        "roles" => {
+            let roles = [AudioRole::dialogue(), AudioRole::music().sub("Score"), AudioRole::effects(), AudioRole::custom("Foley").sub("Steps"), AudioRole::dialogue().sub("Host")];
+            let role = r.chance(85).then(|| roles[r.below(roles.len() as u64) as usize].clone());
+            match r.below(4) {
+                0 => {
+                    let tr = r.pick(&a).unwrap();
+                    p.set_track_role(seq, tr, role)
+                }
+                1 | 2 => {
+                    let id = any_item(r)?;
+                    p.set_items_role(seq, &[id], role)
+                }
+                _ => {
+                    let gone = roles[r.below(roles.len() as u64) as usize].clone();
+                    p.remove_audio_role(&gone)
+                }
+            }
+        }
+        "folders" => {
+            let s = p.sequence(seq).unwrap();
+            let folders: Vec<FolderId> = s.track_folders.iter().map(|f| f.id).collect();
+            match r.below(6) {
+                0 | 1 => {
+                    let pick: Vec<TrackId> = all_tracks.iter().copied().filter(|_| r.chance(40)).collect();
+                    let group = r.chance(40);
+                    let parent = if group { None } else { r.pick(&folders).filter(|_| r.chance(40)) };
+                    let kind = if group { TrackFolderKind::Group } else { TrackFolderKind::Folder };
+                    p.add_track_folder(seq, "F", kind, &pick, parent).map(|_| ())
+                }
+                2 => {
+                    let fo = r.pick(&folders).ok_or(EditError::Invalid("no folders".into()))?;
+                    let flag = [TrackFlag::Mute, TrackFlag::Solo, TrackFlag::Lock][r.below(3) as usize];
+                    let on = r.chance(30);
+                    p.set_folder_flag(seq, fo, flag, on).map(|_| ())
+                }
+                3 => {
+                    let tr = r.pick(&all_tracks).unwrap();
+                    let flag = [TrackFlag::Mute, TrackFlag::Solo, TrackFlag::Lock][r.below(3) as usize];
+                    let on = r.chance(30);
+                    p.set_track_flag(seq, tr, flag, on).map(|_| ())
+                }
+                4 => {
+                    let fo = r.pick(&folders).ok_or(EditError::Invalid("no folders".into()))?;
+                    let c = r.chance(50);
+                    p.set_track_folder_collapsed(seq, fo, c)
+                }
+                _ => {
+                    let fo = r.pick(&folders).ok_or(EditError::Invalid("no folders".into()))?;
+                    p.remove_track_folder(seq, fo)
+                }
+            }
+        }
+        "preset" => {
+            let id = any_item(r)?;
+            let all = r.chance(80);
+            let pr = p.save_effect_preset(seq, id, "Look", None, all)?;
+            let s = p.sequence(seq).unwrap();
+            let kind = s.track_of(id).unwrap().kind;
+            let same: Vec<ItemId> = s.tracks().filter(|t| t.kind == kind).flat_map(|t| t.items.iter().map(|i| i.id)).collect();
+            let targets: Vec<ItemId> = same.into_iter().filter(|_| r.chance(15)).collect();
+            let mode = if r.chance(50) { PresetApply::Append } else { PresetApply::Replace };
+            let fit = [KeyframeFit::AnchorIn, KeyframeFit::AnchorOut, KeyframeFit::Scale][r.below(3) as usize];
+            p.apply_effect_preset(seq, &targets, pr, mode, fit).map(|_| ())
+        }
+        "merge" => {
+            let b = p.duplicate_sequence(seq, Some("B"))?;
+            let bids = items(p, b);
+            for _ in 0..r.range(1, 3) {
+                let Some(x) = r.pick(&bids) else { break };
+                let Some(it) = p.sequence(b).unwrap().item(x).cloned() else { continue };
+                let _ = match r.below(3) {
+                    0 => p.remove_items(b, &[x], false),
+                    1 => p.split_items(b, &[x], it.start + Time(it.duration.0 / 2)).map(|_| ()),
+                    _ => p.rename_item(b, x, "changed"),
+                };
+            }
+            let d = p.compare_sequences(seq, b)?;
+            let pick: Vec<usize> = (0..d.changes.len()).filter(|_| r.chance(60)).collect();
+            p.merge_sequence_changes(&d, &pick)?;
+            p.remove_sequence(b)
         }
         other => panic!("unknown op {other}"),
     }

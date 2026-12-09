@@ -160,6 +160,9 @@ impl Project {
             mark_out: None,
             master_effects: Vec::new(),
             master_volume_db: 0.0,
+            auditions: Vec::new(),
+            track_folders: Vec::new(),
+            item_roles: Vec::new(),
         });
 
         // The nested clips go where the selection was.
