@@ -116,6 +116,18 @@ pub struct Project {
     /// on save so they survive a round trip through this build. Filled by `load_robust`.
     #[serde(skip)]
     pub unknown: crate::load::UnknownFields,
+    /// Final Cut keywords on media and source ranges (keyword collections).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyword_ranges: Vec<crate::ops::KeywordRange>,
+    /// Favorite and reject ranges of media.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rated_ranges: Vec<crate::ops::RatedRange>,
+    /// Saved effect stacks and single effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_presets: Vec<crate::ops::EffectPreset>,
+    /// Custom audio roles, and the subroles and colors of every role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_roles: Vec<crate::ops::RoleDef>,
 }
 
 impl Project {
@@ -136,6 +148,10 @@ impl Project {
             subclips: Vec::new(),
             templates: Vec::new(),
             unknown: Default::default(),
+            keyword_ranges: Vec::new(),
+            rated_ranges: Vec::new(),
+            effect_presets: Vec::new(),
+            audio_roles: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
@@ -198,6 +214,9 @@ impl Project {
             mark_out: None,
             master_effects: Vec::new(),
             master_volume_db: 0.0,
+            auditions: Vec::new(),
+            track_folders: Vec::new(),
+            item_roles: Vec::new(),
         });
         id
     }

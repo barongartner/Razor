@@ -58,6 +58,15 @@ pub struct Sequence {
     pub master_effects: Vec<EffectInstance>,
     #[serde(default)]
     pub master_volume_db: f32,
+    /// Final Cut auditions: alternate takes for items in this sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auditions: Vec<crate::ops::Audition>,
+    /// Fairlight folder tracks and track groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track_folders: Vec<crate::ops::TrackFolder>,
+    /// Audio roles set on single items (they override the track's role).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_roles: Vec<crate::ops::ItemRole>,
 }
 
 impl Sequence {
@@ -131,6 +140,10 @@ pub struct Track {
     pub pan: f32,
     #[serde(default)]
     pub effects: Vec<EffectInstance>,
+    /// Audio tracks: the role (dialogue, music, effects, custom) every item on it has unless the
+    /// item sets its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::ops::AudioRole>,
 }
 
 fn yes() -> bool {
@@ -154,6 +167,7 @@ impl Track {
             volume_db: 0.0,
             pan: 0.0,
             effects: Vec::new(),
+            role: None,
         }
     }
     /// Index of the item covering `t`.

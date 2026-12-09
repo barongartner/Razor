@@ -240,6 +240,9 @@ impl Project {
         if before == s.video_tracks.len() + s.audio_tracks.len() {
             return Err(not_found(track));
         }
+        for f in &mut s.track_folders {
+            f.tracks.retain(|t| *t != track);
+        }
         for (list, p) in [(&mut s.video_tracks, "V"), (&mut s.audio_tracks, "A")] {
             for (n, t) in list.iter_mut().enumerate() {
                 if is_auto_name(&t.name) {
