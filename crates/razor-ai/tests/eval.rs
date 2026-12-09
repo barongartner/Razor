@@ -338,6 +338,9 @@ fn build(name: &str) -> Eval {
     let beats: Vec<f64> = (0..200).map(|i| 0.3 + i as f64 * 0.6).filter(|b| *b < 120.0).collect();
     analysis(&mut bed, AnalysisKind::Beats, &dir, "bed.beats.json", json!({"bpm": 100.0, "beats": beats, "downbeats": beats.iter().step_by(4).collect::<Vec<_>>()}));
     analysis(&mut bed, AnalysisKind::Loudness, &dir, "bed.loudness.json", curve(120.0, |t| if (40.0..80.0).contains(&t) { -9.0 } else { -16.0 }));
+    // Background analysis finds the song's quiet bars too; tagging knows it's music.
+    analysis(&mut bed, AnalysisKind::Silences, &dir, "bed.silences.json", json!({"silences": [{"start": 0.0, "end": 1.8}, {"start": 19.0, "end": 20.5}]}));
+    bed.audio_role = Some(AudioRole::Music);
     let bed_id = bed.id;
     p.media.push(bed);
 
@@ -357,7 +360,7 @@ fn build(name: &str) -> Eval {
     for (name, f) in [("Cam A.mp4", 0usize), ("Cam B.mp4", 1), ("Wide.mp4", 2)] {
         let mut m = media(&p, &dir, name, 30.0, true, true);
         let c = curve(30.0, move |t| {
-            let a_talks = t < 10.0 || t >= 20.0;
+            let a_talks = !(10.0..20.0).contains(&t);
             match f {
                 0 => if a_talks { -18.0 } else { -50.0 },
                 1 => if a_talks { -50.0 } else { -18.0 },
@@ -641,6 +644,9 @@ fn silences_and_fillers_dry_run_then_cut() {
     // The B-roll moved with it (ripple on every track): the last shot (36 s, after every
     // planted pause but the last) starts earlier by exactly the time cut before it.
     let ranges: Vec<(f64, f64)> = dry["ranges"].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap(), r[1].as_f64().unwrap())).collect();
+    // The song's quiet bars are not dead air.
+    assert!(ranges.iter().all(|r| r.1 <= 0.0 + 1e-9 || r.0 >= 1.8 || r.1 <= 0.4), "cut the music's intro: {ranges:?}");
+    assert!(!ranges.iter().any(|r| r.0 < 20.5 && r.1 > 19.0), "cut the music's quiet bar: {ranges:?}");
     let cut_before: f64 = ranges.iter().filter(|r| r.1 <= 36.0).map(|r| r.1 - r.0).sum();
     assert!(ranges.iter().all(|r| r.1 <= 36.0 || r.0 >= 41.0), "nothing is cut inside the last shot: {ranges:?}");
     let last = p.sequence(e.seq).unwrap().item(e.b_items[3]).unwrap();
@@ -939,6 +945,31 @@ fn export_every_format() {
     assert!(e.host.applied.lock().unwrap().len() == 1);
     let e = build("export-empty");
     assert!(e.fails("export_timeline", json!({"format": "srt"})).contains("no captions"));
+}
+
+#[test]
+fn dry_runs_stay_out_of_batches() {
+    let e = build("batch");
+    let err = e.fails("batch", json!({"calls": [{"tool": "remove_silences_and_fillers", "args": {"dry_run": true}}]}));
+    assert!(err.contains("dry run"), "{err}");
+    let before = e.duration();
+    let r = e.call("batch", json!({"calls": [
+        {"tool": "remove_silences_and_fillers", "args": {"aggressiveness": "gentle", "fillers": false}},
+        {"tool": "remove_gaps", "args": {}}
+    ]}));
+    assert!(e.duration() < before - 5.0, "{r}");
+    e.valid();
+
+    // Later calls plan from what earlier calls did: lift a B-roll shot, then close V2 up.
+    let e = build("batch-live");
+    e.call("batch", json!({"calls": [
+        {"tool": "delete", "args": {"items": [id(e.b_items[1])]}},
+        {"tool": "remove_gaps", "args": {"tracks": ["V2"], "min_gap": 0.5}}
+    ]}));
+    let starts: Vec<f64> = e.s().video_tracks[1].items.iter().map(|i| i.start.secs()).collect();
+    assert_eq!(starts.len(), 3);
+    assert!(near(starts[0], 0.0, 1e-6) && near(starts[1], 4.0, 1e-6) && near(starts[2], 13.0, 1e-6), "{starts:?}");
+    e.valid();
 }
 
 #[test]

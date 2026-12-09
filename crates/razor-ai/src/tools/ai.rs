@@ -6,7 +6,6 @@ use super::smart::sound_side;
 use super::*;
 use razor_core::matte::{MatteKind, MattePoint, MatteRefine};
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 // ---------------------------------------------------------------- search ----
 
@@ -77,16 +76,16 @@ pub(crate) struct ReframeClip {
 fn video_media(s: &Sequence) -> Vec<MediaId> {
     let mut out = Vec::new();
     for it in s.video_tracks.iter().flat_map(|t| t.items.iter()) {
-        if let ItemKind::Media { media, stream: Stream::Video, .. } = &it.kind {
-            if !out.contains(media) {
-                out.push(*media);
-            }
+        if let ItemKind::Media { media, stream: Stream::Video, .. } = &it.kind
+            && !out.contains(media)
+        {
+            out.push(*media);
         }
     }
     out
 }
 
-type Subjects = HashMap<MediaId, (razor_reframe::SubjectAnalysis, Option<PathBuf>)>;
+type Subjects = HashMap<MediaId, crate::services::Subject>;
 
 fn record(p: &mut Project, found: &Subjects) {
     for (m, (_, path)) in found {
@@ -346,7 +345,6 @@ pub(crate) fn normalize_loudness(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EnhanceSpeech {
-
     items: Vec<String>,
     /// 0..100. Default 80.
     #[serde(default)]
@@ -356,7 +354,6 @@ pub(crate) struct EnhanceSpeech {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IsolateVoice {
-
     items: Vec<String>,
     /// Default 0.
     #[serde(default)]

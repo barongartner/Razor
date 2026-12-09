@@ -91,9 +91,11 @@ fn all_clips(s: &Sequence) -> Vec<ItemId> {
     sound_side(s, &ids)
 }
 
+/// Apply a plan made inside the op (from the live project, so it sees earlier calls of a
+/// batch). An empty plan is a no-op that says so, not an error that would sink a batch.
 fn apply_plan(p: &mut Project, seq: SequenceId, plan: &SmartPlan, summary: String) -> Result<Done, String> {
     if plan.is_empty() {
-        return Err(format!("nothing to do: {summary}"));
+        return Ok(Done::new(seq, format!("nothing to do: {summary}")).with("changed", json!(false)));
     }
     let r = p.apply_smart_plan(seq, plan).map_err(e2s)?;
     let mut d = Done::new(seq, summary).touch(r.touched.iter().copied()).touch(r.created.iter().copied());
@@ -126,7 +128,7 @@ pub(crate) enum Aggressiveness {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveSilences {
-    /// Default: every clip with a transcript or silences.
+    /// Default: every clip with speech (a transcript).
     #[serde(default)]
     items: Option<Vec<String>>,
     /// gentle: long pauses only. tight: every pause. Default normal.
@@ -141,7 +143,6 @@ pub(crate) struct RemoveSilences {
     /// um, uh; like/you know when set off. Default true.
     #[serde(default)]
     fillers: Option<bool>,
-
     #[serde(default)]
     dry_run: bool,
     #[serde(default)]
@@ -183,15 +184,23 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
     if !opts.cut_silences && !opts.cut_fillers {
         return Err("silences and fillers are both off: nothing to cut".into());
     }
-    let mut ranges: Vec<TimeRange> = Vec::new();
+    let mut plans: Vec<(ItemId, razor_smart::CutPlan)> = Vec::new();
     let mut total = razor_smart::CutSummary::default();
     let mut missing = Vec::new();
     let mut used = 0;
     for id in &ids {
         let it = s.item(*id).expect("checked");
         let Some(media) = it.media() else { continue };
+        let role = p.media(media).and_then(|m| m.audio_role);
+        if !explicit && role == Some(AudioRole::Music) {
+            continue;
+        }
         let words = words_of(ctx, &p, media)?;
         let sil = silences_of(ctx, &p, media)?;
+        // Unasked, only speech: a song's quiet bars are not dead air.
+        if !explicit && words.is_empty() && role != Some(AudioRole::Dialogue) {
+            continue;
+        }
         if words.is_empty() && sil.is_none() {
             if explicit {
                 missing.push(format!("{id} ({media}) has no transcript or silence analysis yet"));
@@ -205,7 +214,6 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
         let mut o = opts.clone();
         o.range = source_range(it);
         let plan = razor_smart::plan_cuts(sil.as_deref().unwrap_or(&[]), &words, &o);
-        ranges.extend(plan.timeline_ranges(it));
         used += 1;
         let sm = &plan.summary;
         total.removed += sm.removed;
@@ -215,6 +223,7 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
         for (k, v) in &sm.filler_counts {
             *total.filler_counts.entry(k.clone()).or_default() += v;
         }
+        plans.push((*id, plan));
     }
     if used == 0 {
         let mut m = "no clip has a transcript or silence analysis to cut from".to_string();
@@ -223,16 +232,15 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
         }
         return Err(m);
     }
-    let ranges = razor_core::ops::smart::normalize_ranges(&ranges);
+    // Source-time cuts through the items as they are on the timeline when the edit runs.
+    fn timeline(s: &Sequence, plans: &[(ItemId, razor_smart::CutPlan)]) -> Vec<TimeRange> {
+        let r: Vec<TimeRange> = plans.iter().filter_map(|(id, plan)| s.item(*id).map(|it| plan.timeline_ranges(it))).flatten().collect();
+        razor_core::ops::smart::normalize_ranges(&r)
+    }
+    let ranges = timeline(s, &plans);
     let removed: Time = ranges.iter().fold(Time::ZERO, |a, r| a + r.duration());
     let before = s.duration();
-    let summary = format!(
-        "{} cuts ({} silences, {} fillers), {:.2}s removed",
-        ranges.len(),
-        total.silences,
-        total.fillers,
-        removed.secs()
-    );
+    let counts = (total.silences, total.fillers);
     if a.dry_run {
         let mut out = json!({
             "dry_run": true,
@@ -250,12 +258,19 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
         }
         return Ok(Prepared::Reply(Reply::json(out)));
     }
-    if ranges.is_empty() {
-        return Err("nothing to cut: no pauses or fillers over the thresholds".into());
-    }
     let fillers = total.filler_counts.clone();
     Ok(Prepared::Edit(Box::new(move |p: &mut Project| {
-        let plan = SmartPlan::new("Cut silences and fillers").with(SmartEdit::RippleDelete { ranges, tracks: Vec::new() });
+        let ranges = timeline(p.seq(seq).map_err(e2s)?, &plans);
+        let removed: Time = ranges.iter().fold(Time::ZERO, |a, r| a + r.duration());
+        let summary = if ranges.is_empty() {
+            "no pauses or fillers over the thresholds".to_string()
+        } else {
+            format!("{} cuts ({} silences, {} fillers), {:.2}s removed", ranges.len(), counts.0, counts.1, removed.secs())
+        };
+        let mut plan = SmartPlan::new("Cut silences and fillers");
+        if !ranges.is_empty() {
+            plan.edits.push(SmartEdit::RippleDelete { ranges, tracks: Vec::new() });
+        }
         let mut d = apply_plan(p, seq, &plan, summary)?;
         if !fillers.is_empty() {
             d = d.with("filler_words", json!(fillers));
@@ -272,7 +287,6 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemixMusic {
-
     item: String,
     /// Keeps the intro and the ending.
     target_seconds: f64,
@@ -295,9 +309,13 @@ pub(crate) fn remix_music(ctx: &Ctx, args: J) -> Result<Op, String> {
     let music = razor_smart::Music { duration: m.info.duration, grid, loudness: loudness_env(ctx, &p, media)?, novelty: None, beat_features: Vec::new() };
     let target = Time::from_secs(a.target_seconds).round_frame(rate_of(&p, seq));
     let plan = razor_smart::remix(&music, &razor_smart::RemixOptions::new(target));
-    let smart = plan.to_plan_replacing(&it, track).ok_or("remix needs a music clip from the bin")?;
+    let _ = track;
     let info = (secs(plan.duration), plan.segments.len(), serde_json::to_value(plan.method).unwrap_or(J::Null), secs(plan.error));
     Ok(Box::new(move |p: &mut Project| {
+        let s = p.seq(seq).map_err(e2s)?;
+        let live = s.item(item).ok_or_else(|| format!("{item} is gone"))?;
+        let track = s.track_of(item).map(|t| t.id).ok_or("item has no track")?;
+        let smart = plan.to_plan_replacing(live, track).ok_or("remix needs a music clip from the bin")?;
         let d = apply_plan(p, seq, &smart, format!("remixed {} to {:.2}s ({} pieces)", m_name(p, media), info.0, info.1))?;
         // Whole bars: the length lands within half a bar of the target.
         Ok(d.with("duration", json!(info.0)).with("off_by", json!(info.3)).with("method", info.2))
@@ -338,7 +356,8 @@ pub(crate) fn cut_to_beat(ctx: &Ctx, args: J) -> Result<Op, String> {
         _ => seq_of(&p, a.sequence.as_deref())?,
     };
     let s = p.seq(seq).map_err(e2s)?;
-    // The music and its beats on the timeline.
+    // The music and its beats (source time); they go on the timeline through the music clip
+    // as it is when the edit runs.
     let candidates: Vec<ItemId> = match &a.music {
         Some(m) => items_in(s, std::slice::from_ref(m))?,
         None => s.audio_tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.id).collect(),
@@ -346,76 +365,93 @@ pub(crate) fn cut_to_beat(ctx: &Ctx, args: J) -> Result<Op, String> {
     let mut found = None;
     for id in candidates {
         let it = s.item(id).expect("in sequence");
-        if let Some(m) = it.media() {
-            if let Some(g) = grid_of(ctx, &p, m)? {
-                found = Some((it.clone(), m, g));
-                break;
-            }
+        if let Some(m) = it.media()
+            && let Some(g) = grid_of(ctx, &p, m)?
+        {
+            found = Some((id, m, g));
+            break;
         }
     }
     let (music, music_media, grid) = found.ok_or("no music clip with beat analysis on the timeline (pass music, or wait for the beats analysis)")?;
-    let tl_grid = grid.on_timeline(&music);
-    if tl_grid.beats.is_empty() {
-        return Err("the music clip shows none of its beats".into());
-    }
+    let on_timeline = move |s: &Sequence| -> Result<(Item, BeatGrid), String> {
+        let m = s.item(music).cloned().ok_or_else(|| format!("the music clip {music} is gone"))?;
+        let g = grid.on_timeline(&m);
+        if g.beats.is_empty() {
+            return Err("the music clip shows none of its beats".into());
+        }
+        Ok((m, g))
+    };
+    on_timeline(s)?;
     match &a.items {
         Some(refs) => {
             let ids = items_in(s, refs)?;
-            let mut clips = Vec::new();
-            let mut video: Vec<ItemId> = Vec::new();
-            let mut track = None;
-            let mut start = Time::MAX;
             for id in &ids {
-                let it = s.item(*id).expect("checked");
-                let Some(m) = it.media() else { return Err(format!("{id} is not a media clip")) };
-                let Some(src) = source_range(it) else { continue };
-                // Picture side of each clip.
-                let vid = if s.video_tracks.iter().any(|t| t.items.iter().any(|i| i.id == *id)) {
-                    *id
-                } else {
-                    it.link.and_then(|l| s.video_tracks.iter().flat_map(|t| t.items.iter()).find(|i| i.link == Some(l)).map(|i| i.id)).ok_or_else(|| format!("{id} has no picture"))?
-                };
-                if video.contains(&vid) {
-                    continue;
+                if s.item(*id).and_then(|i| i.media()).is_none() {
+                    return Err(format!("{id} is not a media clip"));
                 }
-                video.push(vid);
-                track.get_or_insert(s.track_of(vid).map(|t| t.id).expect("in sequence"));
-                start = start.min(it.start);
-                clips.push(razor_smart::MontageClip { media: m, source: src, anchor: None });
             }
-            let mut opts = razor_smart::MontageOptions { start, end: Some(music.end()), ..Default::default() };
-            if let Some(n) = a.every_n_beats {
-                opts.beats_per_shot = n.clamp(1, 32);
-                opts.energy_aware = false;
-                opts.align_to_bars = n >= tl_grid.beats_per_bar.max(1);
-            }
-            let energy = if opts.energy_aware {
-                loudness_env(ctx, &p, music_media)?.map(|e| Envelope::new(e.start + music.start - music.source_in().unwrap_or(Time::ZERO), e.hop, e.values))
-            } else {
-                None
+            let energy = match a.every_n_beats {
+                Some(_) => None,
+                None => loudness_env(ctx, &p, music_media)?,
             };
-            let mplan = razor_smart::assemble_montage(&clips, &tl_grid, energy.as_ref(), &opts);
-            if mplan.shots.is_empty() {
-                return Err("the clips are too short for any shot on this beat".into());
-            }
-            let plan = SmartPlan::new("Beat montage")
-                .with(SmartEdit::Remove { items: video.clone(), ripple: false, linked: true })
-                .with(SmartEdit::Assemble { video_track: track, audio_track: None, clips: mplan.shots.clone(), mode: razor_core::ops::PlaceMode::Overwrite });
-            let (n, dur) = (mplan.shots.len(), mplan.duration);
-            Ok(Box::new(move |p: &mut Project| apply_plan(p, seq, &plan, format!("beat montage: {n} shots, {:.2}s", dur.secs()))))
+            let every = a.every_n_beats;
+            Ok(Box::new(move |p: &mut Project| {
+                let s = p.seq(seq).map_err(e2s)?;
+                let (music, tl_grid) = on_timeline(s)?;
+                let mut clips = Vec::new();
+                let mut video: Vec<ItemId> = Vec::new();
+                let mut track = None;
+                let mut start = Time::MAX;
+                for id in &ids {
+                    let it = s.item(*id).ok_or_else(|| format!("{id} is gone"))?;
+                    let Some(src) = source_range(it) else { continue };
+                    // The picture side of each clip.
+                    let vid = if s.video_tracks.iter().any(|t| t.items.iter().any(|i| i.id == *id)) {
+                        *id
+                    } else {
+                        it.link.and_then(|l| s.video_tracks.iter().flat_map(|t| t.items.iter()).find(|i| i.link == Some(l)).map(|i| i.id)).ok_or_else(|| format!("{id} has no picture"))?
+                    };
+                    if video.contains(&vid) {
+                        continue;
+                    }
+                    video.push(vid);
+                    track.get_or_insert(s.track_of(vid).map(|t| t.id).expect("in sequence"));
+                    start = start.min(it.start);
+                    clips.push(razor_smart::MontageClip { media: it.media().expect("checked"), source: src, anchor: None });
+                }
+                let mut opts = razor_smart::MontageOptions { start, end: Some(music.end()), ..Default::default() };
+                if let Some(n) = every {
+                    opts.beats_per_shot = n.clamp(1, 32);
+                    opts.energy_aware = false;
+                    opts.align_to_bars = n >= tl_grid.beats_per_bar.max(1);
+                }
+                // Music loudness on the timeline.
+                let shift = music.start - music.source_in().unwrap_or(Time::ZERO);
+                let energy = energy.as_ref().map(|e| Envelope::new(e.start + shift, e.hop, e.values.clone()));
+                let mplan = razor_smart::assemble_montage(&clips, &tl_grid, energy.as_ref(), &opts);
+                if mplan.shots.is_empty() {
+                    return Err("the clips are too short for any shot on this beat".into());
+                }
+                let plan = SmartPlan::new("Beat montage")
+                    .with(SmartEdit::Remove { items: video, ripple: false, linked: true })
+                    .with(SmartEdit::Assemble { video_track: track, audio_track: None, clips: mplan.shots.clone(), mode: razor_core::ops::PlaceMode::Overwrite });
+                apply_plan(p, seq, &plan, format!("beat montage: {} shots, {:.2}s", mplan.shots.len(), mplan.duration.secs()))
+            }))
         }
         None => {
             let track = track_lookup(s, a.track.as_deref().unwrap_or("V1")).ok_or("no such track")?;
-            let mut opts = razor_smart::SnapOptions::default();
-            if let Some(n) = a.every_n_beats {
-                opts.min_shot = opts.min_shot.max(Time(tl_grid.beat_len().unwrap_or(Time::ZERO).0 * n.max(1) as i64 / 2));
-            }
-            let (plan, snaps) = razor_smart::snap_track(s, track, &tl_grid, &opts);
-            let moved = snaps.iter().filter(|x| x.from != x.to).count();
-            if plan.is_empty() {
-                return Err("no cut on that track is near a beat it can move to".into());
-            }
-            Ok(Box::new(move |p: &mut Project| apply_plan(p, seq, &plan, format!("snapped {moved} cuts to the beat"))))
+            let every = a.every_n_beats;
+            Ok(Box::new(move |p: &mut Project| {
+                let s = p.seq(seq).map_err(e2s)?;
+                let (_, tl_grid) = on_timeline(s)?;
+                let mut opts = razor_smart::SnapOptions::default();
+                if let Some(n) = every {
+                    opts.min_shot = opts.min_shot.max(Time(tl_grid.beat_len().unwrap_or(Time::ZERO).0 * n.max(1) as i64 / 2));
+                }
+                let (plan, snaps) = razor_smart::snap_track(s, track, &tl_grid, &opts);
+                let moved = snaps.iter().filter(|x| x.from != x.to).count();
+                apply_plan(p, seq, &plan, format!("snapped {moved} cuts to the beat"))
+            }))
         }
     }
 }
@@ -435,12 +471,10 @@ pub(crate) enum OrderArg {
 pub(crate) struct Highlights {
     /// Timeline items or bin media (m3).
     sources: Vec<String>,
-
     target_seconds: f64,
     /// hook_first: best moment, then story order. Default chronological.
     #[serde(default)]
     order: Option<OrderArg>,
-
     #[serde(default)]
     keywords: Option<Vec<String>>,
     /// Default: after everything.
@@ -517,7 +551,6 @@ pub(crate) fn highlights_reel(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MulticamSwitch {
-
     item: String,
     /// Wide angle numbers (1-based). Default: angles named wide.
     #[serde(default)]
@@ -606,14 +639,18 @@ pub(crate) fn trim_to_speech(ctx: &Ctx, args: J) -> Result<Op, String> {
         Some(r) => sound_side(s, &items_in(s, r)?),
         None => all_clips(s),
     };
-    let mut owned: Vec<(Item, Vec<Word>)> = Vec::new();
+    let mut owned: Vec<(ItemId, Vec<Word>)> = Vec::new();
     for id in ids {
         let it = s.item(id).expect("checked");
         let Some(m) = it.media() else { continue };
+        // Lyrics are not speech to trim to.
+        if a.items.is_none() && p.media(m).and_then(|x| x.audio_role) == Some(AudioRole::Music) {
+            continue;
+        }
         if load(ctx, &p, m, AnalysisKind::Transcript)?.is_none() {
             continue;
         }
-        owned.push((it.clone(), words_of(ctx, &p, m)?));
+        owned.push((id, words_of(ctx, &p, m)?));
     }
     if owned.is_empty() {
         return Err("no clip has a transcript yet".into());
@@ -623,10 +660,14 @@ pub(crate) fn trim_to_speech(ctx: &Ctx, args: J) -> Result<Op, String> {
         opts.padding = t(x.clamp(0.0, 5.0));
     }
     opts.remove_silent = a.remove_silent.unwrap_or(false);
-    let pairs: Vec<(&Item, &[Word])> = owned.iter().map(|(i, w)| (i, w.as_slice())).collect();
-    let plan = razor_smart::trim_to_speech_plan(&pairs, &opts);
-    let (trims, silent) = razor_smart::speech_trims(&pairs, &opts);
-    Ok(Box::new(move |p: &mut Project| apply_plan(p, seq, &plan, format!("trimmed {} clips to their speech{}", trims.len(), if silent.is_empty() { String::new() } else { format!(", {} silent", silent.len()) }))))
+    Ok(Box::new(move |p: &mut Project| {
+        let s = p.seq(seq).map_err(e2s)?;
+        let pairs: Vec<(&Item, &[Word])> = owned.iter().filter_map(|(id, w)| s.item(*id).map(|i| (i, w.as_slice()))).collect();
+        let plan = razor_smart::trim_to_speech_plan(&pairs, &opts);
+        let (trims, silent) = razor_smart::speech_trims(&pairs, &opts);
+        let summary = format!("trimmed {} clips to their speech{}", trims.len(), if silent.is_empty() { String::new() } else { format!(", {} silent", silent.len()) });
+        apply_plan(p, seq, &plan, summary)
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -654,10 +695,13 @@ pub(crate) fn remove_gaps(ctx: &Ctx, args: J) -> Result<Op, String> {
     if let Some(g) = a.min_gap {
         opts.min_gap = t(g.max(0.0));
     }
-    let gaps = razor_smart::find_gaps(s, &opts);
-    let plan = razor_smart::remove_gaps_plan(s, &opts);
-    let total: Time = gaps.iter().fold(Time::ZERO, |a, r| a + r.duration());
-    Ok(Box::new(move |p: &mut Project| apply_plan(p, seq, &plan, format!("closed {} gaps ({:.2}s)", gaps.len(), total.secs()))))
+    Ok(Box::new(move |p: &mut Project| {
+        let s = p.seq(seq).map_err(e2s)?;
+        let gaps = razor_smart::find_gaps(s, &opts);
+        let plan = razor_smart::remove_gaps_plan(s, &opts);
+        let total: Time = gaps.iter().fold(Time::ZERO, |a, r| a + r.duration());
+        apply_plan(p, seq, &plan, format!("closed {} gaps ({:.2}s)", gaps.len(), total.secs()))
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -683,19 +727,29 @@ pub(crate) fn split_at_scene_cuts(ctx: &Ctx, args: J) -> Result<Op, String> {
         None => s.video_tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.id).collect(),
     };
     let min_shot = t(a.min_shot.unwrap_or(0.5).max(0.05));
-    let mut plan = SmartPlan::new("Split at scene cuts");
-    let mut n = 0;
+    let mut scenes: Vec<(ItemId, Vec<Time>)> = Vec::new();
     for id in ids {
-        let it = s.item(id).expect("checked");
-        let Some(m) = it.media() else { continue };
-        let Some(scenes) = scenes_of(ctx, &p, m)? else { continue };
-        let sp = razor_smart::scene_split_plan(it, &scenes, min_shot);
-        for e in sp.edits {
-            if let SmartEdit::Split { times, .. } = &e {
-                n += times.len();
-            }
-            plan.edits.push(e);
+        let Some(m) = s.item(id).and_then(|i| i.media()) else { continue };
+        if let Some(sc) = scenes_of(ctx, &p, m)? {
+            scenes.push((id, sc));
         }
     }
-    Ok(Box::new(move |p: &mut Project| apply_plan(p, seq, &plan, format!("split at {n} scene cuts"))))
+    if scenes.is_empty() {
+        return Err("no clip has a scene analysis yet".into());
+    }
+    Ok(Box::new(move |p: &mut Project| {
+        let s = p.seq(seq).map_err(e2s)?;
+        let mut plan = SmartPlan::new("Split at scene cuts");
+        let mut n = 0;
+        for (id, sc) in &scenes {
+            let Some(it) = s.item(*id) else { continue };
+            for e in razor_smart::scene_split_plan(it, sc, min_shot).edits {
+                if let SmartEdit::Split { times, .. } = &e {
+                    n += times.len();
+                }
+                plan.edits.push(e);
+            }
+        }
+        apply_plan(p, seq, &plan, format!("split at {n} scene cuts"))
+    }))
 }

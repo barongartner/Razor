@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+/// A subject analysis and, when it was just made, the file to record it under.
+pub type Subject = (razor_reframe::SubjectAnalysis, Option<PathBuf>);
+
 /// Jobs the AI tools run on the render helper. Every method blocks until the job is done (or
 /// fails) and returns plain values; progress is not reported to Claude.
 pub trait Services: Send + Sync {
@@ -30,7 +33,7 @@ pub trait Services: Send + Sync {
     /// Subject analysis of one media file for Auto Reframe (razor-reframe): the finished one
     /// when the project has it, otherwise a detection on the helper. Returns the analysis and,
     /// for a fresh one, the file to record as the media's Subject analysis.
-    fn subject(&self, project: &Project, media: MediaId) -> Result<(razor_reframe::SubjectAnalysis, Option<PathBuf>), String>;
+    fn subject(&self, project: &Project, media: MediaId) -> Result<Subject, String>;
 
     /// Start rendering the AI audio (Enhance Speech, Isolate Voice) the project needs but the
     /// cache doesn't have (razor-enhance). Returns at once with how many jobs were queued; the
@@ -85,7 +88,9 @@ impl Services for HelperServices {
         // Keep the index in step with the bin (new media, finished transcripts).
         let known: Vec<MediaId> = st.index.entries().iter().map(|e| e.media).collect();
         for m in &project.media {
-            if !known.contains(&m.id) {
+            // New media, or a transcript that finished since it was added.
+            let stale = st.index.entry(m.id).map(|e| e.words.is_empty() && m.analysis_done(razor_core::AnalysisKind::Transcript).is_some()).unwrap_or(true);
+            if stale {
                 st.index.add_media(m);
             }
         }
@@ -109,7 +114,7 @@ impl Services for HelperServices {
         razor_segment::run_blocking(&cfg, req).map(|r| r.dir).map_err(|e| e.to_string())
     }
 
-    fn subject(&self, project: &Project, media: MediaId) -> Result<(razor_reframe::SubjectAnalysis, Option<PathBuf>), String> {
+    fn subject(&self, project: &Project, media: MediaId) -> Result<Subject, String> {
         if let Some(a) = razor_reframe::analysis_for(project, media) {
             return Ok((a, None));
         }
@@ -140,7 +145,7 @@ pub(crate) fn subjects(
     svc: &dyn Services,
     project: &Project,
     media: impl IntoIterator<Item = MediaId>,
-) -> (HashMap<MediaId, (razor_reframe::SubjectAnalysis, Option<PathBuf>)>, Vec<String>) {
+) -> (HashMap<MediaId, Subject>, Vec<String>) {
     let mut out = HashMap::new();
     let mut errors = Vec::new();
     for m in media {

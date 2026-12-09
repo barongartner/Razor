@@ -15,7 +15,6 @@ pub(crate) struct ListTemplates {
     /// Words to match, e.g. "lower third".
     #[serde(default)]
     query: Option<String>,
-
     #[serde(default)]
     id: Option<String>,
 }
