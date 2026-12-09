@@ -728,6 +728,22 @@ pub fn summarize_call(name: &str, input: &J) -> String {
             format!("batch: {}", names.join(", "))
         }
         "set_canvas" => format!("canvas {}", s("preset").unwrap_or_else(|| format!("{}x{}", f("width").unwrap_or(0.0), f("height").unwrap_or(0.0)))),
+        "add_template" => format!("template {} at {}", s("template").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
+        "update_template" => format!("update template {}", s("item").unwrap_or_default()),
+        "generate_voiceover" => format!("voiceover \"{}\" at {}", s("text").unwrap_or_default().chars().take(40).collect::<String>(), f("at").map(t).unwrap_or_default()),
+        "search_footage" => format!("search footage \"{}\"", s("query").unwrap_or_default()),
+        "remove_silences_and_fillers" => {
+            let what = if input.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false) { "preview cuts of" } else { "cut" };
+            format!("{what} silences and fillers{}", if n("items") > 0 { format!(" in {} items", n("items")) } else { String::new() })
+        }
+        "remix_music" => format!("remix {} to {}", s("item").unwrap_or_default(), f("target_seconds").map(t).unwrap_or_default()),
+        "cut_to_beat" => if n("items") > 0 { format!("cut {} clips to the beat", n("items")) } else { "snap cuts to the beat".into() },
+        "highlights_reel" => format!("highlights reel of {}", f("target_seconds").map(t).unwrap_or_default()),
+        "reframe_sequence" => format!("reframe to {}", s("aspect").unwrap_or_default()),
+        "reframe_clip" | "mask_person" | "mask_object" | "multicam_auto_switch" => format!("{} {}", name.replace('_', " "), s("item").unwrap_or_default()),
+        "enhance_speech" | "isolate_voice" => format!("{} on {} items", name.replace('_', " "), n("items")),
+        "normalize_loudness" => format!("normalize to {} LUFS", f("target_lufs").unwrap_or(-14.0)),
+        "export_timeline" => format!("export {}", s("format").unwrap_or_default()),
         _ => name.replace('_', " "),
     }
 }

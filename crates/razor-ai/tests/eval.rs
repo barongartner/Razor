@@ -638,8 +638,16 @@ fn silences_and_fillers_dry_run_then_cut() {
     assert!(iv > 5, "the interview was cut into pieces");
     let dry2 = e.call("remove_silences_and_fillers", json!({"dry_run": true, "fillers": false, "aggressiveness": "gentle"}));
     assert_eq!(dry2["silences"], 0, "no long silence left: {dry2}");
-    // The music and B-roll moved with it (ripple on every track): sync holds.
-    assert!(p.sequence(e.seq).unwrap().track_of(e.music).is_some() || s.audio_tracks[1].items.len() > 1);
+    // The B-roll moved with it (ripple on every track): the last shot (36 s, after every
+    // planted pause but the last) starts earlier by exactly the time cut before it.
+    let ranges: Vec<(f64, f64)> = dry["ranges"].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap(), r[1].as_f64().unwrap())).collect();
+    let cut_before: f64 = ranges.iter().filter(|r| r.1 <= 36.0).map(|r| r.1 - r.0).sum();
+    assert!(ranges.iter().all(|r| r.1 <= 36.0 || r.0 >= 41.0), "nothing is cut inside the last shot: {ranges:?}");
+    let last = p.sequence(e.seq).unwrap().item(e.b_items[3]).unwrap();
+    assert!(near(last.start.secs(), 36.0 - cut_before, 0.04), "{} vs {}", last.start.secs(), 36.0 - cut_before);
+    // The music bed stays under the speech: as long as the interview again.
+    let a2_end = s.audio_tracks[1].items.iter().map(|i| i.end().secs()).fold(0.0, f64::max);
+    assert!(near(a2_end, before - removed, 0.05), "music ends at {a2_end}");
     e.valid();
     // One undo takes the whole cut back.
     assert!(e.host.undo());
@@ -931,6 +939,20 @@ fn export_every_format() {
     assert!(e.host.applied.lock().unwrap().len() == 1);
     let e = build("export-empty");
     assert!(e.fails("export_timeline", json!({"format": "srt"})).contains("no captions"));
+}
+
+#[test]
+fn panel_summaries() {
+    let sum = |n: &str, v: J| tools::summarize_call(n, &v);
+    assert_eq!(sum("mcp__razor__remove_silences_and_fillers", json!({"dry_run": true})), "preview cuts of silences and fillers");
+    assert_eq!(sum("remove_silences_and_fillers", json!({"items": ["c1"]})), "cut silences and fillers in 1 items");
+    assert_eq!(sum("add_template", json!({"template": "lower-third-glass", "at": 2.0})), "template lower-third-glass at 2.00s");
+    assert_eq!(sum("remix_music", json!({"item": "c4", "target_seconds": 30})), "remix c4 to 30.00s");
+    assert_eq!(sum("cut_to_beat", json!({})), "snap cuts to the beat");
+    assert_eq!(sum("reframe_sequence", json!({"aspect": "9:16"})), "reframe to 9:16");
+    assert_eq!(sum("mask_person", json!({"item": "c9"})), "mask person c9");
+    assert_eq!(sum("export_timeline", json!({"format": "fcpxml"})), "export fcpxml");
+    assert_eq!(sum("normalize_loudness", json!({})), "normalize to -14 LUFS");
 }
 
 #[test]

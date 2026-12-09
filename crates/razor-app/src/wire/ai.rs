@@ -72,6 +72,15 @@ impl EditorHost for Host {
         }
         Ok(out)
     }
+
+    /// normalize_loudness measures the mix with the same decoder export uses (audio only, light
+    /// on the CPU). Voiceover, search, masks, reframe detection and AI audio renders use
+    /// razor-ai's default `HelperServices`, which run on the render helper.
+    fn audio_provider(&self, project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {
+        let a = razor_runtime::MediaAudio::new();
+        a.set_project(project);
+        Some(a)
+    }
 }
 
 /// The panel's `AiChat` on the runner.
