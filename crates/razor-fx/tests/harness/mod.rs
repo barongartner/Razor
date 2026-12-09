@@ -199,12 +199,78 @@ pub struct Env {
     pub gens: Vec<Box<dyn GeneratorPass>>,
     by_kind: HashMap<&'static str, usize>,
     pub pool: TexturePool,
+    timer: Option<Timer>,
+}
+
+/// GPU timestamps around each run, when the adapter supports them inside encoders.
+struct Timer {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    period_ns: f32,
+}
+
+/// Same adapter choice as `razor_gpu::open`, plus timestamp queries when available.
+fn open_timed(prefer: Option<&str>) -> (Gpu, bool) {
+    let backends = match prefer {
+        Some("dx12") => wgpu::Backends::DX12,
+        Some("vulkan") => wgpu::Backends::VULKAN,
+        _ => wgpu::Backends::PRIMARY,
+    };
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    let instance = wgpu::Instance::new(desc);
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .expect("adapter");
+    let want = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    let ok = adapter.features().contains(want);
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("razor-fx timing"),
+        required_features: if ok { want } else { wgpu::Features::empty() },
+        required_limits: wgpu::Limits::default(),
+        ..Default::default()
+    }))
+    .expect("device");
+    (Gpu { device, queue, adapter_info: std::sync::Arc::new(adapter.get_info()) }, ok)
 }
 
 impl Env {
     pub fn new() -> Env {
-        let gpu = razor_gpu::open(None).expect("open gpu");
+        let gpu = razor_gpu::open(std::env::var("RAZOR_BACKEND").ok().as_deref()).expect("open gpu");
+        Env::with(gpu, false)
+    }
+
+    /// For timing: GPU timestamps around every run when the adapter has them.
+    pub fn new_timed() -> Env {
+        let (gpu, ts) = open_timed(std::env::var("RAZOR_BACKEND").ok().as_deref());
+        Env::with(gpu, ts)
+    }
+
+    pub fn has_timestamps(&self) -> bool {
+        self.timer.is_some()
+    }
+
+    fn with(gpu: Gpu, timestamps: bool) -> Env {
         eprintln!("GPU: {} ({:?})", gpu.adapter_info.name, gpu.adapter_info.backend);
+        let timer = timestamps.then(|| Timer {
+            set: gpu.device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("timing"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+            resolve: gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("timing resolve"),
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            read: gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("timing read"),
+                size: 16,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            period_ns: gpu.queue.get_timestamp_period(),
+        });
         let passes = razor_fx::passes(&gpu);
         let mut by_kind = HashMap::new();
         for (i, p) in passes.iter().enumerate() {
@@ -212,7 +278,7 @@ impl Env {
                 by_kind.insert(*k, i);
             }
         }
-        Env { trans: razor_fx::transitions(&gpu), gens: razor_fx::generators(&gpu), gpu, passes, by_kind, pool: TexturePool::default() }
+        Env { trans: razor_fx::transitions(&gpu), gens: razor_fx::generators(&gpu), gpu, passes, by_kind, pool: TexturePool::default(), timer }
     }
 
     pub fn upload(&self, img: &Img) -> Frame {
@@ -309,23 +375,54 @@ impl Env {
         self.read(&out)
     }
 
-    /// Average milliseconds per apply over `n` runs in one submission (after a warm-up run).
+    /// Milliseconds per run: the median of GPU timestamps around each run when available,
+    /// else wall-clock time averaged over `n` runs. Each run is its own submission, so no single
+    /// submission can trip the Windows GPU watchdog.
+    pub fn time_runs(&mut self, w: u32, h: u32, n: u32, mut f: impl FnMut(&mut PassCtx)) -> f64 {
+        self.ctx_run(w, h, 1.0, Time::ZERO, &mut f);
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        if self.timer.is_some() {
+            let mut samples = Vec::new();
+            for _ in 0..n {
+                let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+                let t = self.timer.as_ref().unwrap();
+                enc.write_timestamp(&t.set, 0);
+                {
+                    let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                    f(&mut ctx);
+                }
+                let t = self.timer.as_ref().unwrap();
+                enc.write_timestamp(&t.set, 1);
+                enc.resolve_query_set(&t.set, 0..2, &t.resolve, 0);
+                enc.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, 16);
+                self.gpu.queue.submit([enc.finish()]);
+                t.read.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+                self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let v = t.read.get_mapped_range(..).unwrap();
+                let a = u64::from_le_bytes(v[0..8].try_into().unwrap());
+                let b = u64::from_le_bytes(v[8..16].try_into().unwrap());
+                drop(v);
+                t.read.unmap();
+                samples.push(b.saturating_sub(a) as f64 * t.period_ns as f64 / 1.0e6);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            return samples[samples.len() / 2];
+        }
+        let t0 = std::time::Instant::now();
+        for _ in 0..n {
+            self.ctx_run(w, h, 1.0, Time::ZERO, &mut f);
+        }
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+    }
+
     pub fn time_effect(&mut self, e: &ResolvedEffect, input: &Frame, n: u32) -> f64 {
         let out = Frame::new(&self.gpu, input.width, input.height, "timing output");
         let i = self.by_kind[e.kind.as_str()];
         let passes = std::mem::take(&mut self.passes);
-        let (w, h) = (input.width, input.height);
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| passes[i].apply(ctx, e, input, &out).unwrap());
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let t0 = std::time::Instant::now();
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| {
-            for _ in 0..n {
-                passes[i].apply(ctx, e, input, &out).unwrap();
-            }
-        });
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let ms = self.time_runs(input.width, input.height, n, |ctx| passes[i].apply(ctx, e, input, &out).unwrap());
         self.passes = passes;
-        t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+        ms
     }
 
     pub fn time_transition(&mut self, kind: &str, from: &Frame, to: &Frame, n: u32) -> f64 {
@@ -333,35 +430,30 @@ impl Env {
         let params: BTreeMap<String, Value> = registry::get(kind).unwrap().defaults().into_iter().map(|(k, p)| (k, p.value)).collect();
         let t = std::mem::take(&mut self.trans);
         let pass = t.iter().find(|p| p.kinds().contains(&kind)).unwrap();
-        let (w, h) = (from.width, from.height);
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| pass.apply(ctx, kind, &params, 0.5, Some(from), Some(to), &out).unwrap());
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let t0 = std::time::Instant::now();
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| {
-            for _ in 0..n {
-                pass.apply(ctx, kind, &params, 0.5, Some(from), Some(to), &out).unwrap();
-            }
-        });
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let ms = self.time_runs(from.width, from.height, n, |ctx| pass.apply(ctx, kind, &params, 0.5, Some(from), Some(to), &out).unwrap());
         self.trans = t;
-        t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+        ms
     }
 
     pub fn time_generator(&mut self, e: &ResolvedEffect, w: u32, h: u32, n: u32) -> f64 {
         let out = Frame::new(&self.gpu, w, h, "timing output");
         let g = std::mem::take(&mut self.gens);
         let pass = g.iter().find(|p| p.kinds().contains(&e.kind.as_str())).unwrap();
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| pass.apply(ctx, e, &out).unwrap());
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let t0 = std::time::Instant::now();
-        self.ctx_run(w, h, 1.0, Time::ZERO, |ctx| {
-            for _ in 0..n {
-                pass.apply(ctx, e, &out).unwrap();
-            }
-        });
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let ms = self.time_runs(w, h, n, |ctx| pass.apply(ctx, e, &out).unwrap());
         self.gens = g;
-        t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+        ms
+    }
+
+    /// A plain texture copy of the same size: the floor every pass pays.
+    pub fn time_copy(&mut self, input: &Frame, n: u32) -> f64 {
+        let out = Frame::new(&self.gpu, input.width, input.height, "timing output");
+        self.time_runs(input.width, input.height, n, |ctx| {
+            ctx.encoder.copy_texture_to_texture(
+                input.texture.as_image_copy(),
+                out.texture.as_image_copy(),
+                wgpu::Extent3d { width: input.width, height: input.height, depth_or_array_layers: 1 },
+            )
+        })
     }
 }
 

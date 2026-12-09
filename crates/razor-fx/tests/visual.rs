@@ -163,7 +163,7 @@ fn gaussian_width_matches_radius_at_every_size() {
         let expected = 2.0 * radius / 3.0;
         let err = (two_sigma - expected).abs() / expected;
         eprintln!("radius {radius}: 2 sigma {two_sigma:.2} px, expected {expected:.2} ({:.1}% off)", err * 100.0);
-        assert!(err < 0.08, "radius {radius}: measured 2 sigma {two_sigma}, expected {expected}");
+        assert!(err < 0.03, "radius {radius}: measured 2 sigma {two_sigma}, expected {expected}");
         let mid = cross(0.5);
         assert!((mid - (w / 2) as f32 + 0.5).abs() < 0.03 * expected + 1.0, "radius {radius}: edge moved to {mid}");
     }
@@ -333,7 +333,8 @@ fn generators_look_right() {
 #[test]
 #[ignore]
 fn timings_1080x1920() {
-    let mut env = Env::new();
+    let mut env = Env::new_timed();
+    eprintln!("timing with {}", if env.has_timestamps() { "GPU timestamps (median)" } else { "wall clock (average)" });
     let photo = env.upload(&load_png("Source Photo.png"));
     let cut = env.upload(&load_png("Source Cutout.png"));
     let other = env.upload(&load_png("Source Testsrc2.png"));
@@ -375,6 +376,8 @@ fn timings_1080x1920() {
         ("Chroma Key", fx(ids::CHROMA_KEY, &[])),
         ("Chroma Key choke 5", fx(ids::CHROMA_KEY, &[("choke", fl(5.0))])),
     ];
+    let floor = env.time_copy(&photo, n);
+    line("(plain texture copy, the floor)", floor);
     for (name, e) in &cases {
         let ms = env.time_effect(e, &photo, n);
         line(name, ms);

@@ -149,15 +149,49 @@ impl TransitionPass for TransitionFx {
                 let m = motion(p.s("direction"));
                 let span = p.f("blur").clamp(0.0, 200.0) / 100.0 * 0.1 * ease_in_out_speed(pr);
                 buf[1] = [m[0], m[1], ease_in_out(pr), span];
-                (Prog::Whip, 2)
+                let span_px = span * if m[0] != 0.0 { w } else { h };
+                if span_px < 1.0 {
+                    buf[2] = [1.0, 0.0, 0.0, 0.0];
+                    (Prog::Whip, 3)
+                } else {
+                    // n taps across the span, then n taps across one gap: n * n samples.
+                    let n = span_px.sqrt().ceil().clamp(2.0, 24.0);
+                    buf[2] = [n, 1.0, 0.0, 0.0];
+                    let tmp = ctx.pool.get(ctx.gpu, output.width, output.height);
+                    kit.draw(ctx.encoder, Prog::Whip, &tmp, a, b, Samp::Linear, &buf[..3]);
+                    let st = [m[0] * span / (n * n), m[1] * span / (n * n)];
+                    kit.draw(ctx.encoder, Prog::Line, output, &tmp, &tmp, Samp::Linear, &[[st[0], st[1], n, -(n - 1.0) * 0.5], [0.0, 1.0, 0.0, 0.0]]);
+                    ctx.pool.put(tmp);
+                    return Ok(());
+                }
             }
             ids::ZOOM => {
                 let c = p.v2("center");
                 let (to_side, s, blur) = zoom_state(pr, p.s("direction") != "out", 3.0, p.f("blur").clamp(0.0, 200.0) / 100.0);
                 buf[1] = [c[0], c[1], s, blur];
-                buf[2] = [to_side as u32 as f32, 0.0, 0.0, 0.0];
                 samp = Samp::Mirror;
-                (Prog::ZoomT, 3)
+                // Longest streak in pixels decides the tap count.
+                let streak = blur.abs() * 0.5 * (w * w + h * h).sqrt();
+                if streak < 1.0 {
+                    buf[2] = [to_side as u32 as f32, 1.0, 0.0, 0.0];
+                    (Prog::ZoomT, 3)
+                } else {
+                    // Scale first (one tap, linear light), then blur along the rays in two
+                    // coherent passes of n taps. Blurring while minifying would read texels far
+                    // apart for neighbouring pixels and thrash the texture cache.
+                    let n = streak.sqrt().ceil().clamp(2.0, 24.0);
+                    buf[2] = [to_side as u32 as f32, 1.0, 1.0, 0.0];
+                    buf[1][3] = 0.0;
+                    let t1 = ctx.pool.get(ctx.gpu, output.width, output.height);
+                    let t2 = ctx.pool.get(ctx.gpu, output.width, output.height);
+                    kit.draw(ctx.encoder, Prog::ZoomT, &t1, a, b, samp, &buf[..3]);
+                    let cp = [c[0] * w, c[1] * h];
+                    kit.draw(ctx.encoder, Prog::Radial, &t2, &t1, &t1, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur, 0.0, 0.0, 0.0]]);
+                    kit.draw(ctx.encoder, Prog::Radial, output, &t2, &t2, Samp::Linear, &[[cp[0], cp[1], 0.0, n], [blur / n, 0.0, 1.0, 0.0]]);
+                    ctx.pool.put(t1);
+                    ctx.pool.put(t2);
+                    return Ok(());
+                }
             }
             ids::LUMA_FADE => {
                 buf[1] = [p.f("softness").clamp(0.0, 100.0) / 100.0, p.b("invert") as u32 as f32, 0.0, 0.0];

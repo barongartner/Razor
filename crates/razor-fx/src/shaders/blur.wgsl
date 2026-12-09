@@ -19,6 +19,17 @@ fn fs_down(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let o = P(0).xy * a_texel();
     let lin = P(0).z > 0.5;
     let trans = P(0).w > 0.5;
+    if (lin) {
+        // Linearize each source texel before averaging (a bilinear tap would blend gamma values).
+        let t = P(0).xy * a_texel();
+        var acc = vec4<f32>(0.0);
+        for (var j = 0; j < 4; j++) {
+            for (var i = 0; i < 4; i++) {
+                acc += tap(uv + vec2<f32>(f32(i) - 1.5, f32(j) - 1.5) * t, true, trans);
+            }
+        }
+        return acc * (1.0 / 16.0);
+    }
     let c = tap(uv + vec2<f32>(-o.x, -o.y), lin, trans)
         + tap(uv + vec2<f32>(o.x, -o.y), lin, trans)
         + tap(uv + vec2<f32>(-o.x, o.y), lin, trans)
@@ -48,6 +59,19 @@ fn fs_sep(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let trans = P(1).w > 0.5;
     var acc = tap(uv, lin, trans);
     var wsum = 1.0;
+    if (lin) {
+        // One tap per texel: pairing taps through the bilinear filter would blend gamma values.
+        for (var i = 1; i <= n; i++) {
+            let w = kweight(f32(i), box_mode, s);
+            acc += (tap(uv + stp * f32(i), true, trans) + tap(uv - stp * f32(i), true, trans)) * w;
+            wsum += 2.0 * w;
+        }
+        var c = acc / wsum;
+        if (gout) {
+            c = srgb_pm(c);
+        }
+        return c;
+    }
     for (var i = 1; i <= n; i += 2) {
         let w0 = kweight(f32(i), box_mode, s);
         var w1 = 0.0;

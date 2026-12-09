@@ -129,14 +129,26 @@ mod tests {
         }
     }
 
+    /// Every parameter the passes multiply by `PassCtx::scale` is labelled px for the UI and Claude.
     #[test]
     fn pixel_params_say_so() {
-        for d in registry::all().iter().filter(|d| d.id.starts_with("razor.") && super::implemented().0.contains(&d.id)) {
-            for p in &d.params {
-                if ["radius", "length", "distance", "softness", "size", "choke"].contains(&p.name) && d.id != "razor.stylize.grain" {
-                    assert_eq!(p.unit, "px", "{}.{} is in pixels", d.id, p.name);
-                }
-            }
+        let scaled = [
+            ("razor.blur.gaussian", "radius"),
+            ("razor.blur.box", "radius"),
+            ("razor.blur.directional", "length"),
+            ("razor.sharpen.unsharp_mask", "radius"),
+            ("razor.stylize.glow", "radius"),
+            ("razor.stylize.drop_shadow", "distance"),
+            ("razor.stylize.drop_shadow", "softness"),
+            ("razor.stylize.grain", "size"),
+            ("razor.stylize.mosaic", "size"),
+            ("razor.key.chroma", "choke"),
+            ("razor.gen.noise", "scale"),
+            ("razor.gen.checkerboard", "size"),
+        ];
+        for (id, name) in scaled {
+            let d = registry::get(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(d.param_desc(name).unwrap_or_else(|| panic!("{id}.{name}")).unit, "px", "{id}.{name} is in pixels");
         }
     }
 }

@@ -170,7 +170,7 @@ impl VideoPass for DistortFx {
             ids::MIRROR => {
                 let c = p.v2("center");
                 let a = p.f("angle").to_radians();
-                kit.draw(ctx.encoder, Prog::Mirror, output, input, input, Samp::Linear, &[[c[0] * w, c[1] * h, a.cos(), a.sin()]]);
+                kit.draw(ctx.encoder, Prog::Mirror, output, input, input, Samp::Mirror, &[[c[0] * w, c[1] * h, a.cos(), a.sin()]]);
             }
             ids::LENS_DISTORTION => {
                 let amount = (p.f("curvature") / 100.0).clamp(-1.0, 1.0);

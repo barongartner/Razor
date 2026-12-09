@@ -98,29 +98,33 @@ fn fs_push(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return push_at(uv_at(pos), P(1).xy, P(1).z, P(1).w > 0.5);
 }
 
-// Push with motion blur along the move. P(1): direction (uv), eased progress, blur span (uv)
+// Push with motion blur along the move: first of two passes (the second is fs_line along the
+// same direction). Taps are evenly spaced, not jittered, so neighbouring pixels read
+// neighbouring texels and the texture cache keeps up.
+// P(1): direction (uv), eased progress, blur span (uv); P(2): taps, linear output
 @fragment
 fn fs_whip(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
     let m = P(1).xy;
     let e = P(1).z;
     let span = P(1).w;
-    if (span < 0.0005) {
-        return push_at(uv, m, e, false);
-    }
-    let n = 32;
-    let j = hashp(pos.xy, 77u);
+    let n = max(i32(P(2).x), 1);
     var acc = vec4<f32>(0.0);
     for (var i = 0; i < n; i++) {
-        let t = (f32(i) + j) / f32(n) - 0.5;
+        let t = (f32(i) + 0.5) / f32(n) - 0.5;
         acc += lin_pm(push_at(uv + m * span * t, m, e, false));
     }
-    return srgb_pm(acc / f32(n));
+    let c = acc / f32(n);
+    if (P(2).y > 0.5) {
+        return c;
+    }
+    return srgb_pm(c);
 }
 
-// One side of the zoom transition, scaled about the center with a zoom blur. Sampled with a
-// mirror sampler so shrinking shows mirrored tiles instead of empty edges.
-// P(1): center uv (xy), scale, blur (fraction of the ray); P(2): side (0 from, 1 to)
+// One side of the zoom transition, scaled about the center, with the first pass of a zoom
+// blur (fs_radial finishes it). Sampled with a mirror sampler so shrinking shows mirrored
+// tiles instead of empty edges.
+// P(1): center uv (xy), scale, blur (fraction of the ray); P(2): side (0 from, 1 to), taps, linear output
 @fragment
 fn fs_zoom(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
@@ -128,11 +132,10 @@ fn fs_zoom(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let s = P(1).z;
     let blur = P(1).w;
     let to_side = P(2).x > 0.5;
-    let n = 16;
-    let j = hashp(pos.xy, 31u);
+    let n = max(i32(P(2).y), 1);
     var acc = vec4<f32>(0.0);
     for (var i = 0; i < n; i++) {
-        let t = (f32(i) + j) / f32(n);
+        let t = (f32(i) + 0.5) / f32(n);
         let q = c + (uv - c) / s * (1.0 - blur * t);
         var v: vec4<f32>;
         if (to_side) {
@@ -142,7 +145,11 @@ fn fs_zoom(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         acc += lin_pm(v);
     }
-    return srgb_pm(acc / f32(n));
+    let col = acc / f32(n);
+    if (P(2).z > 0.5) {
+        return col;
+    }
+    return srgb_pm(col);
 }
 
 // P(1): softness, invert (dark first)
