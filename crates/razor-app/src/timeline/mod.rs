@@ -1555,6 +1555,9 @@ impl TimelineView {
                     // A ripple moves everything after the edit, so the partner follows whatever its
                     // own edge (an L or J cut): left behind, its track would slip out of sync.
                     Live::Trim { mode: TrimMode::Ripple, .. } => true,
+                    // Slip and slide change where the picture sits against its media; the sound has
+                    // to make the same move or it drifts, split edit or not.
+                    Live::Slip | Live::Slide => true,
                     Live::Trim { edge: Edge::Head, .. } | Live::Stretch { edge: Edge::Head } => o.start == it.start,
                     Live::Trim { edge: Edge::Tail, .. } | Live::Stretch { edge: Edge::Tail } => o.end() == it.end(),
                     _ => o.start == it.start && o.end() == it.end(),
@@ -2200,9 +2203,18 @@ fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], ra
             Some(-d)
         }
         Live::Slide => {
-            let d = p.slide(seq, main, raw).ok()?;
+            let mut d = p.slide(seq, main, raw).ok()?;
+            let mut done = vec![main];
             for id in &items[1..] {
-                let _ = p.slide(seq, *id, d);
+                let got = p.slide(seq, *id, d).ok()?;
+                if got != d {
+                    // A partner had less room: pull the ones already moved back to match.
+                    for prev in &done {
+                        p.slide(seq, *prev, got - d).ok()?;
+                    }
+                    d = got;
+                }
+                done.push(*id);
             }
             Some(d)
         }
