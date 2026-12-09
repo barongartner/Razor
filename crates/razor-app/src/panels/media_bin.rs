@@ -762,7 +762,7 @@ impl MediaBin {
                 style::paint_icon(&p, Rect::from_center_size(pos2(x + 15.0, rect.center().y), vec2(12.0, 12.0)), glyph, style::dim(ui));
                 let renaming = self.renaming_media.as_ref().map(|(id, _)| *id == m.id).unwrap_or(false);
                 if renaming {
-                    let tr = Rect::from_min_size(pos2(x + 24.0, rect.top() + 1.0), vec2(name_w - 28.0, row_h - 2.0));
+                    let tr = Rect::from_min_size(pos2(x + 26.0, rect.top() + 1.0), vec2(name_w - 30.0, row_h - 2.0));
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(tr).id_salt(("rename_media", m.id)));
                     let buf = &mut self.renaming_media.as_mut().unwrap().1;
                     let te = child.add(egui::TextEdit::singleline(buf).font(style::small()).desired_width(tr.width()));
@@ -778,7 +778,7 @@ impl MediaBin {
                 } else {
                     let col = if m.offline { style::BAD } else { style::text(ui) };
                     let g = p.layout_no_wrap(m.name.clone(), style::small(), col);
-                    p.with_clip_rect(Rect::from_min_size(pos2(x, rect.top()), vec2(name_w - 4.0, row_h))).galley(pos2(x + 24.0, rect.center().y - g.size().y / 2.0), g, col);
+                    p.with_clip_rect(Rect::from_min_size(pos2(x, rect.top()), vec2(name_w - 4.0, row_h))).galley(pos2(x + 26.0, rect.center().y - g.size().y / 2.0), g, col);
                 }
                 x += name_w;
                 let res = m.info.display_size().map(|(a, b)| format!("{a}x{b}")).unwrap_or_default();
