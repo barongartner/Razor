@@ -15,7 +15,7 @@
 # F:\Space\Razor\Build\helper-deploy.log.
 #
 # On the helper:
-#   ~/razor/src       source mirror (Cargo.toml, Cargo.lock, crates/, vendor/)
+#   ~/razor/src       source mirror (Cargo.toml, Cargo.lock, crates/, vendor/, assets/fonts/, helper/)
 #   ~/razor/target    cargo target dir
 #   ~/razor/bin       razor-cli, razor-cli.version
 #   ~/razor/smoke     smoke test outputs (test-frame.png, demo-*.png)
@@ -73,7 +73,7 @@ if running; then echo "deploy.sh: a deploy is already running on the helper; use
 
 if [ "$mode" = deploy ]; then
   manifest="$(mktemp)"
-  ( cd "$ROOT" && git ls-files -co --exclude-standard -- Cargo.toml Cargo.lock crates vendor | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done ) > "$manifest"
+  ( cd "$ROOT" && git ls-files -co --exclude-standard -- Cargo.toml Cargo.lock crates vendor assets/fonts helper | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done ) > "$manifest"
   echo "--- sending $(wc -l < "$manifest") files"
   ( cd "$ROOT" && tar -cf - -T "$manifest" ) | r 'mkdir -p ~/razor/src && tar -C ~/razor/src -xf -'
   r 'cat > ~/razor/src/.manifest' < "$manifest"
@@ -122,7 +122,7 @@ if [ "$mode" = setup ]; then echo "== setup done"; exit 0; fi
 cd ~/razor/src
 if [ -f .manifest ]; then
   have="$(mktemp)"; want="$(mktemp)"
-  find Cargo.toml Cargo.lock crates vendor -type f 2>/dev/null | LC_ALL=C sort > "$have"
+  find Cargo.toml Cargo.lock crates vendor assets/fonts helper -type f 2>/dev/null | LC_ALL=C sort > "$have"
   LC_ALL=C sort .manifest > "$want"
   LC_ALL=C comm -23 "$have" "$want" | while IFS= read -r f; do echo "removing stale $f"; rm -f -- "$f"; done
   rm -f "$have" "$want"
