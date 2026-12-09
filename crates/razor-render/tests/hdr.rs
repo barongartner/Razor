@@ -11,6 +11,13 @@
 //! Writes `F:\Space\Razor\TestMedia\render\hdr\Frame At Ns GPU.png` and a sheet per frame
 //! (GPU | proof on top, the difference x16 and the CPU reference difference x64 below). Look
 //! at them. Skips when the clip isn't there.
+//!
+//! `synthetic_hlg_through_the_upload_path` runs anywhere: an HLG BT.2020 frame built here from
+//! known signal values (black, grays, reference white, peak, primaries, skin), checked the
+//! same way, and (with ffmpeg on PATH) wrapped losslessly in an HLG-tagged file so the probe,
+//! `ClipColors` and decode half runs too.
+
+mod common;
 
 use razor_colorspace::{ColorSpace, ConversionParams, to_display};
 use razor_core::{HdrMode, Project, Time};
@@ -20,7 +27,6 @@ use std::path::{Path, PathBuf};
 
 const CLIP: &str = r"F:\Space\Razor\TestMedia\hdr\iPhone HLG DV 8.4 1080p30.mov";
 const HDR: &str = r"F:\Space\Razor\TestMedia\hdr";
-const OUT: &str = r"F:\Space\Razor\TestMedia\render\hdr";
 
 /// razor-media's frame as razor-render's `CpuFrame` (field for field, no copy).
 fn cpu_frame(f: &VideoFrame) -> CpuFrame<'_> {
@@ -179,8 +185,7 @@ fn iphone_hlg_through_the_upload_path() {
         eprintln!("{CLIP} missing, skipping");
         return;
     }
-    let out_dir = PathBuf::from(OUT);
-    std::fs::create_dir_all(&out_dir).unwrap();
+    let out_dir = common::dir("hdr");
     let gpu = razor_gpu::open(None).expect("gpu");
     eprintln!("GPU: {}", gpu.describe());
     let mut r = Renderer::new(&gpu);
@@ -281,4 +286,175 @@ fn iphone_hlg_through_the_upload_path() {
     let s = stats(&px, &want);
     eprintln!("identity path vs plain decode: max {}/255", s.max);
     assert!(s.max <= 1);
+}
+
+/// Known HLG signals (non-linear BT.2020 R'G'B', 0..1) for the synthetic frame, one patch each.
+const PATCHES: [(&str, [f32; 3]); 8] = [
+    ("black", [0.0, 0.0, 0.0]),
+    ("50% gray", [0.5, 0.5, 0.5]),
+    ("reference white (75%, 203 nits)", [0.75, 0.75, 0.75]),
+    ("peak white", [1.0, 1.0, 1.0]),
+    ("BT.2020 red", [0.75, 0.0, 0.0]),
+    ("BT.2020 green", [0.0, 0.75, 0.0]),
+    ("BT.2020 blue", [0.0, 0.0, 0.75]),
+    ("skin", [0.62, 0.48, 0.40]),
+];
+const SW: u32 = 640;
+const SH: u32 = 360;
+
+/// The patch index under pixel (x, y): a 4 x 2 grid of 160 x 180 patches.
+fn patch_at(x: u32, y: u32) -> usize {
+    (y / 180 * 4 + x / 160) as usize
+}
+
+/// 10-bit limited-range BT.2020 4:2:0 code values (Y, Cb, Cr) for an R'G'B' signal.
+fn ycbcr10(rgb: [f32; 3]) -> [u16; 3] {
+    let (kr, kb) = (0.2627f32, 0.0593f32);
+    let y = kr * rgb[0] + (1.0 - kr - kb) * rgb[1] + kb * rgb[2];
+    let cb = (rgb[2] - y) / (2.0 * (1.0 - kb));
+    let cr = (rgb[0] - y) / (2.0 * (1.0 - kr));
+    [(64.0 + 876.0 * y).round() as u16, (512.0 + 896.0 * cb).round() as u16, (512.0 + 896.0 * cr).round() as u16]
+}
+
+/// The synthetic frame as yuv420p10le planes (Y, Cb, Cr back to back, as ffmpeg writes them).
+fn synthetic_hlg_frame() -> Vec<u8> {
+    let (cw, ch) = (SW / 2, SH / 2);
+    let mut out = Vec::with_capacity(((SW * SH + 2 * cw * ch) * 2) as usize);
+    for y in 0..SH {
+        for x in 0..SW {
+            out.extend(ycbcr10(PATCHES[patch_at(x, y)].1)[0].to_le_bytes());
+        }
+    }
+    for c in 1..3 {
+        for y in 0..ch {
+            for x in 0..cw {
+                out.extend(ycbcr10(PATCHES[patch_at(x * 2, y * 2)].1)[c].to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+fn yuv420p10_frame(raw: &[u8]) -> CpuFrame<'_> {
+    let (luma, chroma) = ((SW * SH * 2) as usize, (SW / 2 * SH / 2 * 2) as usize);
+    CpuFrame {
+        format: PixelFormat::Yuv420p10,
+        width: SW,
+        height: SH,
+        planes: [&raw[..luma], &raw[luma..luma + chroma], &raw[luma + chroma..luma + 2 * chroma]],
+        strides: [SW as usize * 2, SW as usize, SW as usize],
+        matrix: ColorMatrix::Bt2020,
+        full_range: false,
+        transfer: Transfer::Hlg,
+        rotation: Rotation::R0,
+    }
+}
+
+fn to8(c: [f32; 3]) -> [u8; 3] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+#[test]
+fn synthetic_hlg_through_the_upload_path() {
+    let out_dir = common::dir("hdr");
+    let gpu = razor_gpu::open(None).expect("gpu");
+    eprintln!("GPU: {}", gpu.describe());
+    let mut r = Renderer::new(&gpu);
+    let mut up = Uploader::new(&gpu);
+    let raw = synthetic_hlg_frame();
+    let f = yuv420p10_frame(&raw);
+    let hlg = razor_colorspace::conversion_for(&ColorSpace::BT2100_HLG, &ColorSpace::REC709);
+    assert_eq!(Uploader::default_conversion(&f), hlg, "untagged-primaries HLG frames default to BT.2100");
+
+    let frame = up.upload_with(&gpu, &f, &hlg).unwrap();
+    assert_eq!(frame.texture.format(), razor_gpu::FRAME_FORMAT);
+    let gpu_px = r.read_rgba8(&frame).unwrap();
+    save_png(out_dir.join("Synthetic HLG GPU.png"), SW, SH, &gpu_px).unwrap();
+
+    // Every pixel against the CPU reference (same decode, razor-colorspace's to_display).
+    let (kr, kb) = ColorMatrix::Bt2020.coeffs();
+    let cpu_px: Vec<u8> = decode_like_shader(&f, kr, kb).into_iter().flat_map(|rgb| to8(to_display(rgb, &hlg)).into_iter().chain([255u8])).collect();
+    let s = stats(&gpu_px, &cpu_px);
+    eprintln!("synthetic HLG: GPU vs CPU to_display: max {}/255, mean {:.4}", s.max, s.mean);
+    assert!(s.max < 2, "GPU drifts from to_display by {}/255", s.max);
+
+    // Patch centers against the known signals (before quantizing to 10 bits).
+    let mut got = Vec::new();
+    for (i, (name, sig)) in PATCHES.iter().enumerate() {
+        let (x, y) = ((i as u32 % 4) * 160 + 80, (i as u32 / 4) * 180 + 90);
+        let o = ((y * SW + x) * 4) as usize;
+        let px = [gpu_px[o], gpu_px[o + 1], gpu_px[o + 2]];
+        let want = to8(to_display(*sig, &hlg));
+        eprintln!("{name}: HLG {sig:?} -> GPU {px:?}, to_display {want:?}");
+        for c in 0..3 {
+            assert!((px[c] as i32 - want[c] as i32).abs() <= 2, "{name}: GPU {px:?} vs {want:?}");
+        }
+        got.push(px);
+    }
+    let neutral = |p: [u8; 3]| p.iter().max().unwrap() - p.iter().min().unwrap() <= 1;
+    // Black stays black; grays stay neutral and keep their order.
+    assert!(got[0].iter().all(|&c| c <= 1), "black: {:?}", got[0]);
+    for i in 1..4 {
+        assert!(neutral(got[i]), "{}: {:?} is not neutral", PATCHES[i].0, got[i]);
+        assert!(got[i][1] > got[i - 1][1], "{} is not brighter than {}", PATCHES[i].0, PATCHES[i - 1].0);
+    }
+    // BT.2408: HDR reference white sits a little under SDR white (about 90%), the 1000 nit
+    // peak at white.
+    assert!((200..=240).contains(&got[2][1]), "reference white: {:?}", got[2]);
+    assert!(got[3][1] >= 250, "peak: {:?}", got[3]);
+    // Primaries keep their hue: the right channel dominates.
+    for (i, c) in [(4, 0), (5, 1), (6, 2)] {
+        let p = got[i];
+        assert!((0..3).filter(|&k| k != c).all(|k| p[c] > p[k] + 60), "{}: {p:?}", PATCHES[i].0);
+    }
+    // Skin stays warm: R > G > B.
+    assert!(got[7][0] > got[7][1] && got[7][1] > got[7][2], "skin: {:?}", got[7]);
+
+    // The identity path decodes without touching the color.
+    let plain = up.upload_with(&gpu, &f, &ConversionParams::identity()).unwrap();
+    let px = r.read_rgba8(&plain).unwrap();
+    let want: Vec<u8> = decode_like_shader(&f, kr, kb).into_iter().flat_map(|c| to8(c).into_iter().chain([255u8])).collect();
+    assert!(stats(&px, &want).max <= 1, "identity path changed the pixels");
+
+    // The same frame as an HLG-tagged file (FFV1, lossless): probe, project, ClipColors and
+    // razor-media's decode must end on the same uniforms and samples.
+    if !common::have_ffmpeg() {
+        eprintln!("ffmpeg not on PATH: skipping the file half");
+        return;
+    }
+    let yuv = out_dir.join("Synthetic HLG.yuv");
+    let mkv = out_dir.join("Synthetic HLG.mkv");
+    std::fs::write(&yuv, &raw).unwrap();
+    #[rustfmt::skip]
+    common::ffmpeg(&[
+        "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "640x360", "-r", "30",
+        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-color_range", "tv",
+        "-i", yuv.to_str().unwrap(), "-c:v", "ffv1", "-frames:v", "1", mkv.to_str().unwrap(),
+    ]);
+    let info = razor_media::probe(&mkv).unwrap();
+    let mut project = Project::new("hdr");
+    let seq = project.active_sequence.unwrap();
+    let media = project.import_media(mkv.to_str().unwrap(), info, None).unwrap();
+    let mut colors = ClipColors::new();
+    let params = colors.params(&project, seq, media, false);
+    assert_eq!(params, hlg, "the tags read as BT.2100 HLG");
+    assert!(colors.params(&project, seq, media, true).is_identity(), "proxies are never tone mapped twice");
+    project.set_media_hdr_mode(&[media], HdrMode::Clip).unwrap();
+    project.revision += 1;
+    assert_eq!(colors.params(&project, seq, media, false).mode[1], razor_colorspace::params::curve::CLIP);
+
+    let mut dec = VideoDecoder::open(&mkv, &DecoderOptions { hw: HwDecode::Off, threads: 1, ..Default::default() }).unwrap();
+    let vf = dec.next_frame().unwrap().expect("a frame");
+    assert_eq!(vf.color.transfer, razor_media::Transfer::Hlg);
+    let df = cpu_frame(&vf);
+    assert_eq!((df.format, df.width, df.height, df.matrix, df.full_range), (f.format, SW, SH, ColorMatrix::Bt2020, false));
+    for p in 0..3 {
+        let (pw, ph) = f.format.plane_size(p, SW, SH);
+        let row = pw as usize * 2;
+        for y in 0..ph as usize {
+            assert_eq!(&df.planes[p][y * df.strides[p]..y * df.strides[p] + row], &f.planes[p][y * f.strides[p]..y * f.strides[p] + row], "plane {p} row {y}");
+        }
+    }
+    let file_px = r.read_rgba8(&up.upload_with(&gpu, &df, &params).unwrap()).unwrap();
+    assert_eq!(stats(&file_px, &gpu_px).max, 0, "decoded file and synthetic planes upload the same");
 }
