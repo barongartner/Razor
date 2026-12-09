@@ -93,6 +93,9 @@ fn main() {
     let quick = std::env::args().any(|a| a == "--quick");
     let n_frames = if quick { 2000 } else { 20000 };
     let n_edits = if quick { 40 } else { 200 };
+    // Timing each op alone needs a copy of the project per sample, which churns the heap and
+    // slows everything after it; `--no-op-alone` leaves it out.
+    let op_alone = !std::env::args().any(|a| a == "--no-op-alone");
 
     let d = demo(DemoKind::Long);
     let seq = d.sequence;
@@ -156,21 +159,27 @@ fn main() {
     // Edits: apply inside History (begin, op, commit), then undo, redo, undo back to base.
     let mut p = base.clone();
     let mut h = History::default();
-    for (name, f) in edits() {
+    let mut list = edits();
+    if std::env::args().any(|a| a == "--reverse") {
+        list.reverse();
+    }
+    for (name, f) in list {
         let (mut op_only, mut commit, mut undo, mut redo) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut r = Lcg(0xBEEF ^ name.len() as u64);
         for _ in 0..n_edits {
             // The op alone, on a scratch copy (copy not timed).
-            let mut scratch = p.clone();
-            let mut r2 = Lcg(r.0);
-            let s = Instant::now();
-            let ok = f(&mut scratch, seq, &mut r2).is_ok();
-            op_only.push(s.elapsed());
-            drop(scratch);
+            let mut ok = true;
+            if op_alone {
+                let mut scratch = p.clone();
+                let mut r2 = Lcg(r.0);
+                let s = Instant::now();
+                ok = f(&mut scratch, seq, &mut r2).is_ok();
+                op_only.push(s.elapsed());
+            }
             let s = Instant::now();
             let res = h.apply(name, &mut p, |p| f(p, seq, &mut r));
             commit.push(s.elapsed());
-            assert_eq!(res.is_ok(), ok, "{name}");
+            assert!(!op_alone || res.is_ok() == ok, "{name}");
             if res.is_err() {
                 continue;
             }
@@ -183,6 +192,9 @@ fn main() {
             h.undo(&mut p);
         }
         for (k, v) in [("op", op_only), ("op+commit", commit), ("undo", undo), ("redo", redo)] {
+            if v.is_empty() {
+                continue;
+            }
             let st = us(&format!("{name}: {k}"), &v);
             print(&st, "us");
             report.add(st);
