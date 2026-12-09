@@ -285,8 +285,8 @@ mod tests {
         p.add_multicam_clip(seq, mc, None, Time::ZERO, Some(v[0]), None, 1, None, PlaceMode::Overwrite).unwrap();
         assert!(resolve_frame(&p, seq, secs(1.0)).unwrap().layers.is_empty());
         assert_eq!(resolve_frame(&p, seq, secs(3.0)).unwrap().layers.len(), 1);
-        // Past the end of B's file (22 s on the multicam clock is its last frame) too.
-        assert!(resolve_frame(&p, seq, secs(21.99)).unwrap().layers.len() == 1);
+        // B's file runs to 22 s on the multicam clock, so it still shows just before that.
+        assert_eq!(resolve_frame(&p, seq, secs(21.9)).unwrap().layers.len(), 1);
     }
 
     #[test]

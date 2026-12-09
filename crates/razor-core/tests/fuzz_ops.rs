@@ -389,7 +389,7 @@ fn run_op(p: &mut Project, w: &World, r: &mut Lcg, op: &str) -> EditResult<()> {
     }
 }
 
-fn run_seed(seed: u64, steps: usize) -> (usize, usize) {
+fn run_seed(seed: u64, steps: usize, tally: &mut std::collections::BTreeMap<&'static str, (usize, usize)>) -> (usize, usize) {
     let (mut p, w) = setup();
     let mut h = History::default();
     let mut r = Lcg(seed);
@@ -404,10 +404,15 @@ fn run_seed(seed: u64, steps: usize) -> (usize, usize) {
             panic!("seed {seed} step {step} op {op} ({res:?}) broke the project:\n{}", errs.join("\n"));
         }
         let changed = norm(&p) != norm(&before);
+        let e = tally.entry(op).or_default();
         match &res {
-            Ok(_) => ok += 1,
+            Ok(_) => {
+                ok += 1;
+                e.0 += 1;
+            }
             Err(_) => {
                 refused += 1;
+                e.1 += 1;
                 assert!(!changed, "seed {seed} step {step} op {op}: failed ({res:?}) but changed the project");
             }
         }
@@ -434,12 +439,19 @@ fn run_seed(seed: u64, steps: usize) -> (usize, usize) {
 #[test]
 fn random_edits_keep_the_project_valid() {
     let mut total = (0, 0);
+    let mut tally = std::collections::BTreeMap::new();
     for seed in [1u64, 7, 42, 2026, 31337] {
-        let (ok, refused) = run_seed(seed, 400);
+        let (ok, refused) = run_seed(seed, 400, &mut tally);
         total.0 += ok;
         total.1 += refused;
     }
-    // The ops really ran: most succeed, some are refused (no neighbour to roll with, etc.).
-    assert!(total.0 > 800, "only {} of 2000 edits went through", total.0);
     eprintln!("fuzz: {} edits applied, {} refused", total.0, total.1);
+    for (op, (ok, no)) in &tally {
+        eprintln!("  {op:<14} {ok:>4} applied {no:>4} refused");
+    }
+    // The ops really ran: most succeed, and every kind of edit went through at least once.
+    assert!(total.0 > 800, "only {} of 2000 edits went through", total.0);
+    for op in OPS {
+        assert!(tally.get(op).map(|t| t.0).unwrap_or(0) > 0, "{op} never went through");
+    }
 }
