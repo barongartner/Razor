@@ -98,7 +98,8 @@ jobs:
           dumpbin=$(cygpath -u "$dumpbin")
           echo "dumpbin: $dumpbin"
           # No .rsrc section means build.rs could not run rc.exe: no icon, no version info.
-          "$dumpbin" -nologo -headers "$out/Razor.exe" | grep -q '\.rsrc' || { echo "::error::Razor.exe has no resources (icon, version)"; exit 1; }
+          "$dumpbin" -nologo -headers "$out/Razor.exe" > "$RUNNER_TEMP/headers.txt"
+          grep -q '\.rsrc' "$RUNNER_TEMP/headers.txt" || { echo "::error::Razor.exe has no resources (icon, version)"; exit 1; }
           deps() { "$dumpbin" -nologo -dependents "$1" | tr -d '\r' | sed -n 's/^ \{4\}\([^ ].*\.[dD][lL][lL]\)$/\1/p'; }
           queue=("$out"/*.exe); declare -A seen=(); missing=()
           while [ ${#queue[@]} -gt 0 ]; do
