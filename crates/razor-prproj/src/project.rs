@@ -460,6 +460,7 @@ impl<'a> Ctx<'a> {
             analysis: Default::default(),
             offline,
             markers: Vec::new(),
+            audio_role: None,
         });
         self.r.counts.media += 1;
         if offline {

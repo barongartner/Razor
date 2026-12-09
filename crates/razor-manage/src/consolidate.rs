@@ -1415,6 +1415,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         };
         let piece = Probe { info: info(6.0, &[1]), format_start: Time::ZERO, format_name: "mov".into(), streams: vec![] };
         let a = trim_args(&m, &piece, TimeRange::new(secs(5.0), secs(7.0)), secs(4.0), Intermediate::ProRes422Hq, "in.mp4", Some("01:00:05:00"));
