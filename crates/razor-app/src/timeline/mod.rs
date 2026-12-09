@@ -1119,13 +1119,13 @@ impl TimelineView {
                     *last_raw = Some(raw);
                     let seq = cx.seq;
                     if let Some(s) = cx.project.sequence_mut(seq) {
-                        s.clone_from(base);
+                        edit::restore_live(s, base, items);
                     }
                     let r = apply_live(&mut cx.project, seq, *kind, items, raw, *start0, *dur0, *gap_before);
                     *applied = r.unwrap_or(Time::ZERO);
                     if r.is_none() {
                         if let Some(s) = cx.project.sequence_mut(seq) {
-                            s.clone_from(base);
+                            edit::restore_live(s, base, items);
                         }
                     }
                 }
