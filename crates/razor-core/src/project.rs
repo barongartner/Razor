@@ -103,6 +103,10 @@ pub struct Project {
     pub title_styles: Vec<(String, TextStyle)>,
     #[serde(default)]
     pub subclips: Vec<Subclip>,
+    /// Fields from the file this build doesn't know (a newer build added them), written back
+    /// on save so they survive a round trip through this build. Filled by `load_robust`.
+    #[serde(skip)]
+    pub unknown: crate::load::UnknownFields,
 }
 
 impl Project {
@@ -121,6 +125,7 @@ impl Project {
             active_sequence: None,
             title_styles: Vec::new(),
             subclips: Vec::new(),
+            unknown: Default::default(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);
@@ -197,9 +202,17 @@ impl Project {
         }
     }
 
+    /// The project file's JSON, with any fields kept from a newer build (`unknown`) put back.
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("project serializes")
+        if self.unknown.is_empty() {
+            return serde_json::to_string_pretty(self).expect("project serializes");
+        }
+        let mut v = serde_json::to_value(self).expect("project serializes");
+        self.unknown.merge_into(&mut v);
+        serde_json::to_string_pretty(&v).expect("project serializes")
     }
+    /// Strict load: any problem is an error. Opening files the user picked goes through
+    /// `open` / `load_robust` instead, which keep what they can and report the rest.
     pub fn from_json(s: &str) -> Result<Project, serde_json::Error> {
         serde_json::from_str(s)
     }
@@ -225,6 +238,7 @@ impl Project {
         }
         crate::atomic::write_atomic(path, self.to_json().as_bytes(), opts)
     }
+    /// Strict load of a file. See `open` for the robust one (backup fallback, repair, report).
     pub fn load(path: &Path) -> std::io::Result<Project> {
         let s = std::fs::read_to_string(path)?;
         Project::from_json(&s).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))

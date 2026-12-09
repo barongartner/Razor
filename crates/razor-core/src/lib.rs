@@ -18,6 +18,8 @@
 //! - `validate`: project invariants
 //! - `versions`: the last N autosaves of a project in a folder
 //! - `atomic`: crash-safe file replace (temp, flush, rename with retries, one `.bak`)
+//! - `migrate`: project format versions and the migrations between them
+//! - `load`: robust open (salvage broken JSON, keep unknown fields, repair, report)
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
 
@@ -26,8 +28,10 @@ pub mod graph;
 pub mod helper;
 pub mod history;
 pub mod ids;
+pub mod load;
 pub mod matte;
 pub mod media;
+pub mod migrate;
 pub mod ops;
 pub mod project;
 pub mod registry;
@@ -50,6 +54,9 @@ pub use sequence::*;
 pub use time::*;
 pub use value::*;
 pub use versions::{VersionInfo, VersionStore};
+pub use atomic::{SaveOptions, SaveOutcome};
+pub use load::{LoadError, LoadOptions, LoadReport, UnknownPolicy};
+pub use ops::RepairReport;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {
