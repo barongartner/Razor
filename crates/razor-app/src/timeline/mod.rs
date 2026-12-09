@@ -522,6 +522,7 @@ impl TimelineView {
                 continue;
             }
             let Some((buttons, name)) = cx.sequence().track(row.track).map(|t| (header_buttons(t, rect), t.name.clone())) else { continue };
+            let name_right = name_area_right(&buttons, rect);
             for (bi, b) in buttons.into_iter().enumerate() {
                 if b.rect.bottom() > reg.headers.bottom() || b.rect.top() < reg.headers.top() {
                     continue;
@@ -534,7 +535,9 @@ impl TimelineView {
                 }
             }
             // Name: double-click renames.
-            let name_rect = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - 4.0, (rect.top() + 22.0).min(rect.bottom())));
+            // It stops short of the buttons: egui gives a click to the last widget under the
+            // pointer, so a name area over them took every lock, mute, solo and eye click.
+            let name_rect = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(name_right, (rect.top() + 22.0).min(rect.bottom())));
             let name_resp = ui.interact(name_rect, id.with(("name", row.track)), Sense::click());
             if name_resp.double_clicked() {
                 self.renaming = Some((row.track, name.clone()));
@@ -1595,6 +1598,17 @@ impl TimelineView {
     }
 }
 
+/// Free time next to an item on its track: after its tail, or before its head.
+fn stretch_room(p: &Project, seq: SequenceId, id: ItemId, edge: Edge) -> Option<Time> {
+    let t = p.seq(seq).ok()?.track_of(id)?;
+    let i = t.index_of(id)?;
+    let it = &t.items[i];
+    Some(match edge {
+        Edge::Tail => t.items.get(i + 1).map(|n| n.start - it.end()).unwrap_or(Time::MAX),
+        Edge::Head => if i > 0 { it.start - t.items[i - 1].end() } else { it.start },
+    })
+}
+
 /// Apply one live drag step to the project. Returns the delta the op actually used.
 #[allow(clippy::too_many_arguments)]
 fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], raw: Time, start0: Time, dur0: Time, gap_before: Time) -> Option<Time> {
@@ -1608,13 +1622,18 @@ fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], ra
             Some(d)
         }
         Live::Stretch { edge: Edge::Tail } => {
+            // Linked clips stretch together: the one with the least room after it sets the
+            // limit, or the video would outgrow its audio and drift out of sync.
+            let room = items.iter().filter_map(|id| stretch_room(p, seq, *id, Edge::Tail)).min().unwrap_or(Time::MAX);
+            let d = raw.clamp(MIN_DURATION - dur0, room);
             for id in items {
-                p.rate_stretch(seq, *id, dur0 + raw).ok()?;
+                p.rate_stretch(seq, *id, dur0 + d).ok()?;
             }
-            Some(raw)
+            Some(d)
         }
         Live::Stretch { edge: Edge::Head } => {
-            let d = raw.clamp(-gap_before, dur0 - MIN_DURATION);
+            let room = items.iter().filter_map(|id| stretch_room(p, seq, *id, Edge::Head)).min().unwrap_or(Time::MAX).min(gap_before);
+            let d = raw.clamp(-room, dur0 - MIN_DURATION);
             for id in items {
                 p.rate_stretch(seq, *id, dur0 - d).ok()?;
             }
@@ -1658,6 +1677,11 @@ pub(crate) enum HeaderButtonKind {
     Solo,
     Lock,
     Sync,
+}
+
+/// Right edge of a track header's name area: just left of the buttons on the right.
+pub(crate) fn name_area_right(buttons: &[HeaderButton], rect: Rect) -> f32 {
+    buttons.iter().filter(|b| b.kind != HeaderButtonKind::Target).map(|b| b.rect.left() - 2.0).fold(rect.right() - 4.0, f32::min)
 }
 
 pub(crate) fn header_buttons(track: &Track, rect: Rect) -> Vec<HeaderButton> {
@@ -1774,6 +1798,37 @@ mod tests {
         let it = cx.sequence().item(ids[2]).unwrap();
         assert_eq!(it.duration, s(12.0));
         assert!((it.speed().unwrap().rate - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn track_name_area_leaves_the_buttons_clickable() {
+        let (cx, _) = setup();
+        for t in cx.sequence().tracks() {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(HEADER_W, 60.0));
+            let buttons = header_buttons(t, rect);
+            let right = name_area_right(&buttons, rect);
+            let name = Rect::from_min_max(pos2(rect.left() + 34.0, 0.0), pos2(right, 22.0));
+            for b in &buttons {
+                assert!(!name.intersects(b.rect), "the name area covers a header button");
+            }
+        }
+    }
+
+    #[test]
+    fn linked_rate_stretch_stays_in_sync() {
+        let (mut cx, ids) = setup();
+        let seq = cx.seq;
+        // Something right after the second clip's audio only: video and audio both stop there.
+        let a1 = cx.sequence().audio_tracks[0].id;
+        let m = cx.project.media[0].id;
+        cx.project.add_clip(seq, m, Some(TimeRange::at(Time::ZERO, s(2.0))), s(10.0), None, Some(a1), PlaceMode::Overwrite).unwrap();
+        cx.project.trim(seq, ids[3], Edge::Tail, s(-1.0), TrimMode::Normal).unwrap();
+        cx.project.trim(seq, ids[2], Edge::Tail, s(-1.0), TrimMode::Normal).unwrap();
+        let d = apply_live(&mut cx.project, seq, Live::Stretch { edge: Edge::Tail }, &[ids[2], ids[3]], s(3.0), s(4.0), s(5.0), Time::ZERO);
+        assert_eq!(d, Some(s(1.0)));
+        let sq = cx.sequence();
+        assert_eq!(sq.item(ids[2]).unwrap().duration, s(6.0));
+        assert_eq!(sq.item(ids[3]).unwrap().duration, s(6.0));
     }
 
     #[test]

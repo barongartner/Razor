@@ -64,7 +64,8 @@ pub struct RazorApp {
     pub focus: Focus,
     pub status: StatusLine,
     clock: Option<(Instant, Time, f64)>,
-    source_clock: Option<(Instant, Time)>,
+    /// Source monitor clock: started at, from, speed (negative plays backwards).
+    source_clock: Option<(Instant, Time, f64)>,
     play_range: Option<TimeRange>,
     pub confirm: Option<AfterConfirm>,
     pub speed_dialog: Option<SpeedDialog>,
@@ -357,11 +358,15 @@ impl RazorApp {
         }
         if self.source.playing {
             let len = self.source_len();
-            if let Some((at, from)) = self.source_clock {
-                let mut t = from + Time::from_secs(at.elapsed().as_secs_f64());
+            if let Some((at, from, speed)) = self.source_clock {
+                let mut t = from + Time::from_secs(at.elapsed().as_secs_f64() * speed);
                 let out = self.cx.source.and_then(|s| s.2).unwrap_or(len).min(len);
-                if t >= out {
+                if speed > 0.0 && t >= out {
                     t = out;
+                    self.source.playing = false;
+                    self.source_clock = None;
+                } else if speed < 0.0 && t <= Time::ZERO {
+                    t = Time::ZERO;
                     self.source.playing = false;
                     self.source_clock = None;
                 }
@@ -380,18 +385,51 @@ impl RazorApp {
     }
 
     pub fn source_toggle(&mut self) {
-        if self.cx.source.is_none() {
+        if self.source.playing {
+            self.source_shuttle(0);
+        } else {
+            self.source_play(1.0);
+        }
+    }
+
+    /// Play the source clip at a speed. Forward from the out mark (or the end) starts again at
+    /// the in mark (or the start), like the program monitor.
+    pub fn source_play(&mut self, speed: f64) {
+        let Some((_, sin, sout)) = self.cx.source else { return };
+        let len = self.source_len();
+        let out = sout.unwrap_or(len).min(len);
+        let last = out - self.cx.rate().frame_duration();
+        if speed > 0.0 && self.cx.source_time >= last.max(Time::ZERO) {
+            self.cx.source_time = sin.filter(|i| *i < out).unwrap_or(Time::ZERO);
+        }
+        self.source.playing = true;
+        self.source_clock = Some((Instant::now(), self.cx.source_time, speed));
+    }
+
+    /// J/K/L in the source monitor: each L doubles forward speed up to 8x, each J the same in
+    /// reverse, K (0) stops.
+    pub fn source_shuttle(&mut self, dir: i32) {
+        if dir == 0 {
+            self.source.playing = false;
+            self.source_clock = None;
             return;
         }
-        self.source.playing = !self.source.playing;
-        self.source_clock = self.source.playing.then(|| (Instant::now(), self.cx.source_time));
+        let cur = if self.source.playing { self.source_clock.map(|c| c.2).unwrap_or(1.0) } else { 0.0 };
+        let next = if dir > 0 {
+            if cur <= 0.0 { 1.0 } else { (cur * 2.0).min(8.0) }
+        } else if cur >= 0.0 {
+            -1.0
+        } else {
+            (cur * 2.0).max(-8.0)
+        };
+        self.source_play(next);
     }
 
     pub fn source_seek(&mut self, t: Time) {
         let len = self.source_len();
         self.cx.source_time = t.clamp(Time::ZERO, len);
-        if self.source.playing {
-            self.source_clock = Some((Instant::now(), self.cx.source_time));
+        if let Some(c) = &mut self.source_clock {
+            (c.0, c.1) = (Instant::now(), self.cx.source_time);
         }
     }
 
@@ -416,7 +454,8 @@ impl RazorApp {
                 }
                 Command::OpenSource(m) => {
                     if self.cx.source.map(|s| s.0) != Some(m) {
-                        self.cx.source = Some((m, None, None));
+                        let (i, o) = self.cx.project.source_marks(m);
+                        self.cx.source = Some((m, i, o));
                         self.cx.source_time = Time::ZERO;
                         self.source.playing = false;
                     }
@@ -458,6 +497,7 @@ impl RazorApp {
         let label = self.cx.history.undo_label().map(|s| s.to_string());
         if self.cx.history.undo(&mut self.cx.project) {
             self.cx.prune_selection();
+            self.sync_source_marks();
             self.status.set(format!("Undo {}", label.unwrap_or_default()));
         }
     }
@@ -469,6 +509,7 @@ impl RazorApp {
         let label = self.cx.history.redo_label().map(|s| s.to_string());
         if self.cx.history.redo(&mut self.cx.project) {
             self.cx.prune_selection();
+            self.sync_source_marks();
             self.status.set(format!("Redo {}", label.unwrap_or_default()));
         }
     }
