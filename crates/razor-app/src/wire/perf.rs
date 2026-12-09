@@ -1,7 +1,8 @@
 //! The UI benchmark behind `RAZOR_SHOT_PERF=<folder of clips>` (see `script.rs`): imports the
 //! clips, builds a 200 item timeline on 10 tracks (5 video, 5 audio, linked pairs) through one
-//! History edit, waits for thumbnails and waveforms, then zooms, pans, scrubs and plays and
-//! reports p50, p95 and max frame times per phase.
+//! History edit, waits for thumbnails and waveforms, then zooms, pans, scrubs, plays, drags a
+//! linked clip and ripple trims (both live edits, a new revision every frame) and reports p50,
+//! p95 and max frame times per phase.
 //!
 //! Make the clips with `bash crates/razor-app/bench/make-clips.sh <folder>`.
 //!
@@ -15,6 +16,7 @@
 
 use crate::app::RazorApp;
 use eframe::egui;
+use crate::timeline::script::{Script, ScriptKind};
 use razor_core::{ops, Time, TimeRange, TrackKind};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -29,16 +31,20 @@ enum Phase {
     Pan,
     Scrub,
     Play,
+    Drag,
+    Trim,
 }
 
 impl Phase {
-    const ALL: [Phase; 4] = [Phase::Zoom, Phase::Pan, Phase::Scrub, Phase::Play];
+    const ALL: [Phase; 6] = [Phase::Zoom, Phase::Pan, Phase::Scrub, Phase::Play, Phase::Drag, Phase::Trim];
     fn name(self) -> &'static str {
         match self {
             Phase::Zoom => "zoom (fit to frame level and back)",
             Phase::Pan => "pan (zoomed in, whole sequence)",
             Phase::Scrub => "scrub (seek every frame)",
             Phase::Play => "play (1x)",
+            Phase::Drag => "drag a linked clip (snapping)",
+            Phase::Trim => "live ripple trim",
         }
     }
 }
@@ -151,6 +157,7 @@ impl Bench {
                     if p == Phase::Play {
                         app.pause();
                     }
+                    app.timeline.script = None;
                     self.state = State::Run { phase: phase + 1, frame: 0 };
                 } else {
                     drive(app, p, frame as f64 / self.frames as f64, frame);
@@ -268,6 +275,16 @@ fn drive(app: &mut RazorApp, p: Phase, k: f64, frame: u32) {
                 app.timeline.scroll = 0.0;
                 app.seek(Time::ZERO);
                 app.play(1.0);
+            }
+        }
+        // The timeline's own scripted drags, through the same code as the mouse.
+        Phase::Drag | Phase::Trim => {
+            if frame == 0 {
+                app.timeline.pps = fit * 3.0;
+                app.timeline.scroll = 0.0;
+                let kind = if p == Phase::Drag { ScriptKind::Move } else { ScriptKind::Trim };
+                let total = std::env::var("RAZOR_SHOT_PERF_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(240u32).max(10);
+                app.timeline.script = Some(Script::new(kind, total, false));
             }
         }
     }
