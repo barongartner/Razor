@@ -1519,6 +1519,17 @@ impl TimelineView {
     }
 }
 
+/// Free time next to an item on its track: after its tail, or before its head.
+fn stretch_room(p: &Project, seq: SequenceId, id: ItemId, edge: Edge) -> Option<Time> {
+    let t = p.seq(seq).ok()?.track_of(id)?;
+    let i = t.index_of(id)?;
+    let it = &t.items[i];
+    Some(match edge {
+        Edge::Tail => t.items.get(i + 1).map(|n| n.start - it.end()).unwrap_or(Time::MAX),
+        Edge::Head => if i > 0 { it.start - t.items[i - 1].end() } else { it.start },
+    })
+}
+
 /// Apply one live drag step to the project. Returns the delta the op actually used.
 #[allow(clippy::too_many_arguments)]
 fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], raw: Time, start0: Time, dur0: Time, gap_before: Time) -> Option<Time> {
@@ -1532,13 +1543,18 @@ fn apply_live(p: &mut Project, seq: SequenceId, kind: Live, items: &[ItemId], ra
             Some(d)
         }
         Live::Stretch { edge: Edge::Tail } => {
+            // Linked clips stretch together: the one with the least room after it sets the
+            // limit, or the video would outgrow its audio and drift out of sync.
+            let room = items.iter().filter_map(|id| stretch_room(p, seq, *id, Edge::Tail)).min().unwrap_or(Time::MAX);
+            let d = raw.clamp(MIN_DURATION - dur0, room);
             for id in items {
-                p.rate_stretch(seq, *id, dur0 + raw).ok()?;
+                p.rate_stretch(seq, *id, dur0 + d).ok()?;
             }
-            Some(raw)
+            Some(d)
         }
         Live::Stretch { edge: Edge::Head } => {
-            let d = raw.clamp(-gap_before, dur0 - MIN_DURATION);
+            let room = items.iter().filter_map(|id| stretch_room(p, seq, *id, Edge::Head)).min().unwrap_or(Time::MAX).min(gap_before);
+            let d = raw.clamp(-room, dur0 - MIN_DURATION);
             for id in items {
                 p.rate_stretch(seq, *id, dur0 - d).ok()?;
             }
@@ -1698,6 +1714,23 @@ mod tests {
         let it = cx.sequence().item(ids[2]).unwrap();
         assert_eq!(it.duration, s(12.0));
         assert!((it.speed().unwrap().rate - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn linked_rate_stretch_stays_in_sync() {
+        let (mut cx, ids) = setup();
+        let seq = cx.seq;
+        // Something right after the second clip's audio only: video and audio both stop there.
+        let a1 = cx.sequence().audio_tracks[0].id;
+        let m = cx.project.media[0].id;
+        cx.project.add_clip(seq, m, Some(TimeRange::at(Time::ZERO, s(2.0))), s(10.0), None, Some(a1), PlaceMode::Overwrite).unwrap();
+        cx.project.trim(seq, ids[3], Edge::Tail, s(-1.0), TrimMode::Normal).unwrap();
+        cx.project.trim(seq, ids[2], Edge::Tail, s(-1.0), TrimMode::Normal).unwrap();
+        let d = apply_live(&mut cx.project, seq, Live::Stretch { edge: Edge::Tail }, &[ids[2], ids[3]], s(3.0), s(4.0), s(5.0), Time::ZERO);
+        assert_eq!(d, Some(s(1.0)));
+        let sq = cx.sequence();
+        assert_eq!(sq.item(ids[2]).unwrap().duration, s(6.0));
+        assert_eq!(sq.item(ids[3]).unwrap().duration, s(6.0));
     }
 
     #[test]
