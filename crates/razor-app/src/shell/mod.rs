@@ -11,6 +11,7 @@ pub mod menus;
 pub mod pages;
 pub mod paths;
 pub mod project_io;
+pub mod sequences;
 pub mod shot;
 pub mod status;
 pub mod widgets;

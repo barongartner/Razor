@@ -158,7 +158,12 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
     let sel_items: Vec<_> = sel.iter().filter_map(|id| seq.item(*id)).collect();
     match name {
         "File" => {
-            b.act(Action::NewProject, true);
+            b.sub("New", |b| {
+                b.act_l(Action::NewProject, "Project", true);
+                b.act_l(Action::NewSequence, "Sequence", !busy);
+                b.sep();
+                b.act_l(Action::NewAdjustmentLayer, "Adjustment Layer", !busy);
+            });
             b.act_l(Action::OpenProject, "Open Project...", true);
             b.sub("Open Recent", |b| {
                 if st.recent.is_empty() {
@@ -173,6 +178,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                     b.cmd("Clear Recent", MenuCmd::ClearRecent, true);
                 }
             });
+            b.act(Action::CloseSequence, cx.project.sequences.len() > 1);
             b.sep();
             b.act(Action::Save, !busy);
             b.act(Action::SaveAs, !busy);
@@ -247,9 +253,11 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             let linked = sel_items.iter().any(|i| i.link.is_some());
             b.act_l(Action::LinkUnlink, if linked { "Unlink" } else { "Link" }, has_sel);
             let grouped = sel_items.iter().any(|i| i.group.is_some());
-            b.cmd("Group", MenuCmd::Group, sel.len() > 1);
-            b.cmd("Ungroup", MenuCmd::Ungroup, grouped);
-            b.cmd("Nest...", MenuCmd::Nest, has_sel);
+            b.act(Action::Group, sel.len() > 1);
+            b.act(Action::Ungroup, grouped);
+            b.act(Action::Nest, has_sel);
+            let nested = sel_items.iter().any(|i| matches!(i.kind, razor_core::ItemKind::Nested { .. }));
+            b.act(Action::OpenNested, nested);
             let ranged = matches!(cx.source, Some((_, Some(i), Some(o))) if o > i);
             b.cmd("Make Subclip", MenuCmd::MakeSubclip, ranged);
             b.sep();
@@ -266,6 +274,15 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.act(Action::Insert, cx.source.is_some());
             b.act(Action::Overwrite, cx.source.is_some());
+            b.act(Action::AppendEdit, cx.source.is_some());
+            b.sub("Replace With Clip", |b| {
+                b.act_l(Action::ReplaceEdit, "From Source Monitor", has_sel && cx.source.is_some());
+            });
+            b.sub("Video Options", |b| {
+                let holds = !seq.tracks().all(|t| t.items.is_empty());
+                b.act(Action::AddFrameHold, holds);
+                b.act(Action::InsertFrameHold, holds);
+            });
             b.sep();
             b.act(Action::NudgeLeft, has_sel);
             b.act(Action::NudgeRight, has_sel);
@@ -275,6 +292,8 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             }
         }
         "Sequence" => {
+            b.act_l(Action::NewSequence, "New Sequence", !busy);
+            b.sep();
             b.sub("Sequence Settings", |b| {
                 b.head("Canvas");
                 for (label, w, h) in CANVASES {
@@ -875,7 +894,10 @@ mod tests {
         let hits = search("play", &cx, &km, &st(&panels));
         assert!(hits.iter().any(|h| h.item.cmd == Some(MenuCmd::Act(Action::PlayPause))), "keyboard-only commands show");
         let hits = search("new proj", &cx, &km, &st(&panels));
-        assert_eq!(hits.first().map(|h| h.item.label.as_str()), Some("New Project"));
+        // File > New > Project.
+        assert_eq!(hits.first().and_then(|h| h.item.cmd.clone()), Some(MenuCmd::Act(Action::NewProject)));
+        let hits = search("adjustment", &cx, &km, &st(&panels));
+        assert!(hits.iter().any(|h| h.item.cmd == Some(MenuCmd::Act(Action::NewAdjustmentLayer))), "File > New > Adjustment Layer shows");
         assert!(search("   ", &cx, &km, &st(&panels)).is_empty());
     }
 }

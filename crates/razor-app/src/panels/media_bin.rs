@@ -110,6 +110,8 @@ pub struct MediaBin {
     acts: Vec<Act>,
     /// Footage search mode (dialogs/search.rs): what's on screen or said.
     footage: crate::dialogs::search::BinSearch,
+    /// Sequences and adjustment layers, listed above the media in the All view.
+    project_items: super::bin_project::ProjectItems,
 }
 
 impl Default for MediaBin {
@@ -130,6 +132,7 @@ impl Default for MediaBin {
             import: None,
             acts: Vec::new(),
             footage: Default::default(),
+            project_items: Default::default(),
         }
     }
 }
@@ -372,6 +375,10 @@ impl Panel for MediaBin {
         let mut tree_ui = ui.new_child(egui::UiBuilder::new().max_rect(tree_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_tree"));
         self.tree(&mut tree_ui, cx);
         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("bin_list"));
+        if self.folder == Folder::All && !self.footage.on {
+            let q = self.search.clone();
+            self.project_items.ui(&mut list_ui, cx, &q);
+        }
         match self.view {
             _ if self.footage.on => {
                 let q = self.search.clone();
@@ -409,6 +416,7 @@ impl Panel for MediaBin {
             }
         }
         self.apply(cx);
+        self.project_items.apply(ui, cx);
     }
 }
 

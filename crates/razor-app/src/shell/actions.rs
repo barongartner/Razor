@@ -56,8 +56,9 @@ impl RazorApp {
     fn step(&mut self, frames: i64) {
         let rate = self.cx.rate();
         if self.source_focus() {
-            let t = self.cx.source_time + Time::from_frames(frames, rate);
-            self.source_seek(t.round_frame(rate));
+            let r = self.source_rate();
+            let t = self.cx.source_time + Time::from_frames(frames, r);
+            self.source_seek(t.round_frame(r));
         } else {
             if self.cx.playing {
                 self.pause();
@@ -158,7 +159,7 @@ impl RazorApp {
             Action::MarkIn => {
                 if src {
                     if let Some((m, _, o)) = self.cx.source {
-                        let t = self.cx.source_time;
+                        let t = self.cx.source_time.floor_frame(self.source_rate());
                         self.set_source_marks("Mark In", m, Some(t), o.filter(|o| *o > t));
                     }
                 } else {
@@ -167,7 +168,7 @@ impl RazorApp {
             }
             Action::MarkOut => {
                 if src {
-                    let t = self.cx.source_time + rate.frame_duration();
+                    let t = self.cx.source_time.floor_frame(self.source_rate()) + self.source_rate().frame_duration();
                     if let Some((m, i, _)) = self.cx.source {
                         self.set_source_marks("Mark Out", m, i.filter(|i| *i < t), Some(t));
                     }
@@ -187,7 +188,7 @@ impl RazorApp {
             Action::GoToOut => {
                 if src {
                     if let Some(o) = self.cx.source.and_then(|s| s.2) {
-                        self.source_seek(o - rate.frame_duration());
+                        self.source_seek(o - self.source_rate().frame_duration());
                     }
                 } else if let Some(o) = self.cx.sequence().mark_out {
                     self.seek_reveal((o - rate.frame_duration()).max(Time::ZERO));
@@ -245,6 +246,19 @@ impl RazorApp {
                 }
             }
             Action::CloseGaps => edit::close_gaps(&mut self.cx),
+            Action::ReplaceEdit => self.replace_edit(),
+            Action::Group => self.group_selection(),
+            Action::Ungroup => self.ungroup_selection(),
+            Action::Nest => self.nest_selection(),
+            Action::OpenNested => self.open_nested(),
+            Action::AddFrameHold => self.frame_hold(false),
+            Action::InsertFrameHold => self.frame_hold(true),
+            Action::NewSequence => self.new_sequence(),
+            Action::NewAdjustmentLayer => self.new_adjustment_layer(),
+            Action::CloseSequence => {
+                let s = self.cx.seq;
+                self.close_sequence(s);
+            }
             Action::AddTitle => edit::add_title_at_playhead(&mut self.cx),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),

@@ -91,6 +91,13 @@ actions! {
     SpeedDuration => "clip.speed", "Speed / Duration...", "Editing", false;
     CloseGaps => "timeline.close_gaps", "Close Gaps on Targeted Tracks", "Editing", false;
     AddTitle => "timeline.add_title", "New Title at Playhead", "Editing", false;
+    ReplaceEdit => "edit.replace", "Replace with Clip from Source Monitor", "Editing", false;
+    Group => "clip.group", "Group", "Editing", false;
+    Ungroup => "clip.ungroup", "Ungroup", "Editing", false;
+    Nest => "timeline.nest", "Nest...", "Editing", false;
+    OpenNested => "timeline.open_nested", "Open Nested Sequence", "Editing", false;
+    AddFrameHold => "clip.add_frame_hold", "Add Frame Hold", "Editing", false;
+    InsertFrameHold => "clip.insert_frame_hold", "Insert Frame Hold Segment", "Editing", false;
     Undo => "edit.undo", "Undo", "Edit", true;
     Redo => "edit.redo", "Redo", "Edit", true;
     Cut => "edit.cut", "Cut", "Edit", false;
@@ -122,6 +129,9 @@ actions! {
     ToggleFullscreen => "view.fullscreen", "Full Screen", "View", false;
     MaximizePanel => "window.maximize_panel", "Maximize or Restore Panel", "View", false;
     NewProject => "file.new_project", "New Project", "File", false;
+    NewSequence => "file.new_sequence", "New Sequence", "File", false;
+    NewAdjustmentLayer => "file.new_adjustment_layer", "New Adjustment Layer", "File", false;
+    CloseSequence => "file.close_sequence", "Close Sequence", "File", false;
     OpenProject => "file.open", "Open Project...", "File", false;
     Save => "file.save", "Save", "File", false;
     SaveAs => "file.save_as", "Save As...", "File", false;
@@ -338,6 +348,9 @@ impl Keymap {
             (ToggleCompare, vec![k(Key::W).ctrl()]),
             (MaximizePanel, vec![k(Key::Backtick)]),
             (NewProject, vec![k(Key::N).ctrl().alt()]),
+            (NewSequence, vec![k(Key::N).ctrl()]),
+            (Group, vec![k(Key::G).ctrl()]),
+            (Ungroup, vec![k(Key::G).ctrl().shift()]),
             (OpenProject, vec![k(Key::O).ctrl()]),
             (Save, vec![k(Key::S).ctrl()]),
             (SaveAs, vec![k(Key::S).ctrl().shift()]),

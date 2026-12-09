@@ -20,17 +20,9 @@ impl RazorApp {
             MenuCmd::DeleteTrack(t) => {
                 self.cx.edit("Delete Track", |p| p.remove_track(seq, t));
             }
-            MenuCmd::Group => {
-                self.cx.edit("Group", |p| p.group_items(seq, &sel).map(|_| ()));
-            }
-            MenuCmd::Ungroup => {
-                self.cx.edit("Ungroup", |p| p.ungroup_items(seq, &sel));
-            }
-            MenuCmd::Nest => {
-                if let Some(r) = self.cx.edit("Nest", |p| p.nest_items(seq, &sel, "Nested Sequence")) {
-                    self.cx.selection.items = r.items;
-                }
-            }
+            MenuCmd::Group => self.group_selection(),
+            MenuCmd::Ungroup => self.ungroup_selection(),
+            MenuCmd::Nest => self.nest_selection(),
             MenuCmd::MakeSubclip => {
                 if let Some((m, Some(i), Some(o))) = self.cx.source {
                     let name = self.cx.project.media(m).map(|x| format!("{} Subclip", x.name)).unwrap_or_else(|| "Subclip".into());

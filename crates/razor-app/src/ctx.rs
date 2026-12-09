@@ -41,6 +41,14 @@ pub enum Command {
     EditSource { overwrite: bool },
     /// Switch page by name ("media", "edit", "color", "audio", "export").
     ShowPage(String),
+    /// Edit this sequence in the timeline (opens a tab for it). The playhead goes to `at`, or
+    /// where it was when the sequence was last shown.
+    ShowSequence { seq: SequenceId, at: Option<Time> },
+    /// Close a sequence's timeline tab (the sequence stays in the project).
+    CloseSequence(SequenceId),
+    /// Delete a sequence from the project (one undo step). Runs after the frame so nothing
+    /// drawing this frame loses the sequence it is showing.
+    DeleteSequence(SequenceId),
 }
 
 pub struct AppCtx {

@@ -14,6 +14,7 @@ pub mod geom;
 pub mod icons;
 pub mod layout;
 pub mod script;
+pub mod seq_tabs;
 pub mod snap;
 pub mod visuals;
 
@@ -268,6 +269,8 @@ pub struct TimelineView {
     /// last frame, playhead, cost) to stderr.
     trace: bool,
     trace_at: Option<std::time::Instant>,
+    /// Sequence tabs and the playhead and zoom of sequences in the background.
+    pub tabs: seq_tabs::SeqTabs,
 }
 
 impl Default for TimelineView {
@@ -316,6 +319,7 @@ impl Default for TimelineView {
             shown: Vec::new(),
             trace: std::env::var("RAZOR_TIMELINE_TRACE").map(|v| !v.is_empty() && v != "0").unwrap_or(false),
             trace_at: None,
+            tabs: Default::default(),
         }
     }
 }
@@ -601,12 +605,39 @@ impl TimelineView {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, keymap: &Keymap, vis: &mut dyn ClipVisuals) {
         let started = std::time::Instant::now();
-        let reg = Regions::new(ui.available_rect_before_wrap(), &self.chrome);
-        ui.allocate_rect(reg.all, Sense::hover());
+        let full = ui.available_rect_before_wrap();
+        let body = if self.chrome.seq_tabs {
+            let strip = Rect::from_min_max(full.min, pos2(full.right(), full.top() + seq_tabs::TABS_H));
+            let mut acts = Vec::new();
+            self.tabs.ui(ui, cx, strip, &mut acts);
+            self.actions.extend(acts);
+            Rect::from_min_max(pos2(full.left(), strip.bottom()), full.max)
+        } else {
+            full
+        };
+        let reg = Regions::new(body, &self.chrome);
+        ui.allocate_rect(full, Sense::hover());
         if self.seq_seen != Some(cx.seq) {
+            // Another sequence: keep this one's zoom for when it comes back, and show the new
+            // one as it was left (fitted the first time).
+            if let Some(old) = self.seq_seen {
+                let v = self.tabs.views.entry(old).or_insert(seq_tabs::SeqView { playhead: Time::ZERO, pps: 0.0, scroll: 0.0, scroll_y: 0.0 });
+                v.pps = self.pps;
+                v.scroll = self.scroll;
+                v.scroll_y = self.scroll_y;
+            }
             self.seq_seen = Some(cx.seq);
-            self.fit_pending = true;
-            self.fit_now = true;
+            match self.tabs.views.get(&cx.seq) {
+                Some(v) if v.pps > 0.0 && !self.chrome.fit_always && !self.chrome.follow => {
+                    self.pps = v.pps;
+                    self.scroll = v.scroll;
+                    self.scroll_y = v.scroll_y;
+                }
+                _ => {
+                    self.fit_pending = true;
+                    self.fit_now = true;
+                }
+            }
             self.drag = None;
             self.zoom_anim = None;
         }
@@ -1138,7 +1169,14 @@ impl TimelineView {
     }
 
     fn select_item(&mut self, cx: &mut AppCtx, item: ItemId, modifiers: egui::Modifiers) {
-        let group = if self.linked_selection && !modifiers.alt { cx.project.expand_linked(cx.seq, &[item]) } else { vec![item] };
+        // Linked clips and groups come along; Alt picks just the one clip (Premiere).
+        let group = if modifiers.alt {
+            vec![item]
+        } else if self.linked_selection {
+            cx.project.expand_selection(cx.seq, &[item])
+        } else {
+            cx.project.expand_grouped(cx.seq, &[item])
+        };
         cx.selection.transition = None;
         cx.selection.marker = None;
         if modifiers.shift || modifiers.ctrl || modifiers.command {
@@ -1272,8 +1310,9 @@ impl TimelineView {
         if resp.double_clicked() {
             if let Some(p) = ptr {
                 if let Hit::Item { item, .. } = self.hit(cx, &map, reg.tracks, p) {
-                    if let Some(m) = cx.sequence().item(item).and_then(|i| i.media()) {
-                        cx.commands.push(Command::OpenSource(m));
+                    let t = map.time(p.x);
+                    if let Some(c) = cx.sequence().item(item).and_then(|i| open_item(i, t)) {
+                        cx.commands.push(c);
                     }
                 }
             }
@@ -1610,7 +1649,13 @@ impl TimelineView {
             Tool::Selection | Tool::Ripple | Tool::Roll | Tool::RateStretch | Tool::Slip | Tool::Slide => match h {
                 Hit::Item { item, .. } => {
                     if self.pending_click.take() == Some(item) {
-                        cx.selection.items = if self.linked_selection && !mods.alt { cx.project.expand_linked(seq, &[item]) } else { vec![item] };
+                        cx.selection.items = if mods.alt {
+                            vec![item]
+                        } else if self.linked_selection {
+                            cx.project.expand_selection(seq, &[item])
+                        } else {
+                            cx.project.expand_grouped(seq, &[item])
+                        };
                     }
                 }
                 Hit::Empty { .. } => {
@@ -1750,11 +1795,37 @@ impl TimelineView {
                 }
             }
         });
+        ui.separator();
+        let grouped = cx.selection.items.iter().any(|i| cx.sequence().item(*i).map(|x| x.group.is_some()).unwrap_or(false));
+        act(ui, Action::Group, cx.selection.items.len() > 1, &mut acts);
+        act(ui, Action::Ungroup, grouped, &mut acts);
+        act(ui, Action::Nest, has_sel, &mut acts);
+        ui.menu_button("Replace With Clip", |ui| {
+            if ui.add_enabled(has_sel && cx.source.is_some(), egui::Button::new("From Source Monitor")).clicked() {
+                acts.push(Action::ReplaceEdit);
+                ui.close();
+            }
+        });
+        let on_media = cx.selection.items.iter().any(|i| cx.sequence().item(*i).and_then(|x| x.speed()).is_some());
+        act(ui, Action::AddFrameHold, on_media, &mut acts);
+        act(ui, Action::InsertFrameHold, on_media, &mut acts);
         if let Some(Hit::Item { item, .. }) = self.ctx_hit {
-            if let Some(m) = cx.sequence().item(item).and_then(|i| i.media()) {
+            let it = cx.sequence().item(item);
+            let nested = match it.map(|i| &i.kind) {
+                Some(ItemKind::Nested { sequence, source_in, .. }) => Some((*sequence, *source_in)),
+                _ => None,
+            };
+            if let Some(m) = it.and_then(|i| i.media()) {
                 ui.separator();
                 if ui.button("Open in Source Monitor").clicked() {
                     cx.commands.push(Command::OpenSource(m));
+                    ui.close();
+                }
+            }
+            if let Some((sequence, source_in)) = nested {
+                ui.separator();
+                if ui.button("Open Nested Sequence").clicked() {
+                    cx.commands.push(Command::ShowSequence { seq: sequence, at: Some(source_in) });
                     ui.close();
                 }
             }
@@ -2078,6 +2149,19 @@ pub(crate) enum HeaderButtonKind {
 /// Right edge of a track header's name area: just left of the buttons on the right.
 pub(crate) fn name_area_right(buttons: &[HeaderButton], rect: Rect) -> f32 {
     buttons.iter().filter(|b| b.kind != HeaderButtonKind::Target).map(|b| b.rect.left() - 2.0).fold(rect.right() - 4.0, f32::min)
+}
+
+/// What double-clicking a clip opens: a nested clip's sequence in the timeline (at the frame
+/// that was clicked), media in the source monitor.
+pub(crate) fn open_item(it: &Item, t: Time) -> Option<Command> {
+    match &it.kind {
+        ItemKind::Nested { sequence, .. } => {
+            let local = (t - it.start).clamp(Time::ZERO, it.duration);
+            let at = it.source_time(local).unwrap_or(Time::ZERO).max(Time::ZERO);
+            Some(Command::ShowSequence { seq: *sequence, at: Some(at) })
+        }
+        _ => it.media().map(Command::OpenSource),
+    }
 }
 
 pub(crate) fn header_buttons(track: &Track, rect: Rect) -> Vec<HeaderButton> {
