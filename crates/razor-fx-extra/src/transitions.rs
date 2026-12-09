@@ -107,7 +107,7 @@ pub(crate) fn sdf(shape: u32, v: [f32; 2], r: f32) -> f32 {
     match shape {
         1 => (v[0].abs() + v[1].abs() - r) * std::f32::consts::FRAC_1_SQRT_2,
         2 => {
-            let k1 = [0.809016994375f32, -0.587785252292];
+            let k1 = [0.809_017_f32, -0.587_785_24];
             let k2 = [-k1[0], k1[1]];
             let mut p = [v[0].abs(), -v[1]];
             let d1 = dot(k1, p).max(0.0) * 2.0;
@@ -248,7 +248,11 @@ impl TransitionPass for ExtraTransitions {
                 buf[1] = linear(p.color("color_a"));
                 buf[2] = linear(p.color("color_b"));
                 buf[3] = [w / h.max(1.0), 1.0, 0.0, 0.0];
-                (Prog::TLeak, 4, Samp::Linear)
+                let field = ctx.pool.get(ctx.gpu, output.width.div_ceil(4).max(1), output.height.div_ceil(4).max(1));
+                kit.draw(ctx.encoder, Prog::TLeakField, &field, a, b, Samp::Linear, &buf[..4]);
+                kit.draw3(ctx.encoder, Prog::TLeak, output, a, b, &field, Samp::Linear, &buf[..1]);
+                ctx.pool.put(field);
+                return Ok(());
             }
             ids::T_FLASH => {
                 buf[0] = [pr, pct("peak", 1.0), 0.0, 0.0];

@@ -227,9 +227,9 @@ fn light_leak(p: vec2<f32>, aspect: f32, t: f32, seed: u32, k: f32, ca: vec3<f32
         let ax = select(-0.08, aspect + 0.08, right);
         var d = q - vec2<f32>(ax, ay);
         d.y *= 0.5;
-        let rad = (0.1 + 0.12 * aspect) * k * (0.75 + 0.5 * h3);
+        let rad = (0.14 + 0.14 * aspect) * k * (0.75 + 0.5 * h3);
         let r2 = dot(d, d) / (rad * rad);
-        let amp = (0.5 + 0.5 * sin(t * (0.4 + 0.5 * h4) + h1 * TAU)) * select(1.0, 0.6, i == 2u);
+        let amp = (0.675 + 0.325 * sin(t * (0.4 + 0.5 * h4) + h1 * TAU)) * select(1.0, 0.6, i == 2u);
         let fall = exp(-r2 * 1.4) * amp;
         acc += mix(ca, cb, exp(-r2 * 5.0)) * fall;
         hot += exp(-r2 * 9.0) * amp;

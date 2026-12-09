@@ -142,15 +142,12 @@ fn fs_spin(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return srgb_pm(acc / f32(n));
 }
 
-// Light leak transition. P0 = (progress, intensity, seconds of drift, seed), P1 = color A linear,
-// P2 = color B linear, P3 = (aspect, size, unused...).
+// Light leak transition field, drawn at a quarter of the frame size. P0 = (progress, intensity,
+// seconds of drift, seed), P1 = color A linear, P2 = color B linear, P3 = (aspect, size, unused...).
 @fragment
-fn fs_tleak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = uv_at(pos);
+fn fs_tleak_field(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = P(0).x;
     let env = pow(sin(PI * p), 1.5);
-    let k = smoothstep(0.3, 0.7, p);
-    let base = mix(lin_pm(sa(uv)), lin_pm(sb(uv)), k);
     let pp = pos.xy / out_size().y;
     // A hot band of leaked light sweeps across the frame and is brightest over the cut, with
     // the edge leaks flaring around it.
@@ -162,8 +159,18 @@ fn fs_tleak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let streak = 0.75 + 0.5 * fbm(vec2<f32>(pp.x * 3.0, pp.y * 12.0), u32(P(0).w) * 7919u + 37u, 3);
     var l = light_leak(pp, asp, P(0).z, u32(P(0).w) * 7919u, P(3).y, P(1).rgb, P(2).rgb) * env;
     l += (mix(P(1).rgb, P(2).rgb, band * band) * band * 1.6 * streak + vec3<f32>(1.0, 0.95, 0.85) * pow(band, 6.0) * 1.5) * env;
-    l *= P(0).y;
-    let lc = 1.0 - exp(-l);
+    return vec4<f32>(l * P(0).y, 1.0);
+}
+
+// Light leak transition composite. C = the small leak field. P0 = (progress, intensity, unused...).
+@fragment
+fn fs_tleak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = uv_at(pos);
+    let p = P(0).x;
+    let env = pow(sin(PI * p), 1.5);
+    let k = smoothstep(0.3, 0.7, p);
+    let base = mix(lin_pm(sa(uv)), lin_pm(sb(uv)), k);
+    let lc = 1.0 - exp(-sc(uv).rgb);
     let b = base.rgb * (1.0 + env * 0.3 * P(0).y);
     let a = max(base.a, max(lc.r, max(lc.g, lc.b)));
     return srgb_pm(vec4<f32>(b + lc * (a - b), a));

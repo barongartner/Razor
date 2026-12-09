@@ -179,15 +179,22 @@ fn fs_xform(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return srgb_pm(acc / f32(n));
 }
 
-// Light leak. P0 = (seconds of drift, intensity, seed, size), P1 = color A linear,
-// P2 = color B linear, P3 = (aspect, unused...).
+// Light leak field, drawn at a quarter of the frame size (the leaks are soft, so this loses
+// nothing and saves the noise math on 15 of every 16 pixels). P0 = (seconds of drift,
+// intensity, seed, size), P1 = color A linear, P2 = color B linear, P3 = (aspect, unused...).
 @fragment
-fn fs_leak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = sa(uv_at(pos));
+fn fs_leak_field(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = pos.xy / out_size().y;
     let l = light_leak(p, P(3).x, P(0).x, u32(P(0).z) * 7919u, P(0).w, P(1).rgb, P(2).rgb) * P(0).y;
-    let lg = to_srgb(1.0 - exp(-l));
-    return screen_pm(c, lg);
+    return vec4<f32>(l, 1.0);
+}
+
+// Light leak composite: B is the small leak field; screened over the picture.
+@fragment
+fn fs_leak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = uv_at(pos);
+    let l = sb(uv).rgb;
+    return screen_pm(sa(uv), to_srgb(1.0 - exp(-l)));
 }
 
 // Lens flare. P0 = (light x px, y px, intensity, streak half length px), P1 = streak tint linear,
@@ -453,7 +460,10 @@ fn fs_edge_glow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let t = out_texel();
     let w = P(0).x;
     var m = c.a;
-    if (w > 0.25) {
+    // B (a small blurred copy) doubles as a proximity test: inside the subject or far from
+    // it, skip the 24 outline taps.
+    let near = sb(uv).a;
+    if (w > 0.25 && c.a < 0.999 && near > 0.002) {
         for (var i = 0; i < 16; i++) {
             let a = f32(i) * (TAU / 16.0);
             let o = vec2<f32>(cos(a), sin(a)) * w;

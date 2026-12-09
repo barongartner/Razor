@@ -2,7 +2,7 @@
 
 use crate::effects::{scale_of, seed_of};
 use crate::ids;
-use crate::kit::{linear, straight, Kit, Prog, Samp};
+use crate::kit::{linear, oklab, straight, Kit, Prog, Samp};
 use crate::params::Params;
 use razor_core::ResolvedEffect;
 use razor_gpu::{Frame, GeneratorPass, PassCtx};
@@ -38,10 +38,10 @@ impl GeneratorPass for ExtraGenerators {
         let (prog, n) = match effect.kind.as_str() {
             ids::G_GRADIENT => {
                 let t = (secs * pct("speed", 0.0, 5.0) as f64 % 100000.0) as f32;
-                buf[0] = linear(p.color("color_a"));
-                buf[1] = linear(p.color("color_b"));
-                buf[2] = linear(p.color("color_c"));
-                buf[3] = linear(p.color("color_d"));
+                buf[0] = oklab(p.color("color_a"));
+                buf[1] = oklab(p.color("color_b"));
+                buf[2] = oklab(p.color("color_c"));
+                buf[3] = oklab(p.color("color_d"));
                 buf[4] = [t, w / h.max(1.0), seed_of(&p), pct("softness", 0.2, 3.0)];
                 (Prog::Mesh, 5)
             }

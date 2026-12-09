@@ -67,8 +67,8 @@ pub(crate) fn blur_small(kit: &Kit, ctx: &mut PassCtx, input: &Frame, sigma: f32
     } else {
         (d4, 4.0)
     };
-    let out = gauss(kit, ctx, src, sigma / f);
-    out
+    
+    gauss(kit, ctx, src, sigma / f)
 }
 
 /// Separable Gaussian of `src` (consumed) with `sigma` texels; at most 16 taps a side, wider
@@ -193,7 +193,11 @@ impl VideoPass for ExtraFx {
                 buf[1] = linear(p.color("color_a"));
                 buf[2] = linear(p.color("color_b"));
                 buf[3] = [w / h.max(1.0), 0.0, 0.0, 0.0];
-                (Prog::Leak, 4, Samp::Linear)
+                let field = ctx.pool.get(ctx.gpu, output.width.div_ceil(4).max(1), output.height.div_ceil(4).max(1));
+                kit.draw(ctx.encoder, Prog::LeakField, &field, input, input, Samp::Linear, &buf[..4]);
+                kit.draw(ctx.encoder, Prog::Leak, output, input, &field, Samp::Linear, &[]);
+                ctx.pool.put(field);
+                return Ok(());
             }
             ids::LENS_FLARE => {
                 let i = pct("intensity", 3.0);
@@ -296,13 +300,12 @@ impl VideoPass for ExtraFx {
                 let gi = pct("glow_intensity", 4.0);
                 let glow_on = glow >= 0.5 && gi > 0.0;
                 let params = [[width, gi, glow_on as u32 as f32, 0.0], premul(p.color("color")), linear(p.color("glow_color"))];
-                if glow_on {
-                    let blurred = blur_small(kit, ctx, input, glow * 0.5);
-                    kit.draw(ctx.encoder, Prog::EdgeGlow, output, input, &blurred, Samp::Linear, &params);
-                    ctx.pool.put(blurred);
-                } else {
-                    kit.draw(ctx.encoder, Prog::EdgeGlow, output, input, input, Samp::Linear, &params);
-                }
+                // The small blurred copy is the glow, and also tells the full-size pass where the
+                // subject's edge is so it only dilates there.
+                let sigma = if glow_on { glow * 0.5 } else { width.max(2.0 * sc) };
+                let blurred = blur_small(kit, ctx, input, sigma.max(width * 0.5));
+                kit.draw(ctx.encoder, Prog::EdgeGlow, output, input, &blurred, Samp::Linear, &params);
+                ctx.pool.put(blurred);
                 return Ok(());
             }
             ids::FLASH => {

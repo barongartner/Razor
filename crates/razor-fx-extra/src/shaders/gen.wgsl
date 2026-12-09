@@ -1,7 +1,7 @@
 
 // ---- gen.wgsl: generators. They read no input; everything comes from the uniforms.
 
-// Animated mesh gradient. P0..P3 = colors A..D (linear), P4 = (time, aspect, seed, softness).
+// Animated mesh gradient. P0..P3 = colors A..D in OKLab, P4 = (time, aspect, seed, softness).
 @fragment
 fn fs_mesh(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = uv_at(pos);
@@ -32,7 +32,7 @@ fn fs_mesh(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         } else if (ci == 3) {
             col = P(3).rgb;
         }
-        lab += oklab(col) * w;
+        lab += col * w;
         ws += w;
     }
     let rgb = to_srgb(max(oklab_inv(lab / ws), vec3<f32>(0.0)));
@@ -127,11 +127,14 @@ fn fs_bokeh(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let fl = f32(l);
         let q = px + vec2<f32>(sin(t * 0.25 + fl * 1.7) * lsz * 0.35, t * (18.0 + 22.0 * fl) * sc * spd);
         let cell = floor(q / cs);
+        // A particle stays within 0.85 + 0.31 of its cell, so only the cell and its three
+        // neighbours on the pixel's side can reach this pixel.
+        let side = select(vec2<f32>(-1.0), vec2<f32>(1.0), fract(q / cs) >= vec2<f32>(0.5));
         let ls = seed + u32(l) * 101u;
         let soft_k = 0.06 + 0.22 * (2.0 - fl) / 2.0;
-        for (var dy = -1; dy <= 1; dy++) {
-            for (var dx = -1; dx <= 1; dx++) {
-                let id = cell + vec2<f32>(f32(dx), f32(dy));
+        for (var dy = 0; dy <= 1; dy++) {
+            for (var dx = 0; dx <= 1; dx++) {
+                let id = cell + vec2<f32>(f32(dx), f32(dy)) * side;
                 let ix = bitcast<u32>(i32(id.x));
                 let iy = bitcast<u32>(i32(id.y));
                 if (hash3(ix, iy, ls) > dens * 0.55) {

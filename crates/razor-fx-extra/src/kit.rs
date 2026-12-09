@@ -78,6 +78,7 @@ programs! {
     Glitch = Fx "fs_glitch",
     Vhs = Fx "fs_vhs",
     Xform = Fx "fs_xform",
+    LeakField = Fx "fs_leak_field",
     Leak = Fx "fs_leak",
     Flare = Fx "fs_flare",
     Letterbox = Fx "fs_letterbox",
@@ -94,6 +95,7 @@ programs! {
     TGlitch = Trans "fs_tglitch",
     TZoom = Trans "fs_tzoom",
     Spin = Trans "fs_spin",
+    TLeakField = Trans "fs_tleak_field",
     TLeak = Trans "fs_tleak",
     TFlash = Trans "fs_tflash",
     Shape = Trans "fs_shape",
@@ -340,4 +342,20 @@ pub(crate) fn linear(c: razor_core::Rgba) -> [f32; 4] {
 
 pub(crate) fn straight(c: razor_core::Rgba) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
+}
+
+/// Straight sRGB color to OKLab (for perceptual blends done in the shader).
+pub(crate) fn oklab(c: razor_core::Rgba) -> [f32; 4] {
+    let l = linear(c);
+    let (r, g, b) = (l[0], l[1], l[2]);
+    let lm = 0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b;
+    let mm = 0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b;
+    let sm = 0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b;
+    let (l3, m3, s3) = (lm.max(0.0).cbrt(), mm.max(0.0).cbrt(), sm.max(0.0).cbrt());
+    [
+        0.210_454_26 * l3 + 0.793_617_8 * m3 - 0.004_072_047 * s3,
+        1.977_998_5 * l3 - 2.428_592_2 * m3 + 0.450_593_7 * s3,
+        0.025_904_037 * l3 + 0.782_771_77 * m3 - 0.808_675_77 * s3,
+        c.a,
+    ]
 }
