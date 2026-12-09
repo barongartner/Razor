@@ -78,6 +78,22 @@ pub fn run(job: &GradeJob, src: &mut dyn FrameSource, progress: &dyn Fn(String))
             (label, true)
         }
     };
+    for pl in &plans {
+        eprintln!(
+            "Razor: {label} {}: {} | black {:.3}->{:.3} median {:.3}->{:.3} white {:.3}->{:.3} cast {:.4}->{:.4} {:?}",
+            pl.item,
+            pl.summary(),
+            pl.before.black,
+            pl.after.black,
+            pl.before.median,
+            pl.after.median,
+            pl.before.white,
+            pl.after.white,
+            pl.before.neutral_chroma,
+            pl.after.neutral_chroma,
+            pl.notes
+        );
+    }
     GradeDone { seq, label, is_match, plans, failed }
 }
 

@@ -902,19 +902,32 @@ struct Target {
     chroma: f32,
 }
 
-fn target(px: &[[f32; 3]]) -> Target {
+/// Luma quantiles over every pixel; color balance and chroma over the pixels that carry color
+/// (`blown[i]` marks blown whites, which don't).
+fn target(px: &[[f32; 3]], blown: &[bool]) -> Target {
     let mut l: Vec<f32> = px.iter().map(|&c| luma(c)).collect();
     let q = quantiles(&mut l, &MATCH_Q);
     let mut ab = [0.0f64; 2];
     let mut ch = 0.0f64;
-    for &c in px {
+    let mut n = 0usize;
+    for (&c, _) in px.iter().zip(blown).filter(|(_, b)| !**b) {
         let lab = lab_of(c);
         ab[0] += lab[1] as f64;
         ab[1] += lab[2] as f64;
         ch += lab[1].hypot(lab[2]) as f64;
+        n += 1;
     }
-    let n = px.len().max(1) as f64;
+    let n = n.max(1) as f64;
     Target { q, ab: [(ab[0] / n) as f32, (ab[1] / n) as f32], chroma: (ch / n) as f32 }
+}
+
+/// Mean Oklab chroma of the pixels marked in `mask` (0 when there are none).
+fn masked_chroma(px: &[[f32; 3]], mask: &[bool]) -> f32 {
+    let v: Vec<f32> = px.iter().zip(mask).filter(|(_, m)| **m).map(|(c, _)| {
+        let l = lab_of(*c);
+        l[1].hypot(l[2])
+    }).collect();
+    if v.is_empty() { 0.0 } else { v.iter().sum::<f32>() / v.len() as f32 }
 }
 
 /// Fit Basic Correction so `source` (the clip's media) looks like `reference` (display values
@@ -925,8 +938,13 @@ pub fn match_color(source: &Pool, reference: &Pool) -> Result<MatchResult, Strin
     }
     let refl = Look::of(reference);
     let before = Look::of(source);
-    let want = target(&reference.px);
-    let params_of = |x: &[f32]| BasicParams {
+    let ref_blown: Vec<bool> = reference.px.iter().map(blown_white).collect();
+    let want = target(&reference.px, &ref_blown);
+    // Blown whites in the clip were white: they stay out of the color targets and must stay
+    // white (an exposure or white balance move can't bring their color back).
+    let blown: Vec<bool> = source.px.iter().map(blown_white).collect();
+    let has_blown = blown.iter().filter(|b| **b).count() * 50 >= source.px.len();
+    let params_of = |x: &[f32], sat: f32| BasicParams {
         temperature: x[0],
         tint: x[1],
         exposure: x[2],
@@ -935,27 +953,73 @@ pub fn match_color(source: &Pool, reference: &Pool) -> Result<MatchResult, Strin
         shadows: x[5],
         whites: x[6],
         blacks: x[7],
-        saturation: x[8],
+        saturation: sat,
         vibrance: 0.0,
     };
+    // 1. White balance: put the clip's mean Oklab a/b on the reference's, keeping blown whites
+    // white. A coarse grid over both sliders first (the blown-white term is steep, a local
+    // search alone gets stuck), on a subsample, then a local refine on every pixel.
+    // 2. Tones with that white balance: exposure, contrast, highlights, shadows, whites and
+    // blacks fit the luma quantiles.
+    // 3. Saturation only answers "how colorful" (fitting it with the rest, draining the color
+    // is the cheapest way to shrink a cast white balance can't reach, and jerseys go gray).
+    let step = source.px.len().div_ceil(3000).max(1);
+    let sub: Vec<[f32; 3]> = source.px.iter().step_by(step).copied().collect();
+    let sub_blown: Vec<bool> = blown.iter().step_by(step).copied().collect();
+    let wb_cost = |px: &[[f32; 3]], bl: &[bool], t: [f32; 2]| -> Vec<f32> {
+        let wbm = white_balance(t[0] as f64, t[1] as f64);
+        let m = BasicModel::new(&BasicParams { temperature: t[0], tint: t[1], ..Default::default() });
+        let g: Vec<[f32; 3]> = px.iter().map(|&c| m.apply(c).map(|v| v.clamp(0.0, 1.0))).collect();
+        let got = target(&g, bl);
+        // Blown whites at a fixed brightness: the exposure cut that comes next brings them under
+        // white, where a clamp here would have hidden their tint.
+        let blown_tint = if has_blown {
+            let v: Vec<f32> = px.iter().zip(bl).filter(|(_, b)| **b).map(|(c, _)| {
+                let ab = chroma_ab(apply_m3(&wbm, srgb_to_linear3(*c)));
+                ab[0].hypot(ab[1])
+            }).collect();
+            v.iter().sum::<f32>() / v.len().max(1) as f32
+        } else {
+            0.0
+        };
+        vec![
+            (got.ab[0] - want.ab[0]) / 0.002,
+            (got.ab[1] - want.ab[1]) / 0.002,
+            (blown_tint - 0.004).max(0.0) / 0.0003,
+            t[0] / 200.0,
+            t[1] / 200.0,
+        ]
+    };
+    let sq = |r: &[f32]| r.iter().map(|v| v * v).sum::<f32>();
+    let mut best = ([0.0f32, 0.0], f32::MAX);
+    for ti in (-100..=100).step_by(10) {
+        for ni in (-100..=100).step_by(10) {
+            let t = [ti as f32, ni as f32];
+            let c = sq(&wb_cost(&sub, &sub_blown, t));
+            if c < best.1 {
+                best = (t, c);
+            }
+        }
+    }
+    let mut wb = vec![best.0[0], best.0[1]];
+    least_squares(&|x: &[f32]| wb_cost(&source.px, &blown, [x[0], x[1]]), &mut wb, &[-100.0, -100.0], &[100.0, 100.0], &[1.0, 1.0], 20);
     let f = |x: &[f32]| -> Vec<f32> {
-        let m = BasicModel::new(&params_of(x));
+        let full = [wb[0], wb[1], x[0], x[1], x[2], x[3], x[4], x[5]];
+        let m = BasicModel::new(&params_of(&full, 100.0));
         let g: Vec<[f32; 3]> = source.px.iter().map(|&c| m.apply(c).map(|v| v.clamp(0.0, 1.0))).collect();
-        let got = target(&g);
+        let got = target(&g, &blown);
         let mut r: Vec<f32> = (0..MATCH_Q.len()).map(|i| (got.q[i] - want.q[i]) / 0.01 * MATCH_QW[i]).collect();
-        r.push((got.ab[0] - want.ab[0]) / 0.002);
-        r.push((got.ab[1] - want.ab[1]) / 0.002);
-        r.push((got.chroma.max(1e-4) / want.chroma.max(1e-4)).ln() / 0.03);
-        r.extend([x[0] / 200.0, x[1] / 200.0, x[2] / 3.0, x[3] / 100.0, x[4] / 100.0, x[5] / 100.0, x[6] / 100.0, x[7] / 100.0, (x[8] - 100.0) / 150.0]);
+        r.push(if has_blown { (masked_chroma(&g, &blown) - 0.012).max(0.0) / 0.001 } else { 0.0 });
+        r.extend([x[0] / 3.0, x[1] / 100.0, x[2] / 100.0, x[3] / 100.0, x[4] / 100.0, x[5] / 100.0]);
         r
     };
-    // Start the white balance where it puts the source's mean a/b onto the reference's.
-    let mut x = vec![0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0];
-    let lo = [-100.0, -100.0, -3.0, -60.0, -80.0, -80.0, -80.0, -80.0, 30.0];
-    let hi = [100.0, 100.0, 3.0, 80.0, 80.0, 80.0, 80.0, 80.0, 180.0];
-    let h = [2.0, 2.0, 0.04, 2.0, 3.0, 3.0, 3.0, 3.0, 2.0];
-    least_squares(&f, &mut x, &lo, &hi, &h, 40);
-    let params = params_of(&x).rounded();
+    let mut tone = vec![0.0f32; 6];
+    least_squares(&f, &mut tone, &[-3.0, -60.0, -80.0, -80.0, -80.0, -80.0], &[3.0, 80.0, 80.0, 80.0, 80.0, 80.0], &[0.04, 2.0, 3.0, 3.0, 3.0, 3.0], 40);
+    let x = vec![wb[0], wb[1], tone[0], tone[1], tone[2], tone[3], tone[4], tone[5]];
+    let toned = source.graded(|c| BasicModel::new(&params_of(&x, 100.0)).apply(c));
+    let got = target(&toned.px, &blown);
+    let sat = (100.0 * want.chroma.max(1e-4) / got.chroma.max(1e-4)).clamp(80.0, 125.0);
+    let params = params_of(&x, sat).rounded();
     let graded = source.graded(|c| BasicModel::new(&params).apply(c));
     let mut notes = Vec::new();
     let gs = graded.stats();
@@ -966,20 +1030,30 @@ pub fn match_color(source: &Pool, reference: &Pool) -> Result<MatchResult, Strin
         || (gs.lab_std[0] / rs.lab_std[0].max(1e-4)).ln().abs() > 0.12
         || (gs.lab_std[1].max(1e-3) / rs.lab_std[1].max(1e-3)).ln().abs() > 0.25
         || (gs.lab_std[2].max(1e-3) / rs.lab_std[2].max(1e-3)).ln().abs() > 0.25;
-    let residual = off.then(|| {
-        notes.push("Basic Correction got most of the way; a Match Color effect after it closes the rest".into());
+    // The residual, at the most amount that keeps blown whites white.
+    let mut residual = None;
+    let mut after = Look::of(&graded);
+    if off {
         let mut v = match_params(&gs, &rs);
-        v.push(("amount", Value::Float(100.0)));
         v.push(("match_luma", Value::Bool(true)));
-        v
-    });
-    let after = match &residual {
-        Some(v) => {
-            let mm = match_model(v, 100.0);
-            Look::of(&graded.graded(mm))
+        let blown_before = masked_chroma(&graded.px, &blown).max(0.007);
+        for amount in [100.0f32, 75.0, 50.0, 25.0] {
+            let res = graded.graded(match_model(&v, amount));
+            if has_blown && masked_chroma(&res.px, &blown) > blown_before {
+                continue;
+            }
+            let mut v2 = v.clone();
+            v2.push(("amount", Value::Float(amount as f64)));
+            notes.push(if amount == 100.0 {
+                "Basic Correction got most of the way; a Match Color effect after it closes the rest".to_string()
+            } else {
+                format!("a Match Color effect at {amount:.0}% after Basic Correction closes most of the rest (more would tint the blown whites)")
+            });
+            after = Look::of(&res);
+            residual = Some(v2);
+            break;
         }
-        None => Look::of(&graded),
-    };
+    }
     Ok(MatchResult { params, residual, before, after, reference: refl, notes })
 }
 
