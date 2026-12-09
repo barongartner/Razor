@@ -271,6 +271,7 @@ impl RazorApp {
             Action::ZoomOut => self.timeline.zoom_by(1.0 / 1.6),
             Action::ZoomFit => self.timeline.fit(),
             Action::ToggleSafeMargins => self.program.safe_margins = !self.program.safe_margins,
+            Action::ToggleCompare => crate::gaps::compare::cycle(self),
             Action::ToggleFullscreen => {
                 self.fullscreen_toggle(ctx);
             }

@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(120);
 pub const AUTOSAVE_KEEP: usize = 10;
 pub const RECENT_KEEP: usize = 12;
+/// Manual saves kept per project in the Versions folder.
+pub const SAVED_KEEP: usize = 30;
 
 fn yes() -> bool {
     true
@@ -36,6 +38,12 @@ pub struct Settings {
     pub linked_selection: bool,
     #[serde(default)]
     pub safe_margins: bool,
+    /// Named workspaces (Window > Workspaces): every page's layout under a name.
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, crate::gaps::workspaces::Workspace>,
+    /// The workspace picked last ("" is the built-in Default).
+    #[serde(default)]
+    pub workspace: String,
 }
 
 impl Default for Settings {
@@ -48,6 +56,8 @@ impl Default for Settings {
             snapping: true,
             linked_selection: true,
             safe_margins: false,
+            workspaces: BTreeMap::new(),
+            workspace: String::new(),
         }
     }
 }
@@ -98,17 +108,18 @@ pub struct ProjectIo {
     last_autosave: Instant,
     autosaved_rev: Option<u64>,
     pub autosave_dir: PathBuf,
+    pub versions_dir: PathBuf,
     busy: usize,
 }
 
 impl Default for ProjectIo {
     fn default() -> Self {
         let (tx, rx) = unbounded();
-        ProjectIo { tx, rx, last_autosave: Instant::now(), autosaved_rev: None, autosave_dir: paths::autosave_dir(), busy: 0 }
+        ProjectIo { tx, rx, last_autosave: Instant::now(), autosaved_rev: None, autosave_dir: paths::autosave_dir(), versions_dir: paths::versions_dir(), busy: 0 }
     }
 }
 
-fn sanitize(name: &str) -> String {
+pub fn sanitize(name: &str) -> String {
     let s: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
     let s = s.trim().to_string();
     if s.is_empty() { "Untitled".into() } else { s }
@@ -124,9 +135,17 @@ impl ProjectIo {
         let snapshot = project.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let versions = (!autosave).then(|| razor_core::VersionStore::new(self.versions_dir.clone(), &sanitize(&project.name), SAVED_KEEP));
         self.busy += 1;
         std::thread::spawn(move || {
             let res = path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| snapshot.save(&path));
+            // Every manual save also lands in the version history (File > Revert To...). A
+            // failure here doesn't fail the save itself.
+            if let (Ok(()), Some(store)) = (&res, &versions) {
+                if let Err(e) = store.save(&snapshot) {
+                    eprintln!("Razor: couldn't keep a version of the save: {e}");
+                }
+            }
             let ev = match res {
                 Ok(()) => IoEvent::Saved { path, revision: snapshot.revision, autosave },
                 Err(e) => IoEvent::SaveFailed { path, error: e.to_string(), autosave },

@@ -157,6 +157,10 @@ impl MonitorView {
         if icon_button(ui, sm, id.with("safe"), Icon::SafeMargins, self.safe_margins, "Safe Margins").clicked() {
             self.safe_margins = !self.safe_margins;
         }
+        if self.kind == MonitorKind::Program && cx.compare.color_page {
+            let cr = Rect::from_min_size(pos2(sm.left() - 124.0, top.top() + 3.0), vec2(118.0, 18.0));
+            crate::gaps::compare::header(ui, cx, cr, id);
+        }
 
         // Picture.
         let ppp = ui.ctx().pixels_per_point();
@@ -172,7 +176,10 @@ impl MonitorView {
         });
         match image {
             Some(img) => {
-                pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let compared = self.kind == MonitorKind::Program && crate::gaps::compare::paint(ui, cx, &pp, area, canvas, frame_px, ppp, img.texture, time, id).is_some();
+                if !compared {
+                    pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
             }
             None => {
                 pp.rect_filled(canvas, CornerRadius::ZERO, Color32::BLACK);
@@ -201,7 +208,7 @@ impl MonitorView {
             pp.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], st);
         }
         // AI mask object clicks take the program monitor while they're being picked.
-        if self.kind == MonitorKind::Program && !crate::creative::masks::monitor_overlay(ui, cx, canvas, frame_px, id) {
+        if self.kind == MonitorKind::Program && !cx.compare.active() && !crate::creative::masks::monitor_overlay(ui, cx, canvas, frame_px, id) {
             self.handles(ui, cx, canvas, frame_px, id);
         }
 
