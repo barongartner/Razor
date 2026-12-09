@@ -28,19 +28,23 @@ env:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    # razor-media uses FFmpeg 7 APIs (stream groups, const swr_convert). Ubuntu 24.04
+    # ships FFmpeg 6.1, so the job runs in Debian 13, whose apt has FFmpeg 7.1 (the
+    # render helper's version).
+    container: debian:trixie
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      - name: System packages (FFmpeg dev libs, clang for bindgen, lavapipe, ALSA)
+      - name: System packages (FFmpeg 7.1 dev libs, clang for bindgen, lavapipe, ALSA)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libclang-dev \
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git zstd build-essential pkg-config clang libclang-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libswresample-dev libavfilter-dev libavdevice-dev ffmpeg \
             mesa-vulkan-drivers libvulkan1 libasound2-dev
           pkg-config --modversion libavcodec libavformat libavutil
+
+      - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
