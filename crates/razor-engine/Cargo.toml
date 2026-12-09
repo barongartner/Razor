@@ -4,12 +4,13 @@ edition.workspace = true
 version.workspace = true
 description = "Playback engine: clock, decode prefetch, frame cache, render scheduling, scrubbing, shuttle."
 
+# The engine talks to decode, compositing, audio and preview encoding through the traits at the
+# top of src/lib.rs, so it builds and tests without wgpu, FFmpeg or cpal. razor-app plugs the
+# real razor-media / razor-render / razor-audio / razor-export implementations in with adapters.
 [dependencies]
 razor-core = { path = "../razor-core" }
-razor-media = { path = "../razor-media" }
-razor-render = { path = "../razor-render" }
-razor-gpu = { path = "../razor-gpu" }
-razor-audio = { path = "../razor-audio" }
 crossbeam-channel = "0.5"
 parking_lot = "0.13"
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
