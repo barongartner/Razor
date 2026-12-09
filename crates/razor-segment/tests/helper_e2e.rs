@@ -35,6 +35,9 @@ fn object_mask_follows_the_disk() {
     let (cx, cy) = disk_center(4.5);
     let prompt = MattePrompt::object(MediaId(1), range, Time::from_secs(4.5), vec![MattePoint { x: cx, y: cy, include: true }], None);
     let req = SegmentRequest::from_file(&cfg, CLIP, prompt, MatteRefine { temporal: 0.3, smooth: 3.0, ..MatteRefine::default() }).unwrap();
+    // Start clean on the helper too, so the model really runs.
+    let raw = req.keys(std::fs::metadata(CLIP).unwrap().len()).raw;
+    cfg.run(&format!("rm -rf jobs/razor-seg-{raw}")).unwrap();
     let job = submit(&cfg, req.clone());
     let mut stages = Vec::new();
     while !job.is_finished() {
@@ -71,7 +74,8 @@ fn object_mask_follows_the_disk() {
     let grown = submit(&cfg, req2).wait().unwrap();
     assert_eq!(grown.keys.raw, r.keys.raw);
     assert!(grown.matte.load(5).unwrap().coverage() > r.matte.load(5).unwrap().coverage());
-    eprintln!("first run {:.1}s, refine-only {:.1}s", r.seconds, grown.seconds);
+    eprintln!("first run {:.1}s {:?}", r.seconds, r.timings);
+    eprintln!("refine-only {:.1}s {:?}", grown.seconds, grown.timings);
 }
 
 #[test]

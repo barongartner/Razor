@@ -116,5 +116,6 @@ fn run(args: &[String]) -> Result<(), String> {
         r.dir.display()
     );
     println!("stats: {st}");
+    println!("timings: {:?}", r.timings);
     Ok(())
 }

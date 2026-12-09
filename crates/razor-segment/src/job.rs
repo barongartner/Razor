@@ -193,6 +193,8 @@ pub struct SegmentResult {
     /// True when it came straight from the local cache.
     pub cached: bool,
     pub seconds: f32,
+    /// Seconds per step, in order (setup, cut, upload, helper, download), for tuning.
+    pub timings: Vec<(String, f32)>,
 }
 
 impl SegmentResult {
@@ -323,8 +325,14 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
     let k = req.keys(size);
     let dest = cfg.cache_dir.join(&k.full);
     if let Ok(m) = MatteSet::open_checked(&dest) {
-        return Ok(SegmentResult { dir: dest, matte: m, keys: k, cached: true, seconds: t0.elapsed().as_secs_f32() });
+        return Ok(SegmentResult { dir: dest, matte: m, keys: k, cached: true, seconds: t0.elapsed().as_secs_f32(), timings: Vec::new() });
     }
+    let mut timings: Vec<(String, f32)> = Vec::new();
+    let mut last = Instant::now();
+    let mut mark = |label: &str| {
+        timings.push((label.to_string(), last.elapsed().as_secs_f32()));
+        last = Instant::now();
+    };
     check_cancel(shared)?;
     // One run per helper job folder at a time, in this process and on the helper.
     let _guard = FolderGuard::acquire(&k.raw, shared)?;
@@ -333,6 +341,7 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
     let out = format!("out-{}", k.refine);
     wait_idle(cfg, &jdir, shared)?;
     let have_raw = cfg.run(&format!("test -f {jdir}/info.json && echo yes || echo no"))?.trim() == "yes";
+    mark("setup");
 
     if !have_raw {
         set(shared, |p| p.stage = Stage::Uploading);
@@ -342,6 +351,7 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
         let preroll = if req.prompt.kind == MatteKind::Person { PERSON_PREROLL_SECS } else { 0.0 };
         let cut = work.join("cut.mkv");
         cut_range(cfg, &req.media_path, &cut, req.prompt.source, offset, preroll)?;
+        mark("cut");
         check_cancel(shared)?;
         let object = (req.prompt.kind == MatteKind::Object).then(|| ObjectSpec {
             frame: req.prompt.frame.secs(),
@@ -372,6 +382,7 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
         cfg.upload(&cut, &format!("{jdir}/cut.mkv"))?;
         cfg.upload_bytes(&serde_json::to_vec_pretty(&spec).expect("serializes"), &format!("{jdir}/job.json"))?;
         let _ = std::fs::remove_dir_all(&work);
+        mark("upload");
     }
     check_cancel(shared)?;
     let rspec = serde_json::json!({ "key": k.full, "refine": req.refine });
@@ -385,8 +396,10 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
         p.stage = Stage::Queued;
         p.fraction = 0.05;
     });
+    mark("launch");
 
     let exit = poll(cfg, &jdir, shared)?;
+    mark("helper");
     if exit != 0 {
         let tail = cfg.run(&format!("tail -n 15 {jdir}/.log")).unwrap_or_default();
         let err = cfg
@@ -407,7 +420,8 @@ fn run(cfg: &HelperConfig, req: &SegmentRequest, shared: &Shared) -> Result<Segm
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&part, &dest)?;
     let matte = MatteSet::open_checked(&dest)?;
-    Ok(SegmentResult { dir: dest, matte, keys: k, cached: false, seconds: t0.elapsed().as_secs_f32() })
+    mark("download");
+    Ok(SegmentResult { dir: dest, matte, keys: k, cached: false, seconds: t0.elapsed().as_secs_f32(), timings })
 }
 
 /// Helper job folders in use by this process (model keys).

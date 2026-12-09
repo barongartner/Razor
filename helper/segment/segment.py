@@ -10,7 +10,7 @@ matte refinement (temporal smoothing, edge smoothing, levels, grow/shrink, feath
   segment.py overlay <job dir> <out> <dest> <frame>...   check pictures of a finished matte
   segment.py score <job dir> <out> <mask video>          IoU against a ground-truth mask
   segment.py bench <video> [secs]  seconds per frame for every model at 540p and 1080p
-  segment.py fetch-models          download the ONNX models into ~/razor/segment/models
+  segment.py fetch-models [--ncnn] download the models into ~/razor/segment/models
 
 The Rust side (crates/razor-segment) writes job.json, copies the cut source next to it, starts
 this script under `flock ~/razor-helper.lock`, polls progress.json and copies <out>/ back.
@@ -36,6 +36,13 @@ MODEL_URLS = {
     "rvm_mobilenetv3_fp32.onnx": "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx",
     "mobile_sam_image_encoder.onnx": "https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx",
     "sam_mask_decoder_multi.onnx": "https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_multi.onnx",
+}
+# Optional: RVM for ncnn (backend "ncnn-vulkan" or "ncnn-cpu", needs `pip install ncnn`).
+# Measured slower than onnxruntime on the helper (0.72 s vs 0.27 s per 1080p frame on the
+# HD 8570), so it isn't the default. `segment.py fetch-models --ncnn` gets these.
+NCNN_URLS = {
+    "ncnn/rvm_mobilenetv3.ncnn.param": "https://raw.githubusercontent.com/nihui/ncnn-android-rvm/master/app/src/main/assets/rvm_mobilenetv3.ncnn.param",
+    "ncnn/rvm_mobilenetv3.ncnn.bin": "https://raw.githubusercontent.com/nihui/ncnn-android-rvm/master/app/src/main/assets/rvm_mobilenetv3.ncnn.bin",
 }
 THREADS = int(os.environ.get("RAZOR_SEG_THREADS", "4"))
 # Negative clicks SAM gets around the tracked object on every frame (0 turns them off).
@@ -702,19 +709,23 @@ def guided_filter(guide, src, radius, eps):
 
 def temporal_filter(window, center, strength):
     """Bilateral in time: neighbours that differ little from this frame (flicker) get averaged,
-    ones that differ a lot (real motion) are left out, so edges don't ghost."""
+    ones that differ a lot (real motion) are left out, so edges don't ghost. Frames are uint8;
+    the value weight comes from a 256-entry table on the absolute difference."""
     sigma_v = 0.04 + 0.16 * strength
     sigma_t = max(0.75, len(window) / 3.0)
+    d = np.arange(256, dtype=np.float32) / 255.0
+    value_w = np.exp(-(d * d) / (2 * sigma_v * sigma_v)).astype(np.float32)
     a0 = window[center]
-    acc = np.zeros_like(a0)
-    wsum = np.zeros_like(a0)
+    acc = a0.astype(np.float32)
+    wsum = np.ones(a0.shape, np.float32)
     for k, a in enumerate(window):
-        wt = math.exp(-((k - center) ** 2) / (2 * sigma_t ** 2))
-        d = a - a0
-        wv = wt * np.exp(-(d * d) / (2 * sigma_v * sigma_v))
-        acc += wv * a
-        wsum += wv
-    return acc / wsum
+        if k == center:
+            continue
+        lut = (value_w * math.exp(-((k - center) ** 2) / (2 * sigma_t ** 2))).reshape(1, 256)
+        wv = cv2.LUT(cv2.absdiff(a, a0), lut)
+        cv2.accumulateProduct(wv, a.astype(np.float32), acc)
+        cv2.accumulate(wv, wsum)
+    return acc / (wsum * 255.0)
 
 
 def refine_frame(a, guide, r, scale):
@@ -762,7 +773,7 @@ def run_refine(job, info, r, out_dir):
     rad = int(math.ceil(3 * float(r.get("temporal", 0)))) if r.get("temporal", 0) > 0 else 0
 
     def load(i):
-        return cv2.imread(os.path.join(job.raw_dir, f"{i + 1}.png"), cv2.IMREAD_GRAYSCALE).astype(np.float32) * (1.0 / 255.0)
+        return cv2.imread(os.path.join(job.raw_dir, f"{i + 1}.png"), cv2.IMREAD_GRAYSCALE)
 
     cache = {}
     for i in range(n):
@@ -776,7 +787,7 @@ def run_refine(job, info, r, out_dir):
             window = [cache[j] for j in range(lo, min(n, i + rad + 1))]
             a = temporal_filter(window, i - lo, float(r["temporal"]))
         else:
-            a = cache[i]
+            a = cache[i].astype(np.float32) * (1.0 / 255.0)
         guide = None
         if guides is not None:
             g = next(guides)
@@ -1000,10 +1011,10 @@ def cmd_score(folder, out_name, gt_video):
     print(json.dumps(r), flush=True)
 
 
-def cmd_fetch_models():
+def cmd_fetch_models(ncnn=False):
     import urllib.request
-    os.makedirs(MODELS, exist_ok=True)
-    for name, url in MODEL_URLS.items():
+    os.makedirs(os.path.join(MODELS, "ncnn"), exist_ok=True)
+    for name, url in list(MODEL_URLS.items()) + (list(NCNN_URLS.items()) if ncnn else []):
         path = os.path.join(MODELS, name)
         if os.path.exists(path) and os.path.getsize(path) > 0:
             continue
@@ -1026,7 +1037,7 @@ def main(argv):
         cmd_score(argv[1], argv[2], argv[3])
         return 0
     if argv and argv[0] == "fetch-models":
-        cmd_fetch_models()
+        cmd_fetch_models(ncnn="--ncnn" in argv)
         return 0
     print(__doc__)
     return 2
