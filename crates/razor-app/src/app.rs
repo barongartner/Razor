@@ -603,6 +603,61 @@ impl RazorApp {
         self.import(files, place, ctx);
     }
 
+    /// Drops from the media bin (`MediaDrag`) and the effects browser (`EffectDrag`) onto the
+    /// timeline. egui keeps a drag payload until the end of the frame the pointer is released
+    /// in, so this runs every frame and acts only on that frame.
+    fn handle_panel_drops(&mut self, ctx: &egui::Context) {
+        let (released, pos, ctrl) = ctx.input(|i| (i.pointer.any_released(), i.pointer.latest_pos(), i.modifiers.command));
+        if !released {
+            return;
+        }
+        let Some(pos) = pos else { return };
+        if let Some(drag) = egui::DragAndDrop::payload::<crate::panels::MediaDrag>(ctx) {
+            let Some((video, audio, at)) = self.timeline.drop_target(&self.cx, pos) else { return };
+            egui::DragAndDrop::clear_payload(ctx);
+            let seq = self.cx.seq;
+            let mode = if ctrl { ops::PlaceMode::Insert } else { ops::PlaceMode::Overwrite };
+            let media = drag.media.clone();
+            let label = if media.len() == 1 { "Add Clip".to_string() } else { format!("Add {} Clips", media.len()) };
+            let placed = self.cx.edit(&label, |p| {
+                let mut t = at;
+                let mut ids = Vec::new();
+                for m in &media {
+                    let Some(info) = p.media(*m).map(|x| x.info.clone()) else { continue };
+                    let len = if info.duration >= Time::MAX { p.default_still_duration() } else { info.duration };
+                    let v = if info.video.is_some() { video } else { None };
+                    let a = if !info.audio.is_empty() { audio } else { None };
+                    if v.is_none() && a.is_none() {
+                        continue;
+                    }
+                    ids.extend(p.add_clip(seq, *m, None, t, v, a, mode)?);
+                    t += len;
+                }
+                Ok(ids)
+            });
+            if let Some(ids) = placed {
+                self.cx.selection.items = ids;
+                self.cx.commands.push(Command::Status(format!("{label} at {}", at.timecode(self.cx.rate()))));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(drag) = egui::DragAndDrop::payload::<crate::panels::EffectDrag>(ctx) {
+            let Some((video, audio, at)) = self.timeline.drop_target(&self.cx, pos) else { return };
+            egui::DragAndDrop::clear_payload(ctx);
+            let s = self.cx.sequence();
+            let track = video.or(audio);
+            let item = track.and_then(|tid| s.track(tid)).and_then(|t| t.item_at(at).map(|i| t.items[i].id));
+            let target = match (item, track) {
+                (Some(i), _) => crate::panels::DropTarget::Item(i),
+                (None, Some(track)) => crate::panels::DropTarget::Track { track, at },
+                (None, None) => return,
+            };
+            crate::panels::drop_effect(&mut self.cx, drag.kind, target);
+            ctx.request_repaint();
+        }
+    }
+
     // ---- panels --------------------------------------------------------------------------
 
     /// Every panel name the Window menu offers.
@@ -900,6 +955,7 @@ impl eframe::App for RazorApp {
 
         self.poll_background(&ctx);
         self.handle_dropped_files(&ctx);
+        self.handle_panel_drops(&ctx);
         self.handle_shortcuts(&ctx);
         self.advance_playback(&ctx);
 
