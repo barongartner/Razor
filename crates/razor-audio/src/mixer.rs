@@ -234,8 +234,18 @@ impl Mixer {
                         shape: FadeShape::from_kind(&f.kind),
                     })
                 };
-                let fade_in = fade_of(&|f| f.to == Some(s.item));
+                let mut fade_in = fade_of(&|f| f.to == Some(s.item));
                 let fade_out = fade_of(&|f| f.from == Some(s.item));
+                if let Some(f) = fade_in.as_mut() {
+                    // A crossfade into a clip that starts at the head of its media has nothing
+                    // to play before the media begins. Fade in from where the audio starts, or
+                    // it would pop in at full crossfade level halfway through.
+                    if let Some(ts0) = media_start_sample(s, sp(s.start), offset_of(s.start), rate) {
+                        if ts0 > f.start {
+                            f.start = ts0.min(f.end);
+                        }
+                    }
+                }
                 let mut play_start = sp(s.start);
                 let mut play_end = sp(s.start + s.duration);
                 if let Some(f) = fade_in {
@@ -390,6 +400,19 @@ impl Mixer {
     pub fn segment_ranges(&self) -> Vec<(ItemId, i64, i64)> {
         self.tracks.iter().flat_map(|t| t.segs.iter().map(|s| (s.seg.item, s.play_start, s.play_end))).collect()
     }
+}
+
+/// Timeline sample where a forward-playing segment reaches its media's first sample (source
+/// time zero), when that comes after the segment's first sample. None for reverse and remapped
+/// speeds (their heads never read before the media start, or can't be solved in closed form).
+fn media_start_sample(s: &AudioSegment, origin: i64, offset: f64, rate: u32) -> Option<i64> {
+    let sp = &s.speed;
+    if !sp.remap.is_empty() || sp.reverse || sp.rate <= 0.0 {
+        return None;
+    }
+    // Source position (samples) at timeline sample ts is base + (ts - origin + offset) * rate.
+    let base = s.source_in.0 as f64 * rate as f64 / razor_core::FLICKS_PER_SECOND as f64;
+    Some((origin as f64 - offset - base / sp.rate - 1e-9).ceil() as i64)
 }
 
 struct Env<'a> {
@@ -759,6 +782,34 @@ pub(crate) mod tests {
                 let got = (out[i] as f64 * 1e6).round() as i64;
                 assert_eq!(got, i as i64 + 48000, "{fps:?}: timeline sample {i} plays the wrong source sample");
             }
+        }
+    }
+
+    #[test]
+    fn crossfade_into_clip_without_head_handle_does_not_pop() {
+        // B starts at the very beginning of its media, so the half of the crossfade before the
+        // cut has nothing to play. B must fade in from silence where its audio begins instead
+        // of popping in at -3 dB halfway through the fade.
+        let data: Vec<f32> = (0..48000 * 4).map(|i| (0.5 * (2.0 * std::f64::consts::PI * 50.0 * i as f64 / 48000.0).cos()) as f32).collect();
+        let prov = VecProvider { data, channels: 1 };
+        for kind in ["razor.transition.audio_crossfade", "razor.transition.audio_constant_gain", "razor.transition.audio_exponential"] {
+            let a = seg(1, 1, 0.0, 1.0, 2.0);
+            let b = seg(2, 1, 1.0, 1.0, 0.0);
+            let fade = AudioFade {
+                track: TrackId(1),
+                kind: kind.into(),
+                range: TimeRange::new(Time::from_secs(0.75), Time::from_secs(1.25)),
+                from: Some(ItemId(1)),
+                to: Some(ItemId(2)),
+            };
+            let mut m = Mixer::new(48000, 1);
+            m.set_graph(&graph_with(vec![a, b], vec![fade]));
+            let out = render_all(&mut m, &prov, 0, 96000, 256);
+            // A 50 Hz tone at 0.5 moves at most 0.0033 per sample; two of them summed, 0.007.
+            let (at, step) = out.windows(2).enumerate().map(|(i, w)| (i, (w[1] - w[0]).abs())).fold((0, 0.0f32), |m, x| if x.1 > m.1 { x } else { m });
+            assert!(step < 0.01, "{kind}: jump of {step} at sample {at}");
+            // B still reaches full level by the end of the fade.
+            assert!((out[60000] - prov.data[12000]).abs() < 1e-6);
         }
     }
 }
