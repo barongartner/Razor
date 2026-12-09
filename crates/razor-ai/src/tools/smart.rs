@@ -126,22 +126,22 @@ pub(crate) enum Aggressiveness {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveSilences {
-    /// Talking clips. Default: every clip with a transcript or silence analysis.
+    /// Default: every clip with a transcript or silences.
     #[serde(default)]
     items: Option<Vec<String>>,
-    /// gentle (only long pauses), normal (default), tight (every pause).
+    /// gentle: long pauses only. tight: every pause. Default normal.
     #[serde(default)]
     aggressiveness: Option<Aggressiveness>,
-    /// Seconds of air kept next to speech. Default by aggressiveness (normal 0.12).
+    /// Seconds of air kept by speech (normal 0.12).
     #[serde(default)]
     padding: Option<f64>,
-    /// Cut dead air. Default true.
+    /// Default true.
     #[serde(default)]
     silences: Option<bool>,
-    /// Cut um, uh, and "like"/"you know" when set off by pauses. Default true.
+    /// um, uh; like/you know when set off. Default true.
     #[serde(default)]
     fillers: Option<bool>,
-    /// Only report what would go (count, seconds, fillers); change nothing.
+
     #[serde(default)]
     dry_run: bool,
     #[serde(default)]
@@ -272,9 +272,9 @@ pub(crate) fn remove_silences(ctx: &Ctx, args: J) -> Result<Prepared, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemixMusic {
-    /// The music clip on the timeline.
+
     item: String,
-    /// Length to hit, seconds. Cuts on bars with crossfades; keeps intro and ending.
+    /// Keeps the intro and the ending.
     target_seconds: f64,
 }
 
@@ -296,10 +296,11 @@ pub(crate) fn remix_music(ctx: &Ctx, args: J) -> Result<Op, String> {
     let target = Time::from_secs(a.target_seconds).round_frame(rate_of(&p, seq));
     let plan = razor_smart::remix(&music, &razor_smart::RemixOptions::new(target));
     let smart = plan.to_plan_replacing(&it, track).ok_or("remix needs a music clip from the bin")?;
-    let info = (secs(plan.duration), plan.segments.len(), serde_json::to_value(plan.method).unwrap_or(J::Null));
+    let info = (secs(plan.duration), plan.segments.len(), serde_json::to_value(plan.method).unwrap_or(J::Null), secs(plan.error));
     Ok(Box::new(move |p: &mut Project| {
         let d = apply_plan(p, seq, &smart, format!("remixed {} to {:.2}s ({} pieces)", m_name(p, media), info.0, info.1))?;
-        Ok(d.with("duration", json!(info.0)).with("method", info.2))
+        // Whole bars: the length lands within half a bar of the target.
+        Ok(d.with("duration", json!(info.0)).with("off_by", json!(info.3)).with("method", info.2))
     }))
 }
 
@@ -315,13 +316,13 @@ pub(crate) struct CutToBeat {
     /// Clips (B-roll) to re-cut into a montage from the earliest one's start, in order. Omit to snap the cuts on `track`.
     #[serde(default)]
     items: Option<Vec<String>>,
-    /// Music clip with beats. Default: the first one on the timeline.
+    /// Music clip. Default: the first with beats.
     #[serde(default)]
     music: Option<String>,
-    /// Beats per shot. Default: 4, shorter where the music is loud.
+    /// Beats per shot. Default 4, fewer where it's loud.
     #[serde(default)]
     every_n_beats: Option<u32>,
-    /// Snap mode: the video track whose cuts move. Default V1.
+    /// Snap mode: whose cuts move. Default V1.
     #[serde(default)]
     track: Option<String>,
     #[serde(default)]
@@ -432,17 +433,17 @@ pub(crate) enum OrderArg {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Highlights {
-    /// Source clips (timeline items) or bin media (m3) to pick moments from.
+    /// Timeline items or bin media (m3).
     sources: Vec<String>,
-    /// Reel length, seconds.
+
     target_seconds: f64,
-    /// chronological (default), by_score, or hook_first (best moment, then story order).
+    /// hook_first: best moment, then story order. Default chronological.
     #[serde(default)]
     order: Option<OrderArg>,
-    /// Words that make a moment, e.g. ["goal", "score"].
+
     #[serde(default)]
     keywords: Option<Vec<String>>,
-    /// Where the reel goes on the timeline. Default: after everything (V1/A1).
+    /// Default: after everything.
     #[serde(default)]
     at: Option<f64>,
     #[serde(default)]
@@ -516,12 +517,12 @@ pub(crate) fn highlights_reel(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MulticamSwitch {
-    /// The multicam clip.
+
     item: String,
-    /// Angle numbers (1-based) that are wide shots. Default: angles named "wide".
+    /// Wide angle numbers (1-based). Default: angles named wide.
     #[serde(default)]
     wide: Option<Vec<u32>>,
-    /// Shortest shot, seconds. Default 2.
+    /// Default 2 s.
     #[serde(default)]
     min_shot: Option<f64>,
 }
@@ -583,13 +584,13 @@ pub(crate) fn multicam_auto_switch(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TrimToSpeech {
-    /// Talking clips. Default: every clip with a transcript.
+    /// Default: every clip with a transcript.
     #[serde(default)]
     items: Option<Vec<String>>,
-    /// Seconds kept before the first and after the last word. Default 0.25.
+    /// Default 0.25 s.
     #[serde(default)]
     padding: Option<f64>,
-    /// Also delete clips with no speech. Default false.
+    /// Also delete clips with no speech.
     #[serde(default)]
     remove_silent: Option<bool>,
     #[serde(default)]
@@ -631,10 +632,10 @@ pub(crate) fn trim_to_speech(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveGaps {
-    /// Only gaps empty on all these tracks count, and only they move. Default: every track.
+    /// Only these tracks count and move. Default: all.
     #[serde(default)]
     tracks: Option<Vec<String>>,
-    /// Shortest gap to close, seconds. Default one frame.
+    /// Seconds. Default one frame.
     #[serde(default)]
     min_gap: Option<f64>,
     #[serde(default)]
@@ -662,10 +663,10 @@ pub(crate) fn remove_gaps(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SplitScenes {
-    /// Video clips. Default: every clip with scene analysis.
+    /// Default: every clip with scene analysis.
     #[serde(default)]
     items: Option<Vec<String>>,
-    /// Shortest piece, seconds. Default 0.5.
+    /// Default 0.5 s.
     #[serde(default)]
     min_shot: Option<f64>,
     #[serde(default)]

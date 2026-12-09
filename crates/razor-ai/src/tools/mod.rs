@@ -243,31 +243,31 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "add_shape", text::AddShape, text::add_shape, "Add a rectangle, ellipse or line as a graphic item. rect is [x, y, w, h] in 0..1 frame coordinates (lines go from x,y to x+w,y+h)."),
     tool!(edit "add_captions", text::AddCaptions, text::add_captions, "Make a caption track from the transcript of what is audible on the timeline (or of `items`), split into short cues. look: subtitle (plain line), highlight (big words, current word colored) or word_pop (one word at a time). Replaces an earlier track with the same name."),
     // Templates and voiceover
-    tool!(read "list_templates", make::ListTemplates, make::list_templates, "Motion graphics templates (lower thirds, titles, callouts, end cards...): id, shelf, length and fields with defaults. Pass id for one template's full field list."),
-    tool!(edit "add_template", make::AddTemplate, make::add_template, "Put a template on the timeline with field values (text, colors). Layers go on video tracks above what's there. Returns its items and fields."),
+    tool!(read "list_templates", make::ListTemplates, make::list_templates, "Motion graphics templates (lower thirds, titles, callouts, end cards...) with their fields and defaults. id: one template in full."),
+    tool!(edit "add_template", make::AddTemplate, make::add_template, "Put a template on the timeline with field values. Its layers go on video tracks above what's there."),
     tool!(edit "update_template", make::UpdateTemplate, make::update_template, "Change fields of a template already on the timeline; it lays itself out again."),
     tool!(read "list_voices", make::ListVoices, make::list_voices, "Voices for generate_voiceover: name, id, accent and gender, quality grade, sound."),
-    tool!(edit "generate_voiceover", make::Voiceover, make::generate_voiceover, "Speak a script with an AI voice (on the render helper; can take a minute) and place it on a free audio track with word timings, so it can be captioned and searched like a recording."),
+    tool!(edit "generate_voiceover", make::Voiceover, make::generate_voiceover, "Speak a script with an AI voice (render helper, up to a minute) onto a free audio track, with word timings like a transcribed recording."),
     ToolDef { name: "search_footage", description: razor_search::tool::DESCRIPTION, schema: ai::search_schema, run: Run::Read(ai::search_footage) },
     // Smart edits
-    tool!(mixed "remove_silences_and_fillers", smart::RemoveSilences, smart::remove_silences, "Cut dead air and filler words (um, uh; like/you know when set off) from talking clips in one ripple delete on every track, never mid-word. dry_run reports what would go."),
+    tool!(mixed "remove_silences_and_fillers", smart::RemoveSilences, smart::remove_silences, "Cut dead air and filler words from talking clips in one ripple delete on every track, never mid-word. dry_run only reports."),
     tool!(edit "remix_music", smart::RemixMusic, smart::remix_music, "Retime a song to a length by cutting whole bars with crossfades (needs beats). Replaces the clip in place."),
     tool!(edit "cut_to_beat", smart::CutToBeat, smart::cut_to_beat, "With items: re-cut those clips into a montage, one shot every n beats of the music. Without: roll the existing cuts on a track onto the nearest beats."),
-    tool!(edit "highlights_reel", smart::Highlights, smart::highlights_reel, "Pick the best moments (loudness, scene changes, keywords, markers) from sources into a reel of target length, placed on V1/A1."),
+    tool!(edit "highlights_reel", smart::Highlights, smart::highlights_reel, "Pick the best moments (loudness, scene changes, keywords, markers) from sources into a reel of a set length on V1/A1."),
     tool!(edit "multicam_auto_switch", smart::MulticamSwitch, smart::multicam_auto_switch, "Cut a multicam clip to whoever is talking (each angle's mic loudness), with wide shots on silence and crosstalk."),
     tool!(edit "trim_to_speech", smart::TrimToSpeech, smart::trim_to_speech, "Trim each clip's head and tail to its first and last spoken word, closing the space."),
     tool!(edit "remove_gaps", smart::RemoveGaps, smart::remove_gaps, "Close empty stretches on the timeline (ripple), keeping tracks in sync."),
     tool!(edit "split_at_scene_cuts", smart::SplitScenes, smart::split_at_scene_cuts, "Split clips at the shot changes found inside them (scene analysis)."),
     // Reframe, masks, audio finishing
-    tool!(edit "reframe_sequence", ai::ReframeSequence, ai::reframe_sequence, "Auto Reframe: copy the sequence onto a new canvas (9:16, 1:1, 4:5) with every clip's crop following its subject. The copy becomes active."),
-    tool!(edit "reframe_clip", ai::ReframeClip, ai::reframe_clip, "Auto Reframe one clip on its sequence canvas: keyframes position and scale to follow the subject."),
+    tool!(edit "reframe_sequence", ai::ReframeSequence, ai::reframe_sequence, "Auto Reframe: copy the sequence onto a new canvas with every clip's crop following its subject. The copy becomes active."),
+    tool!(edit "reframe_clip", ai::ReframeClip, ai::reframe_clip, "Auto Reframe one clip: keyframe position and scale to follow its subject."),
     tool!(edit "mask_person", ai::MaskPerson, ai::mask_person, "AI mask of every person in a clip (render helper). Limits an effect to them, or cuts them out by default."),
     tool!(edit "mask_object", ai::MaskObject, ai::mask_object, "AI mask of one object picked by points or a box on one frame, tracked through the clip (render helper)."),
     tool!(edit "normalize_loudness", ai::Normalize, ai::normalize_loudness, "Measure the mix (EBU R128) and set the master gain to hit a loudness target within a true peak ceiling."),
     tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
-    tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance: pull a voice out of music and noise, or remove the voice."),
+    tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
     tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
-    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence as FCPXML, EDL, OTIO or Premiere XML, or its captions as SRT/VTT. Returns the file path."),
+    tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Write the sequence (fcpxml, edl, otio, xmeml) or its captions (srt, vtt) to a file."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];
@@ -328,8 +328,9 @@ pub fn schema<T: JsonSchema>() -> Arc<Map<String, J>> {
     fn strip(v: &mut J) {
         match v {
             J::Object(o) => {
-                // Unknown fields are still refused when the arguments are parsed.
-                if o.get("additionalProperties") == Some(&J::Bool(false)) {
+                // false: unknown fields are still refused when the arguments are parsed.
+                // true: the default.
+                if matches!(o.get("additionalProperties"), Some(J::Bool(_))) {
                     o.remove("additionalProperties");
                 }
                 // Unsigned integers say minimum 0 and flags default false: both go without saying.

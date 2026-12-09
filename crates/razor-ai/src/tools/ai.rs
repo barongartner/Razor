@@ -28,11 +28,11 @@ pub(crate) fn search_footage(ctx: &Ctx, args: J) -> Result<Reply, String> {
 #[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CameraArg {
-    /// Smooth pans after the subject (default).
+    // Smooth pans after the subject.
     Follow,
-    /// Locked off, moves only when the subject leaves frame (talking heads).
+    // Locked off; moves only when the subject leaves frame (talking heads).
     Tripod,
-    /// Follows the group of players, fast pans.
+    // Follows the group of players with fast pans.
     Sports,
 }
 
@@ -51,9 +51,9 @@ fn aspect(s: &str) -> Result<razor_reframe::Aspect, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReframeSequence {
-    /// Target shape, e.g. "9:16", "1:1", "4:5".
+    /// "9:16", "1:1", "4:5" or "16:9".
     aspect: String,
-    /// follow (default), tripod (talking heads) or sports.
+    /// follow (default), tripod (locked off, talking heads) or sports (the group, fast pans).
     #[serde(default)]
     mode: Option<CameraArg>,
     #[serde(default)]
@@ -65,9 +65,10 @@ pub(crate) struct ReframeSequence {
 pub(crate) struct ReframeClip {
     /// Video clip.
     item: String,
-    /// Target shape. Default: the sequence canvas. A different one changes the canvas first.
+    /// Default: the canvas's. Another one changes the canvas.
     #[serde(default)]
     aspect: Option<String>,
+    /// As in reframe_sequence.
     #[serde(default)]
     mode: Option<CameraArg>,
 }
@@ -168,12 +169,11 @@ pub(crate) fn reframe_clip(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MaskPerson {
-    /// Video clip.
     item: String,
-    /// What the mask limits: an effect id on the clip (e7), or an effect to add (e.g. "gaussian_blur"). Default: opacity, which cuts the person out.
+    /// Effect the mask limits: an id on the clip (e7) or one to add ("razor.blur.gaussian"). Default opacity: a cutout.
     #[serde(default)]
     effect: Option<String>,
-    /// Apply to everything but the masked area.
+    /// Everything but the mask.
     #[serde(default)]
     invert: bool,
 }
@@ -185,12 +185,12 @@ pub(crate) struct MaskObject {
     item: String,
     /// Timeline time of the frame the points are on.
     at: f64,
-    /// Points on the object, [[x, y], ...] in 0..1 frame coordinates.
+    /// On the object, [[x, y], ...], 0..1.
     points: Vec<[f64; 2]>,
-    /// Points NOT on the object (to exclude).
+    /// Points to leave out.
     #[serde(default)]
     exclude: Option<Vec<[f64; 2]>>,
-    /// Box around the object [x, y, w, h], 0..1.
+    /// Box [x, y, w, h], 0..1.
     #[serde(default)]
     rect: Option<[f64; 4]>,
     /// As in mask_person.
@@ -295,10 +295,10 @@ pub(crate) fn mask_object(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Normalize {
-    /// Integrated loudness to hit, LUFS. Default -14 (YouTube, Instagram); -16 podcasts, -23 broadcast.
+    /// Default -14 (social, YouTube); -16 podcasts, -23 broadcast.
     #[serde(default)]
     target_lufs: Option<f64>,
-    /// True peak ceiling, dBTP. Default -1.
+    /// Ceiling, dBTP. Default -1.
     #[serde(default)]
     true_peak: Option<f64>,
     #[serde(default)]
@@ -346,9 +346,9 @@ pub(crate) fn normalize_loudness(ctx: &Ctx, args: J) -> Result<Op, String> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EnhanceSpeech {
-    /// Talking clips (their sound is processed).
+
     items: Vec<String>,
-    /// 0..100, mix of cleaned and original. Default 80.
+    /// 0..100. Default 80.
     #[serde(default)]
     strength: Option<f64>,
 }
@@ -356,15 +356,15 @@ pub(crate) struct EnhanceSpeech {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IsolateVoice {
-    /// Clips (their sound is processed).
+
     items: Vec<String>,
-    /// Voice level, dB. Default 0.
+    /// Default 0.
     #[serde(default)]
     voice_db: Option<f64>,
-    /// Music and noise level, dB; -96 removes it. Default -30.
+    /// -96 removes it. Default -30.
     #[serde(default)]
     background_db: Option<f64>,
-    /// fast (default) or best (cleaner, slower render).
+    /// fast (default) or best (cleaner, slower).
     #[serde(default)]
     quality: Option<String>,
 }

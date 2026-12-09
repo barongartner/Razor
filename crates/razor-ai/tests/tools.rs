@@ -412,7 +412,8 @@ fn titles_shapes_captions_nest_batch_look_and_stop() {
     assert_eq!(u32::from_be_bytes(imgs[0][16..20].try_into().unwrap()), 320);
     assert_eq!(u32::from_be_bytes(imgs[0][20..24].try_into().unwrap()), 320, "1:1 canvas after the batch");
     let out = std::path::Path::new(r"F:\Space\Razor\TestMedia\ai");
-    if std::fs::create_dir_all(out).is_ok() {
+    // A Windows path: elsewhere it would land in the crate folder as a relative path.
+    if cfg!(windows) && std::fs::create_dir_all(out).is_ok() {
         let _ = std::fs::write(out.join("Look Test 1.png"), imgs[0]);
     }
     assert!(fails(&c, "look", json!({"times": [1.0], "width": 2000})).contains("768"));

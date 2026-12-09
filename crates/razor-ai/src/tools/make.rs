@@ -12,10 +12,10 @@ use std::path::PathBuf;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListTemplates {
-    /// Words to match (name, shelf, tags), e.g. "lower third". Default: all.
+    /// Words to match, e.g. "lower third".
     #[serde(default)]
     query: Option<String>,
-    /// One template id: full details of its fields.
+
     #[serde(default)]
     id: Option<String>,
 }
@@ -27,13 +27,13 @@ pub(crate) struct AddTemplate {
     template: String,
     /// Timeline start, seconds.
     at: f64,
-    /// Seconds. Default: the template's own length.
+    /// Default: the template's own.
     #[serde(default)]
     duration: Option<f64>,
-    /// Field values by field id, e.g. {"name": "Jane Doe"}. Unset fields keep defaults.
+    /// By field id, e.g. {"name": "Jane Doe"}.
     #[serde(default)]
     fields: Option<Map<String, J>>,
-    /// Lowest video track for its layers, e.g. "V2". Default: above whatever is there.
+    /// Lowest video track, e.g. "V3".
     #[serde(default)]
     base_track: Option<String>,
     #[serde(default)]
@@ -43,9 +43,9 @@ pub(crate) struct AddTemplate {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateTemplate {
-    /// Any item of the template instance.
+    /// Any item of the template.
     item: String,
-    /// Field values to change by field id (also "_scale" percent, "_offset" "dx,dy").
+    /// By field id; also "_scale" (percent) and "_offset" ("dx,dy" px).
     fields: Map<String, J>,
 }
 
@@ -159,20 +159,20 @@ pub(crate) struct ListVoices {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Voiceover {
-    /// The script. [pause 0.5] adds a pause; *word* stresses a word.
+    /// The script. [pause 0.5] pauses; *word* stresses.
     text: String,
-    /// Voice id or name from list_voices. Default "Heart".
+    /// From list_voices. Default "Heart".
     #[serde(default)]
     voice: Option<String>,
-    /// Speaking rate, 0.5 to 2. Default 1.
+    /// 0.5 to 2. Default 1.
     #[serde(default)]
     rate: Option<f64>,
     /// Timeline start, seconds.
     at: f64,
-    /// Audio track. Default: first free one (added if all are busy).
+    /// Default: the first free audio track.
     #[serde(default)]
     track: Option<String>,
-    /// Also caption it with this look: subtitle, highlight or word_pop.
+    /// Caption it with this look.
     #[serde(default)]
     captions: Option<LookArg>,
     #[serde(default)]
@@ -265,10 +265,10 @@ fn recue(p: &mut Project, seq: SequenceId, track: CaptionTrackId, words: &[TlWor
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RestyleCaptions {
-    /// Caption track id (ct6) or name. Default: every caption track.
+    /// Caption track id or name. Default: all.
     #[serde(default)]
     track: Option<String>,
-    /// New look; resets style to its preset and re-splits cues (word_pop: one word each).
+    /// Resets the style to the look's preset and re-splits cues.
     #[serde(default)]
     look: Option<LookArg>,
     /// Text size, px at 1080.
@@ -375,12 +375,12 @@ pub(crate) enum ExportFormat {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExportTimeline {
-    /// fcpxml (Final Cut), edl (CMX 3600), otio, xmeml (Premiere XML), srt or vtt (captions).
+    /// xmeml is Premiere XML.
     format: ExportFormat,
-    /// File to write. Default: <project cache>/Exports/<sequence>.<ext>.
+    /// Default: <cache>/Exports/<sequence>.<ext>.
     #[serde(default)]
     path: Option<String>,
-    /// srt/vtt: caption track id or name. Default: the first.
+    /// srt/vtt: caption track. Default: the first.
     #[serde(default)]
     track: Option<String>,
     #[serde(default)]
