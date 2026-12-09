@@ -366,14 +366,32 @@ fn other_containers_mkv_and_mov() {
         p.faststart = false;
         p.video.as_mut().unwrap().tag = None;
         p.id = format!("{id}_{}", container.extension());
-        let req = request(p.clone(), &format!("Container {}", p.id), 0.5);
+        let req = request(p.clone(), &format!("Container {}", p.id), 1.0);
+        // A beep on a flash frame: whatever the muxer does to the start, they stay together.
         let mut v = TestPattern::new(Rate::FPS_30);
-        let mut a = ToneRenderer::sine(48000, 2);
+        v.flash = vec![9];
+        let mut a = ToneRenderer::beeps(48000, 2, vec![(Time::from_frames(9, Rate::FPS_30), Time::from_millis(100))]);
         let r = run(&req, &mut v, Some(&mut a));
         let ver = r.verify.unwrap();
         assert!(ver.ok, "{}: {:?}", p.id, ver.problems);
+        eprintln!("{}: notes {:?}", p.id, ver.notes);
         assert_eq!(ver.probe.video().unwrap().codec, vcodec);
         assert!(ver.probe.audio().is_some());
+        let mut rd = VideoReader::open(&req.output).unwrap();
+        let (w, h) = (rd.width, rd.height);
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut flash_t = None;
+        while let Some(t) = rd.next().unwrap() {
+            rd.to_rgba(w, h, &mut buf, w as usize * 4).unwrap();
+            if body_luma(&buf, w as usize * 4, w, h) > 240.0 {
+                flash_t = Some(t);
+                break;
+            }
+        }
+        let flash_t = flash_t.expect("no flash frame");
+        let au = decode_audio(&req.output).unwrap();
+        let beep_t = au.start_secs + onset(&au.samples, au.channels, 0.3).expect("no beep") as f64 / au.sample_rate as f64;
+        assert!((beep_t - flash_t).abs() < 0.005, "{}: beep {beep_t:.4} vs flash {flash_t:.4}", p.id);
     }
 }
 

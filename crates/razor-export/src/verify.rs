@@ -173,6 +173,9 @@ pub struct VerifyReport {
     pub probe: ProbeInfo,
     pub checks: Vec<FrameCheck>,
     pub problems: Vec<String>,
+    /// Things worth knowing that don't make the file wrong (a muxer shifting the start).
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// PSNR in dB over the RGB channels of two RGBA8 images (capped at 100 for identical images).
@@ -236,6 +239,7 @@ pub fn verify(path: &Path, exp: &Expected, renderer: Option<&mut (dyn FrameRende
 pub fn verify_frames(path: &Path, exp: &Expected, renderer: Option<&mut (dyn FrameRenderer + '_)>, opts: &VerifyOptions, extra: &[u64]) -> Result<VerifyReport> {
     let probe = probe(path).with_context(|| format!("probing {}", path.display()))?;
     let mut problems = Vec::new();
+    let mut notes = Vec::new();
     let mut checks = Vec::new();
     let fd = 1.0 / exp.rate.fps();
     if let Some(g) = exp.geom {
@@ -281,6 +285,13 @@ pub fn verify_frames(path: &Path, exp: &Expected, renderer: Option<&mut (dyn Fra
             let mut want = vec![0u8; w as usize * h as usize * 4];
             let mut got = vec![0u8; w as usize * h as usize * 4];
             let mut reader = VideoReader::open(path)?;
+            // Frame times count from the first frame: some muxers (Matroska in FFmpeg 7.1)
+            // shift every stream by the audio encoder's priming delay. That moves video and
+            // audio together, so it's a note, not a fault.
+            let v0 = reader.seek(0.0)?;
+            if v0.abs() > 0.001 {
+                notes.push(format!("the picture starts {:.1} ms into the file (container start offset)", v0 * 1000.0));
+            }
             let mut frames = sample_frames(exp.timing.frames, opts.frames);
             frames.extend(extra.iter().copied().filter(|&k| k < exp.timing.frames));
             frames.sort_unstable();
@@ -289,7 +300,7 @@ pub fn verify_frames(path: &Path, exp: &Expected, renderer: Option<&mut (dyn Fra
                 let t = k as f64 * fd;
                 r.render(exp.timing.frame_time(k), &mut slot.target())?;
                 slot_rgba(&slot, &mut want);
-                let dt = reader.seek(t)?;
+                let dt = reader.seek(t + v0)? - v0;
                 reader.to_rgba(w, h, &mut got, w as usize * 4)?;
                 let psnr = psnr_rgba(&want, w as usize * 4, &got, w as usize * 4, w, h);
                 let time_ok = exp.container == Container::Gif || (dt - t).abs() < fd * 0.5;
@@ -304,7 +315,7 @@ pub fn verify_frames(path: &Path, exp: &Expected, renderer: Option<&mut (dyn Fra
             }
         }
     }
-    Ok(VerifyReport { ok: problems.is_empty(), probe, checks, problems })
+    Ok(VerifyReport { ok: problems.is_empty(), probe, checks, problems, notes })
 }
 
 /// Check PNG outputs: each sampled file decodes at the right size and matches the renderer.
@@ -344,7 +355,7 @@ pub fn verify_images(files: &[String], timing: &Timing, g: Layout, renderer: &mu
         let t = timing.frame_time(k).secs() - timing.range.start.secs();
         checks.push(FrameCheck { frame: k, time_secs: t, decoded_secs: t, psnr, ok });
     }
-    Ok(VerifyReport { ok: problems.is_empty(), probe: first_probe, checks, problems })
+    Ok(VerifyReport { ok: problems.is_empty(), probe: first_probe, checks, problems, notes: Vec::new() })
 }
 
 #[cfg(test)]
