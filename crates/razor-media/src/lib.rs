@@ -4,9 +4,10 @@
 //! # Time
 //!
 //! Every time here is source time in flicks (`razor_core::Time`). Source time zero is the
-//! file's first video frame (or first audio sample in an audio-only file), and audio and video
-//! of one file share that origin, so they stay in sync even when a container starts at a
-//! non-zero timestamp.
+//! video stream's start (its first frame: pts minus the stream's start_time), or the audio
+//! stream's start in an audio-only file. Audio of the same file measures from that same
+//! origin, so audio and video stay in sync even when a container starts at a non-zero
+//! timestamp. Segment mattes and every other source-time consumer use the same convention.
 //!
 //! # `VideoFrame`: the CPU frame the renderer uploads
 //!
@@ -63,7 +64,8 @@
 //!
 //! - `probe`: `MediaInfo` for a file (kind, duration, streams, rotation, color, timecode).
 //! - `VideoDecoder`: `seek_to` (exact), `seek_fast` (keyframe, for scrubbing), `next_frame`.
-//!   D3D11VA hardware decoding for H.264 with silent software fallback; FFmpeg frame threads.
+//!   D3D11VA hardware decoding for H.264 (Intel QuickSync first, see `hw`) with silent software
+//!   fallback; FFmpeg frame threads; exact seeks skip non-reference frames before the target.
 //! - `AudioDecoder`: f32 interleaved at any rate and channel count, sample-accurate `seek`,
 //!   `read`, `read_range`.
 //! - `FrameCache`: LRU of frames under a byte budget, keyed by (media, frame index, proxy).
@@ -71,6 +73,13 @@
 //! - `thumbs`: filmstrip JPEG sheets. `waveform`: multi-level peak files. Formats are in each
 //!   module's docs.
 //! - `proxy`: which files need proxies and the ffmpeg command that makes them.
+//!
+//! Tools: `examples/inspect.rs` prints a file's probe, keyframes and seek results (`--verify`
+//! checks every exact seek against a sequential decode); `examples/bench.rs` measures decode
+//! speed and CPU per frame.
+//!
+//! Builds against FFmpeg 8.1 (Windows) and 7.1 (the render helper's Debian). Don't use
+//! 8.x-only API (for example the `SwsFlags` enum) without a fallback.
 
 pub mod audio;
 pub mod cache;
@@ -88,7 +97,7 @@ pub mod workers;
 pub use audio::AudioDecoder;
 pub use cache::{CacheStats, DEFAULT_FRAME_CACHE_BYTES, FrameCache, FrameKey};
 pub use frame::{ColorInfo, Matrix, PixelLayout, Plane, PlaneFormat, Primaries, RgbaConverter, Transfer, VideoFrame, fit_size};
-pub use hw::HwDecode;
+pub use hw::{HwDecode, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA};
 pub use probe::{STILL_EXTENSIONS, is_still_path, probe};
 pub use proxy::{PROXY_DIR, needs_proxy, proxy_args, proxy_command, proxy_path, proxy_reasons, proxy_size};
 pub use thumbs::{ThumbIndex, ThumbSpec, TileRef, build_thumbnails, load_thumbnails, thumbnails};

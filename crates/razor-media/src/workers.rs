@@ -9,6 +9,7 @@
 
 use crate::cache::FrameCache;
 use crate::frame::VideoFrame;
+use crate::hw::HwDecode;
 use crate::video::{DecoderOptions, VideoDecoder};
 use crossbeam_channel::Sender;
 use parking_lot::{Condvar, Mutex};
@@ -16,7 +17,7 @@ use razor_core::{MediaId, Time};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -63,16 +64,44 @@ pub struct PoolConfig {
     pub workers: usize,
     /// Open decoders kept around (busy plus idle).
     pub max_decoders: usize,
+    /// Decoders allowed on the GPU's video block at once; more open in software. QuickSync on
+    /// the HD 4600 does about 118 fps of 1080p H.264, so two 30 or 60 fps layers fit.
+    pub max_hw_decoders: usize,
     pub decoder: DecoderOptions,
 }
 
 impl Default for PoolConfig {
     fn default() -> Self {
-        PoolConfig { workers: 3, max_decoders: 8, decoder: DecoderOptions::default() }
+        PoolConfig { workers: 3, max_decoders: 8, max_hw_decoders: 2, decoder: DecoderOptions::default() }
     }
 }
 
 type DecKey = (PathBuf, bool);
+
+/// A pool-owned decoder; releases its hardware slot when dropped.
+struct Pooled {
+    dec: VideoDecoder,
+    hw_slot: Option<Arc<AtomicUsize>>,
+}
+
+impl Pooled {
+    /// Give the hardware slot back if the decoder fell back to software.
+    fn refresh(&mut self) {
+        if !self.dec.hw_requested()
+            && let Some(c) = self.hw_slot.take()
+        {
+            c.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Pooled {
+    fn drop(&mut self) {
+        if let Some(c) = self.hw_slot.take() {
+            c.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
 
 struct Job {
     id: RequestId,
@@ -84,7 +113,7 @@ struct Job {
 
 struct Idle {
     key: DecKey,
-    dec: VideoDecoder,
+    dec: Pooled,
     used: u64,
 }
 
@@ -105,6 +134,7 @@ struct Shared {
     cfg: PoolConfig,
     next_id: AtomicU64,
     decoded: AtomicU64,
+    hw_open: Arc<AtomicUsize>,
 }
 
 pub struct DecodePool {
@@ -130,6 +160,7 @@ impl DecodePool {
             cfg,
             next_id: AtomicU64::new(1),
             decoded: AtomicU64::new(0),
+            hw_open: Arc::new(AtomicUsize::new(0)),
         });
         let threads = (0..workers)
             .map(|i| {
@@ -200,6 +231,11 @@ impl DecodePool {
     /// Open decoders (busy and idle).
     pub fn open_decoders(&self) -> usize {
         self.shared.state.lock().open
+    }
+
+    /// Open decoders running on the GPU's video block.
+    pub fn hw_decoders(&self) -> usize {
+        self.shared.hw_open.load(Ordering::Relaxed)
     }
 
     /// Close idle decoders of a file (it changed on disk or was relinked).
@@ -312,8 +348,30 @@ fn worker(s: Arc<Shared>) {
     }
 }
 
+/// Open a decoder for `req`, on the hardware only while a hardware slot is free.
+fn open_pooled(s: &Shared, req: &FrameRequest) -> anyhow::Result<Pooled> {
+    let mut opts = s.cfg.decoder.clone();
+    opts.proxy = req.proxy;
+    let mut slot = None;
+    if opts.hw != HwDecode::Off {
+        if s.hw_open.fetch_add(1, Ordering::Relaxed) < s.cfg.max_hw_decoders {
+            slot = Some(s.hw_open.clone());
+        } else {
+            s.hw_open.fetch_sub(1, Ordering::Relaxed);
+            opts.hw = HwDecode::Off;
+        }
+    }
+    let mut p = Pooled { dec: VideoDecoder::open(&req.path, &opts).inspect_err(|_| {
+        if slot.is_some() {
+            s.hw_open.fetch_sub(1, Ordering::Relaxed);
+        }
+    })?, hw_slot: slot };
+    p.refresh();
+    Ok(p)
+}
+
 /// Decode one request. Returns the decoder to keep (None if it failed to open or broke).
-fn run_job(s: &Shared, job: &Job, dec: Option<VideoDecoder>) -> Option<VideoDecoder> {
+fn run_job(s: &Shared, job: &Job, dec: Option<Pooled>) -> Option<Pooled> {
     let req = &job.req;
     if job.cancel.load(Ordering::Relaxed) {
         return dec;
@@ -323,20 +381,24 @@ fn run_job(s: &Shared, job: &Job, dec: Option<VideoDecoder>) -> Option<VideoDeco
         let _ = job.reply.send(make_reply(job.id, req, Ok(f), true));
         return dec;
     }
-    let mut dec = match dec {
+    let mut pooled = match dec {
         Some(d) => d,
-        None => {
-            let mut opts = s.cfg.decoder.clone();
-            opts.proxy = req.proxy;
-            match VideoDecoder::open(&req.path, &opts) {
-                Ok(d) => d,
-                Err(e) => {
-                    let _ = job.reply.send(make_reply(job.id, req, Err(format!("{e:#}")), false));
-                    return None;
-                }
+        None => match open_pooled(s, req) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = job.reply.send(make_reply(job.id, req, Err(format!("{e:#}")), false));
+                return None;
             }
-        }
+        },
     };
+    let out = decode_with(s, job, &mut pooled.dec);
+    pooled.refresh();
+    out.then_some(pooled)
+}
+
+/// Run the decode on `dec`. False when the decoder broke and should be closed.
+fn decode_with(s: &Shared, job: &Job, dec: &mut VideoDecoder) -> bool {
+    let req = &job.req;
     let before = dec.stats().frames_decoded;
     let cancel = || job.cancel.load(Ordering::Relaxed);
     let result = match req.accuracy {
@@ -347,16 +409,15 @@ fn run_job(s: &Shared, job: &Job, dec: Option<VideoDecoder>) -> Option<VideoDeco
     match result {
         Ok(Some(f)) => {
             s.cache.insert(req.media, f.clone());
-            if job.cancel.load(Ordering::Relaxed) {
-                return Some(dec);
+            if !job.cancel.load(Ordering::Relaxed) {
+                let _ = job.reply.send(make_reply(job.id, req, Ok(f), false));
             }
-            let _ = job.reply.send(make_reply(job.id, req, Ok(f), false));
-            Some(dec)
+            true
         }
-        Ok(None) => Some(dec),
+        Ok(None) => true,
         Err(e) => {
             let _ = job.reply.send(make_reply(job.id, req, Err(format!("{e:#}")), false));
-            None
+            false
         }
     }
 }

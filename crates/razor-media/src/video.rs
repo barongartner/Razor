@@ -2,7 +2,7 @@
 //! scrubbing, with optional D3D11VA hardware decoding and FFmpeg frame threading.
 
 use crate::frame::{ColorInfo, FrameData, FramePool, PixelLayout, Scaler, VideoFrame, conversion_target, native_layout, pix_fmt};
-use crate::hw::{HwDecode, HwDevice, codec_supports_d3d11, d3d11_device, get_format_d3d11};
+use crate::hw::{DeviceKey, HwDecode, HwDevice, auto_device, codec_supports_d3d11, d3d11_device, get_format_d3d11};
 use crate::input::{Input, stream_rotation};
 use crate::probe::{is_still_path, stream_rate};
 use crate::util::{AVERROR_EOF, EAGAIN, av_err, check, time_to_ts, ts_to_time};
@@ -200,11 +200,16 @@ impl VideoDecoder {
         self.reset_after_seek();
     }
 
-    fn wants_hw(&self, codec_id: ffi::AVCodecID) -> Option<u32> {
+    /// The hardware device this stream should try, if any.
+    fn hw_device_for(&self, codec_id: ffi::AVCodecID) -> Option<Arc<HwDevice>> {
+        if self.info.still {
+            return None;
+        }
         match self.opts.hw {
             HwDecode::Off => None,
-            HwDecode::Auto => (codec_id == ffi::AVCodecID::AV_CODEC_ID_H264 && !self.info.still).then_some(0),
-            HwDecode::D3d11va { adapter } => (!self.info.still).then_some(adapter),
+            HwDecode::Auto => (codec_id == ffi::AVCodecID::AV_CODEC_ID_H264).then(auto_device).flatten(),
+            HwDecode::D3d11va { adapter } => d3d11_device(DeviceKey::Adapter(adapter)),
+            HwDecode::D3d11vaVendor { vendor_id } => d3d11_device(DeviceKey::Vendor(vendor_id)),
         }
     }
 
@@ -226,12 +231,10 @@ impl VideoDecoder {
             check(ffi::avcodec_parameters_to_context(ctx, par), "codec parameters")?;
             (*ctx).pkt_timebase = self.tb;
             self.hw_device = None;
-            if allow_hw && let Some(adapter) = self.wants_hw((*par).codec_id) {
-                if codec_supports_d3d11(codec) && let Some(dev) = d3d11_device(adapter) {
-                    (*ctx).hw_device_ctx = ffi::av_buffer_ref(dev.buf);
-                    (*ctx).get_format = Some(get_format_d3d11);
-                    self.hw_device = Some(dev);
-                }
+            if allow_hw && codec_supports_d3d11(codec) && let Some(dev) = self.hw_device_for((*par).codec_id) {
+                (*ctx).hw_device_ctx = ffi::av_buffer_ref(dev.buf);
+                (*ctx).get_format = Some(get_format_d3d11);
+                self.hw_device = Some(dev);
             }
             if self.hw_device.is_some() {
                 (*ctx).thread_count = 1;

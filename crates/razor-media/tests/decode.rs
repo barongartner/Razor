@@ -274,6 +274,38 @@ fn rotation_reaches_frames_and_rgba() {
     }
 }
 
+/// The proxy the helper made with `proxy_args` (see the report) must line up with the original
+/// frame for frame and come out upright.
+#[test]
+fn helper_proxy_matches_original_timing() {
+    let (Some(orig), Some(prox)) = (optional("iPhone HEVC.mov"), optional("iPhone HEVC Proxy.mp4")) else { return };
+    let pi = probe(&prox).unwrap();
+    let v = pi.video.as_ref().unwrap();
+    assert_eq!((v.width, v.height, v.rotation), (540, 960, 0));
+    assert_eq!(v.codec, "h264");
+    assert!(!needs_proxy(&pi));
+    let mut a = VideoDecoder::open(&orig, &sw()).unwrap();
+    let mut b = VideoDecoder::open(&prox, &DecoderOptions { proxy: true, ..sw() }).unwrap();
+    let mut fa = vec![a.seek_to(Time::ZERO).unwrap()];
+    let mut fb = vec![b.seek_to(Time::ZERO).unwrap()];
+    for _ in 0..90 {
+        fa.push(a.next_frame().unwrap().unwrap());
+        fb.push(b.next_frame().unwrap().unwrap());
+    }
+    for (x, y) in fa.iter().zip(&fb) {
+        assert_eq!(x.pts, y.pts, "proxy frame times follow the original");
+        assert_eq!(x.duration, y.duration);
+    }
+    assert!(fb[0].from_proxy && !fa[0].from_proxy);
+    assert_eq!(fb[0].rotation, 0);
+    // Same picture: the original turned upright and shrunk matches the proxy closely.
+    let t = Time::from_secs(4.0);
+    let x = a.seek_to(t).unwrap().to_rgba(135, 240).unwrap();
+    let y = b.seek_to(t).unwrap().to_rgba(135, 240).unwrap();
+    let diff: f64 = x.as_raw().iter().zip(y.as_raw()).map(|(p, q)| (*p as f64 - *q as f64).abs()).sum::<f64>() / x.as_raw().len() as f64;
+    assert!(diff < 6.0, "mean difference {diff}");
+}
+
 #[test]
 fn stills_decode_once() {
     let mut d = VideoDecoder::open(&media("Bars.png"), &sw()).unwrap();

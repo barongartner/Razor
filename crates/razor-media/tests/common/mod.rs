@@ -20,7 +20,15 @@ pub fn out_dir() -> PathBuf {
 }
 
 fn ffmpeg(args: &[&str]) {
-    let st = Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).current_dir(dir()).status().expect("ffmpeg on PATH");
+    // -nostdin and a null stdin: in a detached job (the render helper) ffmpeg otherwise stops
+    // on terminal input and the test hangs.
+    let st = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-y"])
+        .args(args)
+        .current_dir(dir())
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("ffmpeg on PATH");
     assert!(st.success(), "ffmpeg {args:?} failed");
 }
 

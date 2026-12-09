@@ -56,7 +56,7 @@ fn cache_lru_and_lookups() {
 fn pool_decodes_caches_and_cancels() {
     let path = media("H264 1080p30.mp4");
     let cache = Arc::new(FrameCache::new(256 << 20));
-    let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, decoder: DecoderOptions { hw: HwDecode::Off, threads: 2, ..Default::default() } }, cache.clone());
+    let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, decoder: DecoderOptions { hw: HwDecode::Off, threads: 2, ..Default::default() }, ..Default::default() }, cache.clone());
     let (tx, rx) = crossbeam_channel::unbounded();
     let m = MediaId(7);
     let req = |t: Time, lane: u64| FrameRequest { media: m, path: path.clone(), proxy: false, time: t, accuracy: Accuracy::Exact, lane, priority: 0 };
@@ -106,6 +106,30 @@ fn pool_decodes_caches_and_cancels() {
     let r = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(r.result.is_err());
     assert!(pool.open_decoders() <= 4);
+}
+
+#[test]
+fn pool_caps_hardware_decoders() {
+    let a = media("H264 1080p30.mp4");
+    let b = media("Plain 360p.mp4");
+    let cache = Arc::new(FrameCache::new(64 << 20));
+    let pool = DecodePool::new(PoolConfig { workers: 2, max_decoders: 4, max_hw_decoders: 1, decoder: DecoderOptions::default() }, cache);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for (i, p) in [&a, &b, &a, &b].into_iter().enumerate() {
+        pool.request(
+            FrameRequest { media: MediaId(10 + (i % 2) as u64), path: p.clone(), proxy: false, time: Time::from_millis(500 + i as i64 * 100), accuracy: Accuracy::Exact, lane: 9, priority: 0 },
+            &tx,
+        );
+    }
+    let mut layouts = Vec::new();
+    for _ in 0..4 {
+        let r = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        layouts.push(r.result.unwrap().layout);
+        assert!(pool.hw_decoders() <= 1, "{} hardware decoders open", pool.hw_decoders());
+    }
+    assert_eq!(pool.open_decoders(), 2);
+    // At most one file decodes on the GPU (NV12); the other is software (YUV420P).
+    assert!(layouts.contains(&PixelLayout::Yuv420p), "{layouts:?}");
 }
 
 #[test]

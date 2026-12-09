@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn paths() {
-        let p = proxy_path(Path::new(r"F:\Space\Razor\Proxies"), Path::new(r"C:\clips\Warm Up Nov 6.mov"));
+        let p = proxy_path(Path::new("proxies"), &Path::new("clips").join("Warm Up Nov 6.mov"));
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("Warm Up Nov 6 Proxy "));
         assert!(name.ends_with(".mp4"));

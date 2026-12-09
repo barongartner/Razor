@@ -9,10 +9,21 @@ use std::sync::Once;
 
 static INIT: Once = Once::new();
 
-/// Quiets FFmpeg's logging (errors only). Safe to call any number of times.
+/// Quiets FFmpeg's logging. Expected failures (a hardware decoder refusing a codec before the
+/// software fallback) log at error level, so only fatal messages print unless the environment
+/// variable RAZOR_FFMPEG_LOG asks for more (error, warning, info, verbose, debug). Safe to call
+/// any number of times.
 pub fn ensure_init() {
-    INIT.call_once(|| unsafe {
-        ffi::av_log_set_level(ffi::AV_LOG_ERROR);
+    INIT.call_once(|| {
+        let level = match std::env::var("RAZOR_FFMPEG_LOG").unwrap_or_default().to_ascii_lowercase().as_str() {
+            "error" => ffi::AV_LOG_ERROR,
+            "warning" => ffi::AV_LOG_WARNING,
+            "info" => ffi::AV_LOG_INFO,
+            "verbose" => ffi::AV_LOG_VERBOSE,
+            "debug" => ffi::AV_LOG_DEBUG,
+            _ => ffi::AV_LOG_FATAL,
+        };
+        unsafe { ffi::av_log_set_level(level) };
     });
 }
 
