@@ -142,6 +142,8 @@ impl RazorApp {
         cx.project_path = path.clone();
         let mut io = ProjectIo::default();
         io.reset_autosave(cx.project.revision);
+        io.set_autosave(settings.autosave_minutes, settings.autosave_versions);
+        razor_core::helper::set_helper_prefs(settings.helper_prefs());
         let mut app = RazorApp {
             cx,
             timeline: TimelineView::default(),

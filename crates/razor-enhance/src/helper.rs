@@ -38,6 +38,7 @@ impl Default for HelperConfig {
             .and_then(|s| s.lines().find_map(|l| l.strip_prefix("HOST=").map(|h| h.trim().to_string())))
             .filter(|h| !h.is_empty())
             .unwrap_or_else(|| "10.0.0.9".into());
+        let host = razor_core::helper::helper_host_override().unwrap_or(host);
         HelperConfig {
             host,
             user: "baron".into(),

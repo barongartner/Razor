@@ -65,6 +65,8 @@
 //! - `channels.rs`: Audio Channels (stereo, left, right, mono, swap as the clip's
 //!   `razor.audio.channels` effect) and dual mono (a linked right channel copy)
 //! - `clip_gain.rs`: clip gain (`razor.audio.gain` ahead of volume), what Audio > Normalize sets
+//! - `project_settings.rs`: Edit > Preferences' project settings (cache, proxies, new
+//!   sequence defaults, still duration) as one undo step
 //! - `frame_size.rs`: Scale to Frame Size (the transform's fit switch) and Set to Frame Size
 //!   (native size with Scale set to fit)
 //! - `cut.rs`: the Cut page's quick edits: smart insert at the nearest cut, ripple overwrite,
@@ -83,6 +85,7 @@ mod frame_size;
 mod index;
 mod keywords;
 mod presets;
+mod project_settings;
 mod roles;
 mod captions;
 mod cut;

@@ -266,7 +266,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             });
             b.sep();
             b.act(Action::ShortcutEditor, true);
-            b.todo("Preferences...");
+            b.cmd("Preferences...", MenuCmd::Item(crate::items::Cmd::Preferences), !busy);
         }
         "Clip" => {
             b.act(Action::SpeedDuration, has_sel);

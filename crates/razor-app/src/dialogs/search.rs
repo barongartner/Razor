@@ -217,7 +217,7 @@ impl FootageSearch {
         let pending = self.pending.clone();
         let enc = self.encoder.clone();
         let helper_up = helper.up() == Some(true);
-        let host = helper.host.clone();
+        let host = helper.current_host();
         self.query = Some(Task::spawn("footage-search", Some(ctx.clone()), move |r| {
             let opts = SearchOpts::default();
             let mut ix = ix.lock();

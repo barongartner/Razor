@@ -8,6 +8,8 @@
 //!   (waits until the clip gain is set)
 //! - `still:png|jpg[:<folder>][:import]`: set the open Export Frame dialog and export (waits
 //!   until the file is written)
+//! - `prefs:<key>=<value>,...`: change the open Preferences dialog (autosave, versions, still,
+//!   cache, proxies, helper, host, width, height, res, device) and press OK
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -83,6 +85,32 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
                 return Some("item:still-wait".into());
             }
             eprintln!("script: still: {}", app.items.still.last.clone().unwrap_or_default());
+        }
+        "prefs" => {
+            let Some(mut d) = app.items.prefs.open.take() else {
+                eprintln!("script: the Preferences dialog isn't open");
+                return None;
+            };
+            for kv in arg.split(',') {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                let f = v.parse::<f64>().unwrap_or(0.0);
+                match k {
+                    "autosave" => d.app.autosave_minutes = f,
+                    "versions" => d.app.autosave_versions = f as usize,
+                    "still" => d.still_secs = f,
+                    "cache" => d.project.cache_dir = v.into(),
+                    "proxies" => d.project.proxy_mode = if v == "off" { razor_core::ProxyMode::Off } else { razor_core::ProxyMode::Auto },
+                    "helper" => d.app.helper_enabled = v == "on",
+                    "host" => d.app.helper_host = v.into(),
+                    "width" => d.project.default_sequence.width = f as u32,
+                    "height" => d.project.default_sequence.height = f as u32,
+                    "res" => d.app.playback_resolution = v.into(),
+                    "device" => d.app.audio_device = v.into(),
+                    _ => eprintln!("script: prefs: unknown {k}"),
+                }
+            }
+            let msg = prefs::apply(app, d);
+            eprintln!("script: prefs: {msg}");
         }
         "rename-target" => {
             let s = app.cx.sequence();
