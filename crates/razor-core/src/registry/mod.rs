@@ -9,15 +9,20 @@
 //! - `transitions.rs`: video transitions and the audio crossfade
 //! - `generators.rs`: solid, gradient, bars, noise
 //! - `audio.rs`: EQ, compressor, limiter, gate, noise removal, reverb, ducking
+//! - `audio_extra.rs`: pitch shift, multiband, voice helpers, modulation, saturation, room tone,
+//!   sidechain ducking (implemented by razor-audio-extra)
 //!
 //! Ids are `razor.<domain>.<name>`. Never rename an id once it ships: project files store it.
 
 mod audio;
+mod audio_extra;
 mod color;
 mod generators;
 mod intrinsic;
 mod transitions;
 mod video;
+
+pub use audio_extra::AUDIO_EXTRA_IDS;
 
 use crate::ids::EffectId;
 use crate::sequence::EffectInstance;
@@ -227,6 +232,7 @@ fn registry() -> &'static Registry {
         list.extend(transitions::descriptors());
         list.extend(generators::descriptors());
         list.extend(audio::descriptors());
+        list.extend(audio_extra::descriptors());
         let mut by_id = HashMap::new();
         for (i, d) in list.iter().enumerate() {
             let dup = by_id.insert(d.id, i);
