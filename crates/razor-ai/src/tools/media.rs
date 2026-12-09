@@ -374,14 +374,19 @@ pub(crate) fn find_silences(ctx: &Ctx, args: J) -> Result<Reply, String> {
     );
     let lo = a.start.unwrap_or(0.0);
     let hi = a.end.unwrap_or(f64::INFINITY);
+    // Edit points: a silence that ends (or starts) exactly on a cut gets no padding on that
+    // side, or the cut would leave a few-frame flash of the silent clip. The clip across the
+    // cut has its own lead-in.
+    let edges: Vec<f64> = s.items().filter(|i| i.enabled).flat_map(|i| [i.start.secs(), i.end().secs()]).collect();
+    let on_edge = |t: f64| t <= frame || t >= seq_end - frame || edges.iter().any(|e| (e - t).abs() < frame / 2.0);
     let mut out = Vec::new();
     let mut total = 0.0;
     for (s0, e0) in subtract(&covered, &sound) {
         if e0 - s0 < min {
             continue;
         }
-        let s1 = if s0 <= frame { s0 } else { s0 + pad };
-        let e1 = if e0 >= seq_end - frame { e0 } else { e0 - pad };
+        let s1 = if on_edge(s0) { s0 } else { s0 + pad };
+        let e1 = if on_edge(e0) { e0 } else { e0 - pad };
         let (s1, e1) = (s1.max(lo), e1.min(hi));
         if e1 - s1 < frame {
             continue;

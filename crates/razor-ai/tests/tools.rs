@@ -134,7 +134,8 @@ fn transcript_search_and_silences() {
     assert_eq!(r.len(), 5, "{sil}");
     assert!(close(r[0].0, 5.12) && close(r[0].1, 6.88), "{r:?}");
     assert!(close(r[1].0, 12.12) && close(r[1].1, 13.38));
-    assert!(close(r[2].0, 18.62) && close(r[2].1, 19.88));
+    // Ends on the cut into Talk 2: no padding there, so no 4-frame flash of Talk 1 is left.
+    assert!(close(r[2].0, 18.62) && close(r[2].1, 20.0), "{r:?}");
     // Talk 2 has no silence file: gaps between its transcript words, mapped +20 s.
     assert!(close(r[3].0, 24.07) && close(r[3].1, 25.88), "{r:?}");
     assert!(close(r[4].1, 32.0), "tail silence runs to the end with no padding: {r:?}");

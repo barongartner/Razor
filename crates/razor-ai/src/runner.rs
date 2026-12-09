@@ -16,6 +16,11 @@
 //! settings (hooks, plugins, autoMemoryDirectory, remote control); the custom system prompt
 //! replaces Claude Code's coding prompt; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns memory off;
 //! `--strict-mcp-config` and `--tools ""` leave only Razor's tools.
+//!
+//! Storage: Claude Code keeps each session's transcript, and the frames `look` returned, under
+//! `%USERPROFILE%\.claude\projects\<work_dir with separators as dashes>` (on C:). That folder is
+//! what `--resume` reads, so keep it while the project's AI conversation matters and delete it
+//! when the user clears that conversation. Frames are small JPEGs if the host encodes JPEG.
 
 use crate::host::EditGate;
 use crate::tools::summarize_call;
