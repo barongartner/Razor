@@ -20,6 +20,7 @@
 //! - `atomic`: crash-safe file replace (temp, flush, rename with retries, one `.bak`)
 //! - `migrate`: project format versions and the migrations between them
 //! - `load`: robust open (salvage broken JSON, keep unknown fields, repair, report)
+//! - `journal`: crash recovery, an append-only log of committed edits since the last save
 //! - `registry`: effect, transition and generator descriptors
 //! - `graph`: what to draw and play at a given time
 
@@ -28,6 +29,7 @@ pub mod graph;
 pub mod helper;
 pub mod history;
 pub mod ids;
+pub mod journal;
 pub mod load;
 pub mod matte;
 pub mod media;
@@ -55,6 +57,7 @@ pub use time::*;
 pub use value::*;
 pub use versions::{VersionInfo, VersionStore};
 pub use atomic::{SaveOptions, SaveOutcome};
+pub use journal::{Journal, Recovered};
 pub use load::{LoadError, LoadOptions, LoadReport, UnknownPolicy};
 pub use ops::RepairReport;
 
