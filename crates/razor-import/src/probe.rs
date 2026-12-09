@@ -337,7 +337,8 @@ mod tests {
             let p = ff.probe(&heic, ItemKind::Photo).unwrap();
             assert_eq!(p.info.kind, MediaKind::Image);
         }
-        let junk = crate::testutil::scratch("probe").join("junk.mov");
+        let dir = crate::testutil::scratch("probe");
+        let junk = dir.join("junk.mov");
         std::fs::write(&junk, b"not a movie at all").unwrap();
         assert!(ff.probe(&junk, ItemKind::Video).is_err());
     }

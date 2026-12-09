@@ -605,7 +605,7 @@ mod tests {
         }
     }
 
-    fn setup(name: &str) -> (PathBuf, PathBuf, ImportOptions) {
+    fn setup(name: &str) -> (Scratch, PathBuf, ImportOptions) {
         let dir = scratch(name);
         let root = fake_iphone(&dir);
         let mut opts = ImportOptions::new(dir.join(r"Media\Apple iPhone 2026-12-08"));

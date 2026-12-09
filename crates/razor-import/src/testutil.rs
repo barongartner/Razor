@@ -6,13 +6,30 @@ use std::time::{Duration, UNIX_EPOCH};
 
 static N: AtomicUsize = AtomicUsize::new(0);
 
-/// A fresh empty folder for one test.
-pub fn scratch(name: &str) -> PathBuf {
+/// A fresh empty folder for one test, deleted when the test passes (kept when it fails, to look at).
+pub struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+pub fn scratch(name: &str) -> Scratch {
     let base = if Path::new(r"F:\Space\tmp").is_dir() { PathBuf::from(r"F:\Space\tmp\razor-import-tests") } else { std::env::temp_dir().join("razor-import-tests") };
     let d = base.join(format!("{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 /// Deterministic bytes.
