@@ -1,0 +1,20 @@
+{
+ "fps": 30,
+ "frames": 600,
+ "hard_cuts_frames": [60, 105, 180, 195, 300, 401, 510],
+ "hard_cuts_seconds": [2.0, 3.5, 6.0, 6.5, 10.0, 13.366667, 17.0],
+ "dissolve": {"from_frame": 420, "to_frame": 450, "from": 14.0, "to": 15.0, "note": "1 s cross fade from shot 7 to shot 8; not a hard cut"},
+ "flash_frames": [555, 556, 557],
+ "flash_note": "white flash inside shot 9 (camera flash); not a cut",
+ "shots": [
+  {"shot": 1, "from_frame": 0, "to_frame": 60, "content": "testsrc2"},
+  {"shot": 2, "from_frame": 60, "to_frame": 105, "content": "mandelbrot zoom"},
+  {"shot": 3, "from_frame": 105, "to_frame": 180, "content": "game of life"},
+  {"shot": 4, "from_frame": 180, "to_frame": 195, "content": "solid red, 15 frames"},
+  {"shot": 5, "from_frame": 195, "to_frame": 300, "content": "SMPTE HD bars with a moving box"},
+  {"shot": 6, "from_frame": 300, "to_frame": 401, "content": "moving gradient"},
+  {"shot": 7, "from_frame": 401, "to_frame": 450, "content": "testsrc, dissolves out over 420 to 450"},
+  {"shot": 8, "from_frame": 420, "to_frame": 510, "content": "cellular automaton rule 110"},
+  {"shot": 9, "from_frame": 510, "to_frame": 600, "content": "PAL bars, flash at 555 to 557"}
+ ]
+}
