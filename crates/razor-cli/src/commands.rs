@@ -21,11 +21,11 @@ razor-cli: headless Razor for the render helper
 
   razor-cli info [--backend vulkan|gl|all] [--adapter SPEC]
   razor-cli test-frame <out.png> [--adapter SPEC] [--size WxH]
-  razor-cli render-frame <project.razor> <seconds> <out.png>
+  razor-cli render-frame <project.razorproj> <seconds> <out.png>
                          [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]
   razor-cli export <job.json> [--adapter SPEC] [--dry-run]
   razor-cli analyze <kind> <media> [--out PATH] [--remap FROM=TO]...
-  razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
+  razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC]
                   [--sequence ID] [--remap FROM=TO]...
   razor-cli demo <out.razor> [--with-media PATH]
 
@@ -178,7 +178,7 @@ fn test_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()>
 }
 
 fn render_frame<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let usage = "razor-cli render-frame <project.razor> <seconds> <out.png> [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]";
+    let usage = "razor-cli render-frame <project.razorproj> <seconds> <out.png> [--sequence ID] [--remap FROM=TO]... [--adapter SPEC] [--size WxH]";
     let a = args::parse(argv, &Spec { values: &["adapter", "sequence", "remap", "size"], flags: &[] })?;
     let pos = a.positionals(3, usage)?;
     let secs: f64 = pos[1].parse().map_err(|_| CliError::Usage(format!("bad seconds {}\nusage: {usage}", pos[1])))?;
@@ -315,7 +315,7 @@ fn analyze<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
 /// readback per frame (what an export pays before encoding). Default: the demo project at
 /// t=3 (two mattes), 1080x1920, 120 frames.
 fn bench<W: Write>(argv: &[String], out: &mut Progress<W>) -> CliResult<()> {
-    let usage = "razor-cli bench [<project.razor> <seconds>] [--frames N] [--size WxH] [--adapter SPEC] [--sequence ID] [--remap FROM=TO]...";
+    let usage = "razor-cli bench [<project.razorproj> <seconds>] [--frames N] [--size WxH] [--adapter SPEC] [--sequence ID] [--remap FROM=TO]...";
     let a = args::parse(argv, &Spec { values: &["frames", "size", "adapter", "sequence", "remap"], flags: &[] })?;
     let remap = prepare::remap_from_args(&a.values("remap"))?;
     let (project, secs) = match a.pos.as_slice() {

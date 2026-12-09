@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const PROJECT_VERSION: u32 = 1;
-/// Project files end in `.razor`.
-pub const PROJECT_EXT: &str = "razor";
+/// Project files end in `.razorproj` (`.razor` is Blazor's and `.rzr` was Speed Razor's).
+pub const PROJECT_EXT: &str = "razorproj";
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -215,7 +215,7 @@ impl Project {
     }
     /// Atomic save: write a temp file next to it, then rename over.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let tmp = path.with_extension("razor.tmp");
+        let tmp = path.with_extension("razorproj.tmp");
         std::fs::write(&tmp, self.to_json())?;
         std::fs::rename(&tmp, path)
     }

@@ -162,15 +162,15 @@ done
 # refused (not drawn wrong), and a missing file must stop the job.
 mkdir -p "$S/media"
 [ -s "$S/media/bars.mp4" ] || ffmpeg -hide_banner -loglevel error -y -f lavfi -i smptebars=size=320x180:rate=30:duration=3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$S/media/bars.mp4"
-~/razor/bin/razor-cli demo "$S/media.razor" --with-media 'C:\Razor Smoke\bars.mp4' > /dev/null
-printf '{"project": "%s", "remap": [["C:\\\\Razor Smoke", "%s"]], "preset": {}, "range": null, "output": "%s"}\n' "$S/media.razor" "$S/media" "$S/out/media.mp4" > "$S/job.json"
+~/razor/bin/razor-cli demo "$S/media.razorproj" --with-media 'C:\Razor Smoke\bars.mp4' > /dev/null
+printf '{"project": "%s", "remap": [["C:\\\\Razor Smoke", "%s"]], "preset": {}, "range": null, "output": "%s"}\n' "$S/media.razorproj" "$S/media" "$S/out/media.mp4" > "$S/job.json"
 line="$(~/razor/bin/razor-cli export "$S/job.json" --dry-run | tail -1)"
 echo "$line"
 case "$line" in *'"frames":270'*"$S/media/bars.mp4"*) ;; *) echo "SMOKE FAIL: export dry run"; exit 1;; esac
-line="$(~/razor/bin/razor-cli render-frame "$S/media.razor" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/media" --size 270x480 | tail -1 || true)"
+line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/media" --size 270x480 | tail -1 || true)"
 echo "$line"
 case "$line" in *'"kind":"unsupported"'*) ;; *) echo "SMOKE FAIL: media frame should be refused by the fallback"; exit 1;; esac
-line="$(~/razor/bin/razor-cli render-frame "$S/media.razor" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/nowhere" | tail -1 || true)"
+line="$(~/razor/bin/razor-cli render-frame "$S/media.razorproj" 7 "$S/media-7.png" --remap "C:\\Razor Smoke=$S/nowhere" | tail -1 || true)"
 echo "$line"
 case "$line" in *'"kind":"missing_media"'*) ;; *) echo "SMOKE FAIL: missing media should stop render-frame"; exit 1;; esac
 echo "== smoke test passed"
