@@ -33,16 +33,13 @@ mod monitors {
     #[path = "overlay.rs"]
     pub mod overlay;
 }
+#[path = "../src/shell"]
 mod shell {
     pub mod pages {
         pub const INSPECTOR: &str = "Inspector";
     }
-    /// Razor's own folders; the example has no Razor root, so exports use the user's default.
-    pub mod paths {
-        pub fn exports_dir() -> Option<std::path::PathBuf> {
-            None
-        }
-    }
+    #[path = "paths.rs"]
+    pub mod paths;
 }
 /// `AppCtx::compare` belongs to the shell's program monitor; the panels never touch it.
 #[path = "../src/gaps"]

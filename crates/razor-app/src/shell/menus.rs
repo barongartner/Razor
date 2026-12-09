@@ -359,7 +359,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sub("Delete Track", |b| {
                 for t in seq.tracks() {
                     let n = t.items.len();
-                    let label = if n == 0 { format!("{} (empty)", t.name) } else { format!("{} ({n} clips)", t.name) };
+                    let label = if n == 0 { format!("{} (empty)", t.name) } else { format!("{} ({})", t.name, crate::dialogs::phone::plural(n, "clip")) };
                     b.cmd(label, MenuCmd::DeleteTrack(t.id), !busy && !t.locked);
                 }
             });

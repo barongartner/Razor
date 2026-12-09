@@ -163,15 +163,21 @@ impl Panel for AskAi {
             for (i, e) in self.entries.iter_mut().enumerate() {
                 match e {
                     Entry::User(t) => {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        // Right-aligned but top-down: in a right-to-left layout the label never
+                        // wraps, so a long message grew left past the panel and pushed the whole
+                        // transcript off its left edge.
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                             egui::Frame::new().fill(theme::BG4).corner_radius(8).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                                 ui.set_max_width(w * 0.8);
-                                ui.label(egui::RichText::new(t.as_str()).font(style::body()).color(theme::TEXT));
+                                ui.add(egui::Label::new(egui::RichText::new(t.as_str()).font(style::body()).color(theme::TEXT)).wrap());
                             });
                         });
                     }
                     Entry::Assistant(t) => {
-                        ui.label(egui::RichText::new(t.as_str()).font(style::body()));
+                        let color = ui.visuals().text_color();
+                        let mut job = reply_job(t, color, theme::TEXT);
+                        job.wrap.max_width = w;
+                        ui.label(job);
                     }
                     Entry::Tool { summary, detail, result, open, .. } => {
                         let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
@@ -283,6 +289,87 @@ enum State {
     Ready,
     Thinking,
     Offline(String),
+}
+
+/// Spans of a reply: Claude writes light markdown, so `**bold**` shows bold and `code` in mono
+/// instead of the raw asterisks and backticks. A "- " list item gets a bullet.
+fn reply_spans(text: &str) -> Vec<(String, Span)> {
+    let mut out: Vec<(String, Span)> = Vec::new();
+    let mut push = |s: &str, k: Span| {
+        if s.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some((t, kk)) if *kk == k => t.push_str(s),
+            _ => out.push((s.to_string(), k)),
+        }
+    };
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            push("\n", Span::Plain);
+        }
+        let line = match line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            Some(rest) => {
+                push("\u{2022} ", Span::Plain);
+                rest
+            }
+            None => line,
+        };
+        let mut rest = line;
+        while !rest.is_empty() {
+            let bold = rest.find("**");
+            let code = rest.find('`');
+            match (bold, code) {
+                (Some(b), c) if c.map(|c| b < c).unwrap_or(true) => match rest[b + 2..].find("**") {
+                    Some(e) => {
+                        push(&rest[..b], Span::Plain);
+                        push(&rest[b + 2..b + 2 + e], Span::Bold);
+                        rest = &rest[b + 2 + e + 2..];
+                    }
+                    None => {
+                        push(rest, Span::Plain);
+                        rest = "";
+                    }
+                },
+                (_, Some(c)) => match rest[c + 1..].find('`') {
+                    Some(e) => {
+                        push(&rest[..c], Span::Plain);
+                        push(&rest[c + 1..c + 1 + e], Span::Code);
+                        rest = &rest[c + 1 + e + 1..];
+                    }
+                    None => {
+                        push(rest, Span::Plain);
+                        rest = "";
+                    }
+                },
+                _ => {
+                    push(rest, Span::Plain);
+                    rest = "";
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Span {
+    Plain,
+    Bold,
+    Code,
+}
+
+fn reply_job(text: &str, color: Color32, strong: Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    for (t, k) in reply_spans(text) {
+        let (font, c) = match k {
+            Span::Plain => (style::body(), color),
+            Span::Bold => (theme::semibold(12.0), strong),
+            Span::Code => (theme::mono(11.0), color),
+        };
+        job.append(&t, 0.0, egui::TextFormat { font_id: font, color: c, ..Default::default() });
+    }
+    job
 }
 
 /// The header's status line. Names Claude (capitalized) so Ask AI reads as Claude built in.
@@ -412,6 +499,14 @@ mod tests {
     #[test]
     fn header_states() {
         assert!(matches!(assistant_state(false, false, &[]), State::Offline(_)));
+        let sp = reply_spans("I made it longer.\n\n- **Slow-mo shot:** now 7 s, `c35` at 0.32x\n- 2 * 3 stays");
+        let text: String = sp.iter().map(|s| s.0.as_str()).collect();
+        assert!(!text.contains("**") && !text.contains('`'), "{text}");
+        assert!(sp.contains(&("Slow-mo shot:".to_string(), Span::Bold)));
+        assert!(sp.contains(&("c35".to_string(), Span::Code)));
+        assert!(text.contains("\u{2022} ") && text.contains("2 * 3 stays"));
+        // An unmatched marker is left as typed.
+        assert_eq!(reply_spans("a ** b"), vec![("a ** b".to_string(), Span::Plain)]);
         for st in [State::Ready, State::Thinking, State::Offline("not logged in".into())] {
             let t = status_text(&st);
             assert!(t.contains("Claude") && !t.contains("claude"), "{t}");

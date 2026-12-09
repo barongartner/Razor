@@ -251,7 +251,7 @@ impl RazorApp {
                 edit::edit_source(&mut self.cx, a == Action::Overwrite);
                 if (self.cx.playhead, self.cx.project.revision) != before {
                     let t = self.cx.playhead;
-                    self.seek(t);
+                    self.seek_after_edit(t);
                     self.timeline.reveal(t);
                 }
             }

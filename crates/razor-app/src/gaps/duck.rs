@@ -211,7 +211,7 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
             ui.label(RichText::new("Dialogue").color(theme::TEXT_FAINT));
             ui.end_row();
             for (id, name, n) in &tracks {
-                ui.label(format!("{name}  ({n} clips)"));
+                ui.label(format!("{name}  ({})", crate::dialogs::phone::plural(*n, "clip")));
                 let mut m = st.music.contains(id);
                 if ui.checkbox(&mut m, "").changed() {
                     if m {

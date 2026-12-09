@@ -74,6 +74,8 @@ pub struct RazorApp {
     /// "Save" in the save-changes question: what to do once that save lands.
     after_save: Option<AfterConfirm>,
     pub speed_dialog: Option<SpeedDialog>,
+    /// A seek that must wait until the engine has this frame's edit (`seek_after_edit`).
+    pub seek_after_sync: Option<Time>,
     pub about: bool,
     pub gpu: String,
     pub fonts: theme::FontReport,
@@ -203,6 +205,7 @@ impl RazorApp {
             confirm: None,
             after_save: None,
             speed_dialog: None,
+            seek_after_sync: None,
             about: false,
             gpu,
             fonts,
@@ -385,6 +388,14 @@ impl RazorApp {
         self.seek(a);
         self.play(1.0);
         self.play_range = Some(TimeRange::new(a, b));
+    }
+
+    /// Seek to where an edit just put the playhead. The engine only gets the edited project in
+    /// this frame's wire tick; a seek sent before that was clamped to the old sequence's end, so
+    /// after an overwrite at the end the program monitor showed the new clip's first frame.
+    pub fn seek_after_edit(&mut self, t: Time) {
+        self.cx.playhead = t.max(Time::ZERO);
+        self.seek_after_sync = Some(self.cx.playhead);
     }
 
     pub fn seek(&mut self, t: Time) {
@@ -1438,6 +1449,9 @@ impl eframe::App for RazorApp {
         {
             let _s = crate::profile::span("wire tick");
             crate::wire::tick(self);
+        }
+        if let Some(t) = self.seek_after_sync.take() {
+            self.seek(t);
         }
         crate::wire::recover::track_project(self);
         {

@@ -378,6 +378,11 @@ impl BinSearch {
         }
     }
 
+    /// The hint for a narrow search box.
+    pub fn hint_short(&self) -> &'static str {
+        if self.on { "Search footage" } else { "Search" }
+    }
+
     pub fn hint(&self) -> &'static str {
         if self.on { "What's on screen or said (Enter)" } else { "Search name, notes, path" }
     }

@@ -101,7 +101,7 @@ pub fn run_action(app: &mut RazorApp, a: Action) -> bool {
     }
     if edits::run(&mut app.cx, act, app.cut.close_up) {
         let t = app.cx.playhead;
-        app.seek(t);
+        app.seek_after_edit(t);
     }
     true
 }

@@ -92,7 +92,7 @@ impl Markers {
             let (r, _) = ui.allocate_exact_size(vec2(14.0, ROW_H), Sense::hover());
             style::paint_icon(ui.painter(), r, Icon::Search, style::dim(ui));
             ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").font(style::small()).desired_width(140.0));
-            ui.label(egui::RichText::new(format!("{} markers", s.markers.len())).font(style::small()).color(style::dim(ui)));
+            ui.label(egui::RichText::new(style::plural(s.markers.len(), "marker")).font(style::small()).color(style::dim(ui)));
         });
         let rows = filtered(&s.markers, &self.filter);
         if rows.is_empty() {
