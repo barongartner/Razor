@@ -269,6 +269,8 @@ fn main() {
         drop(gpu_ctx);
         // The app closed because the GPU device was lost: run it again on a new one.
         if let Some(r) = wire::recover::take_restart() {
+            // The old app's runtime and workers stop on drop; give them a moment to let go.
+            wire::recover::wait_released(std::time::Duration::from_secs(3));
             if r.attempts <= wire::recover::MAX_RESTARTS {
                 eprintln!("Razor: reopening the editor on a new GPU device (attempt {})", r.attempts);
                 project = r.project.clone();

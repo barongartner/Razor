@@ -13,12 +13,18 @@
 //! - A lost device: the app saves a crash autosave, hands its project and undo history to
 //!   `request_restart`, and closes the window; `main` opens a new device and runs the app again
 //!   on it (new compositor, monitors, scopes, egui renderer), which shows a quiet status line.
+//!   eframe 0.38 has no way to give its painter a new device, so a new `run_native` is how its
+//!   egui renderer is rebuilt. Until the window is gone eframe still paints on the dead device;
+//!   the vendored egui-wgpu (vendor/egui-wgpu/RAZOR.md) skips those frames instead of
+//!   panicking, and a skipped frame counts as a loss here too. Before the new device opens,
+//!   `wait_released` checks that the old runtime and Ask AI let go of the old one.
 //! - `RAZOR_FAULT=<kind>@<frame>[,<kind>@<frame>...]` (or the script step `fault:<kind>`) injects
 //!   failures to prove all of this: `configure` (the real crash: a worker thread submits GPU work
 //!   while the UI configures the surface every frame, so wgpu's idle wait fails),
 //!   `configure-idle` (the crash's own error text through the handler), `acquire` (frame
 //!   timeouts through `on_surface_status`), `validation` (a real invalid call on the device),
-//!   `lost` (a real `Device::destroy`, which fires wgpu's device-lost callback) and `panic` (a
+//!   `lost` (a real `Device::destroy` at the end of the UI frame, after the whole UI is drawn,
+//!   so eframe paints that frame on the dead device as in the crash) and `panic` (a
 //!   panic on the UI thread: crash autosave, crash log, reopen offer on the next start).
 
 use eframe::egui;
@@ -247,6 +253,58 @@ pub fn take_restart() -> Option<Restart> {
     restart_slot().lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
+/// The old app's GPU users (playback runtime with its compositor and decoders, Ask AI's
+/// renders), watched until they are gone: after a device loss nothing may keep using the dead
+/// device. Everything else on it (monitors, scopes, thumbnails, previews, export, egui's
+/// renderer) belongs to the app or to eframe and goes with them.
+struct Retired {
+    runtime: Option<std::sync::Weak<razor_runtime::Runtime<razor_runtime::GpuFrame>>>,
+    ai: Option<std::sync::Weak<crate::wire::ai::AiShared>>,
+}
+
+fn retired() -> &'static Mutex<Option<Retired>> {
+    static R: Mutex<Option<Retired>> = Mutex::new(None);
+    &R
+}
+
+fn track_retired(app: &RazorApp) {
+    let w = app.wire.as_ref();
+    *retired().lock().unwrap_or_else(|p| p.into_inner()) = Some(Retired {
+        runtime: w.map(|w| Arc::downgrade(&w.rt)),
+        ai: w.and_then(|w| w.ai.as_ref()).map(Arc::downgrade),
+    });
+}
+
+/// After the old app closed: wait (up to `within`) for its GPU users to let go of the old
+/// device. Returns the ones still alive (empty: all released) and logs the outcome.
+pub fn wait_released(within: Duration) -> Vec<&'static str> {
+    let Some(r) = retired().lock().unwrap_or_else(|p| p.into_inner()).take() else {
+        return Vec::new();
+    };
+    let alive = |r: &Retired| {
+        let mut v = Vec::new();
+        if r.runtime.as_ref().is_some_and(|w| w.strong_count() > 0) {
+            v.push("playback runtime");
+        }
+        if r.ai.as_ref().is_some_and(|w| w.strong_count() > 0) {
+            v.push("Ask AI");
+        }
+        v
+    };
+    let t0 = Instant::now();
+    let mut left = alive(&r);
+    while !left.is_empty() && t0.elapsed() < within {
+        std::thread::sleep(Duration::from_millis(20));
+        left = alive(&r);
+    }
+    if left.is_empty() {
+        eprintln!("Razor: the old device's GPU users are released ({} ms)", t0.elapsed().as_millis());
+    } else {
+        eprintln!("Razor: still holding the old device after {} ms: {}", t0.elapsed().as_millis(), left.join(", "));
+    }
+    left
+}
+
 /// Device recreations in a row before Razor stops trying (and exits with the crash autosave).
 pub const MAX_RESTARTS: u32 = 5;
 
@@ -424,6 +482,9 @@ pub fn app_frame(app: &mut RazorApp, ctx: &egui::Context, frame: &mut eframe::Fr
     app.ui_frames += 1;
     let mut faults = due_faults(app.ui_frames);
     faults.append(&mut app.faults);
+    // A lost device fires at the end of the frame (`end_frame`), after the whole UI is drawn.
+    let (late, faults): (Vec<Fault>, Vec<Fault>) = faults.into_iter().partition(|f| *f == Fault::Lost);
+    app.late_faults.extend(late);
     if !faults.is_empty() {
         let rs = frame.wgpu_render_state().cloned();
         for f in faults {
@@ -431,7 +492,20 @@ pub fn app_frame(app: &mut RazorApp, ctx: &egui::Context, frame: &mut eframe::Fr
             eprintln!("Razor: RAZOR_FAULT {f:?} at UI frame {}: {what}", app.ui_frames);
         }
     }
-    frame_reconfig(app, frame, ctx);
+    // The vendored egui-wgpu gives up on a frame the device can't take (no staging memory: the
+    // device is lost) instead of panicking. That is a loss too, should the device-lost callback
+    // be late or never come. The other way round, a loss the watch saw goes to the renderer, so
+    // eframe's painter leaves the surface alone from now on (an acquire on a surface whose
+    // configure failed on the dead device is a fatal wgpu error).
+    if let (Some(w), Some(rs)) = (&app.gpu_watch, frame.wgpu_render_state()) {
+        let renderer_lost = rs.renderer.read().device_lost();
+        if renderer_lost && !w.is_lost() {
+            w.mark_lost("the UI renderer couldn't upload a frame");
+        }
+        if w.is_lost() && !renderer_lost {
+            rs.renderer.write().mark_device_lost();
+        }
+    }
     if let Some(w) = &app.gpu_watch {
         if w.is_lost() {
             let reason = w.reason().unwrap_or_else(|| "device lost".into());
@@ -439,7 +513,25 @@ pub fn app_frame(app: &mut RazorApp, ctx: &egui::Context, frame: &mut eframe::Fr
             return true;
         }
     }
+    // Surface retries only on a live device.
+    frame_reconfig(app, frame, ctx);
     false
+}
+
+/// Last thing in a UI frame: the `lost` fault. A driver reset can hit any time, and the worst
+/// moment is this one: the full UI is drawn and eframe is about to paint it. On Baron's PC the
+/// device-lost callback came late on its own; on Linux (lavapipe) it fires inside `destroy`, so
+/// firing at the start of the frame let the app skip drawing and hid the crash. Here eframe
+/// paints a whole frame on the destroyed device either way, as it did in the crash.
+pub fn end_frame(app: &mut RazorApp, frame: &eframe::Frame) {
+    if app.late_faults.is_empty() {
+        return;
+    }
+    let rs = frame.wgpu_render_state().cloned();
+    for f in std::mem::take(&mut app.late_faults) {
+        let what = fire(f, rs.as_ref());
+        eprintln!("Razor: RAZOR_FAULT {f:?} at the end of UI frame {}: {what}", app.ui_frames);
+    }
 }
 
 fn frame_reconfig(app: &mut RazorApp, frame: &mut eframe::Frame, ctx: &egui::Context) {
@@ -461,6 +553,7 @@ fn begin_restart(app: &mut RazorApp, ctx: &egui::Context, reason: &str) {
     if let Some(w) = &app.gpu_watch {
         w.retire();
     }
+    track_retired(app);
     request_restart(Restart {
         project: app.cx.project.clone(),
         history: std::mem::take(&mut app.cx.history),
@@ -655,6 +748,126 @@ mod tests {
         assert_eq!(parse_faults("configure"), vec![(Fault::Configure, 60)]);
         assert_eq!(parse_faults("nope@3,acquire@5;idle@7"), vec![(Fault::Acquire, 5), (Fault::ConfigureIdle, 7)]);
         assert!(parse_faults("").is_empty());
+    }
+
+    /// One frame of real egui content: a grid of `n` labelled rows (about 30 indices per row).
+    fn egui_frame(ctx: &egui::Context, n: usize) -> (Vec<egui::ClippedPrimitive>, egui::TexturesDelta) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 20000.0))),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| {
+            egui::Grid::new("rows").show(ui, |ui| {
+                for i in 0..n {
+                    ui.label(format!("Clip {i}"));
+                    ui.label("00:00:12:05");
+                    let _ = ui.button("Trim");
+                    ui.end_row();
+                }
+            });
+        });
+        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        (prims, out.textures_delta)
+    }
+
+    /// What eframe's painter does with a frame: upload textures and meshes, draw into a target,
+    /// submit. Returns the index count and whether the renderer gave up on the frame.
+    fn paint(rs: &eframe::egui_wgpu::RenderState, target: &wgpu::TextureView, prims: &[egui::ClippedPrimitive], delta: &egui::TexturesDelta) -> (usize, bool) {
+        use eframe::egui_wgpu::ScreenDescriptor;
+        let indices = prims
+            .iter()
+            .map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(m) => m.indices.len(),
+                _ => 0,
+            })
+            .sum();
+        let screen = ScreenDescriptor { size_in_pixels: [1600, 2000], pixels_per_point: 1.0 };
+        let mut enc = rs.device.create_command_encoder(&Default::default());
+        let mut r = rs.renderer.write();
+        for (id, ds) in &delta.set {
+            for d in ds {
+                r.update_texture(&rs.device, &rs.queue, *id, d);
+            }
+        }
+        let bufs = r.update_buffers(&rs.device, &rs.queue, &mut enc, prims, &screen);
+        {
+            let mut pass = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui test"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            r.render(&mut pass, prims, &screen);
+        }
+        rs.queue.submit(bufs.into_iter().chain([enc.finish()]));
+        (indices, r.device_lost())
+    }
+
+    /// The crash on Baron's PC (`RAZOR_FAULT=lost`): eframe painted a frame with real egui
+    /// content on the destroyed device and egui-wgpu panicked ("Failed to create staging buffer
+    /// for index data"). With the vendored egui-wgpu the renderer gives up on such frames, frame
+    /// after frame, without panicking, and the app sees the loss. Skipped without an adapter.
+    #[test]
+    fn frames_after_a_lost_device_do_not_panic() {
+        let Ok(gc) = razor_gpu::open_context(&razor_gpu::OpenOptions { backend: Some("vulkan".into()), adapter: Some("llvmpipe".into()) })
+            .or_else(|_| razor_gpu::open_context(&razor_gpu::OpenOptions::default()))
+        else {
+            eprintln!("no GPU adapter here; skipped");
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let renderer = eframe::egui_wgpu::Renderer::new(&gc.gpu.device, format, Default::default());
+        let rs = eframe::egui_wgpu::RenderState {
+            adapter: gc.adapter.clone(),
+            available_adapters: vec![gc.adapter.clone()],
+            instance: gc.instance.clone(),
+            device: gc.gpu.device.clone(),
+            queue: gc.gpu.queue.clone(),
+            target_format: format,
+            renderer: Arc::new(eframe::egui::mutex::RwLock::new(renderer)),
+        };
+        let target = gc.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("egui test target"),
+            size: wgpu::Extent3d { width: 1600, height: 2000, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let ctx = egui::Context::default();
+
+        // A healthy device draws.
+        for _ in 0..3 {
+            let (prims, delta) = egui_frame(&ctx, 400);
+            let (indices, lost) = paint(&rs, &view, &prims, &delta);
+            assert!(indices > 26_028, "{indices} indices: as much as the crash had");
+            assert!(!lost);
+        }
+        assert!(!gc.watch.is_lost());
+
+        // RAZOR_FAULT=lost: the same Device::destroy the app fires.
+        let line = fire(Fault::Lost, Some(&rs));
+        assert!(line.contains("Device::destroy"), "{line}");
+
+        // eframe keeps painting until the window closes: frames with as many indices, then
+        // more than the buffers hold (they grow on the dead device), then a new font texture.
+        for n in [400, 400, 1600, 3200, 400] {
+            let (prims, delta) = egui_frame(&ctx, n);
+            let (indices, lost) = paint(&rs, &view, &prims, &delta);
+            assert!(indices > 26_028);
+            assert!(lost, "a frame on the destroyed device should be skipped");
+        }
+        let _ = gc.gpu.device.poll(wgpu::PollType::Poll);
+        assert!(gc.watch.is_lost(), "the app must see the loss to make a new device");
     }
 
     #[test]

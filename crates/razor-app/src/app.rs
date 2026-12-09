@@ -104,6 +104,8 @@ pub struct RazorApp {
     pub reconfig: crate::wire::recover::Reconfig,
     pub ui_frames: u64,
     pub faults: Vec<crate::wire::recover::Fault>,
+    /// Faults that fire at the end of this UI frame (`recover::end_frame`).
+    pub late_faults: Vec<crate::wire::recover::Fault>,
     pub gpu_restarts: u32,
     pub gpu_restarting: bool,
     pub started: Instant,
@@ -198,6 +200,7 @@ impl RazorApp {
             reconfig: Default::default(),
             ui_frames: 0,
             faults: Vec::new(),
+            late_faults: Vec::new(),
             gpu_restarts: 0,
             gpu_restarting: false,
             started: Instant::now(),
@@ -1393,6 +1396,7 @@ impl eframe::App for RazorApp {
             }
         }
         drop(_tail);
+        crate::wire::recover::end_frame(self, frame);
         self.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
         crate::profile::end_frame(self.frame_ms);
     }
