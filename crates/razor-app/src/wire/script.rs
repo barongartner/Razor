@@ -748,6 +748,10 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             if let Some(m) = m {
                 app.cx.commands.push(crate::ctx::Command::OpenSource(m));
                 app.focus = crate::shell::dock::Focus::Source;
+                // On the Cut page a pick in the media strip also puts the viewer on the source.
+                if app.page == crate::shell::pages::Page::Cut {
+                    app.cut.mode = crate::cut::ViewMode::Source;
+                }
                 let t = t.to_string();
                 return Some(Step::Do(format!("srcseek:{t}")));
             }
