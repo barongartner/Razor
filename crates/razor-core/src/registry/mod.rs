@@ -252,8 +252,31 @@ pub fn of_kind(kind: EffectKind) -> impl Iterator<Item = &'static EffectDescript
     all().iter().filter(move |d| d.kind == kind)
 }
 
+/// Audio effects razor-enhance renders ahead of time on the render helper (Enhance Speech,
+/// Isolate Voice). The engine swaps in their cached audio at the source stage
+/// (`razor_enhance::substitute`), so razor-audio has no live processor for them.
+pub fn prerendered_audio() -> &'static [&'static str] {
+    static IDS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    IDS.get_or_init(|| ai_audio::descriptors().iter().map(|d| d.id).collect())
+}
+
+/// True for an audio effect that razor-enhance renders ahead of time.
+pub fn is_prerendered_audio(id: &str) -> bool {
+    prerendered_audio().contains(&id)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prerendered_audio_ids_are_registered_audio_effects() {
+        let ids = super::prerendered_audio();
+        assert!(ids.contains(&"razor.audio.enhance_speech") && ids.contains(&"razor.audio.isolate_voice"), "{ids:?}");
+        for id in ids {
+            assert_eq!(super::get(id).map(|d| d.kind), Some(super::EffectKind::Audio), "{id}");
+        }
+        assert!(!super::is_prerendered_audio("razor.audio.eq"));
+    }
+
     #[test]
     fn registry_loads_and_ids_are_unique() {
         assert!(super::get("razor.transform").is_some());
