@@ -30,6 +30,7 @@ pub mod chapters;
 pub mod cleanup;
 pub mod grid;
 pub mod highlights;
+pub mod jl_cuts;
 pub mod multicam;
 pub mod ranges;
 pub mod remix;
@@ -48,6 +49,7 @@ pub use beat_cut::{Cut, CutSnap, MontageClip, MontageOptions, MontagePlan, SnapO
 pub use cleanup::{GapOptions, SpeechTrimOptions, find_gaps, remove_gaps_plan, scene_split_plan, scene_splits, speech_trims, trim_to_speech_plan};
 pub use grid::BeatGrid;
 pub use highlights::{Highlight, HighlightOptions, HighlightOrder, HighlightPlan, HighlightSource, pick_highlights};
+pub use jl_cuts::{JlKind, JlOptions, JlPlan, JlReason, JlSuggestion, suggest_jl};
 pub use multicam::{AngleRole, AngleTrack, SwitchOptions, SwitchPlan, SwitchReason, SwitchShot, smart_switch};
 pub use remix::{Music, RemixMethod, RemixOptions, RemixPlan, remix};
 pub use signal::{Envelope, Norm};
