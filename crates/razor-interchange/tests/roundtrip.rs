@@ -775,6 +775,17 @@ fn write_samples() {
         write(&format!("Rich {tag}.fcpxml"), &fcpxml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
         write(&format!("Rich {tag}.otio"), &otio::export(&rich.fx.p, rich.fx.seq).unwrap().text);
         write(&format!("Rich {tag}.xml"), &xmeml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
+        // OpenTimelineIO's FCPXML reader can't follow `video` elements that point at a
+        // generator effect (Final Cut Pro's own Custom solid included), so a copy without
+        // generators, shapes and adjustment layers lets it check everything else.
+        let mut plain = rich_project(rate);
+        let gens: Vec<ItemId> = plain.fx.p.sequence(plain.fx.seq).unwrap().items().filter(|i| matches!(i.kind, ItemKind::Generator(_) | ItemKind::Shape(_) | ItemKind::Adjustment)).map(|i| i.id).collect();
+        plain.fx.p.remove_items(plain.fx.seq, &gens, false).unwrap();
+        write(&format!("Rich No Generators {tag}.fcpxml"), &fcpxml::export(&plain.fx.p, plain.fx.seq, &Default::default()).unwrap().text);
+        let st = storyline_project(rate);
+        write(&format!("Storylines {tag}.fcpxml"), &fcpxml::export(&st.p, st.seq, &Default::default()).unwrap().text);
+        write(&format!("Storylines {tag}.xml"), &xmeml::export(&st.p, st.seq, &Default::default()).unwrap().text);
+        write(&format!("Storylines {tag}.otio"), &otio::export(&st.p, st.seq).unwrap().text);
         write(&format!("Cut No Head Fade {tag}.edl"), &edl::export(&nf.p, nf.seq, &Default::default()).unwrap().text);
     }
 }
@@ -1043,31 +1054,38 @@ fn fcpxml_rich_round_trip() {
     }
 }
 
+/// V1 cuts with an A1 crossfade and no dissolve above it; V2 with a dip to black between two
+/// touching clips plus a fade in and out; two crossfading music clips on A2.
+fn storyline_project(rate: Rate) -> Fx {
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let fps = rate.nominal_fps() as i64;
+    let seq = fx.seq;
+    let (v1, v2, a1, a2) = (fx.v[0], fx.v[1], fx.a[0], fx.a[1]);
+    fx.clip(0, 0, 3 * fps, 0, Some(0), Some(0));
+    fx.clip(1, 0, 3 * fps, 3 * fps, Some(0), Some(0));
+    // A1 crossfade at the plain V1 cut.
+    fx.p.add_transition(seq, a1, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
+    // V2: two touching clips with a dip to black between, fade in and fade out.
+    fx.clip(2, 0, 2 * fps, fps, Some(1), None);
+    fx.clip(2, 10 * fps, 2 * fps, 3 * fps, Some(1), None);
+    fx.p.add_transition(seq, v2, fx.f(3 * fps), "razor.transition.dip_to_black", fx.f(12), TransitionAlign::Center).unwrap();
+    fx.p.add_transition(seq, v2, fx.f(fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::StartAtCut).unwrap();
+    fx.p.add_transition(seq, v2, fx.f(5 * fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::EndAtCut).unwrap();
+    // A2: two music clips crossfading.
+    fx.clip(3, 0, 3 * fps, 0, None, Some(1));
+    fx.clip(3, 20 * fps, 3 * fps, 3 * fps, None, Some(1));
+    fx.p.add_transition(seq, a2, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(16), TransitionAlign::Center).unwrap();
+    let _ = v1;
+    fx
+}
+
 /// Transitions FCPXML only holds in connected storylines: a dissolve and fades on V2, an
 /// audio-only crossfade between two music clips on A2, and an A1 crossfade with no V1 dissolve
 /// above it (so that A1 audio is written as connected clips instead of riding in V1).
 #[test]
 fn fcpxml_storyline_transitions_round_trip() {
     for rate in RATES {
-        let mut fx = Fx::new(rate, 1920, 1080);
-        let fps = rate.nominal_fps() as i64;
-        let seq = fx.seq;
-        let (v1, v2, a1, a2) = (fx.v[0], fx.v[1], fx.a[0], fx.a[1]);
-        fx.clip(0, 0, 3 * fps, 0, Some(0), Some(0));
-        fx.clip(1, 0, 3 * fps, 3 * fps, Some(0), Some(0));
-        // A1 crossfade at the plain V1 cut.
-        fx.p.add_transition(seq, a1, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
-        // V2: two touching clips with a dip to black between, fade in and fade out.
-        fx.clip(2, 0, 2 * fps, fps, Some(1), None);
-        fx.clip(2, 10 * fps, 2 * fps, 3 * fps, Some(1), None);
-        fx.p.add_transition(seq, v2, fx.f(3 * fps), "razor.transition.dip_to_black", fx.f(12), TransitionAlign::Center).unwrap();
-        fx.p.add_transition(seq, v2, fx.f(fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::StartAtCut).unwrap();
-        fx.p.add_transition(seq, v2, fx.f(5 * fps), "razor.transition.cross_dissolve", fx.f(8), TransitionAlign::EndAtCut).unwrap();
-        // A2: two music clips crossfading.
-        fx.clip(3, 0, 3 * fps, 0, None, Some(1));
-        fx.clip(3, 20 * fps, 3 * fps, 3 * fps, None, Some(1));
-        fx.p.add_transition(seq, a2, fx.f(3 * fps), "razor.transition.audio_crossfade", fx.f(16), TransitionAlign::Center).unwrap();
-        let _ = v1;
+        let fx = storyline_project(rate);
         let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
         assert!(out.text.contains("<spine lane=\"1\""), "{}", out.text);
@@ -1271,4 +1289,75 @@ fn xmeml_center_uses_media_size() {
     let (q, rep) = import(&out.text, Format::Xmeml, rate);
     let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
     assert_same(&fx.timeline(), &got, Format::Xmeml, &out.text);
+}
+
+/// Outside opinions, run when the tools are there:
+/// - RAZOR_FCPXML_DTD: path to Apple's FCPXMLv1_10.dtd. Every FCPXML these tests make is
+///   validated with `xmllint --dtdvalid`.
+/// - RAZOR_OTIO_PYTHON: a Python with `opentimelineio` and its fcp_xml, fcpx_xml adapters.
+///   Every OTIO, Premiere XML and (generator-free) FCPXML file is read with OTIO's own
+///   adapters, and the OTIO and Premiere XML ones must come out as long as the timeline.
+#[test]
+fn outside_validators() {
+    let dtd = std::env::var("RAZOR_FCPXML_DTD").ok();
+    let py = std::env::var("RAZOR_OTIO_PYTHON").ok();
+    if dtd.is_none() && py.is_none() {
+        eprintln!("skipped: set RAZOR_FCPXML_DTD and/or RAZOR_OTIO_PYTHON");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("razor-interchange-validate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut files: Vec<(std::path::PathBuf, Time)> = vec![];
+    for rate in RATES {
+        let tag = format!("{:.3}", rate.fps()).replace('.', "_");
+        let mut plain = rich_project(rate);
+        let gens: Vec<ItemId> = plain.fx.p.sequence(plain.fx.seq).unwrap().items().filter(|i| matches!(i.kind, ItemKind::Generator(_) | ItemKind::Shape(_) | ItemKind::Adjustment)).map(|i| i.id).collect();
+        plain.fx.p.remove_items(plain.fx.seq, &gens, false).unwrap();
+        let projects: Vec<(&str, Project, SequenceId)> = vec![
+            ("cut", cut_project(rate).p, cut_project(rate).seq),
+            ("full", fcpxml_project(rate).p, fcpxml_project(rate).seq),
+            ("rich", rich_project(rate).fx.p, rich_project(rate).fx.seq),
+            ("plain", plain.fx.p, plain.fx.seq),
+            ("storylines", storyline_project(rate).p, storyline_project(rate).seq),
+        ];
+        for (name, p, seq) in &projects {
+            let end = p.sequence(*seq).unwrap().duration();
+            for f in [Format::Fcpxml, Format::Otio, Format::Xmeml] {
+                let path = dir.join(format!("{name} {tag}.{}", f.extension()));
+                std::fs::write(&path, export_sequence(p, *seq, f).unwrap().text).unwrap();
+                files.push((path, end));
+            }
+        }
+    }
+    if let Some(dtd) = &dtd {
+        for (f, _) in files.iter().filter(|f| f.0.extension().unwrap() == "fcpxml") {
+            let out = std::process::Command::new("xmllint").arg("--noout").arg("--dtdvalid").arg(dtd).arg(f).output().expect("xmllint");
+            assert!(out.status.success(), "{} isn't valid FCPXML 1.10:\n{}", f.display(), String::from_utf8_lossy(&out.stderr));
+        }
+    }
+    if let Some(py) = &py {
+        let script = r#"
+import sys, opentimelineio as otio
+path, ext = sys.argv[1], sys.argv[1].rsplit('.', 1)[1]
+ad = {'otio': 'otio_json', 'xml': 'fcp_xml', 'fcpxml': 'fcpx_xml'}[ext]
+t = otio.adapters.read_from_file(path, adapter_name=ad)
+tl = t if isinstance(t, otio.schema.Timeline) else next(iter(t.find_children(descended_from_type=otio.schema.Timeline)))
+print(tl.duration().to_seconds())
+"#;
+        for (f, end) in &files {
+            // OTIO's FCPXML reader can't follow `video` elements on generator effects (Final
+            // Cut Pro's own Custom solid included); "plain" is the rich project without them.
+            if f.extension().unwrap() == "fcpxml" && f.file_name().unwrap().to_string_lossy().starts_with("rich ") {
+                continue;
+            }
+            let out = std::process::Command::new(py).arg("-I").arg("-c").arg(script).arg(f).output().expect("python");
+            assert!(out.status.success(), "OpenTimelineIO can't read {}:\n{}", f.display(), String::from_utf8_lossy(&out.stderr));
+            let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+            // OTIO's FCPXML reader rounds NTSC times to whole-number rates; the others are exact.
+            if f.extension().unwrap() != "fcpxml" {
+                assert!((secs - end.secs()).abs() < 0.05, "{}: OTIO reads {secs} s, Razor wrote {} s", f.display(), end.secs());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
