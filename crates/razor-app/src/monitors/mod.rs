@@ -124,7 +124,7 @@ impl MonitorView {
         if ui.rect_contains_pointer(full) && ui.input(|i| i.pointer.any_pressed()) {
             out.focused = true;
         }
-        let id = ui.id().with(("monitor", self.kind as u8));
+        let id = ui.scope_id().with(("monitor", self.kind as u8));
         let p = ui.painter().clone();
         p.rect_filled(full, CornerRadius::ZERO, theme::BG1);
         let top = Rect::from_min_size(full.min, vec2(full.width(), 24.0));

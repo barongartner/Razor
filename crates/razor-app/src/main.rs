@@ -220,6 +220,9 @@ fn main() {
 
     let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false);
     let mut viewport = egui::ViewportBuilder::default().with_title("Razor").with_min_inner_size([960.0, 600.0]).with_app_id("razor");
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app/razor-256.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
     viewport = if shot.is_some() { viewport.with_inner_size([1904.0, 1150.0]).with_position([8.0, 8.0]) } else { viewport.with_inner_size([1600.0, 980.0]).with_maximized(true) };
     let settings_dir = shell::paths::settings_dir();
     let _ = std::fs::create_dir_all(&settings_dir);

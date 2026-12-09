@@ -8,7 +8,7 @@ use crate::panel::Panel;
 use crate::shell::dock::{self, DockViewer, Focus};
 use crate::shell::import::{self, Importer, MediaProber, Placement};
 use crate::shell::keymap::{Keymap, ShortcutEditor};
-use crate::shell::menus::{self, MenuCmd, MenuState};
+use crate::shell::menus::{self, MenuState};
 use crate::shell::pages::{self, Page};
 use crate::shell::project_io::{IoEvent, Pick, ProjectIo, Settings};
 use crate::shell::shot::{Shooter, ShotPlan, Stats};
@@ -82,6 +82,9 @@ impl RazorApp {
     pub fn new(cc: &eframe::CreationContext<'_>, project: Project, path: Option<PathBuf>, shot: Option<ShotPlan>) -> RazorApp {
         let fonts = theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
+        if !crate::timeline::icons::load_atlas(&cc.egui_ctx) {
+            eprintln!("Razor: icon atlas didn't load; drawing vector icons");
+        }
         let settings = Settings::load();
         let keymap = Keymap::from_saved(&settings.keymap);
         let mut docks = HashMap::new();
@@ -98,7 +101,9 @@ impl RazorApp {
             })
             .unwrap_or_else(|| "no GPU".into());
         eprintln!("Razor: GPU {gpu}");
-        let mut timeline = TimelineView { snapping: settings.snapping, linked_selection: settings.linked_selection, ..Default::default() };
+        let mut timeline = TimelineView::default();
+        timeline.snapping = settings.snapping;
+        timeline.linked_selection = settings.linked_selection;
         let mut program = MonitorView::new(MonitorKind::Program);
         program.safe_margins = settings.safe_margins;
         let page = shot.as_ref().and_then(|s| s.page).or_else(|| Page::from_key(&settings.page)).unwrap_or(Page::Edit);
@@ -562,7 +567,7 @@ impl RazorApp {
     }
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(), i.pointer.latest_pos()));
+        let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), i.pointer.latest_pos()));
         if files.is_empty() {
             return;
         }
@@ -871,7 +876,7 @@ impl eframe::App for RazorApp {
         egui::Panel::top("razor-menu")
             .exact_size(28.0)
             .frame(Frame::new().fill(theme::BG0).inner_margin(Margin::symmetric(6, 0)))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let rect = ui.max_rect();
                 ui.horizontal_centered(|ui| {
                     let names = self.panel_names();
@@ -891,7 +896,7 @@ impl eframe::App for RazorApp {
 
         // Status and page bar.
         let mut page_pick = None;
-        egui::Panel::bottom("razor-status").exact_size(30.0).frame(Frame::new().fill(theme::BG0)).show_inside(ui, |ui| {
+        egui::Panel::bottom("razor-status").exact_size(30.0).frame(Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let saved = if self.io.busy() {
                 "Saving...".to_string()
             } else if self.cx.dirty() {
@@ -910,8 +915,8 @@ impl eframe::App for RazorApp {
 
         // The page.
         let mut monitor_actions = Vec::new();
-        let style = theme::dock_style(&ctx.style());
-        egui::CentralPanel::no_frame().show_inside(ui, |ui| {
+        let style = theme::dock_style(&ctx.global_style());
+        egui::CentralPanel::no_frame().show(ui, |ui| {
             let page = self.page;
             let dock = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
             let mut viewer = DockViewer {

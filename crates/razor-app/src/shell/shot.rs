@@ -105,9 +105,9 @@ impl Shooter {
 }
 
 pub fn save_png(img: &ColorImage, path: &Path) -> Result<(), String> {
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     let mut bytes = Vec::with_capacity(w * h * 4);
-    for c in &img.pixels {
+    for c in img.pixels() {
         bytes.extend_from_slice(&c.to_array());
     }
     if let Some(d) = path.parent() {

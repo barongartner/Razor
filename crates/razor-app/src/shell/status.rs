@@ -67,7 +67,7 @@ pub fn bar(ui: &mut egui::Ui, status: &StatusLine, info: &StatusInfo) -> Option<
     let mut x = rect.center().x - total / 2.0;
     for page in Page::ALL {
         let r = Rect::from_min_size(pos2(x, rect.top() + 1.0), vec2(w, rect.height() - 1.0));
-        let resp = ui.interact(r, ui.id().with(("page", page.key())), Sense::click());
+        let resp = ui.interact(r, ui.scope_id().with(("page", page.key())), Sense::click());
         let active = page == info.page;
         if resp.hovered() && !active {
             p.rect_filled(r, CornerRadius::ZERO, theme::BG2);

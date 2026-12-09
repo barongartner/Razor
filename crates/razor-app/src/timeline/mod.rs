@@ -386,7 +386,7 @@ impl TimelineView {
         let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
         self.last = Some(Geometry { tracks: reg.tracks, map });
 
-        let id = ui.id().with("timeline");
+        let id = ui.scope_id().with("timeline");
         self.tools_ui(ui, &reg, keymap, id);
         self.corner_ui(ui, cx, &reg, id, rate);
         self.headers_ui(ui, cx, &reg, id);
@@ -469,7 +469,7 @@ impl TimelineView {
         }
         let bx = reg.corner.right() - 4.0;
         let toggles = [(Icon::Magnet, self.snapping, "Snap in Timeline (S)"), (Icon::Link, self.linked_selection, "Linked Selection")];
-        for (i, (icon, on, tip)) in toggles.into_iter().enumerate() {
+        for (i, (_icon, on, tip)) in toggles.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(bx - 24.0 * (i as f32 + 1.0), reg.corner.top() + 6.0), vec2(20.0, 20.0));
             let resp = ui.interact(r, id.with(("corner", i)), Sense::click()).on_hover_text(tip);
             if resp.clicked() {
@@ -973,7 +973,6 @@ impl TimelineView {
                     self.drag = Some(Drag::Marquee { start: p, additive: mods.shift || mods.ctrl });
                 }
             }
-            _ => {}
         }
     }
 
@@ -1295,7 +1294,7 @@ impl TimelineView {
     fn item_menu(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx) {
         let seq = cx.seq;
         let has_sel = !cx.selection.items.is_empty();
-        let mut act = |ui: &mut egui::Ui, a: Action, enabled: bool, actions: &mut Vec<Action>| {
+        let act = |ui: &mut egui::Ui, a: Action, enabled: bool, actions: &mut Vec<Action>| {
             if ui.add_enabled(enabled, egui::Button::new(a.label())).clicked() {
                 actions.push(a);
                 ui.close();

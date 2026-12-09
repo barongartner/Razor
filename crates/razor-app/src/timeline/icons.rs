@@ -1,7 +1,88 @@
-//! Small vector icons drawn with the painter on a 16 x 16 grid, so they stay crisp at any UI
-//! scale and need no icon font.
+//! Icons: the brand atlas (assets/icons, white glyphs tinted at draw time, Design.md) where it
+//! has the glyph, and small vector drawings on the same 16 x 16 grid for the rest.
 
-use eframe::egui::{pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+use eframe::egui::{self, pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+struct Atlas {
+    tex: egui::TextureHandle,
+    /// Atlas size in 1x pixels.
+    size: [f32; 2],
+    rects: HashMap<String, [f32; 4]>,
+}
+
+static ATLAS: OnceLock<Atlas> = OnceLock::new();
+
+/// Load the icon atlas once (the @2x sheet stays sharp at 100% and 200% scaling). Returns
+/// false if it couldn't be decoded; vector icons are drawn instead.
+pub fn load_atlas(ctx: &egui::Context) -> bool {
+    if ATLAS.get().is_some() {
+        return true;
+    }
+    let png = include_bytes!("../../../../assets/icons/atlas@2x.png");
+    let json = include_str!("../../../../assets/icons/atlas.json");
+    let Ok(img) = eframe::icon_data::from_png_bytes(png) else { return false };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return false };
+    let mut rects = HashMap::new();
+    if let Some(m) = v.get("icons").and_then(|m| m.as_object()) {
+        for (k, r) in m {
+            if let Some(a) = r.as_array().filter(|a| a.len() == 4) {
+                let f = |i: usize| a[i].as_f64().unwrap_or(0.0) as f32;
+                rects.insert(k.clone(), [f(0), f(1), f(2), f(3)]);
+            }
+        }
+    }
+    let size = [img.width as f32 / 2.0, img.height as f32 / 2.0];
+    let color = egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+    let tex = ctx.load_texture("razor-icon-atlas", color, egui::TextureOptions::LINEAR);
+    ATLAS.set(Atlas { tex, size, rects }).is_ok()
+}
+
+fn atlas_name(icon: Icon) -> Option<&'static str> {
+    Some(match icon {
+        Icon::Select => "tool-selection",
+        Icon::TrackSelect => "tool-track-select",
+        Icon::Ripple => "tool-ripple",
+        Icon::Roll => "tool-roll",
+        Icon::RateStretch => "tool-rate-stretch",
+        Icon::Razor => "tool-razor",
+        Icon::Slip => "tool-slip",
+        Icon::Slide => "tool-slide",
+        Icon::Hand => "tool-hand",
+        Icon::Zoom => "tool-zoom",
+        Icon::Text => "tool-text",
+        Icon::Lock => "lock",
+        Icon::Eye => "eye",
+        Icon::SyncLock => "sync-lock",
+        Icon::Magnet => "snap",
+        Icon::Link => "link",
+        Icon::Marker => "marker-filled",
+        Icon::Play => "play",
+        Icon::Pause => "pause",
+        Icon::StepBack => "step-back",
+        Icon::StepForward => "step-forward",
+        Icon::MarkIn => "mark-in",
+        Icon::MarkOut => "mark-out",
+        Icon::Loop => "loop",
+        _ => return None,
+    })
+}
+
+/// Draw an atlas glyph at 16 points (smaller if the rect is), snapped to whole pixels.
+fn draw_atlas(p: &Painter, rect: Rect, icon: Icon, color: Color32) -> bool {
+    let (Some(a), Some(name)) = (ATLAS.get(), atlas_name(icon)) else { return false };
+    let Some(r) = a.rects.get(name) else { return false };
+    // Glyphs are drawn for 16 points; callers pass the inset area of their button.
+    let fit = rect.width().min(rect.height());
+    let side = if fit >= 12.0 { 16.0 } else { fit };
+    let ppp = p.ctx().pixels_per_point();
+    let min = rect.center() - vec2(side, side) / 2.0;
+    let min = pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp);
+    let uv = Rect::from_min_size(pos2(r[0] / a.size[0], r[1] / a.size[1]), vec2(r[2] / a.size[0], r[3] / a.size[1]));
+    p.image(a.tex.id(), Rect::from_min_size(min, vec2(side, side)), uv, color);
+    true
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -52,6 +133,14 @@ impl G {
 }
 
 pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    if draw_atlas(p, rect, icon, color) {
+        return;
+    }
+    draw_vector(p, rect, icon, color);
+}
+
+/// The hand-drawn fallback (and the glyphs the atlas doesn't have).
+pub fn draw_vector(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let side = rect.width().min(rect.height());
     let k = side / 16.0;
     let g = G { o: pos2(rect.center().x - side / 2.0, rect.center().y - side / 2.0), k };

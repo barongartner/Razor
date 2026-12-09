@@ -318,7 +318,7 @@ impl TimelineView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_wave(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, stream: u32, content: Rect, reg: &Regions, base: Color32, vis: &mut dyn ClipVisuals) {
+    fn paint_wave(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, stream: u32, content: Rect, reg: &Regions, _base: Color32, vis: &mut dyn ClipVisuals) {
         let a = content.left().max(reg.tracks.left());
         let b = content.right().min(reg.tracks.right());
         let cols = ((b - a).floor() as usize).clamp(1, 4096);

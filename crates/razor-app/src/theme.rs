@@ -273,7 +273,7 @@ pub fn apply(ctx: &egui::Context) {
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         v.warn_fg_color = hex(0xE8D13A);
         v.error_fg_color = hex(0xFF6B64);
-        v.striped = true;
+        v.grid.striped = true;
         v.slider_trailing_fill = true;
         v.indent_has_left_vline = false;
 
