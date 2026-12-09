@@ -362,6 +362,9 @@ fn read_rt(j: &J) -> Option<(Time, Rate)> {
     if !(rate > 0.0) {
         return None;
     }
+    if !value.is_finite() || !rate.is_finite() || (value / rate).abs() > crate::timecode::MAX_DOC_TIME.secs() {
+        return None;
+    }
     let r = Rate::from_f64(rate);
     let t = if value.fract() == 0.0 && (r.fps() - rate).abs() < 1e-6 {
         Time::from_frames(value as i64, r)

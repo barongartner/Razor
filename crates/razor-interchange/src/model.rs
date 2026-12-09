@@ -733,6 +733,9 @@ impl Timeline {
 // ---------------------------------------------------------------------------------------------
 // Import: interchange timeline to a Razor sequence.
 
+/// Fastest speed a document can give a clip on import.
+const MAX_SPEED: f64 = 1000.0;
+
 /// Most audio streams a document can give one media file on import.
 const MAX_AUDIO_STREAMS: u32 = 64;
 
@@ -839,6 +842,13 @@ impl Timeline {
     /// (or reused when the project already has the file). Call inside a `History` transaction.
     pub fn build(&self, project: &mut Project, opts: &ImportOptions) -> ImportReport {
         let mut tl = self.clone();
+        // Speeds come from the document; a corrupt one (an M2 of 999999 fps, a time scalar of
+        // 1e30) would overflow every source time computed from it.
+        for c in tl.video.iter_mut().chain(tl.audio.iter_mut()).flat_map(|t| t.clips.iter_mut()) {
+            if let XContent::Media { speed, .. } = &mut c.content {
+                speed.rate = if speed.rate.is_finite() { speed.rate.clamp(-MAX_SPEED, MAX_SPEED) } else { 1.0 };
+            }
+        }
         tl.sort();
         tl.razor_transitions();
         let mut rep = ImportReport::default();

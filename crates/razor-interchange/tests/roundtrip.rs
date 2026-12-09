@@ -849,3 +849,22 @@ fn absurd_audio_stream_count_does_not_abort() {
         assert!(m.info.audio.len() <= 64, "{} audio streams", m.info.audio.len());
     }
 }
+
+/// Absurd numbers in a document (a 30-digit timecode hour, a speed of a million fps, a
+/// rational with a huge numerator) used to overflow `Time` math: a panic in debug builds and a
+/// wrapped, garbage timeline in release. They are now refused or clamped on import.
+#[test]
+fn absurd_numbers_import_without_overflow() {
+    let fx = cut_project(Rate::FPS_29_97);
+    let edl = export_sequence(&fx.p, fx.seq, Format::Edl).unwrap().text;
+    let edl = edl.replacen("060.0", "999999999999.0", 1).replacen("01:00:04", "999999999999999:00:04", 1);
+    let fcp = export_sequence(&fx.p, fx.seq, Format::Fcpxml).unwrap().text.replacen("offset=\"", "offset=\"99999999999999999999999999999999", 2);
+    let otio = export_sequence(&fx.p, fx.seq, Format::Otio).unwrap().text.replacen("\"rate\": 2.0", "\"rate\": 1e300", 1).replacen("\"value\": ", "\"value\": 9999999999999999999", 3);
+    let srt = "1\n99999999999999:00:01,000 --> 99999999999999:00:02,000\nx\n";
+    for (f, t) in [(Format::Edl, edl), (Format::Fcpxml, fcp), (Format::Otio, otio)] {
+        let mut q = Project::new("x");
+        let _ = import_timeline(&t, f, &mut q, &ImportOptions { rate: Some(Rate::FPS_29_97), ..Default::default() });
+    }
+    let p = captions::parse_srt(srt, &Default::default(), &IdCounter::default());
+    assert!(p.cues.is_empty());
+}
