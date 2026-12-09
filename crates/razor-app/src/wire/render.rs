@@ -1,6 +1,6 @@
 //! razor-render for export, the Ask AI `look` tool and stills: `Offline` decodes synchronously
 //! on its caller's thread, uploads with `Upload` and draws with a `Renderer` that has every
-//! razor-fx and razor-color pass. (Playback uses razor-runtime's `GpuCompositor`, the same
+//! razor-fx, razor-fx-extra and razor-color pass. (Playback uses razor-runtime's `GpuCompositor`, the same
 //! renderer behind the engine.)
 
 use razor_audio::AudioProvider;
@@ -20,6 +20,9 @@ pub fn new_renderer(gpu: &Gpu) -> Renderer {
     r.add_video_passes(razor_color::passes(gpu));
     r.add_transitions(razor_fx::transitions(gpu));
     r.add_generators(razor_fx::generators(gpu));
+    r.add_video_passes(razor_fx_extra::passes(gpu));
+    r.add_transitions(razor_fx_extra::transitions(gpu));
+    r.add_generators(razor_fx_extra::generators(gpu));
     r
 }
 
