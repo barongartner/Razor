@@ -169,7 +169,8 @@ impl eframe::egui_wgpu::CallbackTrait for BlitCallback {
 
 /// One sRGB display texture registered with egui, redrawn when the source frame changes.
 pub struct Display {
-    tex: Option<(wgpu::Texture, wgpu::TextureView, [u32; 2])>,
+    /// The display texture, the sRGB view the blit draws into, the plain view egui samples.
+    tex: Option<(wgpu::Texture, wgpu::TextureView, [u32; 2], wgpu::TextureView)>,
     id: Option<egui::TextureId>,
     last: usize,
     /// The key the last recorded pass drew (a frame egui didn't paint gets drawn again).
@@ -223,16 +224,21 @@ impl Display {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                // egui 0.38 samples native textures as Rgba8Unorm holding sRGB bytes; an
+                // Rgba8UnormSrgb view decodes to linear on the way and the picture shows a gamma
+                // too dark (a 169 red read 101). The blit encodes through an sRGB view of the
+                // same texture, egui gets the plain one.
+                format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
+                view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
             });
-            let v = t.create_view(&Default::default());
-            self.tex = Some((t, v, size));
+            let v = t.create_view(&wgpu::TextureViewDescriptor { format: Some(wgpu::TextureFormat::Rgba8UnormSrgb), ..Default::default() });
+            let ev = t.create_view(&Default::default());
+            self.tex = Some((t, v, size, ev));
             self.last = 0;
             self.drawn.store(0, std::sync::atomic::Ordering::Release);
         }
-        let (dtex, dst, _) = self.tex.as_ref().unwrap();
+        let (dtex, dst, _, egui_view) = self.tex.as_ref().unwrap();
         let drawn = self.drawn.load(std::sync::atomic::Ordering::Acquire);
         if key != self.last || drawn != key || !same_size {
             self.last = key;
@@ -253,10 +259,10 @@ impl Display {
             let mut r = rs.renderer.write();
             self.id = Some(match self.id {
                 Some(id) => {
-                    r.update_egui_texture_from_wgpu_texture(&rs.device, dst, wgpu::FilterMode::Linear, id);
+                    r.update_egui_texture_from_wgpu_texture(&rs.device, egui_view, wgpu::FilterMode::Linear, id);
                     id
                 }
-                None => r.register_native_texture(&rs.device, dst, wgpu::FilterMode::Linear),
+                None => r.register_native_texture(&rs.device, egui_view, wgpu::FilterMode::Linear),
             });
         }
         MonitorImage { texture: self.id.unwrap(), size: src }
