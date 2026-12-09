@@ -26,6 +26,8 @@ That copies Razor to `F:\Space\Razor\App`, adds a Start menu shortcut, makes pro
 
 To remove it, use Apps & features, or run `uninstall.ps1` in the install folder. It removes exactly what the installer made. It never touches your projects, media or proxies.
 
+You don't need the installer for project files: every time Razor starts it makes `.razorproj` files open in that Razor.exe (for your Windows account only, no admin), with the project icon, if they don't already. Turn that off in Edit > Preferences > General > Project files. Double-clicking a project while Razor is open sends it to the open Razor, which comes to the front and asks about unsaved changes first; media files you open with Razor are imported. Right-click Razor on the taskbar for your recent projects. `Razor.exe --new-instance` starts a second, separate Razor.
+
 The render helper needs its own copy of Razor's command-line tool. See `The Render Helper.md`.
 
 ## Your first project
