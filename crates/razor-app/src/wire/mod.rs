@@ -143,7 +143,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     let tools = chat.as_ref().map(|c| c.server());
     let h = &mut app.cx.panels.hooks;
     h.frames = Some(Box::new(vis.clone()));
-    h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone())));
+    h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone(), ctx.clone())));
     h.meters = Some(Box::new(hooks::Meters::new(rt.clone())));
     h.export = Some(Box::new(hooks::Export::new(&gpu, ctx.clone())));
     if let Some(a) = &analysis {
