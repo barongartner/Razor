@@ -60,13 +60,17 @@ fn fs_tglitch(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let st = u32(P(0).z);
     let seed = u32(P(0).w) * 7919u;
     let blk = max(P(1).x, 2.0);
-    // Which side each block shows: B takes over block by block, some blocks flicker.
-    let cs = vec2<f32>(blk * 1.6, blk * 0.5);
-    let cell = vec2<i32>(floor(px / cs));
-    let cx = bitcast<u32>(cell.x);
-    let cy = bitcast<u32>(cell.y);
-    var to_b = hash3(cx, cy, seed + 1u) < smoothstep(0.15, 0.85, p);
-    if (hash3(cx, cy ^ (st * 2654435761u), seed + 2u) < env * 0.22) {
+    // Which side each block shows: B takes over block by block around the middle, some
+    // blocks flicker. Each row of blocks has its own block width and offset, so the grid
+    // never reads as a grid.
+    let row = floor(px.y / (blk * 0.5));
+    let ru = bitcast<u32>(i32(row));
+    let bw = blk * (0.5 + 3.0 * hash3(ru, st / 3u, seed + 11u));
+    let cs = vec2<f32>(bw, blk * 0.5);
+    let cx = bitcast<u32>(i32(floor((px.x + hash3(ru, seed, 12u) * bw) / bw)));
+    let cy = ru;
+    var to_b = hash3(cx, cy, seed + 1u) < smoothstep(0.35, 0.65, p);
+    if (hash3(cx, cy ^ (st * 2654435761u), seed + 2u) < env * 0.15) {
         to_b = !to_b;
     }
     // Displaced bands.
@@ -148,10 +152,19 @@ fn fs_tleak(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let k = smoothstep(0.3, 0.7, p);
     let base = mix(lin_pm(sa(uv)), lin_pm(sb(uv)), k);
     let pp = pos.xy / out_size().y;
-    var l = light_leak(pp, P(3).x, P(0).z, u32(P(0).w) * 7919u, P(3).y, P(1).rgb, P(2).rgb) * env * P(0).y;
-    l += mix(P(1).rgb, P(2).rgb, 0.6) * pow(env, 3.0) * 0.7 * P(0).y;
+    // A hot band of leaked light sweeps across the frame and is brightest over the cut, with
+    // the edge leaks flaring around it.
+    let asp = P(3).x;
+    let sx = mix(-0.5 * asp, 1.5 * asp, p);
+    let wob = (fbm(vec2<f32>(pp.y * 2.5, P(0).z * 0.3), u32(P(0).w) * 7919u + 31u, 3) - 0.5) * 0.4 * asp;
+    let bd = (pp.x - sx + wob) / (0.45 * asp);
+    let band = exp(-bd * bd);
+    let streak = 0.75 + 0.5 * fbm(vec2<f32>(pp.x * 3.0, pp.y * 12.0), u32(P(0).w) * 7919u + 37u, 3);
+    var l = light_leak(pp, asp, P(0).z, u32(P(0).w) * 7919u, P(3).y, P(1).rgb, P(2).rgb) * env;
+    l += (mix(P(1).rgb, P(2).rgb, band * band) * band * 1.6 * streak + vec3<f32>(1.0, 0.95, 0.85) * pow(band, 6.0) * 1.5) * env;
+    l *= P(0).y;
     let lc = 1.0 - exp(-l);
-    let b = base.rgb * (1.0 + env * 0.6 * P(0).y);
+    let b = base.rgb * (1.0 + env * 0.3 * P(0).y);
     let a = max(base.a, max(lc.r, max(lc.g, lc.b)));
     return srgb_pm(vec4<f32>(b + lc * (a - b), a));
 }

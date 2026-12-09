@@ -226,15 +226,15 @@ fn light_leak(p: vec2<f32>, aspect: f32, t: f32, seed: u32, k: f32, ca: vec3<f32
         let ay = 0.15 + 0.7 * fract(h2 + t * (0.02 + 0.015 * fi)) + 0.08 * sin(t * 0.35 + fi * 2.1);
         let ax = select(-0.08, aspect + 0.08, right);
         var d = q - vec2<f32>(ax, ay);
-        d.y *= 0.42;
-        let rad = 0.42 * k * (0.75 + 0.5 * h3);
+        d.y *= 0.5;
+        let rad = (0.1 + 0.12 * aspect) * k * (0.75 + 0.5 * h3);
         let r2 = dot(d, d) / (rad * rad);
-        let amp = (0.55 + 0.45 * sin(t * (0.4 + 0.5 * h4) + h1 * TAU)) * select(1.0, 0.6, i == 2u);
-        let fall = exp(-r2 * 1.6) * amp;
+        let amp = (0.5 + 0.5 * sin(t * (0.4 + 0.5 * h4) + h1 * TAU)) * select(1.0, 0.6, i == 2u);
+        let fall = exp(-r2 * 1.4) * amp;
         acc += mix(ca, cb, exp(-r2 * 5.0)) * fall;
         hot += exp(-r2 * 9.0) * amp;
     }
-    return acc * streak * 1.7 + vec3<f32>(1.0, 0.95, 0.85) * hot * hot * 0.9;
+    return max(acc * streak * 2.2 + vec3<f32>(1.0, 0.95, 0.85) * hot * hot * 0.9, vec3<f32>(0.0));
 }
 
 // Signed distances in pixels for the shape wipe. `r` is the shape's size.

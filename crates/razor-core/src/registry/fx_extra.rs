@@ -117,7 +117,7 @@ fn effects() -> Vec<EffectDescriptor> {
             Category::Stylize,
             "Film light leaks: warm, slowly drifting glows of light bleeding in from the frame edges, screened over the picture. Gives footage a nostalgic, sunny, analog feel; great over slow-motion, intros and title cards.",
         )
-        .param(ParamDescriptor::percent("intensity", "Intensity", 70.0, 0.0, 200.0))
+        .param(ParamDescriptor::percent("intensity", "Intensity", 100.0, 0.0, 200.0))
         .param(ParamDescriptor::color("color_a", "Color A", Rgba::rgb(1.0, 0.42, 0.12)).help("Main leak color (deep orange by default)."))
         .param(ParamDescriptor::color("color_b", "Color B", Rgba::rgb(1.0, 0.82, 0.45)).help("Second color, used toward the hot centers."))
         .param(ParamDescriptor::percent("speed", "Speed", 100.0, 0.0, 500.0).help("How fast the leaks drift."))

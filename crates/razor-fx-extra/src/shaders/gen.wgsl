@@ -11,7 +11,7 @@ fn fs_mesh(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var p = vec2<f32>(uv.x * asp, uv.y);
     // Slow domain warp so the blend lines curve and breathe.
     p += (vec2<f32>(vnoise(p * 1.3 + vec2<f32>(t * 0.11, 0.0), seed), vnoise(p * 1.3 + vec2<f32>(4.7, -t * 0.09), seed + 1u)) - 0.5) * 0.45;
-    let sigma = 0.3 * P(4).w;
+    let sigma = 0.16 * P(4).w;
     var lab = vec3<f32>(0.0);
     var ws = 0.0;
     for (var i = 0; i < 6; i++) {
@@ -22,7 +22,7 @@ fn fs_mesh(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let h4 = hash3(u32(i), seed, 4u);
         let a = vec2<f32>(asp * (0.5 + 0.42 * sin(t * (0.21 + 0.17 * h1) + h2 * TAU)), 0.5 + 0.45 * cos(t * (0.16 + 0.15 * h3) + h4 * TAU + fi));
         let d = p - a;
-        let w = exp(-dot(d, d) / (2.0 * sigma * sigma)) + 1e-4;
+        let w = exp(-dot(d, d) / (2.0 * sigma * sigma)) + 1e-6;
         let ci = i32(fi) % 4;
         var col = P(0).rgb;
         if (ci == 1) {
@@ -191,7 +191,7 @@ fn fs_grid(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let fade = smoothstep(0.0, sz.y * 0.3, px.y - hy);
         cov = max(cx, cz) * below * fade;
         let gd = min(gx / max(wx, 1e-5), gz / max(wz, 1e-5));
-        glow = exp(-gd / (th * 3.0 + 3.0)) * below * fade;
+        glow = exp(-gd / (th * 1.5 + 2.0)) * below * fade;
         // Horizon glow above and along the line.
         let ah = abs(px.y - hy);
         glow += exp(-ah / (sz.y * 0.06)) * 0.8 + exp(-max(hy - px.y, 0.0) / (sz.y * 0.25)) * 0.25 * (1.0 - below);
@@ -206,10 +206,10 @@ fn fs_grid(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         if (style == 2) {
             cov = clamp(0.5 - d, 0.0, 1.0);
-            glow = exp(-max(d, 0.0) / (th * 2.0 + 4.0 * sc));
+            glow = exp(-max(d, 0.0) / (th * 1.2 + 2.0 * sc));
         } else {
             cov = clamp(th * 0.5 - d + 0.5, 0.0, 1.0);
-            glow = exp(-max(d - th * 0.5, 0.0) / (th * 3.0 + 4.0 * sc));
+            glow = exp(-max(d - th * 0.5, 0.0) / (th * 1.5 + 2.5 * sc));
         }
     }
     let uv = uv_at(pos);

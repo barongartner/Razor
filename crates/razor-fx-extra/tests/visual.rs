@@ -26,7 +26,8 @@ fn color(r: f32, g: f32, b: f32) -> Value {
 /// Checks every rendered image and renders the first case again to prove determinism.
 fn check(name: &str, img: &Img) {
     assert!(!has_nan(img), "{name}: NaN or infinity in the output");
-    assert!(premul_ok(img), "{name}: output is not valid premultiplied color");
+    let bad = img.px.iter().find(|p| !(p[3] >= -0.002 && p[3] <= 1.002 && p[0] >= -0.002 && p[1] >= -0.002 && p[2] >= -0.002));
+    assert!(premul_ok(img), "{name}: output is not valid premultiplied color, e.g. {bad:?}");
 }
 
 #[test]

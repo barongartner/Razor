@@ -136,7 +136,7 @@ fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         iq += yiq(sa(vec2<f32>(x - bl * (0.25 + f), px.y) * ts).rgb).yz * w;
         ws += w;
     }
-    iq = iq / ws * 0.9 + vec2<f32>(0.012, -0.01);
+    iq = iq / ws * 0.9 + vec2<f32>(0.006, -0.004);
     // Tape noise, dropouts and lifted blacks.
     let g = hash3(u32(px.x * 0.5) ^ (line * 4099u), fr, seed + 3u) - 0.5;
     y += g * 0.14 * P(1).x;
@@ -151,7 +151,7 @@ fn fs_vhs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     y = 0.055 * c0.a + y * 0.9;
     y *= 1.0 - 0.07 * f32(line & 1u);
     // Slightly warm, slightly crushed highlights.
-    let vhs = max(yiq_inv(vec3<f32>(y, iq)) * vec3<f32>(1.03, 1.0, 0.94), vec3<f32>(0.0));
+    let vhs = max(yiq_inv(vec3<f32>(y, iq)) * vec3<f32>(1.02, 1.0, 0.97), vec3<f32>(0.0));
     let orig = sa(uv);
     return vec4<f32>(mix(orig.rgb, vhs, amt), mix(orig.a, c0.a, amt));
 }
