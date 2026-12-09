@@ -103,5 +103,6 @@ pub fn media_item(id: u64, path: impl AsRef<Path>) -> Result<MediaItem> {
         analysis: Default::default(),
         offline: false,
         markers: Vec::new(),
+        audio_role: None,
     })
 }

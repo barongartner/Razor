@@ -452,6 +452,7 @@ mod tests {
             analysis,
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         let lut: EffectId = p.alloc();
         let mut params = std::collections::BTreeMap::new();
