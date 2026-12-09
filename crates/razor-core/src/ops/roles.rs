@@ -20,42 +20,96 @@ use crate::validate::Check;
 use crate::EditResult;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// The role itself. Serialized tagged (`{"type":"effects"}`, `{"type":"custom","name":"Foley"}`);
+/// a plain id string also loads (`"dialogue"`, `"sfx"`: media tags written before roles were
+/// unified), and a custom role spelled like a built-in one loads as the built-in.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoleKind {
     Dialogue,
     Music,
+    /// Sound effects ("sfx" in audio tagging).
     Effects,
+    /// Room tone, wind, traffic beds.
+    Ambience,
     Custom { name: String },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum TaggedKind {
+    Dialogue,
+    Music,
+    #[serde(alias = "sfx")]
+    Effects,
+    #[serde(alias = "ambient")]
+    Ambience,
+    Custom { name: String },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum KindRepr {
+    Id(String),
+    Tagged(TaggedKind),
+}
+
+impl<'de> Deserialize<'de> for RoleKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match KindRepr::deserialize(d)? {
+            KindRepr::Id(s) => RoleKind::from_name(&s),
+            KindRepr::Tagged(TaggedKind::Dialogue) => RoleKind::Dialogue,
+            KindRepr::Tagged(TaggedKind::Music) => RoleKind::Music,
+            KindRepr::Tagged(TaggedKind::Effects) => RoleKind::Effects,
+            KindRepr::Tagged(TaggedKind::Ambience) => RoleKind::Ambience,
+            KindRepr::Tagged(TaggedKind::Custom { name }) => RoleKind::from_name(&name),
+        })
+    }
+}
+
 impl RoleKind {
+    /// The built-in roles, in stem order.
+    pub const BUILTIN: [RoleKind; 4] = [RoleKind::Dialogue, RoleKind::Music, RoleKind::Effects, RoleKind::Ambience];
+
     pub fn name(&self) -> &str {
         match self {
             RoleKind::Dialogue => "Dialogue",
             RoleKind::Music => "Music",
             RoleKind::Effects => "Effects",
+            RoleKind::Ambience => "Ambience",
             RoleKind::Custom { name } => name,
         }
     }
-    /// A role from its name: the built-in ones by name (any case), anything else custom.
+    /// Id used in tools and file names: `dialogue`, `music`, `effects`, `ambience`, or the
+    /// custom name in lower case.
+    pub fn id(&self) -> String {
+        self.name().to_lowercase()
+    }
+    /// A role from its name: the built-in ones by name or id (any case, "sfx" and "sound
+    /// effects" are effects), anything else custom.
     pub fn from_name(name: &str) -> RoleKind {
         match name.trim().to_lowercase().as_str() {
             "dialogue" => RoleKind::Dialogue,
             "music" => RoleKind::Music,
-            "effects" => RoleKind::Effects,
+            "effects" | "sfx" | "sound effects" => RoleKind::Effects,
+            "ambience" | "ambient" => RoleKind::Ambience,
             _ => RoleKind::Custom { name: name.trim().to_string() },
         }
+    }
+    pub fn is_custom(&self) -> bool {
+        matches!(self, RoleKind::Custom { .. })
     }
     fn order(&self) -> (u8, String) {
         match self {
             RoleKind::Dialogue => (0, String::new()),
             RoleKind::Music => (1, String::new()),
             RoleKind::Effects => (2, String::new()),
-            RoleKind::Custom { name } => (3, name.to_lowercase()),
+            RoleKind::Ambience => (3, String::new()),
+            RoleKind::Custom { name } => (4, name.to_lowercase()),
         }
     }
-    fn same(&self, o: &RoleKind) -> bool {
+    /// Same role, custom names compared without case.
+    pub fn same(&self, o: &RoleKind) -> bool {
         match (self, o) {
             (RoleKind::Custom { name: a }, RoleKind::Custom { name: b }) => a.eq_ignore_ascii_case(b),
             _ => self == o,
@@ -63,11 +117,46 @@ impl RoleKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The one audio role type: a role with an optional subrole. Used on tracks and items
+/// (`Track::role`, `Sequence::item_roles`), on media from audio tagging (`MediaItem::audio_role`),
+/// by smart bins (`SmartRule::AudioRole`) and for export stems.
+///
+/// Serialized as `{"role":{"type":"music"},"subrole":"Score"}`. A bare id string also loads
+/// (`"music"`, `"sfx"`), which is how media tags and smart bins were written before.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct AudioRole {
     pub role: RoleKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subrole: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RoleStruct {
+    role: RoleKind,
+    #[serde(default)]
+    subrole: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RoleRepr {
+    Id(String),
+    Full(RoleStruct),
+}
+
+impl<'de> Deserialize<'de> for AudioRole {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match RoleRepr::deserialize(d)? {
+            RoleRepr::Id(s) => AudioRole::new(RoleKind::from_name(&s)),
+            RoleRepr::Full(r) => AudioRole { role: r.role, subrole: r.subrole },
+        })
+    }
+}
+
+impl From<RoleKind> for AudioRole {
+    fn from(role: RoleKind) -> AudioRole {
+        AudioRole::new(role)
+    }
 }
 
 impl AudioRole {
@@ -83,8 +172,18 @@ impl AudioRole {
     pub fn effects() -> AudioRole {
         AudioRole::new(RoleKind::Effects)
     }
+    pub fn ambience() -> AudioRole {
+        AudioRole::new(RoleKind::Ambience)
+    }
     pub fn custom(name: &str) -> AudioRole {
         AudioRole::new(RoleKind::Custom { name: name.trim().to_string() })
+    }
+    /// A role from an id or label: `dialogue`, `sfx`, `Music: Score`, `Foley`.
+    pub fn from_id(s: &str) -> AudioRole {
+        match s.split_once(':') {
+            Some((r, sub)) if !sub.trim().is_empty() => AudioRole::new(RoleKind::from_name(r)).sub(sub),
+            _ => AudioRole::new(RoleKind::from_name(s.trim_end_matches(':'))),
+        }
     }
     pub fn sub(mut self, subrole: &str) -> AudioRole {
         self.subrole = Some(subrole.trim().to_string());
@@ -97,13 +196,19 @@ impl AudioRole {
             None => self.role.name().to_string(),
         }
     }
-    fn same(&self, o: &AudioRole) -> bool {
+    /// Same role and subrole, names compared without case.
+    pub fn same(&self, o: &AudioRole) -> bool {
         self.role.same(&o.role)
             && match (&self.subrole, &o.subrole) {
                 (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
                 (None, None) => true,
                 _ => false,
             }
+    }
+    /// Whether `other` falls under this role as a filter: same role, and same subrole when
+    /// this one names a subrole (a plain role matches all its subroles).
+    pub fn matches(&self, other: &AudioRole) -> bool {
+        if self.subrole.is_some() { self.same(other) } else { self.role.same(&other.role) }
     }
 }
 
@@ -229,7 +334,7 @@ impl Project {
 
     /// Every role and subrole the project knows: built-ins, then custom ones by name.
     pub fn audio_role_list(&self) -> Vec<AudioRole> {
-        let mut kinds = vec![RoleKind::Dialogue, RoleKind::Music, RoleKind::Effects];
+        let mut kinds = RoleKind::BUILTIN.to_vec();
         let mut custom: Vec<RoleKind> = self.audio_roles.iter().map(|d| d.role.clone()).filter(|r| matches!(r, RoleKind::Custom { .. })).collect();
         custom.sort_by_key(|r| r.order());
         kinds.extend(custom);
@@ -337,7 +442,7 @@ impl Project {
             .flat_map(|t| t.items.iter())
             .filter(|i| {
                 let r = s.effective_role(i.id).unwrap();
-                if role.subrole.is_some() { r.same(role) } else { r.role.same(&role.role) }
+                role.matches(&r)
             })
             .map(|i| i.id)
             .collect())
@@ -498,7 +603,7 @@ mod tests {
         p.set_track_role(seq, a[1], Some(AudioRole::dialogue().sub("Interview"))).unwrap();
         p.set_audio_role_color(&RoleKind::Custom { name: "Foley".into() }, Label::Green).unwrap();
         let list: Vec<String> = p.audio_role_list().iter().map(|r| r.label()).collect();
-        assert_eq!(list, vec!["Dialogue", "Dialogue: Interview", "Music", "Effects", "Foley", "Foley: Steps"]);
+        assert_eq!(list, vec!["Dialogue", "Dialogue: Interview", "Music", "Effects", "Ambience", "Foley", "Foley: Steps"]);
         assert_valid(&p);
         // Removing a subrole leaves the plain role; removing the role clears it.
         p.remove_audio_role(&AudioRole::custom("foley").sub("steps")).unwrap();

@@ -1,5 +1,17 @@
 // Distort: affine transform (Transform, Stabilize), mirror, lens distortion.
 
+// Texture A at a position in its pixels. On a texel center (identity, flips, whole-pixel moves,
+// quarter turns, mirror lines) read the texel itself: a bilinear tap there still bleeds a
+// little of the neighbours on hardware with 8-bit filter weights.
+fn sa_px(q: vec2<f32>) -> vec4<f32> {
+    let f = q - floor(q);
+    if (all(abs(f - 0.5) < vec2<f32>(1.0 / 512.0))) {
+        let dims = vec2<i32>(textureDimensions(ta));
+        return textureLoad(ta, clamp(vec2<i32>(floor(q)), vec2<i32>(0), dims - 1), 0);
+    }
+    return sa(q * a_texel());
+}
+
 fn affine_tap(o: vec2<f32>) -> vec4<f32> {
     let m0 = P(0);
     let m1 = P(1);
@@ -18,7 +30,7 @@ fn affine_tap(o: vec2<f32>) -> vec4<f32> {
     if (P(3).y > 0.5) {
         q.y = sz.y - q.y;
     }
-    return sa(q * a_texel()) * cov;
+    return sa_px(q) * cov;
 }
 
 // Output px to source px through a 2x3 matrix, with crop and antialiased edges.
@@ -47,7 +59,7 @@ fn fs_mirror(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (d > 0.0) {
         q = pos.xy - 2.0 * d * n;
     }
-    return sa(q * out_texel());
+    return sa_px(q * out_texel() * a_size());
 }
 
 // P(0): center px (xy), k, 1 / half diagonal px; P(1): fill scale

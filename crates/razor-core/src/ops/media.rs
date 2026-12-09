@@ -56,7 +56,7 @@ impl SmartRule {
                 }
                 text_matches(query, &fields)
             }
-            SmartRule::AudioRole { role } => m.audio_role == Some(*role),
+            SmartRule::AudioRole { role } => m.audio_role.as_ref().is_some_and(|r| role.matches(r)),
             SmartRule::All { rules } => rules.iter().all(|r| r.matches(m, transcript)),
             SmartRule::Any { rules } => rules.iter().any(|r| r.matches(m, transcript)),
             // Keyword ranges live on the project: see `matches_in`.
@@ -436,7 +436,7 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::{EditSource, PlaceMode, SourceMarks};
+    use crate::ops::{AudioRole, EditSource, PlaceMode, SourceMarks};
     use crate::testutil::*;
 
     fn info(len: f64, video: bool, audio: u32) -> MediaInfo {
@@ -458,11 +458,11 @@ mod tests {
         let song = p.import_media("song.wav", info(60.0, false, 1), None).unwrap();
         let talk = p.import_media("talk.wav", info(30.0, false, 1), None).unwrap();
         let untagged = p.import_media("room.wav", info(30.0, false, 1), None).unwrap();
-        p.set_audio_roles(&[(song, Some(AudioRole::Music)), (talk, Some(AudioRole::Dialogue))]).unwrap();
-        let music = p.add_smart_bin("Music", SmartRule::AudioRole { role: AudioRole::Music });
+        p.set_audio_roles(&[(song, Some(AudioRole::music())), (talk, Some(AudioRole::dialogue()))]).unwrap();
+        let music = p.add_smart_bin("Music", SmartRule::AudioRole { role: AudioRole::music() });
         let either = p.add_smart_bin(
             "Music or dialogue",
-            SmartRule::Any { rules: vec![SmartRule::AudioRole { role: AudioRole::Music }, SmartRule::AudioRole { role: AudioRole::Dialogue }] },
+            SmartRule::Any { rules: vec![SmartRule::AudioRole { role: AudioRole::music() }, SmartRule::AudioRole { role: AudioRole::dialogue() }] },
         );
         let none = |_: MediaId| None;
         assert_eq!(p.smart_bin_items(music, &none).unwrap(), vec![song]);

@@ -117,12 +117,16 @@ pub struct Project {
     #[serde(skip)]
     pub unknown: crate::load::UnknownFields,
     /// Final Cut keywords on media and source ranges (keyword collections).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keyword_ranges: Vec<crate::ops::KeywordRange>,
     /// Favorite and reject ranges of media.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rated_ranges: Vec<crate::ops::RatedRange>,
     /// Saved effect stacks and single effects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_presets: Vec<crate::ops::EffectPreset>,
     /// Custom audio roles, and the subroles and colors of every role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_roles: Vec<crate::ops::RoleDef>,
 }
 

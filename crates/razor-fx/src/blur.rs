@@ -1,7 +1,7 @@
 //! Blurs and the effects built on a blur: Gaussian, Fast Box, Directional, Radial, Sharpen,
 //! Unsharp Mask, Glow and Drop Shadow.
 //!
-//! Big blurs run on a downsampled copy: each halving is a 4-tap box, the Gaussian then runs at
+//! Big blurs run on a downsampled copy: each halving is a 4-tap [1 3 3 1] tent, the Gaussian then runs at
 //! a level where sigma is 2 to 4 texels, and the result is upsampled bilinearly. The variance
 //! the downsample and upsample add is subtracted from the kernel, so the blur width matches the
 //! full-resolution Gaussian. Cost stays flat from radius 10 to radius 500.
@@ -40,7 +40,7 @@ pub(crate) enum BlurOut<'a> {
 }
 
 /// Number of halvings and the kernel size left at that level, for one axis. `lin_in`: the
-/// first halving linearizes and uses a 2-texel box instead of the 4-texel one.
+/// first halving linearizes and uses a 2-texel box instead of the [1 3 3 1] tent.
 pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32, lin_in: bool) -> (u32, f32) {
     if s <= 0.0 {
         return (0, 0.0);
@@ -67,16 +67,27 @@ pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32, lin_in: bool) -> (u32, f32
 }
 
 /// Sigma left to apply at level `k` (in that level's texels) so the total matches `s`: each
-/// 4-texel downsample box adds 1.25 texel^2 (in the texels it reads), the linearizing 2-texel
+/// [1 3 3 1] downsample tent adds 0.75 texel^2 (in the texels it reads), the linearizing 2-texel
 /// first box 0.25, and the final bilinear upsample about 1/6 of a level texel^2.
 pub(crate) fn level_sigma(s: f32, k: u32, lin_in: bool) -> f32 {
     if k == 0 {
         return s;
     }
     let f = (1u32 << k) as f32;
-    let first = if lin_in { 0.25 } else { 1.25 };
-    let pre = first + 1.25 * (f * f - 4.0) / 3.0 + f * f / 6.0;
+    let first = if lin_in { 0.25 } else { 0.75 };
+    let pre = first + 0.75 * (f * f - 4.0) / 3.0 + f * f / 6.0;
     ((s * s - pre).max(0.25)).sqrt() / f
+}
+
+/// Level uv per base pixel for reading a downsampled `level` of a `base`-sized frame from a
+/// base-sized target (see `level_uv` in blur.wgsl): level texel j sits on base pixel f(j + 0.5)
+/// with f the power of two between them, which is not base / level size when a size was odd.
+pub(crate) fn level_scale(base: &Frame, level: &Frame) -> [f32; 2] {
+    let axis = |b: u32, l: u32| {
+        let f = (b as f32 / l.max(1) as f32).log2().round().exp2();
+        1.0 / (f * l.max(1) as f32)
+    };
+    [axis(base.width, level.width), axis(base.height, level.height)]
 }
 
 fn taps(s: f32, boxy: bool) -> f32 {
@@ -153,7 +164,8 @@ pub(crate) fn blur(kit: &Kit, ctx: &mut PassCtx, input: &Frame, req: &BlurReq, o
             if !written {
                 match cur.take() {
                     Some(level) => {
-                        kit.draw(ctx.encoder, Prog::Up, o, &level, &level, Samp::Linear, &[]);
+                        let sc = level_scale(input, &level);
+                        kit.draw(ctx.encoder, Prog::Up, o, &level, &level, Samp::Linear, &[[sc[0], sc[1], 0.0, 0.0]]);
                         ctx.pool.put(level);
                     }
                     None => kit.copy(ctx.encoder, input, o),
@@ -289,7 +301,8 @@ impl VideoPass for BlurFx {
                 }
                 let req = BlurReq { sx: sigma, sy: sigma, boxy: false, iterations: 1, transparent: false, lin_in: true };
                 let level = blur(kit, ctx, input, &req, BlurOut::Linear).expect("linear blur");
-                kit.draw(ctx.encoder, Prog::Usm, output, input, &level, Samp::Linear, &[[amount, p.f("threshold") / 100.0, 0.0, 0.0]]);
+                let ls = level_scale(input, &level);
+                kit.draw(ctx.encoder, Prog::Usm, output, input, &level, Samp::Linear, &[[amount, p.f("threshold") / 100.0, 0.0, 0.0], [ls[0], ls[1], 0.0, 0.0]]);
                 ctx.pool.put(level);
             }
             ids::GLOW => {
@@ -307,7 +320,8 @@ impl VideoPass for BlurFx {
                 let level = if sigma / 2.0 >= 0.15 { blur(kit, ctx, &half, &req, BlurOut::Linear) } else { None };
                 let g = level.as_ref().unwrap_or(&half);
                 let t = [srgb_to_linear(tint.r), srgb_to_linear(tint.g), srgb_to_linear(tint.b), k];
-                kit.draw(ctx.encoder, Prog::Glow, output, input, g, Samp::Linear, &[t]);
+                let ls = level_scale(input, g);
+                kit.draw(ctx.encoder, Prog::Glow, output, input, g, Samp::Linear, &[t, [ls[0], ls[1], 0.0, 0.0]]);
                 if let Some(l) = level {
                     ctx.pool.put(l);
                 }
@@ -316,6 +330,11 @@ impl VideoPass for BlurFx {
             ids::DROP_SHADOW => {
                 let color = p.color("color");
                 let opacity = (p.f("opacity") / 100.0).clamp(0.0, 1.0) * color.a;
+                if opacity <= 0.0 && !p.b("shadow_only") {
+                    // An invisible shadow under the picture: skip the shadow passes and blur.
+                    kit.copy(ctx.encoder, input, output);
+                    return Ok(());
+                }
                 let dir = p.f("direction").to_radians();
                 let dist = p.f("distance") * sc;
                 let sigma = p.f("softness").max(0.0) * sc / 2.0;
@@ -326,10 +345,11 @@ impl VideoPass for BlurFx {
                 let (sw, sh) = if half { (input.width.div_ceil(2), input.height.div_ceil(2)) } else { (input.width, input.height) };
                 let sigma = if half { sigma / 2.0 } else { sigma };
                 let src = ctx.pool.get(ctx.gpu, sw, sh);
-                kit.draw(ctx.encoder, Prog::ShadowSrc, &src, input, input, Samp::Linear, &[[off[0], off[1], 0.0, 0.0]]);
+                kit.draw(ctx.encoder, Prog::ShadowSrc, &src, input, input, Samp::Linear, &[[off[0], off[1], if half { 2.0 } else { 1.0 }, 0.0]]);
                 let req = BlurReq { sx: sigma, sy: sigma, boxy: false, iterations: 1, transparent: true, lin_in: false };
                 let level = if sigma >= 0.15 { blur(kit, ctx, &src, &req, BlurOut::Linear) } else { None };
                 let s = level.as_ref().unwrap_or(&src);
+                let ls = level_scale(input, s);
                 kit.draw(
                     ctx.encoder,
                     Prog::Shadow,
@@ -337,7 +357,7 @@ impl VideoPass for BlurFx {
                     input,
                     s,
                     Samp::Linear,
-                    &[[color.r, color.g, color.b, opacity], [p.b("shadow_only") as u32 as f32, 0.0, 0.0, 0.0]],
+                    &[[color.r, color.g, color.b, opacity], [p.b("shadow_only") as u32 as f32, 0.0, ls[0], ls[1]]],
                 );
                 if let Some(l) = level {
                     ctx.pool.put(l);
@@ -392,9 +412,9 @@ mod tests {
                 assert!(k >= 1, "sigma {s} should downsample");
                 assert!((1.5..4.5).contains(&sk), "sigma {s}: level sigma {sk}");
                 // Rebuild the total variance level by level.
-                let mut var = if lin_in { 0.25 } else { 1.25 };
+                let mut var = if lin_in { 0.25 } else { 0.75 };
                 for l in 1..k {
-                    var += 1.25 * 4f32.powi(l as i32);
+                    var += 0.75 * 4f32.powi(l as i32);
                 }
                 let f = (1u32 << k) as f32;
                 var += f * f / 6.0 + (sk * f).powi(2);

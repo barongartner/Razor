@@ -25,6 +25,8 @@
 //!   markers, subclips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
+//! - `params.rs`: whole-parameter edits (inspector drags and the keyframe editor make one undo
+//!   step per gesture) for item effects, transitions and generator items
 //! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
 //!   track with its words as the transcript, plus optional captions
 //! - `extras.rs`: pruning and copying the data the files below keep beside the timeline
@@ -41,6 +43,8 @@
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
+//! - `smart_mark.rs`: plan steps that add sequence markers (auto chapters) and clip effects
+//!   with preset values (shot matching); types re-exported from `smart`
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
 //! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
@@ -73,12 +77,14 @@ mod manage;
 mod media;
 mod multicam;
 mod nest;
+mod params;
 mod scenes;
 mod sequences;
 mod speed;
 mod sync;
 mod textedit;
 pub mod smart;
+mod smart_mark;
 mod segment;
 mod reframe;
 mod ingest;

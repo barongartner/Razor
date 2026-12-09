@@ -77,6 +77,8 @@ fn import(p: &mut Project, path: &Path) -> MediaId {
                 color_matrix: "bt709".into(),
                 full_range: false,
                 stream_index: 0,
+                // Square pixels and constant rate: the test renders its own clips.
+                ..Default::default()
             }),
             audio: vec![AudioInfo { stream_index: 1, sample_rate: 48000, channels: 2, codec: "aac".into() }],
             container: probe.container.clone(),

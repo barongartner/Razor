@@ -473,6 +473,25 @@ struct Env<'a> {
     channels: usize,
 }
 
+/// Receives each track's post-fader RMS for every block: track id, RMS, the block's first
+/// timeline sample. Runs on the render path, so it must not allocate, lock or block.
+pub type LevelFn = fn(u64, f32, i64);
+
+static LEVEL_PUBLISHER: std::sync::OnceLock<LevelFn> = std::sync::OnceLock::new();
+
+/// Publish track levels to another crate (razor-audio-extra's sidechain ducking). The first
+/// call wins.
+pub fn set_level_publisher(f: LevelFn) {
+    let _ = LEVEL_PUBLISHER.set(f);
+}
+
+#[inline]
+fn publish_level(track: TrackId, rms: f32, t: i64) {
+    if let Some(f) = LEVEL_PUBLISHER.get() {
+        f(track.0 as u64, rms, t);
+    }
+}
+
 /// Sum every audible track's output for timeline samples `t .. t + n` into `work.mbus`.
 fn tracks_sum(env: &Env, tracks: &mut [TrackNode], any_solo: bool, work: &mut Work, t: i64, n: usize) {
     work.mbus.set_len(env.channels, n);
@@ -487,9 +506,13 @@ fn tracks_sum(env: &Env, tracks: &mut [TrackNode], any_solo: bool, work: &mut Wo
         if g0 == 0.0 && target == 0.0 {
             tr.gate = 0.0;
             tr.level = BlockLevel::default();
+            publish_level(tr.id, 0.0, t);
             continue;
         }
         render_track(env, tr, work, t, n);
+        let l = &tr.level;
+        let rms = if l.frames > 0 { ((l.sum_sq[0] + l.sum_sq[1]) / (2 * l.frames) as f32).sqrt() } else { 0.0 };
+        publish_level(tr.id, if audible { rms } else { 0.0 }, t);
         let Work { tbus, mbus, .. } = work;
         let mut g = g0;
         if g0 == target {

@@ -47,8 +47,23 @@ pub const WAVE_LO: f32 = -0.04;
 pub const WAVE_HI: f32 = 1.04;
 /// Chroma at the vectorscope rim at zoom 1 (100% saturated primaries sit just inside it).
 pub const VECTOR_RIM_CHROMA: f32 = 0.62;
-/// Frames wider than this are sampled every other pixel (or coarser).
-const MAX_SAMPLE_WIDTH: u32 = 1280;
+/// Frames with more pixels than this are sampled on a coarser grid (720p is sampled fully).
+const MAX_SAMPLES: f64 = 1280.0 * 720.0;
+
+/// Sample step (x, y) for a scope of a `w` x `h` frame. Sized by pixel count, so a portrait
+/// 1080x1920 frame costs what the same frame does in landscape (it was sampled fully before,
+/// four times the atomics). Waveform and parade keep at least one sampled frame column per
+/// output column (`bins`), so no column is left empty.
+pub(crate) fn sample_steps(w: u32, h: u32, kind: ScopeKind, out_w: u32) -> (u32, u32) {
+    let step = ((w as f64 * h as f64 / MAX_SAMPLES).sqrt().ceil() as u32).max(1);
+    let bins = match kind {
+        ScopeKind::Waveform => out_w,
+        ScopeKind::Parade => out_w / 3,
+        _ => 0,
+    };
+    let sx = if bins > 0 { step.min((w / bins).max(1)) } else { step };
+    (sx, step)
+}
 
 struct Slot {
     w: u32,
@@ -215,8 +230,8 @@ impl Scopes {
     /// out_h), ready once the encoder is submitted.
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, kind: ScopeKind, out_w: u32, out_h: u32) -> &wgpu::TextureView {
         let (out_w, out_h) = (out_w.max(16), out_h.max(16));
-        let step = frame.width.div_ceil(MAX_SAMPLE_WIDTH).max(1);
-        let (sx, sy) = (frame.width.div_ceil(step), frame.height.div_ceil(step));
+        let (step_x, step_y) = sample_steps(frame.width, frame.height, kind, out_w);
+        let (sx, sy) = (frame.width.div_ceil(step_x), frame.height.div_ceil(step_y));
         let samples = (sx as f32) * (sy as f32);
         let size = out_w.min(out_h) as f32;
         let vscale = size * 0.47 / VECTOR_RIM_CHROMA * self.vector_zoom;
@@ -234,13 +249,13 @@ impl Scopes {
             frame.height as f32,
             out_w as f32,
             out_h as f32,
-            step as f32,
+            step_x as f32,
             intensity,
             kind as u32 as f32,
             vscale,
             WAVE_LO,
             WAVE_HI,
-            0.0,
+            step_y as f32,
             0.0,
         ];
         let gpu = &self.gpu;
@@ -317,5 +332,27 @@ impl Scopes {
         let slot = self.slots[kind as usize].as_ref().unwrap();
         let pixels = read_texture(gpu, &slot.target, slot.w, slot.h, 4);
         ScopeImage { width: slot.w, height: slot.h, pixels }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampling_follows_pixel_count_and_fills_every_column() {
+        // Landscape steps are what they were (width / 1280, rounded up).
+        assert_eq!(sample_steps(1920, 1080, ScopeKind::Vectorscope, 512), (2, 2));
+        assert_eq!(sample_steps(3840, 2160, ScopeKind::Histogram, 512), (3, 3));
+        assert_eq!(sample_steps(1280, 720, ScopeKind::Waveform, 512), (1, 1));
+        // Portrait gets the same budget as landscape.
+        assert_eq!(sample_steps(1080, 1920, ScopeKind::Vectorscope, 512), (2, 2));
+        // A waveform wider than the sampled columns keeps every frame column.
+        for (w, h, out) in [(1080, 1920, 600), (1920, 1080, 1024), (1080, 1920, 512)] {
+            let (sx, _) = sample_steps(w, h, ScopeKind::Waveform, out);
+            assert!(w.div_ceil(sx) >= out, "{w}x{h} into {out}: step {sx}");
+            let (sx, _) = sample_steps(w, h, ScopeKind::Parade, out);
+            assert!(w.div_ceil(sx) >= out / 3, "{w}x{h} parade into {out}: step {sx}");
+        }
     }
 }
