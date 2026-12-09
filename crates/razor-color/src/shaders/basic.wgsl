@@ -1,7 +1,12 @@
 // razor.color.basic: white balance, exposure (linear), contrast and tone zones (log),
 // vibrance and saturation (display values around Rec.709 luma).
+//
+// Every grading shader has two halves. Above the `@entry` line: the param struct and a grade
+// function from an un-premultiplied input pixel to an un-premultiplied output (no bindings), which
+// the fused grade (fused.rs) also pastes into its generated shader. Below it: the bindings and
+// the fragment entry of the stand-alone pass.
 
-struct P {
+struct PBasic {
     wb0: vec4<f32>,
     wb1: vec4<f32>,
     wb2: vec4<f32>,
@@ -10,11 +15,8 @@ struct P {
     // highlights, shadows, whites, blacks as log offsets at full weight
     b: vec4<f32>,
 };
-@group(0) @binding(2) var<uniform> u: P;
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let c = load_src(in.pos);
+fn basic_grade(u: PBasic, c: vec4<f32>) -> vec4<f32> {
     var l = to_lin(c.rgb);
     l = vec3<f32>(dot(u.wb0.xyz, l), dot(u.wb1.xyz, l), dot(u.wb2.xyz, l)) * u.a.x;
     var y = to_log(l);
@@ -27,6 +29,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let w_b = 1.0 - smoothstep(0.0, 0.35, t);
     y = y + vec3<f32>(u.b.x * w_h + u.b.y * w_s + u.b.z * w_w + u.b.w * w_b);
     l = from_log(y);
-    let d = saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.a.z);
-    return finish(d, c.a);
+    return vec4<f32>(saturate_disp(vibrance_disp(to_disp(l), u.a.w), u.a.z), c.a);
+}
+
+// @entry
+@group(0) @binding(2) var<uniform> u: PBasic;
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let g = basic_grade(u, load_src(in.pos));
+    return finish(g.rgb, g.a);
 }
