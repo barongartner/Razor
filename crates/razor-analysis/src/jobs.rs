@@ -250,6 +250,16 @@ pub struct Job {
     /// Seconds of actual work (excludes queueing and waiting for the lock).
     #[serde(default)]
     pub elapsed: f64,
+    /// Unique name of this job's folder on the helper. Job ids start at 1 in every cache
+    /// folder, so the id alone would collide between projects sharing the helper.
+    #[serde(default)]
+    pub remote_tag: String,
+}
+
+impl Job {
+    pub fn tag(&self) -> String {
+        if self.remote_tag.is_empty() { self.id.to_string() } else { self.remote_tag.clone() }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -276,6 +286,8 @@ struct Shared {
     helper_online: AtomicBool,
     spec: ProxySpec,
     last_emit: Mutex<HashMap<JobId, Instant>>,
+    /// State changed since the last save; the saver thread writes jobs.json within 250 ms.
+    dirty: AtomicBool,
 }
 
 pub struct JobQueue {
@@ -339,12 +351,30 @@ impl JobQueue {
             helper_online: AtomicBool::new(false),
             spec: ProxySpec::default(),
             last_emit: Mutex::new(HashMap::new()),
+            dirty: AtomicBool::new(false),
         });
         shared.save();
         let mut threads = Vec::new();
         {
             let s = shared.clone();
             threads.push(std::thread::Builder::new().name("razor-analysis-local".into()).spawn(move || local_worker(s))?);
+        }
+        {
+            // jobs.json is written here, never on the caller's thread: importing a hundred
+            // clips submits hundreds of jobs and the UI must not stall on disk writes.
+            let s = shared.clone();
+            threads.push(
+                std::thread::Builder::new()
+                    .name("razor-analysis-save".into())
+                    .spawn(move || {
+                        while !s.shutting_down.load(Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_millis(250));
+                            if s.dirty.swap(false, Ordering::Relaxed) {
+                                s.save();
+                            }
+                        }
+                    })?,
+            );
         }
         if shared.helper.is_some() {
             let s = shared.clone();
@@ -400,10 +430,15 @@ impl JobQueue {
             finished: None,
             remote_started: false,
             elapsed: 0.0,
+            remote_tag: {
+                let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+                let seed = format!("{}|{nanos}|{}", self.shared.cache.display(), std::process::id());
+                format!("{:012x}-{id}", fnv(seed.as_bytes()) & 0xffff_ffff_ffff)
+            },
         };
         st.jobs.push(job.clone());
         drop(st);
-        self.shared.save();
+        self.shared.dirty.store(true, Ordering::Relaxed);
         let _ = self.shared.tx.send(JobEvent::Changed(job));
         self.shared.cv.notify_all();
         id
@@ -450,7 +485,7 @@ impl JobQueue {
             j.finished = Some(now());
             let job = j.clone();
             drop(st);
-            self.shared.save();
+            self.shared.dirty.store(true, Ordering::Relaxed);
             let _ = self.shared.tx.send(JobEvent::Changed(job));
         } else {
             drop(st);
@@ -679,7 +714,7 @@ impl Shared {
             j.clone()
         };
         if persist {
-            self.save();
+            self.dirty.store(true, Ordering::Relaxed);
         }
         let _ = self.tx.send(JobEvent::Changed(job.clone()));
         Some(job)
@@ -1046,7 +1081,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
                 let res = crate::audio::extract_speech_wav(&job.media.path, job.media.audio_stream, &wav, Some(stop));
                 let up = res.and_then(|_| {
                     let mut last = Instant::now();
-                    h.upload(&wav, &format!("{}/speech.wav", remote::job_dir(id)), stop, |sent, total| {
+                    h.upload(&wav, &format!("{}/speech.wav", remote::job_dir(&job.tag())), stop, |sent, total| {
                         if last.elapsed() > Duration::from_millis(250) {
                             last = Instant::now();
                             s.progress(id, (sent as f64 / total.max(1) as f64 * 0.05) as f32, Some(format!("uploading audio {} MB", mb(total))));
@@ -1077,7 +1112,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
             _ => bail!("not a helper job"),
         };
         let script = remote::run_script(id, &format!("{} of {}", job.kind.label(), job.media.path.replace(['\n', '\r'], " ")), &lock, &rj);
-        h.run_with_input(&remote::start_command(id), script.as_bytes())?;
+        h.run_with_input(&remote::start_command(&job.tag()), script.as_bytes())?;
         s.update(id, true, |j| {
             j.remote_started = true;
             j.state = JobState::Waiting;
@@ -1101,7 +1136,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
         _ => 0.0,
     };
     loop {
-        let r = h.stream(&remote::attach_command(id), stop, |line| match remote::parse_log_line(line) {
+        let r = h.stream(&remote::attach_command(&job.tag()), stop, |line| match remote::parse_log_line(line) {
             LogLine::Waiting => {
                 s.update(id, false, |j| {
                     j.state = JobState::Waiting;
@@ -1144,14 +1179,14 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
             }
             Err(e) if e.to_string() == "cancelled" => {
                 if !s.shutting_down.load(Ordering::Relaxed) {
-                    let _ = h.run(&remote::kill_command(id));
-                    let _ = h.run(&remote::cleanup_command(id));
+                    let _ = h.run(&remote::kill_command(&job.tag()));
+                    let _ = h.run(&remote::cleanup_command(&job.tag()));
                 }
                 bail!("cancelled");
             }
             _ => {
                 tries += 1;
-                if tries > 20 {
+                if tries > 100 {
                     bail!("lost the helper while following the job");
                 }
                 s.update(id, false, |j| j.message = "reconnecting to the helper".into());
@@ -1161,7 +1196,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
     }
     let code = exit.unwrap_or(-1);
     if code != 0 {
-        let _ = h.run(&remote::cleanup_command(id));
+        let _ = h.run(&remote::cleanup_command(&job.tag()));
         bail!("helper job exited {code}: {}", errors.join("; "));
     }
     let elapsed = started.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0);
@@ -1170,7 +1205,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
         j.message = "copying results".into();
     });
     let out = collect_outputs(s, h, job, stop)?;
-    let _ = h.run(&remote::cleanup_command(id));
+    let _ = h.run(&remote::cleanup_command(&job.tag()));
     let _ = h.run(&remote::prune_command(remote::MEDIA_CACHE_BYTES));
     Ok((out, elapsed))
 }
@@ -1178,7 +1213,7 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
 /// Bring a finished job's outputs home and turn them into the result file.
 fn collect_outputs(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Result<String> {
     let id = job.id;
-    let jd = remote::job_dir(id);
+    let jd = remote::job_dir(&job.tag());
     let final_path = s.result_path(job);
     if let Some(d) = final_path.parent() {
         std::fs::create_dir_all(d)?;

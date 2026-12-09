@@ -48,6 +48,20 @@ impl TranscriptIndex {
         TranscriptIndex::default()
     }
 
+    /// Index every finished transcript in a project (reads the files; call off the UI thread
+    /// for big projects, then keep the index and `add` new transcripts as they land).
+    pub fn from_project(p: &razor_core::Project) -> TranscriptIndex {
+        let mut ix = TranscriptIndex::new();
+        for m in &p.media {
+            if let Some(path) = m.analysis_done(razor_core::AnalysisKind::Transcript) {
+                if let Ok(t) = crate::formats::load::<Transcript>(path) {
+                    ix.add(m.id, &t);
+                }
+            }
+        }
+        ix
+    }
+
     /// Add (or replace) one media item's transcript.
     pub fn add(&mut self, media: MediaId, t: &Transcript) {
         self.remove(media);

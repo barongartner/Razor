@@ -312,7 +312,7 @@ fn helper_job_survives_restart_and_cancel() {
     assert_eq!(j2.state, JobState::Cancelled);
     let h = razor_analysis::helper::Helper::new(helper::HelperConfig::detect());
     std::thread::sleep(Duration::from_secs(2));
-    let left = h.run(&format!("ls -d {} 2>/dev/null; pgrep -f razor/analysis/bin/transcribe.py || true", razor_analysis::remote::job_dir(id2))).unwrap();
+    let left = h.run(&format!("ls -d {} 2>/dev/null; pgrep -f '[r]azor/analysis/bin/transcribe.py' || true", razor_analysis::remote::job_dir(&q.job(id2).unwrap().tag()))).unwrap();
     assert!(left.trim().is_empty(), "left on the helper: {left}");
 }
 

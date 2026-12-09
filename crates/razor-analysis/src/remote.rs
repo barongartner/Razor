@@ -30,8 +30,8 @@ pub const SCRIPTS: &[(&str, &str)] = &[
 pub fn media_dir() -> String {
     format!("{ROOT}/media")
 }
-pub fn job_dir(id: u64) -> String {
-    format!("{ROOT}/jobs/{id}")
+pub fn job_dir(tag: &str) -> String {
+    format!("{ROOT}/jobs/{tag}")
 }
 
 /// One job's work on the helper.
@@ -122,11 +122,16 @@ rm -f t.trf info.txt\n",
 }
 
 /// Motion-interpolated render of `[start, start + dur)` seconds of `input` at `fps`
-/// ("120/1"), capped at 1920 px on the long side. Output `flow.mp4`.
+/// ("120/1"), capped at 1920 px on the long side. Output `flow.mp4`, exactly `dur` long.
+///
+/// minterpolate can only make frames between two real ones, so it reads 0.25 s past the end
+/// and the output is cut back to `dur`. Speed on the helper (inside the lock): about 14 output
+/// frames a second at 640x360 and 5.5 at 960x540; 1080p is roughly 1.5.
 pub fn flow_job(input: &str, start: f64, dur: f64, fps: &str) -> RemoteJob {
     let body = format!(
-        "echo 'RAZOR_STAGE 0 1'\n{FF} -ss {start:.6} -t {dur:.6} -i \"$HOME\"/{} -map 0:v:0 -an -vf 'scale=w=1920:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,format=yuv420p' -c:v libx264 -preset veryfast -crf 16 -g 12 -bf 0 -tune fastdecode -movflags +faststart -progress pipe:1 -nostats flow.mp4\n",
-        q(input)
+        "echo 'RAZOR_STAGE 0 1'\n{FF} -ss {start:.6} -t {read:.6} -i \"$HOME\"/{} -map 0:v:0 -an -vf 'scale=w=min(1920\\,iw):h=min(1920\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2,minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,format=yuv420p' -t {dur:.6} -c:v libx264 -preset veryfast -crf 16 -g 12 -bf 0 -tune fastdecode -movflags +faststart -progress pipe:1 -nostats flow.mp4\n",
+        q(input),
+        read = dur + 0.25
     );
     RemoteJob { body, mem_mb: 900, outputs: vec!["flow.mp4".into()], stages: 1 }
 }
@@ -195,32 +200,33 @@ echo "RAZOR_EXIT $rc"
 
 /// Start command: writes `run.sh` from stdin and launches it detached (survives the SSH
 /// connection and Razor quitting), recording its pid (also its process group, via setsid).
-pub fn start_command(id: u64) -> String {
-    let d = job_dir(id);
+pub fn start_command(tag: &str) -> String {
+    let d = job_dir(tag);
     format!("mkdir -p {d} && cat > {d}/run.sh && cd {d} && rm -f exit log && (setsid nohup bash run.sh > log 2>&1 < /dev/null & echo $! > pid)")
 }
 
 /// Follow a job's log from the start until it ends (replays everything when re-attaching
 /// after a restart).
-pub fn attach_command(id: u64) -> String {
-    let d = job_dir(id);
+pub fn attach_command(tag: &str) -> String {
+    let d = job_dir(tag);
     format!("cd {d} 2>/dev/null || {{ echo 'RAZOR_GONE'; exit 0; }}; if [ -f exit ]; then cat log; elif kill -0 $(cat pid 2>/dev/null) 2>/dev/null; then tail -n +1 -F log --pid=$(cat pid) 2>/dev/null; else cat log; echo 'RAZOR_DIED'; fi")
 }
 
 /// Kill a job's whole process group (ffmpeg, python, the flock waiter).
-pub fn kill_command(id: u64) -> String {
-    let d = job_dir(id);
+pub fn kill_command(tag: &str) -> String {
+    let d = job_dir(tag);
     format!("cd {d} 2>/dev/null && p=$(cat pid 2>/dev/null) && {{ kill -TERM -- -$p 2>/dev/null; sleep 1; kill -KILL -- -$p 2>/dev/null; echo 130 > exit; }}; true")
 }
 
-pub fn cleanup_command(id: u64) -> String {
-    format!("rm -rf {}", job_dir(id))
+pub fn cleanup_command(tag: &str) -> String {
+    format!("rm -rf {}", job_dir(tag))
 }
 
-/// Delete the oldest cached uploads until the cache fits in `max_bytes`.
+/// Delete the oldest cached uploads until the cache fits in `max_bytes`, and job folders
+/// nobody has touched for a week (their Razor never came back for the results).
 pub fn prune_command(max_bytes: u64) -> String {
     format!(
-        "cd {} 2>/dev/null && ls -1t | while read f; do s=$(stat -c %s \"$f\"); t=$((${{t:-0}}+s)); [ $t -gt {max_bytes} ] && rm -f \"$f\"; done; true",
+        "find {ROOT}/jobs -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {{}} + 2>/dev/null; cd {} 2>/dev/null && ls -1t | while read f; do s=$(stat -c %s \"$f\"); t=$((${{t:-0}}+s)); [ $t -gt {max_bytes} ] && rm -f \"$f\"; done; true",
         media_dir()
     )
 }
@@ -321,6 +327,6 @@ mod tests {
         assert!(s.contains("flock 9"));
         assert!(s.contains("libx264"));
         assert!(s.contains("need=700"));
-        assert!(start_command(7).contains("razor/analysis/jobs/7"));
+        assert!(start_command("ab-7").contains("razor/analysis/jobs/ab-7"));
     }
 }
