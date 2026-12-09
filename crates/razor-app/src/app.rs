@@ -1213,8 +1213,7 @@ impl eframe::App for RazorApp {
             .frame(Frame::new().fill(theme::BG0).inner_margin(Margin::symmetric(4, 0)))
             .show(ui, |ui| {
                 let rect = ui.max_rect();
-                menus::title(ui, rect, &self.cx);
-                ui.horizontal_centered(|ui| {
+                let menus_right = ui.horizontal_centered(|ui| {
                     let names: Vec<(String, bool)> = self.panel_names().into_iter().map(|n| {
                         let open = self.docks.get(&self.page).is_some_and(|d| d.find_tab(&n).is_some());
                         (n, open)
@@ -1235,7 +1234,9 @@ impl eframe::App for RazorApp {
                         frame_times: self.show_frame_times,
                     };
                     menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st, rect.bottom());
-                });
+                    ui.min_rect().right()
+                }).inner;
+                menus::title(ui, rect, &self.cx, menus_right);
             });
         drop(menu_span);
 

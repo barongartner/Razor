@@ -268,7 +268,6 @@ impl MonitorView {
             (Some(i), Some(o)) => format!("{}", (o - i).timecode(rate)),
             _ => duration.timecode(rate),
         };
-        p.text(pos2(transport.right() - 10.0, transport.center().y), Align2::RIGHT_CENTER, dur_text, theme::mono(12.0), theme::TEXT_DIM);
         let playing = match self.kind {
             MonitorKind::Program => cx.playing,
             MonitorKind::Source => self.playing,
@@ -288,10 +287,26 @@ impl MonitorView {
             buttons.push((Icon::Overwrite, MonitorAction::Overwrite, "Overwrite (.)", false));
         }
         let bw = 28.0;
-        let total = bw * buttons.len() as f32 + 10.0;
-        let mut x = transport.center().x - total / 2.0;
+        // Spacers before the step buttons, Loop and the edit buttons.
+        let spaced = |a: MonitorAction| matches!(a, MonitorAction::StepBack | MonitorAction::ToggleLoop | MonitorAction::Insert);
+        let width = |b: &[(Icon, MonitorAction, &str, bool)]| b.iter().map(|x| bw + if spaced(x.1) { 5.0 } else { 0.0 }).sum::<f32>();
+        // A narrow monitor: the buttons stay clear of the timecode field, the duration goes
+        // first, then Go to In/Out and Loop.
+        let dur = p.layout_no_wrap(dur_text, theme::mono(12.0), theme::TEXT_DIM);
+        let left = tc.right() + 8.0;
+        let with_dur = transport.right() - 10.0 - dur.size().x - 8.0;
+        let show_dur = width(&buttons) <= with_dur - left;
+        let right = if show_dur { with_dur } else { transport.right() - 6.0 };
+        if width(&buttons) > right - left {
+            buttons.retain(|b| !matches!(b.1, MonitorAction::ToIn | MonitorAction::ToOut | MonitorAction::ToggleLoop));
+        }
+        if show_dur {
+            p.galley(pos2(transport.right() - 10.0 - dur.size().x, transport.center().y - dur.size().y / 2.0), dur, theme::TEXT_DIM);
+        }
+        let total = width(&buttons);
+        let mut x = (transport.center().x - total / 2.0).min(right - total).max(left);
         for (i, (icon, act, tip, on)) in buttons.into_iter().enumerate() {
-            if i == 3 || i == 7 || i == 8 {
+            if spaced(act) {
                 x += 5.0;
             }
             let r = Rect::from_min_size(pos2(x, transport.top() + 6.0), vec2(bw - 2.0, 26.0));

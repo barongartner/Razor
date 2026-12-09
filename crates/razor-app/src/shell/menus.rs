@@ -356,6 +356,9 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.act(Action::MarkIn, true);
             b.act(Action::MarkOut, true);
             b.act(Action::MarkClip, true);
+            b.sep();
+            b.act(Action::ClearIn, true);
+            b.act(Action::ClearOut, true);
             b.act(Action::ClearInOut, true);
             b.sep();
             b.act(Action::GoToIn, true);
@@ -874,12 +877,18 @@ pub fn menu_bar(ui: &mut Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState, bar_b
 }
 
 /// The project name in the middle of the menu bar, with an unsaved dot.
-pub fn title(ui: &Ui, rect: Rect, cx: &AppCtx) {
+/// The project name centered in the bar, moved right of the menus (`menus_right`) when the
+/// window is narrow, and left out when there's no room for it at all.
+pub fn title(ui: &Ui, rect: Rect, cx: &AppCtx, menus_right: f32) {
     let p = ui.painter();
     let name = cx.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| cx.project.name.clone());
     let g = p.layout_no_wrap(name, theme::medium(12.0), theme::TEXT_DIM);
-    let pos = rect.center() - g.size() / 2.0;
     let w = g.size().x;
+    let mut pos = rect.center() - g.size() / 2.0;
+    pos.x = pos.x.max(menus_right + 16.0);
+    if pos.x + w + 16.0 > rect.right() {
+        return;
+    }
     p.galley(pos, g, theme::TEXT_DIM);
     if cx.dirty() {
         p.circle_filled(pos2(pos.x + w + 9.0, rect.center().y), 3.0, theme::ACCENT);

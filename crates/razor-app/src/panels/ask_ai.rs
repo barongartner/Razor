@@ -78,6 +78,41 @@ impl Panel for AskAi {
         // Header: the spark, the name, a calm state, and the chat controls. The model and
         // the conversation live in the settings popover, out of the way.
         let state = assistant_state(connected, running, &self.entries);
+        // A narrow panel puts the chat controls on a row of their own.
+        let narrow = ui.available_width() < 340.0;
+        let mut controls = |ui: &mut Ui| {
+            let resp = style::tinted_icon_button(ui, Icon::Gear, theme::TEXT_DIM, "Assistant settings");
+            egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.set_min_width(220.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(egui::RichText::new("Assistant").font(theme::semibold(12.0)).color(theme::TEXT));
+                egui::Grid::new("ai_settings").num_columns(2).striped(false).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Model").font(style::small()).color(theme::TEXT_FAINT));
+                    let model = cx.panels.hooks.ai.as_ref().map(|a| pretty_model(a.model())).unwrap_or_else(|| "Not available".into());
+                    ui.label(egui::RichText::new(model).font(style::small()).color(theme::TEXT));
+                    ui.end_row();
+                    ui.label(egui::RichText::new("Conversation").font(style::small()).color(theme::TEXT_FAINT));
+                    let conv = match cx.panels.hooks.ai.as_ref().and_then(|a| a.session()) {
+                        Some(s) => format!("#{}", &s[..s.len().min(8)]),
+                        None => "New".into(),
+                    };
+                    ui.label(egui::RichText::new(conv).font(style::small()).color(theme::TEXT));
+                    ui.end_row();
+                });
+            });
+            ui.add_enabled_ui(connected && !running, |ui| {
+                if style::button(ui, "New Chat").on_hover_text("Start a fresh conversation for this project").clicked() {
+                    new_session = true;
+                }
+            });
+            let ok = can_undo_ai(cx) && !running;
+            ui.add_enabled_ui(ok, |ui| {
+                let tip = if ok { "Take back every edit from the assistant's last reply" } else { "The newest undo step isn't from Ask AI" };
+                if style::button(ui, "Undo AI Edit").on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                    undo = true;
+                }
+            });
+        };
         style::toolbar(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             paint_spark(ui, r, theme::AI);
@@ -90,44 +125,24 @@ impl Panel for AskAi {
             };
             let (r, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 3.0, dot);
-            ui.add(egui::Label::new(egui::RichText::new(text).font(style::small()).color(theme::TEXT_FAINT)).truncate().wrap_mode(egui::TextWrapMode::Truncate)).on_hover_text(match &state {
-                State::Offline(why) => why.clone(),
-                _ => String::new(),
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let resp = style::tinted_icon_button(ui, Icon::Gear, theme::TEXT_DIM, "Assistant settings");
-                egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_min_width(220.0);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(egui::RichText::new("Assistant").font(theme::semibold(12.0)).color(theme::TEXT));
-                    egui::Grid::new("ai_settings").num_columns(2).striped(false).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
-                        ui.label(egui::RichText::new("Model").font(style::small()).color(theme::TEXT_FAINT));
-                        let model = cx.panels.hooks.ai.as_ref().map(|a| pretty_model(a.model())).unwrap_or_else(|| "Not available".into());
-                        ui.label(egui::RichText::new(model).font(style::small()).color(theme::TEXT));
-                        ui.end_row();
-                        ui.label(egui::RichText::new("Conversation").font(style::small()).color(theme::TEXT_FAINT));
-                        let conv = match cx.panels.hooks.ai.as_ref().and_then(|a| a.session()) {
-                            Some(s) => format!("#{}", &s[..s.len().min(8)]),
-                            None => "New".into(),
-                        };
-                        ui.label(egui::RichText::new(conv).font(style::small()).color(theme::TEXT));
-                        ui.end_row();
-                    });
-                });
-                ui.add_enabled_ui(connected && !running, |ui| {
-                    if style::button(ui, "New Chat").on_hover_text("Start a fresh conversation for this project").clicked() {
-                        new_session = true;
-                    }
-                });
-                let ok = can_undo_ai(cx) && !running;
-                ui.add_enabled_ui(ok, |ui| {
-                    let tip = if ok { "Take back every edit from the assistant's last reply" } else { "The newest undo step isn't from Ask AI" };
-                    if style::button(ui, "Undo AI Edit").on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
-                        undo = true;
-                    }
+            // Room for the buttons on the right (Undo AI Edit, New Chat, the gear): the status
+            // truncates before it runs under them in a narrow panel.
+            let status_w = if narrow { ui.available_width() } else { (ui.available_width() - 190.0).max(0.0) };
+            ui.allocate_ui(vec2(status_w, 18.0), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).font(style::small()).color(theme::TEXT_FAINT)).truncate().wrap_mode(egui::TextWrapMode::Truncate)).on_hover_text(match &state {
+                    State::Offline(why) => why.clone(),
+                    _ => String::new(),
                 });
             });
+            if !narrow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| controls(ui));
+            }
         });
+        if narrow {
+            style::toolbar(ui, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| controls(ui));
+            });
+        }
 
         // Transcript.
         let input_h = 64.0;
