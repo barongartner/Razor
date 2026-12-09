@@ -146,7 +146,14 @@ struct TrackNode {
     panner: PanRamp,
     expected: Option<i64>,
     level: BlockLevel,
+    /// Mute/solo gate: current gain (0 or 1 once settled) and the next sample it expects.
+    /// It keeps time even while the track is silent, so an unmute glides in.
+    gate: f32,
+    gate_next: Option<i64>,
 }
+
+/// How long mute and solo take to glide, in seconds.
+const GATE_GLIDE_S: f64 = 0.005;
 
 struct MasterNode {
     fx: FxChain,
@@ -300,9 +307,9 @@ impl Mixer {
                 m = m.max(s.play_end);
                 max_end.push(m);
             }
-            let (fader, panner, expected) = match old {
-                Some(o) => (o.fader, o.panner, if fx.latency == old_latency { o.expected } else { None }),
-                None => (GainRamp::new(rate as f64), PanRamp::default(), None),
+            let (fader, panner, expected, gate, gate_next) = match old {
+                Some(o) => (o.fader, o.panner, if fx.latency == old_latency { o.expected } else { None }, o.gate, o.gate_next),
+                None => (GainRamp::new(rate as f64), PanRamp::default(), None, 0.0, None),
             };
             tracks.push(TrackNode {
                 id: tm.track,
@@ -317,6 +324,8 @@ impl Mixer {
                 panner,
                 expected,
                 level: BlockLevel::default(),
+                gate,
+                gate_next,
             });
         }
         self.any_solo = tracks.iter().any(|t| t.solo);
@@ -335,6 +344,7 @@ impl Mixer {
         self.master.expected = None;
         for t in self.tracks.iter_mut() {
             t.expected = None;
+            t.gate_next = None;
             for s in t.segs.iter_mut() {
                 s.expected = None;
             }
@@ -425,15 +435,32 @@ struct Env<'a> {
 fn tracks_sum(env: &Env, tracks: &mut [TrackNode], any_solo: bool, work: &mut Work, t: i64, n: usize) {
     work.mbus.set_len(env.channels, n);
     work.mbus.clear();
+    let glide = (1.0 / (GATE_GLIDE_S * env.rate as f64)) as f32;
     for tr in tracks.iter_mut() {
         let audible = !tr.muted && (!any_solo || tr.solo);
-        if !audible {
+        let target = if audible { 1.0 } else { 0.0 };
+        // After a seek there is nothing to glide from.
+        let g0 = if tr.gate_next == Some(t) { tr.gate } else { target };
+        tr.gate_next = Some(t + n as i64);
+        if g0 == 0.0 && target == 0.0 {
+            tr.gate = 0.0;
             tr.level = BlockLevel::default();
             continue;
         }
         render_track(env, tr, work, t, n);
         let Work { tbus, mbus, .. } = work;
-        mbus.add_from(tbus, 1.0);
+        let mut g = g0;
+        if g0 == target {
+            mbus.add_from(tbus, 1.0);
+        } else {
+            for i in 0..n {
+                g = if target > g { (g + glide).min(target) } else { (g - glide).max(target) };
+                for c in 0..tbus.channels {
+                    mbus.ch_mut(c)[i] += tbus.ch(c)[i] * g;
+                }
+            }
+        }
+        tr.gate = g;
     }
 }
 
@@ -811,5 +838,40 @@ pub(crate) mod tests {
             // B still reaches full level by the end of the fade.
             assert!((out[60000] - prov.data[12000]).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn mute_and_solo_during_playback_glide() {
+        // Toggling mute or solo while playing must not click: the track glides out and in.
+        let prov = VecProvider { data: vec![0.5; 48000 * 2], channels: 1 };
+        let mut g = graph_with(vec![seg(1, 1, 0.0, 2.0, 0.0), seg(2, 2, 0.0, 2.0, 0.0)], vec![]);
+        g.tracks[1].volume_db = -6.0206;
+        let mut m = Mixer::new(48000, 1);
+        m.set_graph(&g);
+        let mut out = render_all(&mut m, &prov, 0, 4800, 256);
+        let mut t = 4800;
+        let mut step = |m: &mut Mixer, g: &AudioGraph, out: &mut Vec<f32>| {
+            m.set_graph(g);
+            out.extend(render_all(m, &prov, t, 4800, 256));
+            t += 4800;
+        };
+        g.tracks[0].muted = true;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.25).abs() < 1e-4, "muted: only track 2 left");
+        g.tracks[0].muted = false;
+        step(&mut m, &g, &mut out);
+        g.tracks[1].solo = true;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.25).abs() < 1e-4, "solo: only track 2 left");
+        g.tracks[1].solo = false;
+        step(&mut m, &g, &mut out);
+        assert!((out[out.len() - 1] - 0.75).abs() < 1e-4);
+        let max_step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        assert!(max_step < 0.01, "mute/solo toggle stepped by {max_step}");
+        // A seek straight into a muted state doesn't glide: nothing was sounding before it.
+        g.tracks[0].muted = true;
+        m.set_graph(&g);
+        let o = render_all(&mut m, &prov, 0, 256, 256);
+        assert!((o[0] - 0.25).abs() < 1e-4);
     }
 }
