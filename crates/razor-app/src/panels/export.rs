@@ -563,6 +563,12 @@ impl Panel for Export {
         if self.folder.trim().is_empty() {
             problems.insert(0, (Severity::Error, "Choose a folder to export to".into()));
         }
+        // Say so before queueing when the helper is down (the job would only fail later). The
+        // choice stays the user's: exports belong on the helper unless they pick This PC.
+        let (host, helper) = crate::creative::helper::status();
+        if let Some(note) = helper_note(self.location, &helper, &host) {
+            problems.push((Severity::Warning, note));
+        }
         let blocked = problems.iter().any(|p| p.0 == Severity::Error);
         let mut fui = rui.new_child(egui::UiBuilder::new().max_rect(foot).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("export_footer"));
         fui.painter().hline(foot.x_range(), foot.top() - 2.0, egui::Stroke::new(1.0, style::line(&fui)));
@@ -1219,6 +1225,11 @@ impl Export {
     }
 }
 
+/// A footer warning when the export is set to render on a helper that isn't answering.
+fn helper_note(location: ExportWhere, helper: &crate::creative::helper::HelperState, host: &str) -> Option<String> {
+    (location == ExportWhere::Helper && *helper == crate::creative::helper::HelperState::Down).then(|| format!("Helper {host} isn't answering: start it or pick This PC"))
+}
+
 const NOTE_HOLD: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// True when a success note should go: shown for `NOTE_HOLD`, or the settings were changed
@@ -1347,6 +1358,15 @@ mod tests {
         // A bare file name (no folder) or a relative one never leaves a relative path.
         assert!(default_folder(Some(Path::new("Edit.razorproj")), None, None).is_absolute());
         assert!(default_folder(Some(Path::new("rel/Edit.razorproj")), None, None).is_absolute());
+    }
+
+    #[test]
+    fn warns_before_queueing_on_a_helper_that_is_down() {
+        use crate::creative::helper::HelperState;
+        assert!(helper_note(ExportWhere::Helper, &HelperState::Down, "10.0.0.9").unwrap().contains("10.0.0.9"));
+        assert!(helper_note(ExportWhere::Helper, &HelperState::Up, "10.0.0.9").is_none());
+        assert!(helper_note(ExportWhere::Helper, &HelperState::Checking, "10.0.0.9").is_none());
+        assert!(helper_note(ExportWhere::Local, &HelperState::Down, "10.0.0.9").is_none());
     }
 
     #[test]
