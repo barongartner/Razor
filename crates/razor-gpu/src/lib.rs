@@ -26,6 +26,16 @@ pub const FRAME_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDIN
     .union(wgpu::TextureUsages::COPY_SRC)
     .union(wgpu::TextureUsages::COPY_DST);
 
+/// `FRAME_USAGE` without `STORAGE_BINDING`, for frames that are only drawn into and sampled
+/// (uploaded media, the compositor's own targets). On the R7 a storage-capable Rgba16Float
+/// texture loses fast clears (3.2 ms instead of 0.03 ms for a 1080x1920 clear on DX12) and
+/// samples about 25% slower, so only frames a pass may write with a compute shader (pass
+/// outputs from `TexturePool`) carry it. Never hand one of these to a pass as `output`.
+pub const FRAME_USAGE_RENDER: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
+    .union(wgpu::TextureUsages::RENDER_ATTACHMENT)
+    .union(wgpu::TextureUsages::COPY_SRC)
+    .union(wgpu::TextureUsages::COPY_DST);
+
 /// Device and queue. Cloned freely (wgpu handles are reference counted).
 #[derive(Clone)]
 pub struct Gpu {
@@ -61,6 +71,10 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(gpu: &Gpu, width: u32, height: u32, label: &str) -> Frame {
+        Frame::with_usage(gpu, width, height, label, FRAME_USAGE)
+    }
+    /// A frame with other usages (`FRAME_USAGE_RENDER` for draw-and-sample-only frames).
+    pub fn with_usage(gpu: &Gpu, width: u32, height: u32, label: &str, usage: wgpu::TextureUsages) -> Frame {
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -68,7 +82,7 @@ impl Frame {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FRAME_FORMAT,
-            usage: FRAME_USAGE,
+            usage,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -184,12 +198,21 @@ impl TexturePool {
         self.arena.offset = 0;
     }
 
+    /// A `FRAME_USAGE` frame (passes may write it with compute shaders).
     pub fn get(&mut self, gpu: &Gpu, width: u32, height: u32) -> Frame {
-        if let Some(i) = self.free.iter().position(|f| f.width == width && f.height == height) {
+        self.get_with(gpu, width, height, FRAME_USAGE)
+    }
+    /// A `FRAME_USAGE_RENDER` frame: draw into it and sample it, nothing else.
+    pub fn get_render(&mut self, gpu: &Gpu, width: u32, height: u32) -> Frame {
+        self.get_with(gpu, width, height, FRAME_USAGE_RENDER)
+    }
+    fn get_with(&mut self, gpu: &Gpu, width: u32, height: u32, usage: wgpu::TextureUsages) -> Frame {
+        if let Some(i) = self.free.iter().position(|f| f.width == width && f.height == height && f.texture.usage() == usage) {
             return self.free.swap_remove(i);
         }
-        Frame::new(gpu, width, height, "pooled frame")
+        Frame::with_usage(gpu, width, height, "pooled frame", usage)
     }
+    /// Return a frame from `get` or `get_render` (it remembers which).
     pub fn put(&mut self, f: Frame) {
         if self.free.len() < 32 {
             self.free.push(f);
@@ -200,7 +223,9 @@ impl TexturePool {
 /// How to pick the GPU.
 #[derive(Clone, Debug, Default)]
 pub struct OpenOptions {
-    /// "dx12", "vulkan", "gl", or None for DX12 and Vulkan both (DX12 wins ties).
+    /// "dx12", "vulkan", "gl", or None for Vulkan first, then DX12. On Baron's PC (probe,
+    /// 2026-12-08) Vulkan enumerates in 0.3 s against 6.6 s for DX12 (DXGI wakes every card)
+    /// and runs the same passes about 1.6x faster.
     pub backend: Option<String>,
     /// Case-insensitive substring of the adapter name ("R7", "Intel"). None picks the best
     /// card that isn't on the avoid list. The `RAZOR_GPU` environment variable fills this when
@@ -260,7 +285,7 @@ pub fn adapter_score(info: &wgpu::AdapterInfo) -> Option<i32> {
     if info.vendor == 0x1002 {
         s += 20;
     }
-    if info.backend == wgpu::Backend::Dx12 {
+    if info.backend == wgpu::Backend::Vulkan {
         s += 2;
     }
     Some(s)
@@ -272,6 +297,15 @@ pub fn open(prefer: Option<&str>) -> anyhow::Result<Gpu> {
 }
 
 pub fn open_with(opts: &OpenOptions) -> anyhow::Result<Gpu> {
+    if opts.backend.is_none() {
+        // Vulkan alone first: a DX12 instance costs seconds of adapter enumeration here.
+        let vk = OpenOptions { backend: Some("vulkan".into()), adapter: opts.adapter.clone() };
+        if let Ok(g) = open_with(&vk) {
+            return Ok(g);
+        }
+        let dx = OpenOptions { backend: Some("dx12".into()), adapter: opts.adapter.clone() };
+        return open_with(&dx);
+    }
     let backends = backends_for(opts.backend.as_deref());
     let instance = new_instance(backends);
     let adapters = pollster::block_on(instance.enumerate_adapters(backends));

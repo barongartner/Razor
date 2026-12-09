@@ -122,7 +122,7 @@ impl PendingRead {
         let total: usize = self.regions.iter().flatten().map(|r| r.row as usize * r.rows as usize).sum();
         let mut out = Vec::with_capacity(total);
         {
-            let view = self.buffer.slice(..).get_mapped_range();
+            let view = self.buffer.slice(..).get_mapped_range().map_err(|e| anyhow::anyhow!("readback map: {e:?}"))?;
             for r in self.regions.iter().flatten() {
                 for y in 0..r.rows as usize {
                     let s = r.offset as usize + y * r.bpr as usize;

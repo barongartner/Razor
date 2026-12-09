@@ -253,7 +253,7 @@ fn micro(gpu: &razor_gpu::Gpu, module: &wgpu::ShaderModule, bgl: &wgpu::BindGrou
             gpu.queue.submit(Some(enc.finish()));
             mbuf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             gpu.wait();
-            let t: Vec<u64> = bytemuck_u64(&mbuf.slice(..).get_mapped_range());
+            let t: Vec<u64> = bytemuck_u64(&mbuf.slice(..).get_mapped_range().expect("mapped"));
             mbuf.unmap();
             v.push((t[1].saturating_sub(t[0])) as f64 * period / 1e6);
         }

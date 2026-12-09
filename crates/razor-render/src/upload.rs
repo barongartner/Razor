@@ -41,11 +41,25 @@ fn plane_format(f: PixelFormat, i: usize) -> wgpu::TextureFormat {
     }
 }
 
+/// The built-in HDR tone map (HLG/PQ BT.2020 to SDR Rec.709). See `Uploader::with_tone_map`.
+pub const DEFAULT_TONE_MAP_WGSL: &str = include_str!("shaders/tonemap.wgsl");
+
 impl Uploader {
     pub fn new(gpu: &Gpu) -> Uploader {
+        Self::with_tone_map(gpu, DEFAULT_TONE_MAP_WGSL)
+    }
+
+    /// HDR hook. `tone_map_wgsl` replaces the built-in tone map and must define
+    /// `fn hdr_to_sdr(rgb: vec3<f32>, transfer: u32) -> vec3<f32>`: `rgb` is non-linear BT.2020
+    /// R'G'B' straight after YUV to RGB (0..1), `transfer` is 1 for HLG and 2 for PQ, and the
+    /// result is display-referred Rec.709, gamma-encoded, 0..1 (the frame convention). It runs
+    /// only for frames whose `CpuFrame::transfer` isn't `Sdr`, before rotation is written out
+    /// and before any compositing. razor-colorspace plugs in here.
+    pub fn with_tone_map(gpu: &Gpu, tone_map_wgsl: &str) -> Uploader {
         let ubo_layout = gfx::ubo_layout(gpu);
         let tex_layout = gfx::texture_layout(gpu, &[Slot::Uint, Slot::Uint, Slot::Uint], "razor upload planes");
-        let module = gfx::shader(gpu, "razor convert", include_str!("shaders/convert.wgsl"));
+        let src = format!("{}\n{}", include_str!("shaders/convert.wgsl"), tone_map_wgsl);
+        let module = gfx::shader(gpu, "razor convert", &src);
         let pipeline = gfx::pipeline(
             gpu,
             gfx::PipeDesc { label: "razor convert", module: &module, vs: "vs", fs: "fs", layouts: &[&ubo_layout, &tex_layout], format: FRAME_FORMAT, blend: None, strip: false },
@@ -68,13 +82,15 @@ impl Uploader {
     /// Upload into a new frame of the upright size.
     pub fn upload(&mut self, gpu: &Gpu, f: &CpuFrame) -> anyhow::Result<Frame> {
         let (w, h) = f.display_size();
-        let out = Frame::new(gpu, w, h, "uploaded frame");
+        let out = Frame::with_usage(gpu, w, h, "uploaded frame", razor_gpu::FRAME_USAGE_RENDER);
         self.upload_into(gpu, f, &out)?;
         Ok(out)
     }
 
-    /// Upload into an existing frame (from a pool). `out` must be the upright size. Submits its
-    /// own small command buffer, so the planes can be reused by the next call right away.
+    /// Upload into an existing frame (from a pool; `Renderer::frame` hands out the right kind,
+    /// without `STORAGE_BINDING`, which is slower to sample on the R7). `out` must be the
+    /// upright size. Submits its own small command buffer, so the planes can be reused by the
+    /// next call right away.
     pub fn upload_into(&mut self, gpu: &Gpu, f: &CpuFrame, out: &Frame) -> anyhow::Result<()> {
         f.validate()?;
         let (dw, dh) = f.display_size();

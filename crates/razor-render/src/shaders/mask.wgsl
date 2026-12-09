@@ -1,6 +1,8 @@
 // Mixes an effect's output over its input through a mask: rect, ellipse and pen (polygon)
 // shapes with feather, expansion, opacity and invert, combined with add, subtract and
-// intersect, plus a matte texture (AI object masks). Everything in output pixels.
+// intersect, plus a matte texture (AI masks). Everything in output pixels. The compositor maps
+// mask coordinates (normalized to the item frame, i.e. the upright source picture for clips)
+// to pixels; the matte is sampled across the item frame (`u.frame`), and is empty outside it.
 
 struct MShape {
     // x0, y0, x1, y1 in pixels (rect and ellipse)
@@ -14,6 +16,8 @@ struct MShape {
 struct MaskU {
     // shape count, starting value, width, height
     info: vec4<f32>,
+    // item frame in pixels: x, y, width, height
+    frame: vec4<f32>,
     shapes: array<MShape, 8>,
     // two points per entry: (x, y, x, y) in pixels
     pts: array<vec4<f32>, 64>,
@@ -82,12 +86,48 @@ fn sd_poly(p: vec2<f32>, start: u32, n: u32) -> f32 {
     return s * sqrt(d);
 }
 
+// Matte value at pixel p: 0 outside the item frame.
+fn matte_sample(p: vec2<f32>) -> f32 {
+    let t = (p - u.frame.xy) / max(u.frame.zw, vec2<f32>(1e-3));
+    if (t.x < 0.0 || t.y < 0.0 || t.x > 1.0 || t.y > 1.0) {
+        return 0.0;
+    }
+    let m = textureSampleLevel(matte, samp, t, 0.0);
+    return clamp(dot(m.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+}
+
+// Matte softened over a disk `feather` pixels wide (13 taps on a golden-angle spiral).
+fn matte_at(p: vec2<f32>, feather: f32) -> f32 {
+    var s = matte_sample(p);
+    if (feather <= 0.5) {
+        return s;
+    }
+    let r = 0.5 * feather;
+    for (var k = 0u; k < 12u; k = k + 1u) {
+        let a = f32(k) * 2.39996323;
+        let rad = r * sqrt((f32(k) + 0.5) / 12.0);
+        s = s + matte_sample(p + rad * vec2<f32>(cos(a), sin(a)));
+    }
+    return s / 13.0;
+}
+
 fn shape_value(i: u32, p: vec2<f32>, uv: vec2<f32>) -> f32 {
     let sh = u.shapes[i];
     let kind = u32(sh.p.x + 0.5);
     if (kind == 3u) {
-        let m = textureSampleLevel(matte, samp, uv, 0.0);
-        return clamp(dot(m.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+        let fe = sh.q.x;
+        let ex = sh.q.y;
+        let m = matte_at(p, fe);
+        if (fe <= 0.5 && abs(ex) < 0.01) {
+            return m;
+        }
+        // Treat the soft matte as a distance field one feather wide, so expansion grows or
+        // shrinks it and feather softens it like the shape masks.
+        let d = (0.5 - m) * max(fe, 2.0) - ex;
+        if (fe > 0.5) {
+            return 1.0 - smoothstep(-0.5 * fe, 0.5 * fe, d);
+        }
+        return clamp(0.5 - d, 0.0, 1.0);
     }
     var d: f32;
     let c = 0.5 * (sh.r.xy + sh.r.zw);

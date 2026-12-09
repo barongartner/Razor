@@ -270,7 +270,8 @@ fn card(e: &mut Env) -> StillSources {
 
 #[test]
 fn upload_formats_match_ffmpeg() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let cases = [
         ("nv12", PixelFormat::Nv12),
         ("yuv420p", PixelFormat::Yuv420p),
@@ -324,7 +325,8 @@ fn upload_formats_match_ffmpeg() {
 
 #[test]
 fn nv12_readback_round_trips() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let raw = read("nv12.raw");
     let fr = e.up.upload(&e.gpu, &cpu_frame(&raw, PixelFormat::Nv12, 640, 360)).unwrap();
     let back = e.r.read_nv12(&fr, ColorMatrix::Bt709, false).unwrap();
@@ -339,7 +341,8 @@ fn nv12_readback_round_trips() {
 
 #[test]
 fn upload_rotation_matches_transpose() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let raw = read("nv12.raw");
     let mut f = cpu_frame(&raw, PixelFormat::Nv12, 640, 360);
     f.rotation = Rotation::R90;
@@ -360,7 +363,8 @@ fn upload_rotation_matches_transpose() {
 
 #[test]
 fn upload_hlg_tone_maps_to_sdr() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let raw = read("hlg_yuv420p10le.raw");
     let mut f = cpu_frame(&raw, PixelFormat::Yuv420p10, 640, 360);
     f.matrix = ColorMatrix::Bt2020;
@@ -381,7 +385,8 @@ fn upload_hlg_tone_maps_to_sdr() {
 
 #[test]
 fn transform_fit_fill_and_friends() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     // Vertical canvas, 16:9 card.
     let fit = shoot(&mut e, &graph(1080, 1920, vec![media(1, vec![xform(&[("fit", Value::Choice("fit".into()))])])]), &s, 540, 960, "transform_fit");
@@ -450,7 +455,8 @@ fn blend_ref(mode: &str, cb: f32, cs: f32) -> f32 {
 
 #[test]
 fn every_blend_mode() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let modes = razor_render::compositor::blend_modes();
     assert_eq!(modes.len(), 12);
@@ -489,7 +495,8 @@ fn mask_shape(kind: MaskKind, rect: [f64; 4], feather: f64, mode: MaskMode, inve
 
 #[test]
 fn masks_feather_invert_and_modes() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let with_mask = |shapes: Vec<ResolvedMaskShape>| {
         let mut red = eff("test.red", &[]);
@@ -519,6 +526,56 @@ fn masks_feather_invert_and_modes() {
     sheet("mask_sheet", &[a, b, c, d]);
 }
 
+struct MatteSources {
+    inner: StillSources,
+    matte: Frame,
+}
+impl FrameSources for MatteSources {
+    fn frame(&self, m: MediaId, t: Time) -> Option<&Frame> {
+        self.inner.frame(m, t)
+    }
+    fn matte(&self, path: &str, _t: Time) -> Option<&Frame> {
+        (path == "matte").then_some(&self.matte)
+    }
+}
+
+#[test]
+fn matte_mask_follows_the_source_frame() {
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
+    // Gray matte: black left half, white right half, at the card's own size.
+    let gray: Vec<u8> = (0..640 * 360).map(|i| if i % 640 < 320 { 0 } else { 255 }).collect();
+    let mut f = cpu_frame(&gray, PixelFormat::Gray, 640, 360);
+    f.full_range = true;
+    let matte = e.up.upload(&e.gpu, &f).unwrap();
+    let s = MatteSources { inner: card(&mut e), matte };
+    let mk = |path: &str, feather: f64| {
+        let mut red = eff("test.red", &[]);
+        let mut sh = mask_shape(MaskKind::Matte, [0.0; 4], feather, MaskMode::Add, false);
+        sh.matte = Some((path.to_string(), Time::ZERO));
+        red.mask = Some(ResolvedMask { shapes: vec![sh] });
+        // Vertical canvas: the card is letterboxed, so the matte must map to the picture, not
+        // the whole frame.
+        graph(1080, 1920, vec![media(1, vec![xform(&[]), red])])
+    };
+    let a = shoot(&mut e, &mk("matte", 0.0), &s, 540, 960, "matte_mask");
+    let right = a.at(400, 480);
+    assert!(right[0] > 240 && right[1] < 20, "white matte side is red: {right:?}");
+    let left = a.at(140, 480);
+    assert!(!(left[0] > 240 && left[1] < 20), "black matte side shows the card: {left:?}");
+    let letterbox = a.at(400, 100);
+    assert!(letterbox[0] < 40, "outside the picture the matte is empty: {letterbox:?}");
+    let b = shoot(&mut e, &mk("matte", 60.0), &s, 540, 960, "matte_mask_feather");
+    // Feather softens the edge both ways: more red just left of it, less just right of it.
+    let redness = |p: [u8; 4]| p[0] as i32 - (p[1] as i32 + p[2] as i32) / 2;
+    assert!(redness(b.at(262, 480)) > redness(a.at(262, 480)) + 20, "feather spreads red left: {:?} vs {:?}", b.at(262, 480), a.at(262, 480));
+    assert!(redness(b.at(280, 480)) < redness(a.at(280, 480)) - 20, "feather pulls red back right: {:?} vs {:?}", b.at(280, 480), a.at(280, 480));
+    let c = shoot(&mut e, &mk("missing", 0.0), &s, 540, 960, "");
+    let r = c.at(400, 480);
+    assert!(!(r[0] > 240 && r[1] < 20), "missing matte masks nothing: {r:?}");
+    sheet("matte_sheet", &[a, b]);
+}
+
 fn style(size: f64) -> TextStyle {
     TextStyle { size, ..TextStyle::default() }
 }
@@ -533,7 +590,8 @@ fn title(text: &str, st: TextStyle, pos: [f64; 2]) -> Title {
 
 #[test]
 fn title_styles() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let bgl = media(1, vec![xform(&[("fit", Value::Choice("fill".into()))])]);
     let mut stroke = style(120.0);
@@ -575,7 +633,8 @@ fn title_styles() {
 
 #[test]
 fn title_animations() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let anims = [TextAnim::Fade, TextAnim::SlideUp, TextAnim::Pop, TextAnim::Typewriter, TextAnim::WordByWord, TextAnim::SlideLeft];
     let mut all = Vec::new();
@@ -610,7 +669,8 @@ fn title_animations() {
 
 #[test]
 fn captions_highlight_and_word_pop() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let mut st = style(78.0);
     st.stroke = Some((Rgba::BLACK, 6.0));
@@ -646,7 +706,8 @@ fn captions_highlight_and_word_pop() {
 
 #[test]
 fn shapes_sdf() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let shape = |kind: ShapeKind, rect: [f64; 4], fill: Option<Rgba>, stroke: Option<(Rgba, f64)>| {
         layer(LayerSource::Shape { shape: Shape { kind, rect, fill, stroke } }, vec![xform(&[]), opac(100.0, "normal")])
     };
@@ -675,7 +736,8 @@ fn shapes_sdf() {
 
 #[test]
 fn nested_sequence_and_adjustment_layer() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     // Nested: a 16:9 sequence holding the card with a title, used at 60% scale and rotated.
     let mut st = style(90.0);
@@ -705,7 +767,8 @@ fn nested_sequence_and_adjustment_layer() {
 
 #[test]
 fn transition_midpoint_through_project() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     // Two clips on V1 with a cross dissolve, resolved by razor-core.
     let mut p = Project::new("t");
     let seq = p.active_sequence.unwrap();
@@ -750,7 +813,8 @@ fn transition_midpoint_through_project() {
 
 #[test]
 fn bind_groups_stay_flat_during_playback() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let s = card(&mut e);
     let mut st = style(90.0);
     st.stroke = Some((Rgba::BLACK, 6.0));
@@ -772,7 +836,8 @@ fn bind_groups_stay_flat_during_playback() {
 /// and see-through), and a stroked, shadowed title. Prints CPU and GPU time per frame.
 #[test]
 fn perf_three_layers_and_a_title() {
-    let mut e = env();
+    let mut guard = env();
+    let mut e: &mut Env = &mut guard;
     let (w, h) = (1920u32, 1080u32);
     let mut s = StillSources::default();
     let mut upload_ms = Vec::new();

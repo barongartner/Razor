@@ -31,4 +31,4 @@ pub use compositor::{FrameSources, NoSources, RenderStats, Renderer, StillSource
 pub use frame::{ColorMatrix, CpuFrame, PixelFormat, Rotation, Transfer};
 pub use readback::{save_png, PendingRead};
 pub use text::FONT_DIRS;
-pub use upload::Uploader;
+pub use upload::{Uploader, DEFAULT_TONE_MAP_WGSL};

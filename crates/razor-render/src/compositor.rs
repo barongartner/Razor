@@ -33,8 +33,11 @@ pub trait FrameSources {
     fn native_size(&self, _media: MediaId) -> Option<(u32, u32)> {
         None
     }
-    /// Matte frame for AI object masks (`MaskKind::Matte`), by cache path and item-local time.
-    fn matte(&self, _path: &str, _local: Time) -> Option<&Frame> {
+    /// Matte for an AI mask (`MaskKind::Matte`): `path` is the matte folder
+    /// (`<cache>\Mattes\<key>\`), `source_time` the layer's source time (0 = first video frame).
+    /// Return the upright gray matte uploaded as a frame (`razor_segment::MatteSet::frame_at`);
+    /// None outside the matte's range means nothing is masked.
+    fn matte(&self, _path: &str, _source_time: Time) -> Option<&Frame> {
         None
     }
 }
@@ -107,6 +110,7 @@ struct LayerU {
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaskU {
     info: [f32; 4],
+    frame: [f32; 4],
     shapes: [[f32; 4]; 24],
     pts: [[f32; 4]; 64],
 }
@@ -170,7 +174,7 @@ pub struct Renderer {
     transitions: HashMap<&'static str, Arc<dyn TransitionPass>>,
     generators: HashMap<&'static str, Arc<dyn GeneratorPass>>,
     warned: HashSet<String>,
-    white: Frame,
+    black: Frame,
     pub stats: RenderStats,
 }
 
@@ -244,10 +248,10 @@ impl Renderer {
             gfx::PipeDesc { label: "razor shape", module: &smod, vs: "vs", fs: "fs", layouts: &[&layouts.ubo], format: FRAME_FORMAT, blend: None, strip: false },
         );
         let builtin = Arc::new(Builtin::new(&gpu));
-        let white = Frame::new(&gpu, 1, 1, "razor white");
+        let black = Frame::new(&gpu, 1, 1, "razor black");
         {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
-            gfx::begin(&mut enc, &white.view, Some(wgpu::Color::WHITE));
+            gfx::begin(&mut enc, &black.view, Some(wgpu::Color::TRANSPARENT));
             gpu.queue.submit(Some(enc.finish()));
         }
         let core = Core { gpu, ring, binds, scratch: ScratchPool::default(), pool: TexturePool::default(), layouts };
@@ -264,7 +268,7 @@ impl Renderer {
             transitions: HashMap::new(),
             generators: HashMap::new(),
             warned: HashSet::new(),
-            white,
+            black,
             stats: RenderStats::default(),
         };
         let (solid, dissolve) = builtin::fallbacks(builtin);
@@ -323,7 +327,7 @@ impl Renderer {
     /// Render into a frame from the internal pool. Hand it back with `recycle` when done so
     /// playback doesn't allocate.
     pub fn render(&mut self, graph: &FrameGraph, sources: &dyn FrameSources, width: u32, height: u32, scale: f32) -> anyhow::Result<Frame> {
-        let out = self.core.pool.get(&self.core.gpu, width, height);
+        let out = self.core.pool.get_render(&self.core.gpu, width, height);
         self.render_into(graph, sources, &out, scale)?;
         Ok(out)
     }
@@ -334,7 +338,7 @@ impl Renderer {
 
     /// A pooled frame of this size (for uploads), returned with `recycle`.
     pub fn frame(&mut self, width: u32, height: u32) -> Frame {
-        self.core.pool.get(&self.core.gpu, width, height)
+        self.core.pool.get_render(&self.core.gpu, width, height)
     }
 
     /// Render into `target` (any `FRAME_USAGE` frame, e.g. the viewer's texture). `scale` is
@@ -405,7 +409,7 @@ impl Renderer {
                 let max = self.core.gpu.device.limits().max_texture_dimension_2d;
                 let nw = ((graph.width as f64 * g.px).round() as u32).clamp(1, max);
                 let nh = ((graph.height as f64 * g.px).round() as u32).clamp(1, max);
-                let n = self.core.pool.get(&self.core.gpu, nw, nh);
+                let n = self.core.pool.get_render(&self.core.gpu, nw, nh);
                 self.draw_graph(enc, graph, g.sources, &n, g.scale, g.depth + 1)?;
                 let frame = fit_size(xf.fit, [graph.width as f64, graph.height as f64], g.canvas, g.px);
                 let src = SrcDesc { view: n.view.clone(), tex: [nw, nh], uv: [0.0, 0.0, 1.0, 1.0], frame, rect: [0.0, 0.0, 1.0, 1.0] };
@@ -452,7 +456,7 @@ impl Renderer {
                 self.core.pool.put(out);
             }
             LayerSource::Adjustment => {
-                let Some(e) = self.apply_effects(enc, g, layer, target) else { return Ok(()) };
+                let Some(e) = self.apply_effects(enc, g, layer, target, [0.0, 0.0, g.canvas[0], g.canvas[1]]) else { return Ok(()) };
                 let src = canvas_src(e.view.clone(), [cw, ch], [0.0, 0.0, 1.0, 1.0]);
                 self.draw_src(enc, target, &src, &xf, opacity, blend);
                 self.core.pool.put(e);
@@ -465,9 +469,9 @@ impl Renderer {
                         self.transitions["razor.transition.cross_dissolve"].clone()
                     }
                 };
-                let mut side = |r: &mut Self, l: &Option<Box<Layer>>, enc: &mut wgpu::CommandEncoder| -> anyhow::Result<Option<Frame>> {
+                let side = |r: &mut Self, l: &Option<Box<Layer>>, enc: &mut wgpu::CommandEncoder| -> anyhow::Result<Option<Frame>> {
                     let Some(l) = l else { return Ok(None) };
-                    let f = r.core.pool.get(&r.core.gpu, cw, ch);
+                    let f = r.core.pool.get_render(&r.core.gpu, cw, ch);
                     gfx::begin(enc, &f.view, Some(wgpu::Color::TRANSPARENT));
                     r.draw_layer(enc, g, l, &f)?;
                     Ok(Some(f))
@@ -502,16 +506,16 @@ impl Renderer {
             return Ok(());
         }
         let (cw, ch) = (target.width, target.height);
-        let item = self.core.pool.get(&self.core.gpu, cw, ch);
+        let item = self.core.pool.get_render(&self.core.gpu, cw, ch);
         gfx::begin(enc, &item.view, Some(wgpu::Color::TRANSPARENT));
         let base = Xf { fit: xf.fit, ..Xf::default() };
         self.draw_src(enc, &item, &src, &base, 1.0, 0);
-        let out = self.apply_effects(enc, g, layer, &item);
+        let fw = src.frame;
+        let x0 = (g.canvas[0] - fw[0]) / 2.0;
+        let y0 = (g.canvas[1] - fw[1]) / 2.0;
+        let out = self.apply_effects(enc, g, layer, &item, [x0, y0, fw[0], fw[1]]);
         {
             let fx = out.as_ref().unwrap_or(&item);
-            let fw = src.frame;
-            let x0 = (g.canvas[0] - fw[0]) / 2.0;
-            let y0 = (g.canvas[1] - fw[1]) / 2.0;
             let e_src = SrcDesc {
                 view: fx.view.clone(),
                 tex: [cw, ch],
@@ -529,9 +533,15 @@ impl Renderer {
     }
 
     /// Run the layer's effect stack on `input`. None when nothing ran (no effects, or all
-    /// missing), so the caller uses the input as is.
-    fn apply_effects(&mut self, enc: &mut wgpu::CommandEncoder, g: G, layer: &Layer, input: &Frame) -> Option<Frame> {
+    /// missing), so the caller uses the input as is. `frame` is the item frame inside `input`
+    /// in pixels (x, y, w, h): mask coordinates are normalized to it.
+    fn apply_effects(&mut self, enc: &mut wgpu::CommandEncoder, g: G, layer: &Layer, input: &Frame, frame: [f64; 4]) -> Option<Frame> {
         let mut cur: Option<Frame> = None;
+        // AI mattes are per source frame; other layers use item time.
+        let source_time = match &layer.source {
+            LayerSource::Media { time, .. } => *time,
+            _ => layer.local,
+        };
         for e in layer.effects.iter().filter(|e| is_fx(e)) {
             let Some(pass) = self.video.get(e.kind.as_str()).cloned() else {
                 self.warn(&e.kind, || format!("no pass for {}, passing through", e.kind));
@@ -560,7 +570,7 @@ impl Renderer {
             self.stats.effect_passes += 1;
             let out = match &e.mask {
                 Some(m) if !m.shapes.is_empty() => {
-                    let mixed = self.mask_mix(enc, g, layer.local, m, inp, &out);
+                    let mixed = self.mask_mix(enc, g, source_time, frame, m, inp, &out);
                     self.core.pool.put(out);
                     mixed
                 }
@@ -573,11 +583,16 @@ impl Renderer {
         cur
     }
 
-    fn mask_mix(&mut self, enc: &mut wgpu::CommandEncoder, g: G, local: Time, mask: &ResolvedMask, input: &Frame, fx: &Frame) -> Frame {
+    #[allow(clippy::too_many_arguments)]
+    fn mask_mix(&mut self, enc: &mut wgpu::CommandEncoder, g: G, source_time: Time, frame: [f64; 4], mask: &ResolvedMask, input: &Frame, fx: &Frame) -> Frame {
         let (w, h) = (input.width as f64, input.height as f64);
         let unit = w.min(h) / 1080.0;
-        let mut u = MaskU { info: [0.0; 4], shapes: [[0.0; 4]; 24], pts: [[0.0; 4]; 64] };
-        let mut matte_view = self.white.view.clone();
+        // Normalized item-frame coordinates to pixels.
+        let [fx0, fy0, fw, fh] = frame;
+        let px = |x: f64, y: f64| [fx0 + x * fw, fy0 + y * fh];
+        let mut u = MaskU { info: [0.0; 4], frame: f4(frame), shapes: [[0.0; 4]; 24], pts: [[0.0; 4]; 64] };
+        // No matte frame (outside the matte's range, or not loaded) masks nothing.
+        let mut matte_view = self.black.view.clone();
         let mut npts = 0usize;
         let shapes = &mask.shapes[..mask.shapes.len().min(8)];
         for (i, s) in shapes.iter().enumerate() {
@@ -593,7 +608,8 @@ impl Renderer {
                 MaskMode::Intersect => 2.0,
             };
             let r = s.rect;
-            u.shapes[i * 3] = f4([r[0] * w, r[1] * h, (r[0] + r[2]) * w, (r[1] + r[3]) * h]);
+            let (a, b) = (px(r[0], r[1]), px(r[0] + r[2], r[1] + r[3]));
+            u.shapes[i * 3] = f4([a[0], a[1], b[0], b[1]]);
             u.shapes[i * 3 + 1] = [kind, mode, s.invert as u32 as f32, (s.opacity / 100.0).clamp(0.0, 1.0) as f32];
             let start = npts;
             if s.kind == MaskKind::Pen {
@@ -602,7 +618,8 @@ impl Renderer {
                 let take = n.min(room);
                 for k in 0..take {
                     let p = s.points[k * n / take.max(1)];
-                    let (x, y) = ((p[0] * w) as f32, (p[1] * h) as f32);
+                    let q = px(p[0], p[1]);
+                    let (x, y) = (q[0] as f32, q[1] as f32);
                     let slot = &mut u.pts[npts / 2];
                     if npts % 2 == 0 {
                         slot[0] = x;
@@ -615,16 +632,15 @@ impl Renderer {
                 }
             }
             if s.kind == MaskKind::Matte {
-                match s.matte.as_ref().and_then(|(p, _)| g.sources.matte(p, local)) {
-                    Some(f) => matte_view = f.view.clone(),
-                    None => self.warn("matte", || "matte missing, mask treated as full".to_string()),
+                if let Some(f) = s.matte.as_ref().and_then(|(p, _)| g.sources.matte(p, source_time)) {
+                    matte_view = f.view.clone();
                 }
             }
             u.shapes[i * 3 + 2] = [(s.feather * unit).max(0.0) as f32, (s.expansion * unit) as f32, start as f32, (npts - start) as f32];
         }
         let first_cuts = shapes.first().map(|s| s.mode != MaskMode::Add).unwrap_or(false);
         u.info = [shapes.len() as f32, if first_cuts { 1.0 } else { 0.0 }, w as f32, h as f32];
-        let out = self.core.pool.get(&self.core.gpu, input.width, input.height);
+        let out = self.core.pool.get_render(&self.core.gpu, input.width, input.height);
         let off = self.core.ring.push(&u);
         let bg = self.core.bind(L_F3, &[&input.view, &fx.view, &matte_view]);
         {
@@ -765,7 +781,7 @@ impl Renderer {
             rp.set_bind_group(1, &sbg, &[]);
             rp.draw(0..4, 0..1);
         } else {
-            let tmp = self.core.pool.get(&self.core.gpu, target.width, target.height);
+            let tmp = self.core.pool.get_render(&self.core.gpu, target.width, target.height);
             enc.copy_texture_to_texture(target.texture.as_image_copy(), tmp.texture.as_image_copy(), target.texture.size());
             let dbg = self.core.bind(L_F1, &[&tmp.view]);
             {
