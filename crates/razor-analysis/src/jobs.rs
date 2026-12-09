@@ -185,6 +185,10 @@ pub struct MediaRef {
     pub fps: f64,
     pub transfer: String,
     pub still: bool,
+    /// The video stream's probed info (tags, pixel format), for the proxy's color conversion.
+    /// Jobs saved before this field read as untagged Rec.709.
+    #[serde(default)]
+    pub video: Option<razor_core::VideoInfo>,
 }
 
 fn fnv(s: &[u8]) -> u64 {
@@ -221,7 +225,13 @@ impl MediaRef {
             fps: v.map(|v| v.rate.fps()).unwrap_or(0.0),
             transfer: v.map(|v| v.color_transfer.clone()).unwrap_or_default(),
             still: m.info.kind == MediaKind::Image,
+            video: v.cloned(),
         }
+    }
+
+    /// The source color space, as the editor reads it.
+    pub fn color_space(&self) -> razor_colorspace::ColorSpace {
+        self.video.as_ref().map(razor_colorspace::ColorSpace::from_video_info).unwrap_or(razor_colorspace::ColorSpace::REC709)
     }
     fn ext(&self) -> String {
         Path::new(&self.path).extension().and_then(|e| e.to_str()).unwrap_or("bin").to_ascii_lowercase()
@@ -1028,6 +1038,17 @@ fn helper_worker(s: Arc<Shared>) {
     }
 }
 
+/// Put a proxy LUT on the helper once (`luts/<hash>.cube`, named by its contents) and return
+/// its path from the helper home.
+fn upload_lut(h: &Helper, cube: &str) -> Result<String> {
+    let path = format!("{}/{:016x}.cube", remote::lut_dir(), fnv(cube.as_bytes()));
+    if h.remote_size(&path)? != Some(cube.len() as u64) {
+        let tmp = format!("{path}.part");
+        h.run_with_input(&format!("mkdir -p {} && cat > {} && mv {} {}", remote::lut_dir(), crate::helper::sq(&tmp), crate::helper::sq(&tmp), crate::helper::sq(&path)), cube.as_bytes())?;
+    }
+    Ok(path)
+}
+
 fn upload_scripts(h: &Helper) -> Result<()> {
     for (name, body) in remote::SCRIPTS {
         // A Windows checkout may have given the scripts CRLF endings.
@@ -1094,7 +1115,9 @@ fn run_helper_job(s: &Shared, h: &Helper, job: &Job, stop: &AtomicBool) -> Resul
             }
             JobKind::Proxy => {
                 let input = ensure_uploaded(s, h, job, stop)?;
-                remote::proxy_job(&input, &s.spec, &job.media.transfer, job.media.duration)
+                let color = job.media.color_space();
+                let lut = ProxySpec::lut(&color).map(|cube| upload_lut(h, &cube)).transpose()?;
+                remote::proxy_job(&input, &s.spec, &job.media, lut.as_deref())
             }
             JobKind::Scenes | JobKind::Stabilize | JobKind::Subject => {
                 let proxy = format!("{}/{}.proxy.mp4", remote::media_dir(), job.media.key);

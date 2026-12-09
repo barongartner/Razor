@@ -2881,6 +2881,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "razor-colorspace",
  "razor-core",
  "rustfft",
  "serde",
