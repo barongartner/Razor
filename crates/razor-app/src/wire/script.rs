@@ -43,7 +43,7 @@
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
 //!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll` (ripple takes the
 //!   linked partners, captions and markers, as the Ripple tool does), `state:<label>`,
-//!   `save:<file>` (File > Save to that path), `gap:<step>` (version history, workspaces,
+//!   `save:<file>` (File > Save to that path), `drop:<file>|<file>` (a window file drop), `gap:<step>` (version history, workspaces,
 //!   compare, auto duck, voiceover recording: see `gaps/script.rs`), `item:<step>` (Rename,
 //!   Audio Channels, Normalize, Frame as Image, Preferences, Render Previews, Auto Captions:
 //!   see `items/script.rs`),
@@ -920,6 +920,13 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
         },
         // `import:<file>`: captions (.srt, .vtt) or a timeline (.edl, .fcpxml, .xml, .otio),
         // the same as File > Import after the file dialog.
+        // `drop:<file>|<file>`: files dropped on the window away from the timeline, through
+        // the same path as a real drop (so into the bin).
+        "drop" => {
+            let files: Vec<PathBuf> = arg.split('|').map(PathBuf::from).collect();
+            eprintln!("script: drop {} files on the window", files.len());
+            app.drop_files(files, None, ctx);
+        }
         "import" | "export" => {
             use crate::shell::interchange::{self as ix, CaptionFormat, Xfer};
             let (x, path) = if verb == "import" {

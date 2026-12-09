@@ -799,6 +799,11 @@ impl RazorApp {
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), i.pointer.latest_pos()));
         self.dropped = files.clone();
+        self.drop_files(files, pos, ctx);
+    }
+
+    /// Files dropped on the window at `pos` (None: not over the timeline, so into the bin).
+    pub fn drop_files(&mut self, files: Vec<PathBuf>, pos: Option<egui::Pos2>, ctx: &egui::Context) {
         if files.is_empty() {
             return;
         }
