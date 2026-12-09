@@ -21,6 +21,7 @@
 //! - `graph`: what to draw and play at a given time
 
 pub mod graph;
+pub mod helper;
 pub mod history;
 pub mod ids;
 pub mod matte;

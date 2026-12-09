@@ -1,0 +1,16 @@
+//! Library side of `razor-cli` (the binary is `main.rs`; usage and the stdout format are
+//! documented there). Split out so tests and the helper's GPU checks can drive it directly.
+
+pub mod args;
+pub mod commands;
+pub mod demo;
+pub mod error;
+pub mod fallback;
+pub mod frame;
+pub mod gpu;
+pub mod integrate;
+pub mod pattern;
+pub mod prepare;
+pub mod progress;
+
+pub use error::{CliError, CliResult};
