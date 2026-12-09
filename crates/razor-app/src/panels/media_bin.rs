@@ -175,7 +175,19 @@ pub fn build_rows(p: &Project, folder: Folder, search: &str, sort: SortCol, asc:
     let media = &p.media;
     let res = |m: &MediaItem| m.info.display_size().map(|(w, h)| w as u64 * h as u64).unwrap_or(0);
     let fps = |m: &MediaItem| m.info.video.as_ref().map(|v| v.rate.fps()).unwrap_or(0.0);
-    let codec = |m: &MediaItem| m.info.video.as_ref().map(|v| v.codec.to_ascii_lowercase()).unwrap_or_default();
+    // Lowercased names and codecs once per rebuild, not twice per comparison (this runs on
+    // every revision, every frame while a slider is dragged).
+    let lower: Vec<String> = match sort {
+        SortCol::Name => out.iter().map(|&i| media[i].name.to_lowercase()).collect(),
+        SortCol::Codec => out.iter().map(|&i| media[i].info.video.as_ref().map(|v| v.codec.to_ascii_lowercase()).unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    };
+    let mut pos = vec![0usize; if lower.is_empty() { 0 } else { media.len() }];
+    if !lower.is_empty() {
+        for (k, &i) in out.iter().enumerate() {
+            pos[i] = k;
+        }
+    }
     let ach = |m: &MediaItem| m.info.audio.first().map(|a| a.channels as u32 * 1_000_000 + a.sample_rate).unwrap_or(0);
     let rating = |m: &MediaItem| match m.rating {
         Rating::Favorite => 0,
@@ -185,11 +197,10 @@ pub fn build_rows(p: &Project, folder: Folder, search: &str, sort: SortCol, asc:
     out.sort_by(|&a, &b| {
         let (ma, mb) = (&media[a], &media[b]);
         let o = match sort {
-            SortCol::Name => ma.name.to_lowercase().cmp(&mb.name.to_lowercase()),
+            SortCol::Name | SortCol::Codec => lower[pos[a]].cmp(&lower[pos[b]]),
             SortCol::Duration => ma.info.duration.cmp(&mb.info.duration),
             SortCol::Resolution => res(ma).cmp(&res(mb)),
             SortCol::Fps => fps(ma).total_cmp(&fps(mb)),
-            SortCol::Codec => codec(ma).cmp(&codec(mb)),
             SortCol::Audio => ach(ma).cmp(&ach(mb)),
             SortCol::Rating => rating(ma).cmp(&rating(mb)),
             SortCol::Label => (ma.label as u8).cmp(&(mb.label as u8)),
@@ -345,10 +356,10 @@ impl Panel for MediaBin {
         }
         self.footage.take_request(cx, &mut self.search);
         // Refresh the cached rows when anything they depend on changed.
-        let key = RowsKey { revision: cx.project.revision, folder: self.folder, search: self.search.clone(), sort: self.sort, asc: self.asc };
-        if self.key.as_ref() != Some(&key) {
+        let same = self.key.as_ref().map(|k| k.revision == cx.project.revision && k.folder == self.folder && k.search == self.search && k.sort == self.sort && k.asc == self.asc).unwrap_or(false);
+        if !same {
             build_rows(&cx.project, self.folder, &self.search, self.sort, self.asc, &mut self.rows);
-            self.key = Some(key);
+            self.key = Some(RowsKey { revision: cx.project.revision, folder: self.folder, search: self.search.clone(), sort: self.sort, asc: self.asc });
         }
 
         self.toolbar(ui, cx);

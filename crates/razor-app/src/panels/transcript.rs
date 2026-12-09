@@ -9,7 +9,7 @@ use crate::ctx::{AppCtx, Command};
 use crate::panel::Panel;
 use eframe::egui::{self, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use razor_core::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// A word placed in the time base the panel shows (timeline time, or source time in clip mode).
@@ -144,6 +144,9 @@ pub struct Transcript {
     key: Option<Key>,
     words: Vec<TWord>,
     widths: Vec<f32>,
+    /// Measured word widths by text. Rebuilds (every revision) reuse them instead of shaping
+    /// every word of the transcript again.
+    measured: HashMap<String, f32>,
     status: Vec<String>,
     lines: Vec<Line>,
     lines_w: f32,
@@ -162,6 +165,7 @@ impl Default for Transcript {
             key: None,
             words: Vec::new(),
             widths: Vec::new(),
+            measured: HashMap::new(),
             status: Vec::new(),
             lines: Vec::new(),
             lines_w: 0.0,
@@ -241,7 +245,22 @@ impl Transcript {
     fn layout(&mut self, ui: &Ui, width: f32) {
         if self.widths.len() != self.words.len() {
             let font = style::body();
-            self.widths = self.words.iter().map(|w| ui.painter().layout_no_wrap(w.text.clone(), font.clone(), Color32::WHITE).size().x).collect();
+            if self.measured.len() > 50_000 {
+                self.measured.clear();
+            }
+            let measured = &mut self.measured;
+            self.widths = self
+                .words
+                .iter()
+                .map(|w| match measured.get(&w.text) {
+                    Some(x) => *x,
+                    None => {
+                        let x = ui.painter().layout_no_wrap(w.text.clone(), font.clone(), Color32::WHITE).size().x;
+                        measured.insert(w.text.clone(), x);
+                        x
+                    }
+                })
+                .collect();
         }
         if (self.lines_w - width).abs() < 0.5 && !self.lines.is_empty() {
             return;

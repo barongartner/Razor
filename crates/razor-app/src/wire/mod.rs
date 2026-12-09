@@ -70,6 +70,10 @@ pub struct Wire {
     /// Media count at the last analysis sync: a re-import of an analysed file reuses its
     /// finished jobs without an event, so new media also triggers a sync.
     synced_media: usize,
+    /// Last state seen per analysis job.
+    job_states: std::collections::HashMap<razor_analysis::jobs::JobId, razor_analysis::jobs::JobState>,
+    /// What the Ask AI editor state was last built from.
+    ai_state_key: Option<(SequenceId, razor_core::Time, u64, Vec<razor_core::ItemId>)>,
 }
 
 /// Connect everything. Without a wgpu render state (no GPU at all) the shell keeps its
@@ -165,6 +169,8 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         seq: None,
         cache,
         synced_media: 0,
+        ai_state_key: None,
+        job_states: Default::default(),
     });
 }
 
@@ -173,10 +179,14 @@ impl Wire {
     pub fn on_import(&self, p: &Project, ids: &[MediaId]) {
         self.visuals.sync(p, &self.cache);
         if let Some(a) = &self.analysis {
-            let n = a.on_import(p, ids);
-            if n > 0 {
-                eprintln!("Razor: queued {n} analysis jobs");
-            }
+            let a = a.clone();
+            let media: Vec<razor_core::MediaItem> = ids.iter().filter_map(|id| p.media(*id).cloned()).collect();
+            let _ = std::thread::Builder::new().name("razor-analysis-submit".into()).spawn(move || {
+                let n = a.on_import_media(&media);
+                if n > 0 {
+                    eprintln!("Razor: queued {n} analysis jobs");
+                }
+            });
         }
     }
 }
@@ -219,15 +229,20 @@ pub fn tick(app: &mut RazorApp) {
             }
             app.cx.prune_selection();
         }
-        let s = app.cx.sequence();
-        let state = format!(
-            "sequence: {} ({})\nplayhead: {:.3} s\nselected items: {}",
-            s.name,
-            app.cx.seq,
-            app.cx.playhead.secs(),
-            if app.cx.selection.items.is_empty() { "none".to_string() } else { app.cx.selection.items.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ") }
-        );
-        *ai.editor_state.lock() = state;
+        // Rebuilt only when something in it changed (it runs every frame).
+        let same = w.ai_state_key.as_ref().map(|k| k.0 == app.cx.seq && k.1 == app.cx.playhead && k.2 == app.cx.project.revision && k.3 == app.cx.selection.items).unwrap_or(false);
+        if !same {
+            let s = app.cx.sequence();
+            let state = format!(
+                "sequence: {} ({})\nplayhead: {:.3} s\nselected items: {}",
+                s.name,
+                app.cx.seq,
+                app.cx.playhead.secs(),
+                if app.cx.selection.items.is_empty() { "none".to_string() } else { app.cx.selection.items.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ") }
+            );
+            *ai.editor_state.lock() = state;
+            w.ai_state_key = Some((app.cx.seq, app.cx.playhead, app.cx.project.revision, app.cx.selection.items.clone()));
+        }
     }
 
     // The project's analysis queue: reopen when the project's cache folder changes, install it
@@ -258,7 +273,7 @@ pub fn tick(app: &mut RazorApp) {
                 a.helper.store(app.cx.media.helper.up() == Some(true), Ordering::Relaxed);
                 a.queue.sync_project(&mut app.cx.project);
                 app.cx.panels.hooks.analysis = Some(Box::new(hooks::AnalysisHook(a.clone())));
-                app.cx.panels.hooks.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone())));
+                app.cx.panels.hooks.transcripts = Some(Box::new(hooks::Transcripts::new(a.clone(), w.ctx.clone())));
                 app.cx.media.analysis = Some(a.clone());
                 w.analysis = Some(a);
                 w.analysis_events = Some(ev);
@@ -268,10 +283,18 @@ pub fn tick(app: &mut RazorApp) {
         }
     }
     // Analysis results land in the project as cache, not as an edit (undo must not lose them):
-    // after new results, and after load, undo and redo (any new revision).
+    // when a job's state moved (progress events, 4 a second per running job, don't change what
+    // lands), after load, undo and redo (any new revision), and when media was added.
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
         a.helper.store(app.cx.media.helper.up() == Some(true), Ordering::Relaxed);
-        if ev.try_iter().count() > 0 || app.cx.project.revision != w.rev || app.cx.project.media.len() != w.synced_media {
+        let mut moved = false;
+        for razor_analysis::jobs::JobEvent::Changed(j) in ev.try_iter() {
+            if w.job_states.get(&j.id) != Some(&j.state) {
+                w.job_states.insert(j.id, j.state);
+                moved = true;
+            }
+        }
+        if moved || app.cx.project.revision != w.rev || app.cx.project.media.len() != w.synced_media {
             w.synced_media = app.cx.project.media.len();
             a.queue.sync_project(&mut app.cx.project);
         }

@@ -1,8 +1,9 @@
 //! The UI benchmark behind `RAZOR_SHOT_PERF=<folder of clips>` (see `script.rs`): imports the
 //! clips, builds a 200 item timeline on 10 tracks (5 video, 5 audio, linked pairs) through one
 //! History edit, waits for thumbnails and waveforms, then zooms, pans, scrubs, plays, drags a
-//! linked clip and ripple trims (both live edits, a new revision every frame) and reports p50,
-//! p95 and max frame times per phase.
+//! linked clip, ripple trims and drags an inspector slider (Scale of the top clip, a new
+//! revision every frame the way the inspector previews it) and reports p50, p95 and max frame
+//! times per phase.
 //!
 //! Make the clips with `bash crates/razor-app/bench/make-clips.sh <folder>`.
 //!
@@ -33,10 +34,11 @@ enum Phase {
     Play,
     Drag,
     Trim,
+    Slider,
 }
 
 impl Phase {
-    const ALL: [Phase; 6] = [Phase::Zoom, Phase::Pan, Phase::Scrub, Phase::Play, Phase::Drag, Phase::Trim];
+    const ALL: [Phase; 7] = [Phase::Zoom, Phase::Pan, Phase::Scrub, Phase::Play, Phase::Drag, Phase::Trim, Phase::Slider];
     fn name(self) -> &'static str {
         match self {
             Phase::Zoom => "zoom (fit to frame level and back)",
@@ -45,6 +47,7 @@ impl Phase {
             Phase::Play => "play (1x)",
             Phase::Drag => "drag a linked clip (snapping)",
             Phase::Trim => "live ripple trim",
+            Phase::Slider => "inspector slider (Scale, every frame)",
         }
     }
 }
@@ -275,6 +278,27 @@ fn drive(app: &mut RazorApp, p: Phase, k: f64, frame: u32) {
                 app.timeline.scroll = 0.0;
                 app.seek(Time::ZERO);
                 app.play(1.0);
+            }
+        }
+        // What the inspector does while a slider is dragged: the value goes straight into the
+        // project and the revision moves (panels/edit.rs, Change::Preview).
+        Phase::Slider => {
+            let seq = app.cx.seq;
+            if frame == 0 {
+                app.timeline.pps = fit;
+                app.timeline.scroll = 0.0;
+                app.seek(Time::from_secs(5.0).round_frame(rate));
+            }
+            let at = app.cx.playhead;
+            let target = app.cx.sequence().video_tracks.iter().rev().find_map(|t| {
+                let it = &t.items[t.item_at(at)?];
+                it.effects.iter().find(|e| e.kind == "razor.transform").map(|e| (it.id, e.id))
+            });
+            if let Some((item, effect)) = target {
+                let v = 100.0 + 50.0 * (k * std::f64::consts::TAU).sin();
+                if app.cx.project.set_param(seq, item, effect, "scale", razor_core::Value::Float(v), None).is_ok() {
+                    app.cx.project.revision += 1;
+                }
             }
         }
         // The timeline's own scripted drags, through the same code as the mouse.
