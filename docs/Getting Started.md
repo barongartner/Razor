@@ -36,7 +36,7 @@ Razor ships as one portable folder: `Razor.exe`, the FFmpeg DLLs it uses, and tw
    powershell -NoProfile -ExecutionPolicy Bypass -File F:\Space\Razor\Release\Razor\install.ps1
    ```
 
-That copies Razor to `F:\Space\Razor\App`, adds a Start menu shortcut, makes `.razor` files open in Razor, and lets you type `razor` in Win+R. Pass `-InstallDir` to put it somewhere else. Close Razor before you install over it: the installer refuses while it's running.
+That copies Razor to `F:\Space\Razor\App`, adds a Start menu shortcut, makes project files open in Razor, and lets you type `razor` in Win+R. Pass `-InstallDir` to put it somewhere else. Close Razor before you install over it: the installer refuses while it's running.
 
 To remove it, use Apps & features, or run `uninstall.ps1` in the install folder. It removes exactly what the installer made. It never touches your projects, media or proxies.
 
@@ -44,7 +44,16 @@ The render helper needs its own copy of Razor's command-line tool. See `The Rend
 
 ## Your first project
 
-Start Razor and make a new project. A project is one `.razor` file: plain JSON with your sequences, clips and settings. Razor saves it atomically (it writes a temp file, then swaps it in), so a crash mid-save can't corrupt it. It also keeps timestamped versions you can go back to.
+Start Razor and make a new project. A project is one `.razorproj` file: plain JSON with your sequences, clips and settings.
+
+Razor works hard not to lose your work:
+
+- **Saves can't half-happen.** Razor writes a temp file, then swaps it in. The previous good save stays next to it as `<name>.razorproj.bak`.
+- **Every edit is journaled.** If Razor or Windows crashes, the next launch offers to bring back every edit since your last save, listed by name ("Split", "Ask AI: tighten the intro").
+- **Damaged files still open.** Razor keeps everything it can read, tells you what it left out or fixed, and opens the backup if the main file is unreadable.
+- **Version history** keeps timestamped copies you can go back to.
+
+`Troubleshooting.md` has the details.
 
 A new sequence is **vertical: 1080x1920, 30 fps**, with two video tracks (V1, V2) and two audio tracks (A1, A2). That's already right for a Reel. If you want something else, change the canvas:
 
@@ -87,19 +96,48 @@ Cameras and Android phones work the same way. On Android, set USB to file transf
 
 Card offload clones a card or folder to one or more drives in one pass, verifies every copy by checksum, and writes a report into each destination. It can resume. Use it to back up a shoot before you format the card.
 
+### iPhone HDR
+
+iPhones shoot HDR (HLG or Dolby Vision) by default. Razor edits in normal SDR (Rec.709), so it converts HDR clips as they're decoded, before any effect or grade sees them. Skin and mid-tones stay put, and bright highlights roll off smoothly instead of clipping. Proxies are converted the same way.
+
+If an HDR clip looks too dark or too flat, change the sequence's HDR settings:
+
+- **Tone mapper:** Razor (default), BT.2390 (exact hue, deeper brights), Hable (punchier, darker mids), ACES (contrasty, warm highlights) or Clip (no roll-off).
+- **HDR exposure:** brighten or darken HDR clips, up to 8 stops either way.
+- **HDR reference white:** how bright paper-white is, 203 nits by default.
+
+A single clip can override the sequence: always roll off, or always clip.
+
+### Phone frame rates
+
+Phones record at a variable frame rate. Razor measures each file and edits it at the nearest standard rate (29.98 becomes 29.97). Proxies keep every frame where it was, so cuts stay frame-accurate.
+
 ### From files on disk
 
-Drag files into the bin. Razor handles what FFmpeg handles: H.264, HEVC, ProRes, DNxHR, AV1, VP9, MP4, MOV, MKV, images, WAV, MP3, AAC and FLAC. Importing a file that's already in the project gives you the existing one, not a duplicate.
+Drag files into the bin. Razor handles what FFmpeg handles: H.264, HEVC, ProRes, DNxHR, AV1, VP9, MP4, MOV, MKV, WAV, MP3, AAC and FLAC. Stills can be PNG, JPEG, HEIC, WebP, TIFF, AVIF, JPEG XL, DPX, EXR and more. Animated GIFs play as video. Importing a file that's already in the project gives you the existing one, not a duplicate.
 
 ## Why some clips get proxies
 
-Your graphics card (the R7) can decode **8-bit H.264 up to 1080p** in hardware, and nothing else. iPhone footage is usually HEVC, often 4K, sometimes 10-bit HDR. Your CPU can decode that, but not smoothly, and not three layers at once.
+Your PC decodes **8-bit H.264 up to 1080p** in hardware (the i7's Intel graphics first, then the R7), and nothing else. iPhone footage is usually HEVC, often 4K, sometimes 10-bit HDR. Your CPU can decode that, but not smoothly, and not three layers at once.
 
-So for anything that isn't 8-bit H.264 at 1080p or smaller, Razor makes a **proxy**: a small 540p H.264 copy built for fast decoding (a keyframe every 12 frames, no B-frames). Proxies:
+So Razor makes a **proxy** for any file that is:
+
+- HEVC (no hardware decoder for it on this PC);
+- ProRes, DNxHD or CineForm (heavy camera codecs);
+- bigger than 1080p;
+- more than 8 bits per sample;
+- over 40 Mbps;
+- over 60 fps.
+
+Everything else, like 1080p H.264 from most cameras and screen recordings, plays straight from the original.
+
+A proxy is a small 540p H.264 copy built for fast decoding (a keyframe every 12 frames, no B-frames), with the rotation already applied. Proxies:
 
 - are made on the render helper in the background, so your PC stays free;
-- live in `F:\Space\Razor\Proxies`;
+- live in `F:\Space\Razor\Proxies`, named like `IMG_0412 Proxy 3fa91c02.mp4`;
 - are used for playback only. **Export always uses the originals.**
+
+Sound always plays from the original, even when the picture comes from a proxy.
 
 Until a clip's proxy is ready, Razor plays the original and drops frames if it has to. When the proxy lands, playback switches over by itself. Turn proxies off to always see the originals.
 
