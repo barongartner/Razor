@@ -1,0 +1,55 @@
+{
+  "id": "location-tag",
+  "name": "Location Tag",
+  "category": "caption",
+  "description": "Where this was shot: a pin drops in with a little bounce, the place name wipes on beside it and the city or region rises under it. Sits top left, clear of the reel buttons.",
+  "tags": ["location", "place", "pin", "map", "arena", "travel", "road trip"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 4,
+  "min_duration": 1.5,
+  "preview_at": 2,
+  "fields": [
+    {"id": "place", "label": "Place", "type": "text", "default": "Thorncliffe Arena"},
+    {"id": "area", "label": "City or Region", "type": "text", "default": "Calgary, Alberta"},
+    {"id": "accent", "label": "Pin", "type": "color", "default": "#F2A93B"}
+  ],
+  "layers": [
+    {
+      "id": "stem", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{accent}", "width": 6}},
+      "layout": {"rel": "head", "anchor": "bottom", "origin": [0.5, 0], "at": [0, -6], "size": [0, 28]},
+      "enter": {"preset": "slide_down", "dist": 36, "dur": 0.5, "ease": "out_back"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "head", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "{accent}"},
+      "layout": {"anchor": "top_left", "origin": [0, 0], "at": [0, 6], "size": [44, 44]},
+      "enter": {"preset": "slide_down", "dist": 36, "dur": 0.5, "ease": "out_back"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "hole", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "#0E0F12"},
+      "layout": {"rel": "head", "size": [16, 16]},
+      "enter": {"preset": "slide_down", "dist": 36, "dur": 0.5, "ease": "out_back"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "place", "type": "title", "text": "{place}",
+      "style": {"font": "SF Pro Display", "size": 60, "weight": 700, "color": "#FFFFFF", "tracking": -6, "shadow": {"color": "#000000@0.55", "offset": [0, 2], "blur": 12}},
+      "shrink": {"max_lines": 1, "min_size": 38},
+      "layout": {"rel": "head", "anchor": "right", "origin": [0, 0.5], "at": [24, 4], "max_width": "80%"},
+      "enter": {"preset": "wipe_right", "dur": 0.55, "delay": 0.22},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "area", "type": "title", "text": "{area}",
+      "style": {"font": "SF Pro Text", "size": 30, "weight": 600, "color": "#FFFFFF@0.8", "uppercase": true, "tracking": 170, "shadow": {"color": "#000000@0.55", "offset": [0, 2], "blur": 10}},
+      "shrink": {"max_lines": 1, "min_size": 22},
+      "layout": {"rel": "place", "anchor": "bottom_left", "origin": [0, 0], "at": [2, 22], "max_width": "80%"},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.38},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

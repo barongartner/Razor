@@ -1,0 +1,71 @@
+{
+  "id": "mustangs-goal",
+  "name": "Mustangs: Goal",
+  "category": "mustangs",
+  "description": "Goal celebration for game clips: an orange flash like the goal light, GOAL slammed in Anton over an orange bar, then the scorer and the assists. Drop it on the frame the puck crosses the line.",
+  "tags": ["mustangs", "mcknight", "hockey", "goal", "score", "highlight", "celebration"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 3.5,
+  "min_duration": 1.6,
+  "preview_at": 2.2,
+  "fields": [
+    {"id": "word", "label": "Word", "type": "text", "default": "Goal"},
+    {"id": "number", "label": "Number", "type": "text", "default": "9"},
+    {"id": "scorer", "label": "Scorer", "type": "text", "default": "Baron Gartner"},
+    {"id": "assist", "label": "Assists", "type": "text", "default": "#11, #4", "help": "Leave empty for unassisted."},
+    {"id": "logo", "label": "Logo", "type": "image", "default": ""}
+  ],
+  "layers": [
+    {
+      "id": "flash", "type": "generator", "color": "#E25A28", "out": 0.5,
+      "keys": {"opacity": [[0, 80, "out_cubic"], ["end", 0]]}
+    },
+    {
+      "id": "shade", "type": "generator", "color": "#0A0A0C", "opacity": 40,
+      "enter": {"preset": "fade", "dur": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "logo", "type": "image", "image": "{logo}", "when": "logo",
+      "layout": {"rel": "word", "anchor": "top", "origin": [0.5, 1], "at": [0, -50], "size": [170, 170]},
+      "aspect": {"16:9": {"size": [130, 130], "at": [0, -36]}},
+      "enter": {"preset": "pop", "dur": 0.4, "delay": 0.25},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "word", "type": "title", "text": "{word}",
+      "style": {"font": "Anton", "size": 300, "weight": 400, "color": "#F7F5F0", "uppercase": true, "align": "center", "shadow": {"color": "#0A0A0C@0.6", "offset": [0, 14], "blur": 0}},
+      "shrink": {"max_lines": 1, "min_size": 140},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 1], "at": [0, -16], "max_width": "92%"},
+      "aspect": {"16:9": {"font_size": 240, "at": [0, 10]}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.32, "delay": 0.04},
+      "keys": {"rotation": [[0.04, -6, "out_back"], [0.4, 0]]},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "bar", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#E25A28"},
+      "layout": {"rel": "word", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 24], "size": ["100%+40", 18]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow_x", "dur": 0.4, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "scorer", "type": "title", "text": "#{number} {scorer}",
+      "style": {"font": "Barlow Condensed ExtraBold", "size": 72, "weight": 800, "color": "#F7F5F0", "uppercase": true, "tracking": 10, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 44},
+      "layout": {"rel": "bar", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 40], "max_width": "100%"},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.42},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "assist", "type": "title", "text": "Assist: {assist}", "when": "assist",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 40, "weight": 600, "color": "#ABABAB", "uppercase": true, "tracking": 70, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 26},
+      "layout": {"rel": "scorer", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 24], "max_width": "100%"},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.52},
+      "exit": {"preset": "fade", "dur": 0.25}
+    }
+  ]
+}

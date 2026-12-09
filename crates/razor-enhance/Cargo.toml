@@ -1,0 +1,13 @@
+[package]
+name = "razor-enhance"
+edition.workspace = true
+version.workspace = true
+description = "Heavy AI audio on the render helper: Enhance Speech (DeepFilterNet 3), voice isolation into dialogue/music/other stems (MRX, HTDemucs), audio role tagging (PANNs CNN14, Rust heuristic fallback), the pre-rendered cache the audio engine substitutes, and the job API."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+hound = "3.5"
+rustfft = "6"

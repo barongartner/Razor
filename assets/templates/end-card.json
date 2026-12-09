@@ -1,0 +1,57 @@
+{
+  "id": "end-card",
+  "name": "End Card: Logo and Handle",
+  "category": "end_card",
+  "description": "The last few seconds of a video: logo, handle and a one-line ask on a dark ground, with a thin bar filling across until the video ends. Set Logo to a PNG; without one the handle carries it alone.",
+  "tags": ["end", "outro", "logo", "handle", "follow", "closing"],
+  "best_for": ["9:16", "16:9"],
+  "duration": 5,
+  "min_duration": 2,
+  "preview_at": 3,
+  "fields": [
+    {"id": "logo", "label": "Logo", "type": "image", "default": ""},
+    {"id": "handle", "label": "Handle", "type": "text", "default": "@barongartner"},
+    {"id": "tagline", "label": "Line", "type": "text", "default": "More every week"},
+    {"id": "accent", "label": "Bar", "type": "color", "default": "#F2A93B"},
+    {"id": "ground", "label": "Background", "type": "color", "default": "#0E0F12"}
+  ],
+  "layers": [
+    {
+      "id": "ground", "type": "generator", "color": "{ground}", "opacity": 96,
+      "enter": {"preset": "fade", "dur": 0.45}
+    },
+    {
+      "id": "logo", "type": "image", "image": "{logo}", "when": "logo",
+      "layout": {"rel": "handle", "anchor": "top", "origin": [0.5, 1], "at": [0, -64], "size": [240, 240]},
+      "aspect": {"16:9": {"size": [200, 200], "at": [0, -52]}},
+      "enter": {"preset": "pop", "dur": 0.5, "delay": 0.1}
+    },
+    {
+      "id": "handle", "type": "title", "text": "{handle}",
+      "style": {"font": "SF Pro Display", "size": 72, "weight": 700, "color": "#FFFFFF", "align": "center", "tracking": -10},
+      "shrink": {"max_lines": 1, "min_size": 44},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 0.5], "at": [0, 70], "max_width": "84%"},
+      "aspect": {"16:9": {"font_size": 64, "at": [0, 80]}},
+      "enter": {"preset": "rise", "dur": 0.6, "delay": 0.28}
+    },
+    {
+      "id": "tagline", "type": "title", "text": "{tagline}",
+      "style": {"font": "SF Pro Text", "size": 26, "weight": 600, "color": "#A9ADB7", "uppercase": true, "tracking": 260, "align": "center"},
+      "layout": {"rel": "handle", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 30], "max_width": "84%"},
+      "enter": {"preset": "rise", "dur": 0.6, "delay": 0.42}
+    },
+    {
+      "id": "track", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "#FFFFFF@0.14"},
+      "layout": {"rel": "handle", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 112], "size": [440, 4]},
+      "enter": {"preset": "fade", "dur": 0.4, "delay": 0.5}
+    },
+    {
+      "id": "fill", "type": "shape",
+      "shape": {"kind": "rect", "radius": 2, "fill": "{accent}"},
+      "layout": {"rel": "track", "size": ["100%", "100%"]},
+      "pivot": [0, 0.5],
+      "keys": {"scale_x": [[0.5, 0], ["end", 100]]}
+    }
+  ]
+}

@@ -12,6 +12,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The cargo wrapper starts tests at below-normal priority, next to every other build on the
+/// PC. `RAZOR_TEST_NORMAL_PRIORITY=1` puts this test process back at normal priority, where
+/// Razor.exe runs, for measurements that should match the app.
+pub fn priority_like_the_app() -> bool {
+    if std::env::var_os("RAZOR_TEST_NORMAL_PRIORITY").is_none() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn SetPriorityClass(process: isize, class: u32) -> i32;
+        }
+        const NORMAL_PRIORITY_CLASS: u32 = 0x20;
+        unsafe { SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS) != 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Scratch output (frames saved for eyeballing), on F:.
 pub fn scratch() -> PathBuf {
     let d = PathBuf::from(r"F:\Space\Razor\TestMedia\runtime");

@@ -654,8 +654,10 @@ impl VideoDecoder {
                 best = Some(l);
             }
         } else {
-            // Container seeks take presentation timestamps (MOV shifts to decode time itself).
-            self.seek_ts(target, target)?;
+            // Container seeks compare against index timestamps, which run `index_lead` ahead of
+            // a keyframe's presentation time in B-frame MOV/MP4. Without the shift a target up to
+            // `index_lead` before a keyframe lands on that (later) keyframe.
+            self.seek_ts(target - self.index_lead, target - self.index_lead)?;
         }
         let mut retries = 0;
         let mut landed: Option<i64> = None;
@@ -684,7 +686,8 @@ impl VideoDecoder {
                     retries += 1;
                     landed = Some(d.ts);
                     let kf = self.keyframe_ts_before(d.ts).unwrap_or(d.ts);
-                    let max = kf.min(d.ts) - 1;
+                    // Below that keyframe's index timestamp, or the seek finds it again.
+                    let max = kf.min(d.ts) - self.index_lead - 1;
                     if self.seek_ts(target.min(max), max).is_ok() {
                         continue;
                     }
@@ -769,7 +772,8 @@ impl VideoDecoder {
     }
 
     fn keyframe_at(&mut self, target: i64) -> Result<VideoFrame> {
-        self.seek_ts(target, target)?;
+        // In index time (see `seek_pass`), so the keyframe is at or before the target.
+        self.seek_ts(target - self.index_lead, target - self.index_lead)?;
         // Send packets until the first frame comes out. Draining after the first packet gets
         // the keyframe out at once, even with frame threading.
         let mut sent = 0;

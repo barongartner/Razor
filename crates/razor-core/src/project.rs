@@ -28,6 +28,10 @@ pub struct ProjectSettings {
     /// Where proxies, analysis and render cache live for this project.
     pub cache_dir: String,
     pub default_sequence: SequenceSettings,
+    /// Per-media color overrides (HDR handling). Missing means defaults. Entries for removed
+    /// media are harmless: ids are never reused.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub media_color: std::collections::BTreeMap<MediaId, crate::color_mgmt::MediaColor>,
 }
 
 impl Default for ProjectSettings {
@@ -36,6 +40,7 @@ impl Default for ProjectSettings {
             proxy_mode: ProxyMode::Auto,
             cache_dir: r"F:\Space\Razor\Cache".into(),
             default_sequence: SequenceSettings::default(),
+            media_color: Default::default(),
         }
     }
 }
@@ -103,6 +108,10 @@ pub struct Project {
     pub title_styles: Vec<(String, TextStyle)>,
     #[serde(default)]
     pub subclips: Vec<Subclip>,
+    /// Motion graphics templates used in this project. Instances find their definition here,
+    /// so they keep working when the template library changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<crate::template::Template>,
 }
 
 impl Project {
@@ -121,6 +130,7 @@ impl Project {
             active_sequence: None,
             title_styles: Vec::new(),
             subclips: Vec::new(),
+            templates: Vec::new(),
         };
         let settings = p.settings.default_sequence.clone();
         let s = p.add_sequence("Sequence 1", settings);

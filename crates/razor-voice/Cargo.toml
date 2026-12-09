@@ -1,0 +1,11 @@
+[package]
+name = "razor-voice"
+edition.workspace = true
+version.workspace = true
+description = "Speech Generator: type a script, get a natural voiceover clip with word timings, spoken by Kokoro-82M on the render helper."
+
+[dependencies]
+razor-core = { path = "../razor-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

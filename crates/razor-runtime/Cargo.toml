@@ -5,8 +5,8 @@ version.workspace = true
 description = "Wires the real crates into the playback engine: decode pool, audio provider and output, probes, and the Runtime the app creates."
 
 [features]
-# GpuFrame: the FrameHandle wrapper for razor-gpu frames (pulls in wgpu).
-gpu = ["dep:razor-gpu"]
+# GpuCompositor (razor-render), GpuFrame and Runtime::with_gpu. Off: CPU fallback only.
+gpu = ["dep:razor-gpu", "dep:razor-render", "dep:razor-fx", "dep:razor-color"]
 
 [dependencies]
 razor-core = { path = "../razor-core" }
@@ -16,6 +16,9 @@ razor-audio = { path = "../razor-audio" }
 razor-interchange = { path = "../razor-interchange" }
 razor-import = { path = "../razor-import" }
 razor-gpu = { path = "../razor-gpu", optional = true }
+razor-render = { path = "../razor-render", optional = true }
+razor-fx = { path = "../razor-fx", optional = true }
+razor-color = { path = "../razor-color", optional = true }
 ffmpeg-next = "9.1"
 crossbeam-channel = "0.5"
 parking_lot = "0.13"
