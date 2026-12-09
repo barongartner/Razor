@@ -719,7 +719,7 @@ pub(crate) mod tests {
                 let speed = Speed { rate, maintain_pitch: true, ..Speed::default() };
                 let prov = VecProvider { data, channels: 1 };
                 let source = AudioSource::Media { media: MediaId(1), stream: 0 };
-                let reader = SourceReader { provider: &prov, source: &source, rate: 48000, channels: 1 };
+                let reader = SourceReader { provider: &prov, source: &source, rate: 48000, channels: 1, segment: None };
                 let duration = Time::from_secs(3.0 / rate);
                 let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration, rate: 48000, offset: 0.0 };
                 let mut seg = SegmentReader::new(&speed, 48000, 1, 1024);
