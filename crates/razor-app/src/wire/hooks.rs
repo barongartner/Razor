@@ -394,10 +394,11 @@ impl Analysis {
 
     /// What a fresh import gets: `JobQueue::submit_import`'s set, minus helper work when the
     /// helper is away.
-    pub fn on_import(&self, p: &Project, ids: &[MediaId]) -> usize {
+    /// Queue the analysis jobs for newly imported media. Runs off the UI thread (Wire's
+    /// on_import): submitting can check old outputs on disk under the queue's lock.
+    pub fn on_import_media(&self, media: &[razor_core::MediaItem]) -> usize {
         let mut n = 0;
-        for id in ids {
-            let Some(m) = p.media(*id) else { continue };
+        for m in media {
             if self.helper_up() {
                 n += self.queue.submit_import(m).len();
                 continue;

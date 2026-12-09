@@ -179,10 +179,14 @@ impl Wire {
     pub fn on_import(&self, p: &Project, ids: &[MediaId]) {
         self.visuals.sync(p, &self.cache);
         if let Some(a) = &self.analysis {
-            let n = a.on_import(p, ids);
-            if n > 0 {
-                eprintln!("Razor: queued {n} analysis jobs");
-            }
+            let a = a.clone();
+            let media: Vec<razor_core::MediaItem> = ids.iter().filter_map(|id| p.media(*id).cloned()).collect();
+            let _ = std::thread::Builder::new().name("razor-analysis-submit".into()).spawn(move || {
+                let n = a.on_import_media(&media);
+                if n > 0 {
+                    eprintln!("Razor: queued {n} analysis jobs");
+                }
+            });
         }
     }
 }
