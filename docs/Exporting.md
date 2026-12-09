@@ -17,7 +17,7 @@ Open the Export page with **Shift+6** or **Ctrl+M**. Presets are on the left, se
 | Social | Square 1080x1080 | Same settings, square. |
 | Social | 4:5 1080x1350 | Same settings, 4:5 for the Instagram feed. |
 | Master | ProRes 422 HQ master | MOV, ProRes 422 HQ, 10-bit, 24-bit PCM sound. For archiving or another editor. |
-| Master | H.265 high quality | MP4, HEVC Main 10, quality 18. Half the size of H.264 for the same look. |
+| Master | H.265 high quality | MP4, HEVC Main 10, quality 18. Smaller than H.264 at the same quality. |
 | Master | AV1 | MP4, AV1, 10-bit. Smallest file, slowest to make. |
 | Audio | Audio only WAV (24-bit) | The mix as a WAV. |
 | Audio | Audio only MP3 320k | The mix as an MP3. |
