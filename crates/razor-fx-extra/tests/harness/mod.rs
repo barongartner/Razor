@@ -399,6 +399,8 @@ pub struct Env {
     pub gens: Vec<Box<dyn GeneratorPass>>,
     by_kind: HashMap<&'static str, usize>,
     pub pool: TexturePool,
+    /// The picture rect passes get (`PassCtx::frame`); zero means the whole frame.
+    pub frame: [f32; 4],
 }
 
 impl Env {
@@ -412,7 +414,7 @@ impl Env {
                 by_kind.insert(*k, i);
             }
         }
-        Env { trans: razor_fx_extra::transitions(&gpu), gens: razor_fx_extra::generators(&gpu), gpu, passes, by_kind, pool: TexturePool::default() }
+        Env { trans: razor_fx_extra::transitions(&gpu), gens: razor_fx_extra::generators(&gpu), gpu, passes, by_kind, pool: TexturePool::default(), frame: [0.0; 4] }
     }
 
     pub fn upload(&self, img: &Img) -> Frame {
@@ -466,7 +468,7 @@ impl Env {
     fn ctx_run(&mut self, w: u32, h: u32, scale: f32, local: Time, f: impl FnOnce(&mut PassCtx)) {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         {
-            let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale, local, rate: Rate::FPS_30, pool: &mut self.pool };
+            let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale, local, rate: Rate::FPS_30, pool: &mut self.pool, frame: self.frame };
             f(&mut ctx);
         }
         self.gpu.queue.submit([enc.finish()]);

@@ -593,6 +593,9 @@ pub fn restore_live(s: &mut Sequence, base: &Sequence, items: &[ItemId]) {
         s.clone_from(base);
         return;
     }
+    // Ripples move sequence markers and captions too.
+    s.markers.clone_from(&base.markers);
+    s.captions.clone_from(&base.captions);
     let cur = s.video_tracks.iter_mut().chain(s.audio_tracks.iter_mut());
     let old = base.video_tracks.iter().chain(base.audio_tracks.iter());
     for (t, b) in cur.zip(old) {

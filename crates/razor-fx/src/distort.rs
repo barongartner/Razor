@@ -176,9 +176,10 @@ impl VideoPass for DistortFx {
                 self.draw_affine(ctx, input, output, a, crop, [p.b("flip_h"), p.b("flip_v")], (sx * fx).abs().min((sy * fy).abs()));
             }
             ids::MIRROR => {
+                let pic = ctx.picture();
                 let c = p.v2("center");
                 let a = p.f("angle").to_radians();
-                kit.draw(ctx.encoder, Prog::Mirror, output, input, input, Samp::Mirror, &[[c[0] * w, c[1] * h, a.cos(), a.sin()]]);
+                kit.draw(ctx.encoder, Prog::Mirror, output, input, input, Samp::Mirror, &[[pic[0] + c[0] * pic[2], pic[1] + c[1] * pic[3], a.cos(), a.sin()]]);
             }
             ids::LENS_DISTORTION => {
                 let amount = (p.f("curvature") / 100.0).clamp(-1.0, 1.0);
@@ -188,9 +189,10 @@ impl VideoPass for DistortFx {
                 }
                 let k = if amount > 0.0 { amount * 0.5 } else { amount * 0.3 };
                 let c = p.v2("center");
-                let hd = 0.5 * (w * w + h * h).sqrt();
+                let pic = ctx.picture();
+                let hd = 0.5 * (pic[2] * pic[2] + pic[3] * pic[3]).sqrt();
                 let fill = if p.b("fill") && k > 0.0 { 1.0 / (1.0 + k) } else { 1.0 };
-                kit.draw(ctx.encoder, Prog::Lens, output, input, input, Samp::Linear, &[[c[0] * w, c[1] * h, k, 1.0 / hd], [fill, 0.0, 0.0, 0.0]]);
+                kit.draw(ctx.encoder, Prog::Lens, output, input, input, Samp::Linear, &[[pic[0] + c[0] * pic[2], pic[1] + c[1] * pic[3], k, 1.0 / hd], [fill, 0.0, 0.0, 0.0]]);
             }
             ids::STABILIZE => {
                 // Media time when the compositor provides it, else item-local time (right for

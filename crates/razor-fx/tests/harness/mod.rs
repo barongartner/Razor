@@ -332,7 +332,7 @@ impl Env {
     fn ctx_run(&mut self, w: u32, h: u32, scale: f32, local: Time, f: impl FnOnce(&mut PassCtx)) {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         {
-            let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale, local, rate: Rate::FPS_30, pool: &mut self.pool };
+            let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale, local, rate: Rate::FPS_30, pool: &mut self.pool, frame: [0.0; 4] };
             f(&mut ctx);
         }
         self.gpu.queue.submit([enc.finish()]);
@@ -388,7 +388,7 @@ impl Env {
                 let t = self.timer.as_ref().unwrap();
                 enc.write_timestamp(&t.set, 0);
                 {
-                    let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                    let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: w, height: h, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool, frame: [0.0; 4] };
                     f(&mut ctx);
                 }
                 let t = self.timer.as_ref().unwrap();
@@ -424,7 +424,7 @@ impl Env {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         if razor_fx::profile::start(&self.gpu) {
             {
-                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: input.width, height: input.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: input.width, height: input.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool, frame: [0.0; 4] };
                 passes[i].apply(&mut ctx, e, input, &out).unwrap();
             }
             razor_fx::profile::resolve(&self.gpu, &mut enc);
@@ -443,7 +443,7 @@ impl Env {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         if razor_fx::profile::start(&self.gpu) {
             {
-                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: from.width, height: from.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool };
+                let mut ctx = PassCtx { gpu: &self.gpu, encoder: &mut enc, width: from.width, height: from.height, scale: 1.0, local: Time::ZERO, rate: Rate::FPS_30, pool: &mut self.pool, frame: [0.0; 4] };
                 pass.apply(&mut ctx, kind, &params, 0.5, Some(from), Some(to), &out).unwrap();
             }
             razor_fx::profile::resolve(&self.gpu, &mut enc);

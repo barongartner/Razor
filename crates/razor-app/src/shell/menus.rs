@@ -52,6 +52,9 @@ pub enum MenuCmd {
     Creative(crate::creative::MenuAction),
     /// Version history, workspaces, ducking, recording (`crate::gaps`).
     Gap(crate::gaps::Cmd),
+    /// Add an effect (registry id) to the selected clips of its kind, or the clip under the
+    /// playhead, then bring a panel forward to adjust it.
+    AddEffect { kind: &'static str, panel: &'static str },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -373,7 +376,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
         }
         "Titles" => {
             b.act_l(Action::AddTitle, "New Title", true);
-            b.todo("Templates...");
+            b.cmd("Templates...", MenuCmd::ShowPanel(crate::creative::TEMPLATES.into()), true);
             b.sub("Shapes", |b| {
                 b.cmd("Rectangle", MenuCmd::AddShape(ShapeChoice::Rectangle), true);
                 b.cmd("Ellipse", MenuCmd::AddShape(ShapeChoice::Ellipse), true);
@@ -396,7 +399,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.todo("Auto Color");
             b.todo("Match Color...");
-            b.todo("Apply LUT...");
+            b.cmd("Apply LUT...", MenuCmd::AddEffect { kind: "razor.color.lut", panel: pages::COLOR }, !busy);
         }
         "Audio" => {
             b.act_l(Action::PageAudio, "Audio Page", st.page != Page::Audio);
@@ -404,7 +407,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.todo("Normalize...");
             b.cmd("Auto Duck...", MenuCmd::Gap(crate::gaps::Cmd::AutoDuck), !busy);
-            b.todo("Enhance Speech");
+            b.cmd("Enhance Speech", MenuCmd::AddEffect { kind: "razor.audio.enhance_speech", panel: pages::INSPECTOR }, !busy);
             b.sep();
             b.act_l(Action::DefaultAudioTransition, "Apply Audio Transition", true);
             b.cmd("Record Voiceover...", MenuCmd::Gap(crate::gaps::Cmd::RecordVoiceover), !busy);
@@ -911,6 +914,30 @@ mod tests {
         let panels = vec![("Timeline".to_string(), true)];
         for m in MENUS {
             assert!(!build(m, &cx, &km, &st(&panels)).is_empty(), "{m} is empty");
+        }
+    }
+
+    /// Merged branches each added menu entries; none may show up twice in one menu.
+    #[test]
+    fn no_menu_lists_an_item_twice() {
+        fn walk(path: &str, nodes: &[Node]) {
+            let mut seen = std::collections::HashSet::new();
+            for n in nodes {
+                match n {
+                    Node::Item(i) => assert!(seen.insert(i.label.clone()), "{path} lists \"{}\" twice", i.label),
+                    Node::Sub { label, kids } => {
+                        assert!(seen.insert(label.clone()), "{path} lists \"{label}\" twice");
+                        walk(&format!("{path} > {label}"), kids);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let cx = AppCtx::new(Project::new("t"));
+        let km = Keymap::default();
+        let panels: Vec<(String, bool)> = crate::panels::all().iter().map(|p| (p.title().to_string(), false)).collect();
+        for m in MENUS {
+            walk(m, &build(m, &cx, &km, &st(&panels)));
         }
     }
 

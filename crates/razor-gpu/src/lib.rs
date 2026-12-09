@@ -123,6 +123,19 @@ pub struct PassCtx<'a> {
     pub rate: Rate,
     /// Scratch textures for multi-pass effects.
     pub pool: &'a mut TexturePool,
+    /// The item's picture inside the frame in pixels (x, y, w, h): where a clip's own pixels
+    /// sit when it is letterboxed or pillarboxed on the canvas (a landscape clip on a vertical
+    /// sequence). Effects placed by normalized position (a flare's light, a zoom center) use it
+    /// so they land on the picture, not in the bars. Zero width or height: the whole frame.
+    pub frame: [f32; 4],
+}
+
+impl PassCtx<'_> {
+    /// `frame`, or the whole output when unset.
+    pub fn picture(&self) -> [f32; 4] {
+        let [x, y, w, h] = self.frame;
+        if w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite() { [x, y, w, h] } else { [0.0, 0.0, self.width as f32, self.height as f32] }
+    }
 }
 
 pub trait VideoPass: Send + Sync {

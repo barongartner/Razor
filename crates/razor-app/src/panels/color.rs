@@ -58,6 +58,11 @@ fn param_of<'a>(e: &'a EffectInstance, pd: &registry::ParamDescriptor, fallback:
     }
 }
 
+/// Effects whose params come from measuring a frame (razor_color::auto_params and
+/// match_params). Nothing in the app measures one yet, so adding them gives an identity grade:
+/// shown disabled rather than faked.
+const MEASURED: [&str; 2] = ["razor.color.auto", "razor.color.match"];
+
 /// "Add <effect>" buttons for color effects with `hint` params that aren't on the clip yet.
 fn add_buttons(ui: &mut Ui, item: &Item, want: impl Fn(&EffectDescriptor) -> bool, out: &mut Vec<(ItemId, &'static str)>) {
     let missing: Vec<&'static EffectDescriptor> = color_effects().filter(|d| want(d) && item.effect(d.id).is_none()).collect();
@@ -66,6 +71,10 @@ fn add_buttons(ui: &mut Ui, item: &Item, want: impl Fn(&EffectDescriptor) -> boo
     }
     ui.horizontal_wrapped(|ui| {
         for d in missing {
+            if MEASURED.contains(&d.id) {
+                ui.add_enabled(false, egui::Button::new(format!("+ {}", d.name))).on_disabled_hover_text("Needs a frame measured to set it up; not built yet (the effect alone at its defaults changes nothing)");
+                continue;
+            }
             if style::button(ui, &format!("+ {}", d.name)).on_hover_text(d.description).clicked() {
                 out.push((item.id, d.id));
             }

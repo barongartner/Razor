@@ -608,6 +608,25 @@ mod tests {
         assert_eq!(km.lookup(Key::F9, None, none), Some(Action::SmartInsert));
     }
 
+    /// Every default key runs exactly one action, and none of them is one the app reads
+    /// directly (F1 opens Help search, Escape cancels, bare 1 to 9 cut multicam angles).
+    #[test]
+    fn every_default_key_has_one_action() {
+        let km = Keymap::premiere();
+        let mut owner: BTreeMap<KeyCombo, Action> = BTreeMap::new();
+        for (a, combos) in &km.bindings {
+            for c in combos {
+                if let Some(other) = owner.insert(*c, *a) {
+                    panic!("{} is bound to both {other:?} and {a:?}", c.label());
+                }
+            }
+        }
+        let reserved = [Key::F1, Key::Escape, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        for k in reserved {
+            assert!(km.users_of(KeyCombo::new(k)).is_empty(), "{} is read by the app directly", key_label(k));
+        }
+    }
+
     #[test]
     fn command_ids_are_unique_and_import() {
         let mut seen = std::collections::HashSet::new();

@@ -62,6 +62,7 @@ impl RazorApp {
             MenuCmd::ToggleFrameTimes => self.show_frame_times = !self.show_frame_times,
             MenuCmd::Dialog(o) => crate::dialogs::request(ctx, o),
             MenuCmd::Gap(c) => crate::gaps::menu(self, ctx, c),
+            MenuCmd::AddEffect { kind, panel } => self.add_effect_to_clips(kind, panel),
             MenuCmd::UserGuide => match user_guide() {
                 Some(p) => {
                     if let Err(e) = open_file(&p) {
@@ -72,6 +73,36 @@ impl RazorApp {
             },
             // The rest run in `actions::menu_cmd`.
             _ => {}
+        }
+    }
+
+    /// Add `kind` to every selected clip on a track of its kind (video effects on video tracks,
+    /// audio on audio), else to the clip under the playhead on the first targeted track, as one
+    /// undo step, select them and show `panel`.
+    fn add_effect_to_clips(&mut self, kind: &'static str, panel: &str) {
+        let Some(d) = registry::get(kind) else { return };
+        let tk = if d.kind == registry::EffectKind::Audio { TrackKind::Audio } else { TrackKind::Video };
+        let seq = self.cx.seq;
+        let s = self.cx.sequence();
+        let on_kind = |id: &ItemId| s.track_of(*id).map(|t| t.kind == tk).unwrap_or(false);
+        let mut items: Vec<ItemId> = self.cx.selection.items.iter().copied().filter(on_kind).collect();
+        if items.is_empty() {
+            let ph = self.cx.playhead;
+            let mut tracks = crate::timeline::edit::targeted(&self.cx, tk);
+            tracks.extend(s.tracks().filter(|t| t.kind == tk).map(|t| t.id));
+            items.extend(tracks.iter().filter_map(|t| s.track(*t)).find_map(|t| t.item_at(ph).map(|i| t.items[i].id)));
+        }
+        if items.is_empty() {
+            let what = if tk == TrackKind::Audio { "an audio" } else { "a video" };
+            self.status.set(format!("Select {what} clip (or park the playhead over one) for {}", d.name));
+            return;
+        }
+        let n = items.len();
+        let list = items.clone();
+        if self.cx.edit(&format!("Add {}", d.name), |p| list.iter().try_for_each(|i| p.add_effect(seq, *i, kind, None).map(|_| ()))).is_some() {
+            self.cx.selection.items = items;
+            self.show_panel(panel);
+            self.status.set(format!("{} added to {n} clip{}", d.name, if n == 1 { "" } else { "s" }));
         }
     }
 

@@ -266,7 +266,8 @@ impl VideoPass for BlurFx {
                 let spin = p.s("type") == "spin";
                 let amount = p.f("amount").max(0.0);
                 let c = p.v2("center");
-                let cpx = [c[0] * w, c[1] * h];
+                let pic = ctx.picture();
+                let cpx = [pic[0] + c[0] * pic[2], pic[1] + c[1] * pic[3]];
                 let far = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]]
                     .iter()
                     .map(|q: &[f32; 2]| ((q[0] - cpx[0]).powi(2) + (q[1] - cpx[1]).powi(2)).sqrt())
