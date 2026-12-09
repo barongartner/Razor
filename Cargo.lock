@@ -3044,8 +3044,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "png",
+ "pollster",
  "razor-core",
  "razor-gpu",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 
