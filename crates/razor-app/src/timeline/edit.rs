@@ -207,7 +207,10 @@ pub fn ripple_trim_to_playhead(cx: &mut AppCtx, next: bool) {
 }
 
 /// , and . : the source monitor's clip, in to out, into the targeted tracks at the sequence in
-/// mark (or the playhead). The playhead moves to the end of the new clip.
+/// mark (or the playhead). Three-point editing: with both sequence marks set, their length wins
+/// (a source out is ignored, as in Premiere's "ignore source out" four-point choice, and a source
+/// with only an out is backtimed from it); with only a sequence out, the clip is backtimed to end
+/// there. The playhead moves to the end of the new clip.
 pub fn edit_source(cx: &mut AppCtx, overwrite: bool) {
     let Some((media, sin, sout)) = cx.source else {
         cx.status("Open a clip in the Source monitor first");
@@ -215,18 +218,38 @@ pub fn edit_source(cx: &mut AppCtx, overwrite: bool) {
     };
     let Some(m) = cx.project.media(media) else { return };
     let still = m.info.duration >= Time::MAX;
-    let start = sin.unwrap_or(Time::ZERO);
-    let end = match sout {
-        Some(o) => o,
-        None if still => start + cx.project.default_still_duration(),
-        None => m.info.duration,
+    let (seq_in, seq_out) = (cx.sequence().mark_in, cx.sequence().mark_out);
+    let seq_len = match (seq_in, seq_out) {
+        (Some(i), Some(o)) if o > i => Some(o - i),
+        _ => None,
+    };
+    let (start, end) = match (sin, sout, seq_len) {
+        (None, Some(o), Some(d)) => ((o - d).max(Time::ZERO), o),
+        (_, _, Some(d)) => {
+            let st = sin.unwrap_or(Time::ZERO);
+            let end = if still { st + d } else { (st + d).min(m.info.duration) };
+            (st, end)
+        }
+        _ => {
+            let st = sin.unwrap_or(Time::ZERO);
+            let end = match sout {
+                Some(o) => o,
+                None if still => st + cx.project.default_still_duration(),
+                None => m.info.duration,
+            };
+            (st, end)
+        }
     };
     if end <= start {
         cx.status("Source out is before its in");
         return;
     }
     let seq = cx.seq;
-    let at = cx.sequence().mark_in.unwrap_or(cx.playhead);
+    let at = match (seq_in, seq_out) {
+        (Some(i), _) => i,
+        (None, Some(o)) => (o - (end - start)).max(Time::ZERO),
+        (None, None) => cx.playhead,
+    };
     let v = targeted(cx, TrackKind::Video).first().copied();
     let a = targeted(cx, TrackKind::Audio).first().copied();
     let mode = if overwrite { PlaceMode::Overwrite } else { PlaceMode::Insert };
@@ -645,6 +668,37 @@ mod tests {
         assert_eq!(c.sequence().duration(), s(12.0));
         // Linked pair inserted on V1 and A1.
         assert_eq!(c.selection.items.len(), 2);
+    }
+
+    #[test]
+    fn three_point_edits_follow_sequence_marks() {
+        // Sequence in and out, source in only: the clip fills the marked range.
+        let (mut c, _, m) = cx();
+        let seq = c.seq;
+        c.project.set_marks(seq, Some(s(2.0)), Some(s(3.5))).unwrap();
+        c.source = Some((m, Some(s(20.0)), None));
+        edit_source(&mut c, true);
+        let it = c.sequence().video_tracks[0].items.iter().find(|i| i.start == s(2.0)).unwrap();
+        assert_eq!((it.duration, it.source_in()), (s(1.5), Some(s(20.0))));
+        assert_eq!(c.playhead, s(3.5));
+        // Four marks: the sequence range wins over the source out.
+        let (mut c, _, m) = cx();
+        c.project.set_marks(seq, Some(s(2.0)), Some(s(3.0))).unwrap();
+        c.source = Some((m, Some(s(20.0)), Some(s(25.0))));
+        edit_source(&mut c, true);
+        assert_eq!(c.sequence().video_tracks[0].items.iter().find(|i| i.start == s(2.0)).unwrap().duration, s(1.0));
+        // Source out only with sequence marks: backtimed from the source out.
+        let (mut c, _, m) = cx();
+        c.project.set_marks(seq, Some(s(2.0)), Some(s(3.0))).unwrap();
+        c.source = Some((m, None, Some(s(25.0))));
+        edit_source(&mut c, true);
+        assert_eq!(c.sequence().video_tracks[0].items.iter().find(|i| i.start == s(2.0)).unwrap().source_in(), Some(s(24.0)));
+        // Sequence out only: the clip ends at it.
+        let (mut c, _, m) = cx();
+        c.project.set_marks(seq, None, Some(s(8.0))).unwrap();
+        c.source = Some((m, Some(s(20.0)), Some(s(22.0))));
+        edit_source(&mut c, true);
+        assert!(c.sequence().video_tracks[0].items.iter().any(|i| i.start == s(6.0) && i.end() == s(8.0)));
     }
 
     #[test]
