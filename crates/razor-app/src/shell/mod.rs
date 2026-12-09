@@ -6,6 +6,7 @@ pub mod demo;
 pub mod dock;
 pub mod import;
 pub mod keymap;
+pub mod menu_run;
 pub mod menus;
 pub mod pages;
 pub mod paths;

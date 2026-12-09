@@ -12,7 +12,7 @@ use crate::shell::menus::{self, MenuState};
 use crate::shell::pages::{self, Page};
 use crate::shell::project_io::{IoEvent, Pick, ProjectIo, Settings};
 use crate::shell::shot::{Shooter, ShotPlan, Stats};
-use crate::shell::status::{self, StatusInfo, StatusLine};
+use crate::shell::status::{self, SaveState, StatusInfo, StatusLine};
 use crate::theme;
 use crate::timeline::script::{Script, ScriptKind};
 use crate::timeline::visuals::{ClipVisuals, NoVisuals};
@@ -68,6 +68,8 @@ pub struct RazorApp {
     pub gpu: String,
     pub fonts: theme::FontReport,
     frame_ms: f32,
+    /// View > Developer > Show Frame Times: UI and timeline frame times in the status bar.
+    pub show_frame_times: bool,
     title_shown: String,
     settings_dirty: bool,
     fullscreen: bool,
@@ -149,6 +151,7 @@ impl RazorApp {
             gpu,
             fonts,
             frame_ms: 0.0,
+            show_frame_times: std::env::var("RAZOR_FRAME_TIMES").is_ok_and(|v| v != "0" && !v.is_empty()),
             title_shown: String::new(),
             settings_dirty: false,
             fullscreen: false,
@@ -173,6 +176,12 @@ impl RazorApp {
         if let Some(plan) = shot {
             app.script = crate::wire::script::Script::from_env();
             app.setup_shot(&plan);
+            if let Some(q) = &plan.search {
+                menus::set_search(&cc.egui_ctx, q);
+                menus::request_open(&cc.egui_ctx, "Help");
+            } else if let Some(m) = &plan.menu {
+                menus::request_open(&cc.egui_ctx, m);
+            }
             app.shooter = Some(Shooter::new(plan));
         }
         app
@@ -960,14 +969,21 @@ impl eframe::App for RazorApp {
         self.advance_playback(&ctx);
 
         // Menu bar.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
+            menus::request_open(&ctx, "Help");
+        }
         let mut menu_cmds = Vec::new();
         egui::Panel::top("razor-menu")
             .exact_size(28.0)
-            .frame(Frame::new().fill(theme::BG0).inner_margin(Margin::symmetric(6, 0)))
+            .frame(Frame::new().fill(theme::BG0).inner_margin(Margin::symmetric(4, 0)))
             .show(ui, |ui| {
                 let rect = ui.max_rect();
+                menus::title(ui, rect, &self.cx);
                 ui.horizontal_centered(|ui| {
-                    let names = self.panel_names();
+                    let names: Vec<(String, bool)> = self.panel_names().into_iter().map(|n| {
+                        let open = self.docks.get(&self.page).is_some_and(|d| d.find_tab(&n).is_some());
+                        (n, open)
+                    }).collect();
                     let st = MenuState {
                         recent: &self.settings.recent,
                         panels: &names,
@@ -976,25 +992,27 @@ impl eframe::App for RazorApp {
                         linked: self.timeline.linked_selection,
                         safe_margins: self.program.safe_margins,
                         loop_playback: self.cx.loop_playback,
+                        fullscreen: self.fullscreen,
+                        frame_times: self.show_frame_times,
                     };
-                    menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st);
+                    menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st, rect.bottom());
                 });
-                menus::title(ui, rect, &self.cx);
             });
 
         // Status and page bar.
         let mut page_pick = None;
         egui::Panel::bottom("razor-status").exact_size(30.0).frame(Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let saved = if self.io.busy() {
-                "Saving...".to_string()
+            let save = if self.io.busy() {
+                SaveState::Saving
             } else if self.cx.dirty() {
-                "Unsaved changes".to_string()
+                SaveState::Unsaved
             } else if self.cx.project_path.is_some() {
-                "Saved".to_string()
+                SaveState::Saved
             } else {
-                "Not saved yet".to_string()
+                SaveState::NeverSaved
             };
-            let info = StatusInfo { page: self.page, frame_ms: self.frame_ms, timeline_ms: self.timeline.last_ms, gpu: &self.gpu, saved: &saved, busy: self.importer.busy() || self.io.busy() };
+            let dev = self.show_frame_times.then_some((self.frame_ms, self.timeline.last_ms, self.gpu.as_str()));
+            let info = StatusInfo { page: self.page, save, busy: self.importer.busy() || self.io.busy(), dev };
             page_pick = status::bar(ui, &self.status, &info);
         });
         if let Some(p) = page_pick {

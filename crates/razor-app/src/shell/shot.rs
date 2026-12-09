@@ -6,7 +6,8 @@
 //!   `RAZOR_SHOT_DEMO=<cuts>` (build the demo edit), `RAZOR_SHOT_PLAYHEAD=<secs>`,
 //!   `RAZOR_SHOT_PPS=<pixels per second>`, `RAZOR_SHOT_SELECT=1` (select the clip under the
 //!   playhead), `RAZOR_SHOT_SAFE=1`, `RAZOR_SHOT_DRAG=move|trim` (freeze a drag mid-way),
-//!   `RAZOR_SHOT_TOOL=<tool name>`.
+//!   `RAZOR_SHOT_TOOL=<tool name>`, `RAZOR_SHOT_MENU=<File|Edit|...|Help>` (open that menu),
+//!   `RAZOR_SHOT_SEARCH=<text>` (type into Help search; opens Help).
 //! - `RAZOR_BENCH=<frames per phase>` runs scripted zoom sweeps, a clip drag and a live trim,
 //!   then writes frame times next to the screenshot path (or `RAZOR_BENCH_OUT`).
 
@@ -27,6 +28,8 @@ pub struct ShotPlan {
     pub safe: bool,
     pub drag: Option<String>,
     pub tool: Option<String>,
+    pub menu: Option<String>,
+    pub search: Option<String>,
     pub bench: Option<u32>,
     pub bench_out: Option<PathBuf>,
 }
@@ -53,6 +56,8 @@ impl ShotPlan {
             safe: env("RAZOR_SHOT_SAFE").is_some(),
             drag: env("RAZOR_SHOT_DRAG"),
             tool: env("RAZOR_SHOT_TOOL"),
+            menu: env("RAZOR_SHOT_MENU"),
+            search: env("RAZOR_SHOT_SEARCH"),
             bench,
             bench_out: env("RAZOR_BENCH_OUT").map(PathBuf::from),
         })

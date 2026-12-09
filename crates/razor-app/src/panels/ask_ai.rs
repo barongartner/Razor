@@ -1,12 +1,13 @@
-//! Ask AI: the chat with Claude. Streams the reply as it arrives, lists each tool call on one
-//! line (click to see the arguments and result), Enter sends and Shift+Enter makes a new
-//! line, Stop kills the run (its edits roll back), and "Undo AI turn" takes back the last
-//! turn's edits as one step. The runner itself is razor-ai behind the `AiChat` hook.
+//! Ask AI: Razor's built-in assistant (Claude underneath; the panel speaks as Razor). Streams
+//! the reply as it arrives, lists each tool call on one line (click to see the arguments and
+//! result), Enter sends and Shift+Enter makes a new line, Stop kills the run (its edits roll
+//! back), and "Undo AI Edit" takes back the last reply's edits as one step. The runner itself is razor-ai behind the `AiChat` hook.
 
 use super::hooks::{AI_UNDO_PREFIX, AiEvent};
 use super::style::{self, Icon};
 use crate::ctx::AppCtx;
 use crate::panel::Panel;
+use crate::theme;
 use eframe::egui::{self, Color32, Id, Rect, Sense, Ui, pos2, vec2};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,32 +75,54 @@ impl Panel for AskAi {
         let mut undo = false;
         let mut new_session = false;
 
-        // Header: model, session, state.
+        // Header: the spark, the name, a calm state, and the chat controls. The model and
+        // the conversation live in the settings popover, out of the way.
+        let state = assistant_state(connected, running, &self.entries);
         style::toolbar(ui, |ui| {
-            let (dot, state) = match (&cx.panels.hooks.ai, running) {
-                (None, _) => (style::dim(ui), "not connected".to_string()),
-                (Some(_), true) => (style::ACCENT, "working".to_string()),
-                (Some(_), false) => (style::GOOD, "ready".to_string()),
+            let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            paint_spark(ui, r, theme::AI);
+            ui.label(egui::RichText::new("Ask AI").font(theme::semibold(12.5)).color(theme::TEXT));
+            ui.add_space(4.0);
+            let (dot, text) = match &state {
+                State::Ready => (theme::alpha(theme::OK, 0.85), "Ready".to_string()),
+                State::Thinking => (theme::AI, "Thinking...".to_string()),
+                State::Offline(why) => (theme::DANGER, format!("Can't reach the assistant: {why}")),
             };
-            let (r, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 4.0, dot);
-            if let Some(ai) = &cx.panels.hooks.ai {
-                ui.label(egui::RichText::new(ai.model()).font(style::small()).strong());
-                let sess = ai.session().map(|s| format!("session {}", &s[..s.len().min(8)])).unwrap_or_else(|| "new session".into());
-                ui.label(egui::RichText::new(format!("{sess}  -  {state}")).font(style::small()).color(style::dim(ui)));
-            } else {
-                ui.label(egui::RichText::new("Claude  -  not connected").font(style::small()).color(style::dim(ui)));
-            }
+            let (r, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 3.0, dot);
+            ui.add(egui::Label::new(egui::RichText::new(text).font(style::small()).color(theme::TEXT_FAINT)).truncate().wrap_mode(egui::TextWrapMode::Truncate)).on_hover_text(match &state {
+                State::Offline(why) => why.clone(),
+                _ => String::new(),
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let resp = style::tinted_icon_button(ui, Icon::Gear, theme::TEXT_DIM, "Assistant settings");
+                egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    ui.set_min_width(220.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(egui::RichText::new("Assistant").font(theme::semibold(12.0)).color(theme::TEXT));
+                    egui::Grid::new("ai_settings").num_columns(2).striped(false).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Model").font(style::small()).color(theme::TEXT_FAINT));
+                        let model = cx.panels.hooks.ai.as_ref().map(|a| pretty_model(a.model())).unwrap_or_else(|| "Not available".into());
+                        ui.label(egui::RichText::new(model).font(style::small()).color(theme::TEXT));
+                        ui.end_row();
+                        ui.label(egui::RichText::new("Conversation").font(style::small()).color(theme::TEXT_FAINT));
+                        let conv = match cx.panels.hooks.ai.as_ref().and_then(|a| a.session()) {
+                            Some(s) => format!("#{}", &s[..s.len().min(8)]),
+                            None => "New".into(),
+                        };
+                        ui.label(egui::RichText::new(conv).font(style::small()).color(theme::TEXT));
+                        ui.end_row();
+                    });
+                });
                 ui.add_enabled_ui(connected && !running, |ui| {
-                    if style::button(ui, "New Chat").on_hover_text("Start a fresh Claude session for this project").clicked() {
+                    if style::button(ui, "New Chat").on_hover_text("Start a fresh conversation for this project").clicked() {
                         new_session = true;
                     }
                 });
                 let ok = can_undo_ai(cx) && !running;
                 ui.add_enabled_ui(ok, |ui| {
-                    let tip = if ok { "Take back everything Claude did in its last turn" } else { "The newest undo step isn't Claude's" };
-                    if style::button(ui, "Undo AI Turn").on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                    let tip = if ok { "Take back every edit from the assistant's last reply" } else { "The newest undo step isn't from Ask AI" };
+                    if style::button(ui, "Undo AI Edit").on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                         undo = true;
                     }
                 });
@@ -113,9 +136,9 @@ impl Panel for AskAi {
             ui.spacing_mut().item_spacing.y = 6.0;
             if self.entries.is_empty() {
                 let msg = if connected {
-                    "Ask Claude to edit: \"cut the dead air\", \"make a 30 second vertical reel from the best bits\", \"add captions\", \"duck the music when I'm talking\"."
+                    "Describe an edit and Ask AI makes it on your timeline: \"cut the dead air\", \"make a 30 second vertical reel from the best bits\", \"add captions\", \"duck the music when I'm talking\"."
                 } else {
-                    "The Claude runner isn't hooked up in this build."
+                    "Ask AI isn't available right now. Your edits and project are unaffected."
                 };
                 ui.label(egui::RichText::new(msg).font(style::small()).color(style::dim(ui)));
             }
@@ -124,9 +147,9 @@ impl Panel for AskAi {
                 match e {
                     Entry::User(t) => {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                            egui::Frame::new().fill(style::ACCENT.gamma_multiply(0.35)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+                            egui::Frame::new().fill(theme::BG4).corner_radius(8).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                                 ui.set_max_width(w * 0.8);
-                                ui.label(egui::RichText::new(t.as_str()).font(style::body()).color(Color32::WHITE));
+                                ui.label(egui::RichText::new(t.as_str()).font(style::body()).color(theme::TEXT));
                             });
                         });
                     }
@@ -174,7 +197,7 @@ impl Panel for AskAi {
             if running {
                 let t = ui.input(|i| i.time);
                 let dots = ".".repeat(1 + (t * 3.0) as usize % 3);
-                ui.label(egui::RichText::new(format!("Claude is working{dots}")).font(style::small()).color(style::dim(ui)));
+                ui.label(egui::RichText::new(format!("Thinking{dots}")).font(style::small()).color(theme::AI));
             }
         });
 
@@ -186,7 +209,7 @@ impl Panel for AskAi {
             let enter = has_focus && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             let te = egui::TextEdit::multiline(&mut self.input)
                 .id(id)
-                .hint_text(if connected { "Ask Claude to edit the timeline (Enter sends, Shift+Enter for a new line)" } else { "Claude not connected" })
+                .hint_text(if connected { "Describe an edit (Enter sends, Shift+Enter for a new line)" } else { "Ask AI isn't available" })
                 .font(style::body())
                 .desired_rows(2)
                 .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
@@ -208,7 +231,7 @@ impl Panel for AskAi {
                     }
                 } else {
                     ui.add_enabled_ui(connected && !self.input.trim().is_empty(), |ui| {
-                        if style::tinted_icon_button(ui, Icon::Send, style::ACCENT, "Send (Enter)").clicked() {
+                        if style::tinted_icon_button(ui, Icon::Send, theme::AI, "Send (Enter)").clicked() {
                             send = Some(std::mem::take(&mut self.input).trim().to_string());
                         }
                     });
@@ -235,6 +258,84 @@ impl Panel for AskAi {
             if cx.history.undo(&mut cx.project) {
                 self.entries.push(Entry::Note(format!("Undid \"{label}\".")));
             }
+        }
+    }
+}
+
+enum State {
+    Ready,
+    Thinking,
+    Offline(String),
+}
+
+/// What the header says: Thinking while a reply runs; Offline when there's no assistant or the
+/// last reply failed to reach it; Ready otherwise.
+fn assistant_state(connected: bool, running: bool, entries: &[Entry]) -> State {
+    if !connected {
+        return State::Offline("it isn't set up on this PC".into());
+    }
+    if running {
+        return State::Thinking;
+    }
+    if let Some(Entry::Error(e)) = entries.last() {
+        if !e.starts_with("Stopped") {
+            let one = e.lines().next().unwrap_or("").trim();
+            let mut why: String = one.chars().take(80).collect();
+            if one.chars().count() > 80 {
+                why.push_str("...");
+            }
+            return State::Offline(why);
+        }
+    }
+    State::Ready
+}
+
+/// "claude-opus-5-5" reads as "Opus 5.5"; anything else shows as given.
+fn pretty_model(m: &str) -> String {
+    let rest = m.strip_prefix("claude-").unwrap_or(m);
+    let mut parts = rest.split('-');
+    let Some(family) = parts.next().filter(|f| !f.is_empty()) else { return m.to_string() };
+    let nums: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
+    if nums.is_empty() || m == "claude" {
+        return if m == "claude" { "Default".into() } else { m.to_string() };
+    }
+    let mut f = family.to_string();
+    if let Some(c) = f.get_mut(0..1) {
+        c.make_ascii_uppercase();
+    }
+    format!("{f} {}", nums.join("."))
+}
+
+/// The `ai-spark` glyph from the icon atlas, tinted (Design.md: Ask AI spark in periwinkle).
+fn paint_spark(ui: &Ui, rect: Rect, color: Color32) {
+    let id = Id::unique("razor-ai-spark");
+    let tex: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(id));
+    let tex = tex.or_else(|| {
+        let png = include_bytes!("../../../../assets/icons/atlas@2x.png");
+        let json = include_str!("../../../../assets/icons/atlas.json");
+        let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let r = v.get("icons")?.get("ai-spark")?.as_array()?;
+        let f = |i: usize| r.get(i).and_then(|x| x.as_u64()).unwrap_or(0) as u32 * 2;
+        let sub = image::imageops::crop_imm(&img, f(0), f(1), f(2), f(3)).to_image();
+        let c = egui::ColorImage::from_rgba_unmultiplied([sub.width() as usize, sub.height() as usize], sub.as_raw());
+        let t = ui.ctx().load_texture("razor-ai-spark", c, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, t.clone()));
+        Some(t)
+    });
+    let ppp = ui.ctx().pixels_per_point();
+    let min = rect.center() - vec2(8.0, 8.0);
+    let min = pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp);
+    let r = Rect::from_min_size(min, vec2(16.0, 16.0));
+    match tex {
+        Some(t) => {
+            ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), color);
+        }
+        None => {
+            // A four-point star if the atlas didn't load.
+            let c = r.center();
+            let pts = vec![c + vec2(0.0, -7.0), c + vec2(1.8, -1.8), c + vec2(7.0, 0.0), c + vec2(1.8, 1.8), c + vec2(0.0, 7.0), c + vec2(-1.8, 1.8), c + vec2(-7.0, 0.0), c + vec2(-1.8, -1.8)];
+            ui.painter().add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
         }
     }
 }
@@ -272,5 +373,21 @@ mod tests {
         assert!(can_undo_ai(&cx));
         cx.edit("Track volume", |p| p.set_master_volume(seq, -4.0));
         assert!(!can_undo_ai(&cx), "a hand edit sits on top");
+    }
+
+    #[test]
+    fn model_names_read_as_products() {
+        assert_eq!(pretty_model("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(pretty_model("claude-sonnet-4-5"), "Sonnet 4.5");
+        assert_eq!(pretty_model("claude"), "Default");
+        assert_eq!(pretty_model("something-else"), "something-else");
+    }
+
+    #[test]
+    fn header_states() {
+        assert!(matches!(assistant_state(false, false, &[]), State::Offline(_)));
+        assert!(matches!(assistant_state(true, true, &[]), State::Thinking));
+        assert!(matches!(assistant_state(true, false, &[Entry::Error("claude: not logged in".into())]), State::Offline(w) if w.contains("not logged in")));
+        assert!(matches!(assistant_state(true, false, &[Entry::Error("Stopped. The edits were undone.".into())]), State::Ready));
     }
 }
