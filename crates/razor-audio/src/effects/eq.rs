@@ -257,26 +257,28 @@ mod tests {
     fn eq_gain_at_band_centers() {
         let d = registry::get("razor.audio.eq").unwrap();
         let mut e = d.instantiate(EffectId(1));
-        let set = |e: &mut EffectInstance, k: &str, v: Value| e.params.get_mut(k).unwrap().value = v;
-        set(&mut e, "band2_gain", Value::Float(-6.0));
-        set(&mut e, "band2_freq", Value::Float(300.0));
-        set(&mut e, "band3_gain", Value::Float(9.0));
-        set(&mut e, "band3_freq", Value::Float(1000.0));
-        set(&mut e, "band3_q", Value::Float(2.0));
-        set(&mut e, "band5_gain", Value::Float(4.0));
-        set(&mut e, "band5_freq", Value::Float(8000.0));
-        set(&mut e, "band5_q", Value::Float(2.0));
+        let set = |e: &mut EffectInstance, k: &str, v: f64| e.params.get_mut(k).unwrap().value = Value::Float(v);
+        let bands = [(2, 150.0, -6.0), (3, 1000.0, 9.0), (5, 7000.0, 4.0)];
+        for (b, f, g) in bands {
+            set(&mut e, &format!("band{b}_freq"), f);
+            set(&mut e, &format!("band{b}_gain"), g);
+            set(&mut e, &format!("band{b}_q"), 2.0);
+        }
         let mut p = Eq::new(48000.0, 1);
-        // Well-separated bands: each center sees its own gain (neighbours add a little).
-        let g300 = sine_gain_db(&mut p, &e, 300.0);
-        let g1k = sine_gain_db(&mut p, &e, 1000.0);
-        let g8k = sine_gain_db(&mut p, &e, 8000.0);
-        assert!((g300 + 6.0).abs() < 0.6, "300 Hz: {g300}");
-        assert!((g1k - 9.0).abs() < 0.6, "1 kHz: {g1k}");
-        assert!((g8k - 4.0).abs() < 0.6, "8 kHz: {g8k}");
+        let rate = 48000.0;
+        let analytic = |f: f64| -> f64 {
+            bands.iter().map(|&(_, fc, g)| gain_to_db(Coefs::new(FilterKind::Bell, fc, 2.0, g, rate).magnitude(f, rate))).sum()
+        };
+        for (_, f, g) in bands {
+            let measured = sine_gain_db(&mut p, &e, f);
+            // The processed sine matches the filters' exact response...
+            assert!((measured - analytic(f)).abs() < 0.1, "{f} Hz: measured {measured}, analytic {}", analytic(f));
+            // ...and each band's center lands on its gain (neighbours are octaves away).
+            assert!((measured - g).abs() < 0.25, "{f} Hz: {measured} vs {g}");
+        }
         // Flat far from every band.
-        let g50 = sine_gain_db(&mut p, &e, 50.0);
-        assert!(g50.abs() < 0.5, "50 Hz: {g50}");
+        let g40 = sine_gain_db(&mut p, &e, 40.0);
+        assert!(g40.abs() < 0.5, "40 Hz: {g40}");
     }
 
     #[test]

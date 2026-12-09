@@ -503,7 +503,7 @@ fn render_segment(env: &Env, s: &mut SegNode, work: &mut Work, t: i64, n: usize)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::stretch::tests::{VecProvider, peak_freq, sine};
     use razor_core::*;

@@ -519,8 +519,10 @@ mod tests {
             // And it's actually limiting to near the ceiling, not squashing to nothing.
             assert!(peak > ceil * 0.8, "{freq} Hz: too quiet {peak}");
             // True peak of the output (ebur128, 4x) stays within half a dB of the ceiling.
+            // Measured on the whole take: starting mid-signal would make the meter's own
+            // upsampler ring on the jump from silence.
             let mut m = ebur128::EbuR128::new(1, 48000, ebur128::Mode::TRUE_PEAK).unwrap();
-            m.add_frames_f32(&all[all.len() / 2..]).unwrap();
+            m.add_frames_f32(&all).unwrap();
             let tp = gain_to_db(m.true_peak(0).unwrap());
             assert!(tp < -1.0 + 0.5, "{freq} Hz: true peak {tp} dBTP");
         }

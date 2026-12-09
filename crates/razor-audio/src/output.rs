@@ -152,7 +152,7 @@ enum Cmd {
     Play { at: Time, rate: f64, epoch: u64, until: Option<Time> },
     Stop,
     ResetLoudness,
-    Device { rate: u32, channels: u16 },
+    Device { rate: u32 },
 }
 
 /// The live audio output. Create one per app; it lives for the session.
@@ -388,7 +388,7 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
                 }
                 Cmd::Stop => tr.active = false,
                 Cmd::ResetLoudness => meters.reset_loudness(),
-                Cmd::Device { rate: r, channels: _ } => {
+                Cmd::Device { rate: r } => {
                     if r != rate {
                         // Carry on from the same timeline place at the new rate.
                         let secs = tr.pos / rate as f64;
@@ -743,7 +743,7 @@ fn device_thread(sh: Arc<Shared>, tx: Sender<Cmd>, want: Option<String>, ready: 
                     st.channels = ch;
                     st.last_error = None;
                 }
-                let _ = tx.send(Cmd::Device { rate, channels: ch });
+                let _ = tx.send(Cmd::Device { rate });
                 if let Some(r) = ready.take() {
                     let _ = r.send(());
                 }
@@ -875,10 +875,15 @@ mod tests {
         cb.fill(&mut out, Duration::ZERO, 0);
         assert_eq!(out[155 * 2], 7.0);
         assert_eq!(out[156 * 2], 8.0);
-        // Starved: rest is silence, counted as an underrun.
+        // Block 3 has 212 frames left; then the ring runs dry: silence, one underrun.
         let mut out = vec![1.0f32; 400 * 2];
         cb.fill(&mut out, Duration::ZERO, 0);
-        assert_eq!(out[199 * 2], 0.0);
+        assert_eq!(out[211 * 2], 8.0);
+        assert_eq!(out[212 * 2], 0.0);
+        assert_eq!(out[399 * 2 + 1], 0.0);
+        assert_eq!(sh.underruns.load(Ordering::Relaxed), 1);
+        // Still dry next time: the same episode, not a new underrun.
+        cb.fill(&mut out, Duration::ZERO, 0);
         assert_eq!(sh.underruns.load(Ordering::Relaxed), 1);
     }
 
@@ -916,7 +921,8 @@ mod tests {
         let mut out = vec![0.0f32; 441 * 2];
         let t0 = Instant::now();
         while got.len() < 48000 && t0.elapsed() < Duration::from_secs(10) {
-            if sh.ring.len() < 2 {
+            // 3 queued blocks always cover a 441-frame callback, even mid-block.
+            if sh.ring.len() < 3 {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }

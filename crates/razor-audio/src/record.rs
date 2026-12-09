@@ -122,7 +122,6 @@ impl SampleRing {
 
 struct RecShared {
     ring: SampleRing,
-    channels: usize,
     count_in_frames: u64,
     /// Frames seen by the callback (count-in included).
     seen: AtomicU64,
@@ -175,7 +174,6 @@ impl Recorder {
         let origin = Instant::now();
         let sh = Arc::new(RecShared {
             ring: SampleRing::new(rate as usize * channels as usize * 4),
-            channels: channels as usize,
             count_in_frames: (opts.count_in.as_secs_f64() * rate as f64) as u64,
             seen: AtomicU64::new(0),
             recorded: AtomicU64::new(0),
