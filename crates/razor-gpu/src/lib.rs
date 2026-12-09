@@ -50,8 +50,14 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     /// Adapter name and backend, for logs and the About box.
     pub adapter_info: Arc<wgpu::AdapterInfo>,
-    /// Kept so the UI (eframe `WgpuSetup::Existing`) can share this device instead of making
-    /// a second one on the same card.
+}
+
+/// `Gpu` plus the instance and adapter it came from, so the UI (eframe
+/// `WgpuSetup::Existing`) can share this device instead of making a second one on the same card.
+/// Kept out of `Gpu` itself so crates that build a `Gpu` by hand keep compiling.
+#[derive(Clone)]
+pub struct GpuContext {
+    pub gpu: Gpu,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
 }
@@ -317,14 +323,19 @@ pub fn open(prefer: Option<&str>) -> anyhow::Result<Gpu> {
 }
 
 pub fn open_with(opts: &OpenOptions) -> anyhow::Result<Gpu> {
+    open_context(opts).map(|c| c.gpu)
+}
+
+/// Like `open_with`, keeping the instance and adapter (the UI shares the device with eframe).
+pub fn open_context(opts: &OpenOptions) -> anyhow::Result<GpuContext> {
     if opts.backend.is_none() {
         // Vulkan alone first: a DX12 instance costs seconds of adapter enumeration here.
         let vk = OpenOptions { backend: Some("vulkan".into()), adapter: opts.adapter.clone() };
-        if let Ok(g) = open_with(&vk) {
+        if let Ok(g) = open_context(&vk) {
             return Ok(g);
         }
         let dx = OpenOptions { backend: Some("dx12".into()), adapter: opts.adapter.clone() };
-        return open_with(&dx);
+        return open_context(&dx);
     }
     let backends = backends_for(opts.backend.as_deref());
     let instance = new_instance(backends);
@@ -362,7 +373,7 @@ pub fn open_with(opts: &OpenOptions) -> anyhow::Result<Gpu> {
         required_limits,
         ..Default::default()
     }))?;
-    Ok(Gpu { device, queue, adapter_info: Arc::new(info), instance, adapter })
+    Ok(GpuContext { gpu: Gpu { device, queue, adapter_info: Arc::new(info) }, instance, adapter })
 }
 
 /// Fullscreen triangle vertex shader for passes. Paste it into a WGSL module and use
