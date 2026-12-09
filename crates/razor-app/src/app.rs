@@ -697,7 +697,9 @@ impl RazorApp {
             }
             AfterConfirm::Open(Some(p)) => self.io.open(p, ctx),
             AfterConfirm::Open(None) => {
-                let dir = self.settings.recent.first().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+                // No recent project yet: start in Razor's Projects folder, not the system's
+                // default (on Baron's PC that's on C:, which is full).
+                let dir = self.settings.recent.first().and_then(|p| p.parent().map(|d| d.to_path_buf())).or_else(|| Some(crate::shell::paths::projects_dir()));
                 self.io.pick(Pick::Open, dir, ctx);
             }
             AfterConfirm::Quit => {
