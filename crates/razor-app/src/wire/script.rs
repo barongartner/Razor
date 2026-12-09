@@ -676,6 +676,11 @@ pub fn dump_state(app: &RazorApp, label: &str) {
         let fr = |t: Time| if t.floor_frame(r) == t { format!("frame {}", t.frame(r)) } else { format!("between frames ({} flicks past {})", (t - t.floor_frame(r)).0, t.frame(r)) };
         out += &format!("\n  source {m} at {} ({}) in {:?} out {:?} playing {}", f(app.cx.source_time), fr(app.cx.source_time), i.map(fr), o.map(fr), app.source.playing);
     }
+    // Audio roles (tagging), for the media that has sound.
+    let roles: Vec<String> = app.cx.project.media.iter().filter(|m| !m.info.audio.is_empty()).map(|m| format!("{} {}", m.name, m.audio_role.as_ref().map(|r| format!("{:?}", r.role)).unwrap_or_else(|| "untagged".into()))).collect();
+    if !roles.is_empty() {
+        out += &format!("\n  roles: {}", roles.join(", "));
+    }
     for (k, tracks) in [("V", &seq.video_tracks), ("A", &seq.audio_tracks)] {
         for (n, tr) in tracks.iter().enumerate() {
             let items: Vec<String> = tr

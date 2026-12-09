@@ -383,3 +383,47 @@ fn heuristic_tag_job_runs_without_the_helper() {
     h.apply("Tag audio", &mut p, |p| p.set_audio_roles(&roles)).unwrap();
     assert_eq!(p.media_with_role(AudioRole::music()).count(), 1);
 }
+
+/// QA round 2: without the helper, a talking clip (pink noise gated like speech, the cloud test
+/// footage's stand-in for a voice) came out as music, and so did a camera's test tone. Neither
+/// is music: talk-like noise with no pitch and a held tone stay untagged, a buzzy pitched voice
+/// with syllables and pauses isn't music, and a band is still music.
+#[test]
+fn heuristic_keeps_talk_and_tones_out_of_music() {
+    let sr = 48_000u32;
+    let n = 12 * sr as usize;
+    let mut rng = Rng::new(7);
+    // Lines at 1-4 s and 6-9 s with syllables at about 4.4 a second, a near-silent room between.
+    let talk_gate = |i: usize| {
+        let t = i as f32 / sr as f32;
+        if (1.0..4.0).contains(&(t % 5.0)) { 0.2 + 0.8 * (2.0 * std::f32::consts::PI * 2.2 * t).sin().powi(2) } else { 0.003 }
+    };
+    let mut noise_talk: Vec<f32> = testsig::pink(n, &mut rng).iter().enumerate().map(|(i, v)| v * talk_gate(i)).collect();
+    // A voice: a pulse train gliding between 110 and 170 Hz, low-passed like a vocal tract.
+    let mut phase = 0.0f32;
+    let pulses: Vec<f32> = (0..n)
+        .map(|i| {
+            let t = i as f32 / sr as f32;
+            phase += (140.0 + 30.0 * (2.0 * std::f32::consts::PI * 0.7 * t).sin()) / sr as f32;
+            if phase >= 1.0 {
+                phase -= 1.0;
+                1.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let mut voice: Vec<f32> = testsig::lowpass(&testsig::lowpass(&pulses, 900.0, sr), 900.0, sr).iter().enumerate().map(|(i, v)| v * talk_gate(i)).collect();
+    let mut tone: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr as f32).sin()).collect();
+    for x in [&mut noise_talk, &mut voice, &mut tone] {
+        testsig::normalize(x, -23.0);
+    }
+    let role = |x: &[f32]| heuristic::tag(&Audio::from_mono(sr, x.to_vec())).dominant();
+    assert_eq!(role(&noise_talk), None, "talk-like noise");
+    assert_eq!(role(&tone), None, "test tone");
+    // Too regular to pass for speech here (espeak speech does), but never music.
+    assert_ne!(role(&voice), Some(AudioRole::music()), "pitched voice");
+    let mut song = testsig::music(n, sr, MusicStyle::Band, &mut rng);
+    testsig::normalize(&mut song, -23.0);
+    assert_eq!(role(&song), Some(AudioRole::music()));
+}
