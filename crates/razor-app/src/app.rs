@@ -80,6 +80,8 @@ pub struct RazorApp {
     pub wire: Option<crate::wire::Wire>,
     /// Scripted steps for the screenshot mode.
     pub script: Option<crate::wire::script::Script>,
+    /// Files dropped on the window this frame.
+    dropped: Vec<PathBuf>,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -157,6 +159,7 @@ impl RazorApp {
             last_cpu: 0.0,
             wire: None,
             script: None,
+            dropped: Vec::new(),
         };
         crate::wire::install(&mut app, cc, gpu_ctx);
         std::mem::swap(&mut app.timeline, &mut timeline);
@@ -401,6 +404,9 @@ impl RazorApp {
                     self.focus = Focus::Source;
                     self.show_panel(pages::SOURCE);
                 }
+                // The Media panel turns drops on the bin into Import; the window already
+                // imported those files this frame, so skip the copy.
+                Command::Import(paths) if !paths.is_empty() && paths == self.dropped => {}
                 Command::Import(paths) => {
                     if paths.is_empty() {
                         self.io.pick(Pick::Import, None, ctx);
@@ -584,7 +590,13 @@ impl RazorApp {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), i.pointer.latest_pos()));
+        self.dropped = files.clone();
         if files.is_empty() {
+            return;
+        }
+        // A project file opens (asking about unsaved changes first); media imports.
+        if let Some(proj) = files.iter().find(|f| f.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(PROJECT_EXT)).unwrap_or(false)) {
+            self.request(AfterConfirm::Open(Some(proj.clone())), ctx);
             return;
         }
         let place = pos.and_then(|p| self.timeline.drop_target(&self.cx, p)).map(|(video, audio, at)| Placement { video, audio, at });
