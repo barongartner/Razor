@@ -68,6 +68,8 @@ pub struct RazorApp {
     source_clock: Option<(Instant, Time, f64)>,
     play_range: Option<TimeRange>,
     pub confirm: Option<AfterConfirm>,
+    /// "Save" in the save-changes question: what to do once that save lands.
+    after_save: Option<AfterConfirm>,
     pub speed_dialog: Option<SpeedDialog>,
     pub about: bool,
     pub gpu: String,
@@ -159,6 +161,7 @@ impl RazorApp {
             source_clock: None,
             play_range: None,
             confirm: None,
+            after_save: None,
             speed_dialog: None,
             about: false,
             gpu,
@@ -684,9 +687,15 @@ impl RazorApp {
                         self.settings.add_recent(&path);
                         self.settings_dirty = true;
                         self.status.set(format!("Saved {}", path.display()));
+                        if let Some(what) = self.after_save.take() {
+                            self.proceed(what, ctx);
+                        }
                     }
                 }
                 IoEvent::SaveFailed { path, error, autosave } => {
+                    if !autosave {
+                        self.after_save = None;
+                    }
                     self.status.set(format!("{} failed for {}: {error}", if autosave { "Autosave" } else { "Save" }, path.display()));
                 }
                 IoEvent::Opened { path, project } => {
@@ -1013,13 +1022,11 @@ impl RazorApp {
                 Some(0) => {
                     self.confirm = None;
                     match self.cx.project_path.clone() {
-                        Some(p) => match self.cx.project.save(&p) {
-                            Ok(()) => {
-                                self.cx.saved_revision = self.cx.project.revision;
-                                self.proceed(what, ctx);
-                            }
-                            Err(e) => self.status.set(format!("Save failed: {e}")),
-                        },
+                        // Saved on the background writer; New/Open/Quit goes ahead when it lands.
+                        Some(p) => {
+                            self.after_save = Some(what);
+                            self.io.save(&self.cx.project, p, false, ctx);
+                        }
                         None => {
                             self.status.set("Save the project first (Ctrl+Shift+S), then try again".into());
                             self.save(true, ctx);

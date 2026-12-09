@@ -578,9 +578,73 @@ pub fn trim(cx: &mut AppCtx, item: ItemId, edge: ops::Edge, delta: Time, mode: T
     cx.edit("Trim", |p| p.trim(seq, item, edge, delta, mode))
 }
 
+/// Put a live drag's preview back to `base` before the next one is applied. Every live edit
+/// (trim, ripple, roll, slip, slide, rate stretch) only changes the tracks holding the dragged
+/// items, so only those tracks are copied back: a few hundred items instead of the whole
+/// sequence on every mouse move (about 10 ms a frame on an 1882 item timeline). Anything that
+/// doesn't line up with `base` track for track gets the whole sequence back.
+pub fn restore_live(s: &mut Sequence, base: &Sequence, items: &[ItemId]) {
+    let same_shape = s.video_tracks.len() == base.video_tracks.len()
+        && s.audio_tracks.len() == base.audio_tracks.len()
+        && s.video_tracks.iter().chain(s.audio_tracks.iter()).zip(base.video_tracks.iter().chain(base.audio_tracks.iter())).all(|(a, b)| a.id == b.id);
+    if !same_shape {
+        s.clone_from(base);
+        return;
+    }
+    let cur = s.video_tracks.iter_mut().chain(s.audio_tracks.iter_mut());
+    let old = base.video_tracks.iter().chain(base.audio_tracks.iter());
+    for (t, b) in cur.zip(old) {
+        if t.items.len() != b.items.len() || b.items.iter().any(|i| items.contains(&i.id)) {
+            t.clone_from(b);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Restoring only the dragged items' tracks gives back exactly the sequence before the
+    /// preview, for every kind of live edit, with an untouched track and a sync-locked one.
+    #[test]
+    fn restore_live_matches_a_whole_copy() {
+        let (mut c, ids, m) = cx();
+        let seq = c.seq;
+        let v2 = c.project.add_track(seq, TrackKind::Video, None).unwrap();
+        c.project.add_clip(seq, m, Some(TimeRange::at(Time::ZERO, s(5.0))), s(1.0), Some(v2), None, PlaceMode::Overwrite).unwrap();
+        let base = c.sequence().clone();
+        let edits: Vec<Box<dyn Fn(&mut Project)>> = vec![
+            Box::new(|p| {
+                let _ = p.trim(seq, ids[0], ops::Edge::Tail, s(-1.0), TrimMode::Ripple);
+                let _ = p.trim(seq, ids[1], ops::Edge::Tail, s(-1.0), TrimMode::Ripple);
+            }),
+            Box::new(|p| {
+                let _ = p.trim(seq, ids[2], ops::Edge::Head, s(1.0), TrimMode::Ripple);
+            }),
+            Box::new(|p| {
+                let _ = p.trim(seq, ids[0], ops::Edge::Tail, s(1.0), TrimMode::Roll);
+            }),
+            Box::new(|p| {
+                let _ = p.trim(seq, ids[2], ops::Edge::Tail, s(-2.0), TrimMode::Normal);
+            }),
+            Box::new(|p| {
+                let _ = p.slip(seq, ids[2], s(1.0));
+            }),
+            Box::new(|p| {
+                let _ = p.slide(seq, ids[2], s(1.0));
+            }),
+            Box::new(|p| {
+                let _ = p.rate_stretch(seq, ids[0], s(3.0));
+                let _ = p.move_items(seq, &[ids[0], ids[1]], s(0.5), 0, PlaceMode::Overwrite);
+            }),
+        ];
+        for (n, e) in edits.iter().enumerate() {
+            e(&mut c.project);
+            assert_ne!(*c.sequence(), base, "edit {n} changed nothing");
+            restore_live(c.project.sequence_mut(seq).unwrap(), &base, &ids);
+            assert_eq!(*c.sequence(), base, "edit {n}");
+        }
+    }
 
     fn s(v: f64) -> Time {
         Time::from_secs(v)

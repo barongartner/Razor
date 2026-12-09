@@ -243,14 +243,21 @@ impl Importer {
 
     /// Probe in the background (up to four files at once) and wake the UI when done.
     pub fn start(&mut self, prober: Arc<dyn MediaProber>, paths: Vec<PathBuf>, place: Option<Placement>, ctx: eframe::egui::Context) {
-        let paths = expand_paths(&paths);
         if paths.is_empty() {
             return;
         }
         self.pending += 1;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
+            // Folders expand here, not on the UI thread (a dropped folder on a slow drive is a
+            // stat per file).
+            let paths = expand_paths(&paths);
             let n = paths.len();
+            if n == 0 {
+                let _ = tx.send(ImportDone { results: Vec::new(), place });
+                ctx.request_repaint();
+                return;
+            }
             let workers = n.clamp(1, 4);
             let mut slots: Vec<Option<Result<MediaInfo, String>>> = (0..n).map(|_| None).collect();
             std::thread::scope(|sc| {
