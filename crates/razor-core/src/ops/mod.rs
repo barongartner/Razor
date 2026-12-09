@@ -33,6 +33,7 @@
 //! - `folders.rs`: track folders (nest, collapse, switches pass down) and track groups (shared
 //!   mute, solo and lock)
 //! - `roles.rs`: audio roles and subroles on tracks and items, and the stem plan export reads
+//! - `compare.rs`: compare two sequences (structured diff) and merge chosen changes
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -44,6 +45,7 @@
 
 pub(crate) mod common;
 mod auditions;
+mod compare;
 mod extras;
 mod folders;
 mod keywords;
@@ -70,6 +72,7 @@ mod timeline;
 
 pub use auditions::*;
 pub use captions::*;
+pub use compare::*;
 pub use edit3pt::*;
 pub use folders::*;
 pub use ingest::*;
