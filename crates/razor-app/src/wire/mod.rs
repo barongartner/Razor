@@ -228,6 +228,10 @@ pub fn tick(app: &mut RazorApp) {
                     };
                     if let Ok(a) = &r {
                         app.cx.highlight.extend(a.touched.iter().copied());
+                        // The tool that made this edit may read the project right after the
+                        // reply (match_color after auto_color measures the new grade): give
+                        // it the edited project, not the one from the start of this frame.
+                        *w.snapshot.lock() = Arc::new(app.cx.project.clone());
                     }
                     let _ = reply.send(r);
                 }

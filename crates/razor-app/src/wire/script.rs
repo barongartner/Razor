@@ -31,7 +31,8 @@
 //! - `RAZOR_SHOT_AI=<secs>`: Ask AI self-test without the claude CLI. Calls razor-ai's tools
 //!   through the real tool server and `EditorHost`, in one History transaction like a chat
 //!   message: `get_project`, `split` at that time, then `look` there (the JPEG is written next
-//!   to the screenshot as `<shot>.look.jpg`).
+//!   to the screenshot as `<shot>.look.jpg`). With `RAZOR_SHOT_AI_COLOR=1` it also calls
+//!   `auto_color` on the V1 clip at that time and `match_color` (all) to it, before the split.
 //! - Media dialogs: `RAZOR_SHOT_PHONE`, `RAZOR_SHOT_OFFLOAD`, `RAZOR_SHOT_PRPROJ`,
 //!   `RAZOR_SHOT_MANAGER`, `RAZOR_SHOT_SEARCH`, `RAZOR_SHOT_JOBS`, `RAZOR_SHOT_DIALOG` (see
 //!   `dialogs/shot.rs`).
@@ -524,6 +525,11 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                     continue;
                 };
                 let look_path = std::env::var("RAZOR_SHOT").map(|p| PathBuf::from(p).with_extension("look.jpg")).ok();
+                let color_clip = std::env::var("RAZOR_SHOT_AI_COLOR").ok().filter(|v| v == "1").and_then(|_| {
+                    let s = app.cx.sequence();
+                    let tt = Time::from_secs(t);
+                    s.video_tracks.first().and_then(|tr| tr.item_at(tt).map(|i| tr.items[i].id.to_string()))
+                });
                 let (tx, rx) = std::sync::mpsc::channel();
                 shared.push(crate::wire::ai::UiOp::Begin(format!("{}: self-test", crate::panels::hooks::AI_UNDO_PREFIX)));
                 std::thread::spawn(move || {
@@ -532,6 +538,16 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                     match tools.call("get_project", serde_json::json!({})) {
                         Ok(r) => log.push(format!("get_project ok ({} chars)", text(&r).len())),
                         Err(e) => log.push(format!("get_project failed: {e}")),
+                    }
+                    if let Some(c) = &color_clip {
+                        match tools.call("auto_color", serde_json::json!({ "items": [c], "at": t })) {
+                            Ok(r) => log.push(format!("auto_color ok: {}", text(&r))),
+                            Err(e) => log.push(format!("auto_color failed: {e}")),
+                        }
+                        match tools.call("match_color", serde_json::json!({ "reference": c, "all": true })) {
+                            Ok(r) => log.push(format!("match_color ok: {}", text(&r))),
+                            Err(e) => log.push(format!("match_color failed: {e}")),
+                        }
                     }
                     match tools.call("split", serde_json::json!({ "at": t })) {
                         Ok(r) => log.push(format!("split ok: {}", text(&r))),
