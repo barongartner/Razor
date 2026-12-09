@@ -51,8 +51,8 @@ pub fn build(prober: &dyn MediaProber, clips: usize) -> Result<Project, String> 
     }
     let mut ids = Vec::new();
     for (path, info) in &media {
-        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        ids.push((p.add_media_item(&path.to_string_lossy(), &name, info.clone(), None), info.clone()));
+        let id = p.import_media(&path.to_string_lossy(), info.clone(), None).map_err(|e| e.to_string())?;
+        ids.push((id, info.clone()));
     }
     let av: Vec<&(MediaId, MediaInfo)> = ids.iter().filter(|(_, i)| i.has_video() && i.duration < Time::MAX).collect();
     let music: Vec<&(MediaId, MediaInfo)> = ids.iter().filter(|(_, i)| !i.has_video()).collect();
@@ -144,7 +144,7 @@ pub fn build(prober: &dyn MediaProber, clips: usize) -> Result<Project, String> 
     let mut n = 0;
     while tt < end {
         let words = ["MUSTANGS", "GAME DAY", "U18 AAA", "FINAL: 4-2", "BIG SAVE", "OT WINNER"];
-        p.add_title(seq, v[2], tt, fr(3.0), words[n % words.len()]).map_err(|e| e.to_string())?;
+        p.add_text(seq, v[2], tt, fr(3.0), words[n % words.len()]).map_err(|e| e.to_string())?;
         n += 1;
         tt += fr(rng.range(14.0, 28.0));
     }
@@ -173,8 +173,7 @@ pub fn build(prober: &dyn MediaProber, clips: usize) -> Result<Project, String> 
         mk += fr(rng.range(8.0, 16.0));
     }
     let (i, o) = (fr(6.0), fr(18.0).min(end));
-    p.set_mark_in(seq, Some(i)).map_err(|e| e.to_string())?;
-    p.set_mark_out(seq, Some(o)).map_err(|e| e.to_string())?;
+    p.set_marks(seq, Some(i), Some(o)).map_err(|e| e.to_string())?;
     // Target V1 and A1 like a fresh Premiere sequence.
     p.update_track(seq, v[0], |t| t.target = true).map_err(|e| e.to_string())?;
     p.update_track(seq, a[0], |t| t.target = true).map_err(|e| e.to_string())?;

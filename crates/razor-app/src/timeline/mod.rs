@@ -695,11 +695,13 @@ impl TimelineView {
                 ui.close();
             }
             if ui.button("Mark In Here").clicked() {
-                cx.edit("Mark In", |p| p.set_mark_in(seq, Some(t)));
+                let (i, o) = edit::with_in(cx.sequence(), t);
+                cx.edit("Mark In", |p| p.set_marks(seq, i, o));
                 ui.close();
             }
             if ui.button("Mark Out Here").clicked() {
-                cx.edit("Mark Out", |p| p.set_mark_out(seq, Some(t)));
+                let (i, o) = edit::with_out(cx.sequence(), t);
+                cx.edit("Mark Out", |p| p.set_marks(seq, i, o));
                 ui.close();
             }
             if ui.button("Clear In and Out").clicked() {
@@ -1149,20 +1151,23 @@ impl TimelineView {
                 let ids: Vec<ItemId> = items.iter().map(|m| m.item).collect();
                 let insert = mods.ctrl || mods.command;
                 let mode = if insert { PlaceMode::Insert } else { PlaceMode::Overwrite };
+                let at = items.iter().map(|m| m.start).min().unwrap_or(Time::ZERO) + delta;
                 if mods.alt {
-                    if let Some(new) = cx.edit("Duplicate", |p| p.duplicate_items(seq, &ids, delta, dtrack, mode)) {
+                    let new = cx.edit("Duplicate", |p| {
+                        let mut clip = p.copy_items(seq, &ids)?;
+                        edit::shift_tracks(&mut clip, dtrack)?;
+                        p.paste_items(seq, &clip, at, mode)
+                    });
+                    if let Some(new) = new {
                         cx.selection.items = new;
                     }
                 } else if insert {
                     // Lift, then paste-insert once, so a linked pair opens one gap, not two.
-                    let low = |k: TrackKind| items.iter().filter(|m| m.kind == k).map(|m| m.index).min();
-                    let vb = low(TrackKind::Video).map(|i| (i as i32 + dtrack).max(0) as usize).unwrap_or(0);
-                    let ab = low(TrackKind::Audio).map(|i| (i as i32 + dtrack).max(0) as usize).unwrap_or(0);
-                    let at = items.iter().map(|m| m.start).min().unwrap_or(Time::ZERO) + delta;
                     let new = cx.edit("Insert Move", |p| {
-                        let clip = p.copy_items(seq, &ids)?;
+                        let mut clip = p.copy_items(seq, &ids)?;
+                        edit::shift_tracks(&mut clip, dtrack)?;
                         p.remove_items(seq, &ids, false)?;
-                        p.paste_clipboard(seq, &clip, at, vb, ab, PlaceMode::Insert)
+                        p.paste_items(seq, &clip, at, PlaceMode::Insert)
                     });
                     if let Some(new) = new {
                         cx.selection.items = new;
@@ -1264,7 +1269,7 @@ impl TimelineView {
                 .or_else(|| cx.sequence().video_tracks.last().map(|v| v.id));
                 if let Some(track) = track {
                     let d = Time::from_secs(5.0);
-                    if let Some(id) = cx.edit("New Title", |pr| pr.add_title(seq, track, t, d, "Title")) {
+                    if let Some(id) = cx.edit("New Title", |pr| pr.add_text(seq, track, t, d, "Title")) {
                         cx.selection.items = vec![id];
                         self.tool = Tool::Selection;
                     }
@@ -1300,7 +1305,7 @@ impl TimelineView {
         }
         act(ui, Action::Cut, has_sel, &mut acts);
         act(ui, Action::Copy, has_sel, &mut acts);
-        act(ui, Action::Paste, !cx.clipboard.is_empty(), &mut acts);
+        act(ui, Action::Paste, !cx.clipboard.items.is_empty(), &mut acts);
         act(ui, Action::PasteAttributes, has_sel && cx.attributes_from.is_some(), &mut acts);
         ui.separator();
         act(ui, Action::Delete, has_sel, &mut acts);
@@ -1622,7 +1627,7 @@ mod tests {
             timecode: None,
             file_size: 0,
         };
-        let m = p.add_media_item("x.mp4", "x", info, None);
+        let m = p.import_media("x.mp4", info, None).unwrap();
         let seq = p.active_sequence.unwrap();
         let (v1, a1) = {
             let sq = p.sequence(seq).unwrap();

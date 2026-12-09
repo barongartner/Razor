@@ -108,27 +108,6 @@ impl Default for ProjectIo {
     }
 }
 
-/// "Name Autosave 3.razor": the slot after the newest existing autosave of this project, so the
-/// ten files rotate and the oldest is always the one replaced.
-pub fn autosave_path(dir: &Path, project_name: &str) -> PathBuf {
-    let base = sanitize(project_name);
-    let prefix = format!("{base} Autosave ");
-    let mut newest: Option<(std::time::SystemTime, usize)> = None;
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let Some(rest) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".razor")) else { continue };
-            let Ok(n) = rest.parse::<usize>() else { continue };
-            let Ok(m) = e.metadata().and_then(|m| m.modified()) else { continue };
-            if newest.map(|(t, _)| m > t).unwrap_or(true) {
-                newest = Some((m, n));
-            }
-        }
-    }
-    let slot = newest.map(|(_, n)| n % AUTOSAVE_KEEP + 1).unwrap_or(1);
-    dir.join(format!("{prefix}{slot}.razor"))
-}
-
 fn sanitize(name: &str) -> String {
     let s: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
     let s = s.trim().to_string();
@@ -206,8 +185,21 @@ impl ProjectIo {
         if since < AUTOSAVE_EVERY {
             return Some(AUTOSAVE_EVERY - since);
         }
-        let path = autosave_path(&self.autosave_dir, &project.name);
-        self.save(project, path, true, ctx);
+        // razor-core's VersionStore keeps the newest ten, timestamped, and skips a save that
+        // matches the newest one.
+        let snapshot = project.clone();
+        let store = razor_core::VersionStore::new(self.autosave_dir.clone(), &sanitize(&project.name), AUTOSAVE_KEEP);
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.busy += 1;
+        std::thread::spawn(move || {
+            let ev = match store.save(&snapshot) {
+                Ok(v) => IoEvent::Saved { path: v.map(|v| v.path).unwrap_or_default(), revision: snapshot.revision, autosave: true },
+                Err(e) => IoEvent::SaveFailed { path: store.dir().to_path_buf(), error: e.to_string(), autosave: true },
+            };
+            let _ = tx.send(ev);
+            ctx.request_repaint();
+        });
         self.autosaved_rev = Some(rev);
         self.last_autosave = Instant::now();
         None
@@ -239,17 +231,16 @@ mod tests {
     }
 
     #[test]
-    fn autosave_slots_rotate() {
+    fn autosaves_go_through_version_store() {
         let d = scratch("autosave");
-        assert_eq!(autosave_path(&d, "Mustangs: Reel"), d.join("Mustangs  Reel Autosave 1.razor"));
-        for i in 1..=AUTOSAVE_KEEP {
-            let p = autosave_path(&d, "Reel");
-            assert_eq!(p, d.join(format!("Reel Autosave {i}.razor")));
-            std::fs::write(&p, "{}").unwrap();
-            std::thread::sleep(Duration::from_millis(15));
-        }
-        // All ten exist: the next one overwrites slot 1, the oldest.
-        assert_eq!(autosave_path(&d, "Reel"), d.join("Reel Autosave 1.razor"));
+        let store = razor_core::VersionStore::new(d.clone(), &sanitize("Mustangs: Reel"), AUTOSAVE_KEEP);
+        let mut p = Project::new("Mustangs: Reel");
+        assert!(store.save_at(&p, 1_000).unwrap().is_some());
+        // Same project again: nothing new written.
+        assert!(store.save_at(&p, 2_000).unwrap().is_none());
+        p.name = "changed".into();
+        store.save_at(&p, 3_000).unwrap();
+        assert_eq!(store.list().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

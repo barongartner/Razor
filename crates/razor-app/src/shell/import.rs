@@ -274,12 +274,12 @@ impl Importer {
 
 /// Put probed files in the bin (and on the timeline) as one undo step. Returns the new media.
 pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
-    let mut ok: Vec<(String, String, MediaInfo)> = Vec::new();
+    let mut ok: Vec<(String, MediaInfo)> = Vec::new();
     let mut failed = Vec::new();
     for (p, r) in done.results {
         let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         match r {
-            Ok(info) => ok.push((p.to_string_lossy().to_string(), name, info)),
+            Ok(info) => ok.push((p.to_string_lossy().to_string(), info)),
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
@@ -295,8 +295,8 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
     let place = done.place;
     let ids = cx.edit(label, |p| {
         let mut ids = Vec::new();
-        for (path, name, info) in ok {
-            ids.push(p.add_media_item(&path, &name, info, None));
+        for (path, info) in ok {
+            ids.push(p.import_media(&path, info, None)?);
         }
         if let Some(pl) = place {
             let mut at = pl.at;

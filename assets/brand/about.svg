@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <!-- About dialog art, 640x360. The app draws its own text (version, credits, links)
+       in the empty block at x 48 to 280, y 240 to 330, in text.secondary / micro.
+       Right side: the split edit from the icon, opened up into a timeline, playhead parked on the cut. -->
+  <defs>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="54"/></clipPath>
+  </defs>
+  <rect width="640" height="360" fill="#0E0F12"/>
+
+  <!-- timeline: video V4 to V1, then audio A1 to A4 -->
+  <g fill="#17191D">
+    <rect x="402" y="44" width="126" height="24" rx="3"/>
+    <rect x="352" y="74" width="86" height="24" rx="3"/>
+    <rect x="444" y="74" width="168" height="24" rx="3"/>
+    <rect x="318" y="104" width="78" height="24" rx="3"/>
+    <rect x="504" y="104" width="160" height="24" rx="3"/>
+    <rect x="336" y="208" width="204" height="24" rx="3"/>
+    <rect x="372" y="238" width="110" height="24" rx="3"/>
+    <rect x="420" y="268" width="140" height="24" rx="3"/>
+  </g>
+  <g fill="#1C1E23">
+    <rect x="534" y="44" width="130" height="24" rx="3"/>
+    <rect x="618" y="74" width="46" height="24" rx="3"/>
+    <rect x="402" y="104" width="96" height="24" rx="3"/>
+    <rect x="546" y="208" width="118" height="24" rx="3"/>
+    <rect x="488" y="238" width="176" height="24" rx="3"/>
+  </g>
+  <!-- the hero edit: V1 cuts at the playhead, A1 cuts earlier (J-cut) -->
+  <rect x="290" y="134" width="176" height="24" rx="3" fill="#4A4D55"/>
+  <rect x="474" y="134" width="190" height="24" rx="3" fill="#7A5726"/>
+  <rect x="290" y="178" width="128" height="24" rx="3" fill="#4A4D55"/>
+  <rect x="426" y="178" width="238" height="24" rx="3" fill="#7A5726"/>
+
+  <!-- playhead -->
+  <rect x="469.75" y="34" width="1.5" height="268" fill="#F2A93B"/>
+  <path d="M464,22 H477 V29 L470.5,35 L464,29 Z" fill="#F2A93B"/>
+
+  <!-- icon and wordmark -->
+  <g transform="translate(44.8,60.8) scale(0.4)">
+    <rect x="8" y="8" width="240" height="240" rx="54" fill="#16181D"/>
+    <g clip-path="url(#tile)">
+      <rect x="0" y="66" width="146" height="54" fill="#E6E8EC"/>
+      <rect x="160" y="66" width="96" height="54" fill="#F2A93B"/>
+      <rect x="0" y="136" width="94" height="54" fill="#E6E8EC"/>
+      <rect x="108" y="136" width="148" height="54" fill="#F2A93B"/>
+    </g>
+    <rect x="9" y="9" width="238" height="238" rx="53" fill="none" stroke="#2B2E36" stroke-width="2"/>
+  </g>
+  <g transform="translate(48,170) scale(0.5)">
+    <g fill="none" stroke="#E6E8EC" stroke-width="15">
+      <path d="M7.5,36 V100 M7.5,67.5 A24,24 0 0 1 31.5,43.5 H36"/>
+      <circle cx="76" cy="68" r="24.5"/>
+      <path d="M100.5,36 V100"/>
+      <circle cx="208" cy="68" r="24.5"/>
+      <path d="M257.5,36 V100 M257.5,67.5 A24,24 0 0 1 281.5,43.5 H286"/>
+    </g>
+    <path fill="#E6E8EC" d="M118,36 H168 V50 H118 Z M118,86 H168 V100 H118 Z"/>
+    <path fill="#F2A93B" d="M145.5,53 H165.5 L140.5,83 H120.5 Z"/>
+  </g>
+</svg>

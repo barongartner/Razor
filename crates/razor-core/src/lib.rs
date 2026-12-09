@@ -8,26 +8,45 @@
 //! - Effects, transitions and generators are identified by string ids registered in `registry`.
 //!   The UI, the AI and the renderer all read the same descriptors.
 //! - The renderer never walks tracks itself: it asks `graph::resolve_frame` what to draw.
+//! - Every op leaves a project that passes `Project::validate`.
+//!
+//! Modules:
+//! - `time`, `value`, `ids`: flicks, parameters and keyframes, typed ids
+//! - `media`, `sequence`, `project`: the model (bin, timelines, items, captions, multicam)
+//! - `ops`: every edit (see `ops/mod.rs` for the file list)
+//! - `history`: undo and redo by snapshot
+//! - `validate`: project invariants
+//! - `versions`: the last N autosaves of a project in a folder
+//! - `registry`: effect, transition and generator descriptors
+//! - `graph`: what to draw and play at a given time
 
 pub mod graph;
 pub mod history;
 pub mod ids;
+pub mod matte;
 pub mod media;
 pub mod ops;
 pub mod project;
 pub mod registry;
 pub mod sequence;
 pub mod time;
+pub mod validate;
 pub mod value;
+pub mod versions;
+
+#[cfg(test)]
+pub(crate) mod testutil;
 
 pub use graph::*;
 pub use history::History;
 pub use ids::*;
+pub use matte::*;
 pub use media::*;
 pub use project::*;
 pub use sequence::*;
 pub use time::*;
 pub use value::*;
+pub use versions::{VersionInfo, VersionStore};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {

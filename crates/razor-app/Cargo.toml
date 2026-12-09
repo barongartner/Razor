@@ -11,11 +11,11 @@ path = "src/main.rs"
 
 [dependencies]
 razor-core = { path = "../razor-core" }
-# The shell talks to the other crates through traits it owns (MonitorSource, ClipVisuals,
-# MediaProber) and builds without them, so it never waits on another crate compiling. Add each
-# back when its adapter is wired in after the merge:
-# razor-gpu, razor-render, razor-engine (MonitorSource), razor-media (MediaProber, ClipVisuals),
-# razor-audio, razor-analysis, razor-export, razor-interchange, razor-ai (`Razor mcp`).
+# The shell reaches the other crates through traits it owns (MonitorSource, ClipVisuals,
+# MediaProber), so it builds and tests on its own. Add each crate back when its adapter is wired
+# in: razor-gpu, razor-render and razor-engine (MonitorSource), razor-media (MediaProber,
+# ClipVisuals), razor-audio, razor-analysis, razor-export, razor-interchange, razor-ai
+# (`Razor mcp`).
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
 egui_extras = { version = "0.38", features = ["image"] }
 egui_dock = { version = "0.23", features = ["serde"] }
@@ -27,3 +27,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+# Icon and version info in Razor.exe (see build.rs). No toml feature: build.rs sets everything itself.
+winresource = { version = "0.1", default-features = false }

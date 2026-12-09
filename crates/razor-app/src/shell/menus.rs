@@ -108,8 +108,8 @@ pub fn menu_bar(ui: &mut egui::Ui, cx: &AppCtx, keymap: &Keymap, st: &MenuState)
             ui.separator();
             m.item(ui, Action::Cut, has_sel);
             m.item(ui, Action::Copy, has_sel);
-            m.item(ui, Action::Paste, !cx.clipboard.is_empty());
-            m.item(ui, Action::PasteInsert, !cx.clipboard.is_empty());
+            m.item(ui, Action::Paste, !cx.clipboard.items.is_empty());
+            m.item(ui, Action::PasteInsert, !cx.clipboard.items.is_empty());
             m.item(ui, Action::PasteAttributes, has_sel && cx.attributes_from.is_some());
             ui.separator();
             m.item(ui, Action::Delete, has_sel || cx.selection.marker.is_some() || cx.selection.transition.is_some());

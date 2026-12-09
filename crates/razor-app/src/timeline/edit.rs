@@ -55,6 +55,36 @@ pub fn next_edit(cx: &AppCtx) -> Option<Time> {
     pts.into_iter().find(|t| *t > cx.playhead)
 }
 
+/// Move a clipboard's tracks so its lowest video track lands on `video` and its lowest audio
+/// track on `audio` (paste onto the targeted tracks).
+pub fn retarget(clip: &mut ops::Clipboard, video: usize, audio: usize) {
+    for (kind, base) in [(TrackKind::Video, video), (TrackKind::Audio, audio)] {
+        let Some(low) = clip.items.iter().filter(|c| c.0 == kind).map(|c| c.1).min() else { continue };
+        let d = base as i64 - low as i64;
+        for c in clip.items.iter_mut().filter(|c| c.0 == kind) {
+            c.1 = (c.1 as i64 + d).max(0) as usize;
+        }
+        for x in clip.transitions.iter_mut().filter(|x| x.0 == kind) {
+            x.1 = (x.1 as i64 + d).max(0) as usize;
+        }
+    }
+}
+
+/// Shift every copied track by `d` (up for video, down for audio), as an Alt-drag to another
+/// track does. Fails when a clip would land below track 1.
+pub fn shift_tracks(clip: &mut ops::Clipboard, d: i32) -> EditResult<()> {
+    if clip.items.iter().any(|c| (c.1 as i64 + d as i64) < 0) {
+        return Err(EditError::Invalid("no track there".into()));
+    }
+    for c in clip.items.iter_mut() {
+        c.1 = (c.1 as i64 + d as i64) as usize;
+    }
+    for x in clip.transitions.iter_mut() {
+        x.1 = (x.1 as i64 + d as i64) as usize;
+    }
+    Ok(())
+}
+
 pub fn select_all(cx: &mut AppCtx) {
     cx.selection.items = cx.sequence().items().map(|i| i.id).collect();
 }
@@ -314,7 +344,7 @@ pub fn cut(cx: &mut AppCtx) {
 
 /// Ctrl+V / Ctrl+Shift+V: paste at the playhead on the lowest targeted tracks.
 pub fn paste(cx: &mut AppCtx, insert: bool) {
-    if cx.clipboard.is_empty() {
+    if cx.clipboard.items.is_empty() {
         cx.status("Nothing to paste");
         return;
     }
@@ -325,12 +355,13 @@ pub fn paste(cx: &mut AppCtx, insert: bool) {
         list.iter().position(|t| t.target).unwrap_or(0)
     };
     let (vb, ab) = (lowest(TrackKind::Video), lowest(TrackKind::Audio));
-    let clip = cx.clipboard.clone();
+    let mut clip = cx.clipboard.clone();
+    retarget(&mut clip, vb, ab);
     let at = cx.playhead;
     let mode = if insert { PlaceMode::Insert } else { PlaceMode::Overwrite };
-    if let Some(ids) = cx.edit(if insert { "Paste Insert" } else { "Paste" }, |p| p.paste_clipboard(seq, &clip, at, vb, ab, mode)) {
+    if let Some(ids) = cx.edit(if insert { "Paste Insert" } else { "Paste" }, |p| p.paste_items(seq, &clip, at, mode)) {
         cx.selection.items = ids;
-        cx.playhead = at + clip.duration;
+        cx.playhead = at + clip.span;
     }
 }
 
@@ -357,7 +388,8 @@ pub fn duplicate(cx: &mut AppCtx) {
     let seq = cx.seq;
     let s = cx.sequence();
     let (lo, hi) = s.items().filter(|i| ids.contains(&i.id)).fold((Time::MAX, Time::ZERO), |(a, b), i| (a.min(i.start), b.max(i.end())));
-    if let Some(new) = cx.edit("Duplicate", |p| p.duplicate_items(seq, &ids, hi - lo, 0, PlaceMode::Overwrite)) {
+    let _ = lo;
+    if let Some(new) = cx.edit("Duplicate", |p| p.duplicate_items(seq, &ids, hi, PlaceMode::Overwrite)) {
         cx.selection.items = new;
     }
 }
@@ -395,24 +427,33 @@ pub fn link_unlink(cx: &mut AppCtx) {
     }
 }
 
+/// Marks after setting the in to `t`: an out at or before it is dropped.
+pub fn with_in(s: &Sequence, t: Time) -> (Option<Time>, Option<Time>) {
+    (Some(t), s.mark_out.filter(|o| *o > t))
+}
+
+/// Marks after setting the out to `t`: an in at or after it is dropped.
+pub fn with_out(s: &Sequence, t: Time) -> (Option<Time>, Option<Time>) {
+    (s.mark_in.filter(|i| *i < t), Some(t))
+}
+
 pub fn mark_in(cx: &mut AppCtx) {
-    let (seq, t) = (cx.seq, cx.playhead);
-    cx.edit("Mark In", |p| p.set_mark_in(seq, Some(t)));
+    let seq = cx.seq;
+    let (i, o) = with_in(cx.sequence(), cx.playhead);
+    cx.edit("Mark In", |p| p.set_marks(seq, i, o));
 }
 
 pub fn mark_out(cx: &mut AppCtx) {
     let seq = cx.seq;
     // The out mark includes the frame under the playhead.
     let t = cx.playhead + cx.rate().frame_duration();
-    cx.edit("Mark Out", |p| p.set_mark_out(seq, Some(t)));
+    let (i, o) = with_out(cx.sequence(), t);
+    cx.edit("Mark Out", |p| p.set_marks(seq, i, o));
 }
 
 pub fn clear_in_out(cx: &mut AppCtx) {
     let seq = cx.seq;
-    cx.edit("Clear In and Out", |p| {
-        p.set_mark_in(seq, None)?;
-        p.set_mark_out(seq, None)
-    });
+    cx.edit("Clear In and Out", |p| p.set_marks(seq, None, None));
 }
 
 /// X: in and out around the clip under the playhead on the targeted tracks (or the selection).
@@ -432,11 +473,7 @@ pub fn mark_clip(cx: &mut AppCtx) {
         return;
     };
     let seq = cx.seq;
-    cx.edit("Mark Clip", |p| {
-        p.set_mark_in(seq, None)?;
-        p.set_mark_out(seq, Some(r.end))?;
-        p.set_mark_in(seq, Some(r.start))
-    });
+    cx.edit("Mark Clip", |p| p.set_marks(seq, Some(r.start), Some(r.end)));
 }
 
 pub fn add_marker(cx: &mut AppCtx) {
@@ -490,7 +527,7 @@ pub fn add_title_at_playhead(cx: &mut AppCtx) {
             Some(t) => t,
             None => p.add_track(seq, TrackKind::Video, None)?,
         };
-        p.add_title(seq, track, at, d, "Title")
+        p.add_text(seq, track, at, d, "Title")
     });
     if let Some(id) = id {
         cx.selection.items = vec![id];
@@ -539,7 +576,7 @@ mod tests {
             timecode: None,
             file_size: 0,
         };
-        let m = p.add_media_item("x.mp4", "x", info, None);
+        let m = p.import_media("x.mp4", info, None).unwrap();
         let seq = p.active_sequence.unwrap();
         let (v1, a1) = {
             let sq = p.sequence(seq).unwrap();

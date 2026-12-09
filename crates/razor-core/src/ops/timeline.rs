@@ -1,6 +1,7 @@
 //! Timeline edits: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //! rate stretch, speed, close gaps, and adding clips from the bin.
 
+use super::common::*;
 use crate::ids::*;
 use crate::project::{IdCounter, Project};
 use crate::sequence::*;
@@ -39,12 +40,8 @@ pub enum Edge {
 /// Shortest item an edit may leave behind.
 pub const MIN_DURATION: Time = Time(1_000_000);
 
-fn not_found(what: impl std::fmt::Display) -> EditError {
-    EditError::NotFound(what.to_string())
-}
-
 /// Locate an item: (is_video, track index, item index).
-fn locate(seq: &Sequence, id: ItemId) -> Option<(bool, usize, usize)> {
+pub(crate) fn locate(seq: &Sequence, id: ItemId) -> Option<(bool, usize, usize)> {
     for (ti, t) in seq.video_tracks.iter().enumerate() {
         if let Some(ii) = t.index_of(id) {
             return Some((true, ti, ii));
@@ -58,11 +55,11 @@ fn locate(seq: &Sequence, id: ItemId) -> Option<(bool, usize, usize)> {
     None
 }
 
-fn track_at(seq: &mut Sequence, video: bool, ti: usize) -> &mut Track {
+pub(crate) fn track_at(seq: &mut Sequence, video: bool, ti: usize) -> &mut Track {
     if video { &mut seq.video_tracks[ti] } else { &mut seq.audio_tracks[ti] }
 }
 
-fn shift_item_keys(item: &mut Item, d: Time) {
+pub(crate) fn shift_item_keys(item: &mut Item, d: Time) {
     for e in &mut item.effects {
         for p in e.params.values_mut() {
             p.shift_keys(d);
@@ -75,7 +72,7 @@ fn shift_item_keys(item: &mut Item, d: Time) {
 
 /// Move the item's head by `d` (positive = later) keeping the picture under every remaining
 /// frame the same: source_in advances with it and keyframes stay on the same content.
-fn move_head(item: &mut Item, d: Time) {
+pub(crate) fn move_head(item: &mut Item, d: Time) {
     item.start += d;
     item.duration -= d;
     match &mut item.kind {
@@ -96,7 +93,7 @@ fn move_head(item: &mut Item, d: Time) {
 
 /// Move the tail by `d`. Reversed clips show the end of their source range first, so their
 /// source_in moves when the tail does.
-fn move_tail(item: &mut Item, d: Time) {
+pub(crate) fn move_tail(item: &mut Item, d: Time) {
     item.duration += d;
     if let ItemKind::Media { source_in, speed, .. } | ItemKind::Nested { source_in, speed, .. } = &mut item.kind {
         if speed.reverse && speed.remap.is_empty() {
@@ -114,6 +111,9 @@ pub fn split_item(item: &mut Item, at: Time, ids: &IdCounter) -> Item {
     move_head(&mut right, local);
     for e in &mut right.effects {
         e.id = ids.next();
+    }
+    if let ItemKind::Generator(g) = &mut right.kind {
+        g.id = ids.next();
     }
     right.markers.retain(|m| m.time >= Time::ZERO);
     for m in &mut right.markers {
@@ -231,12 +231,14 @@ impl Project {
                     split_on_track(t, at, ids, &mut relink);
                     shift_from(t, at, d);
                 }
+                shift_extras(s, at, d);
             }
         }
         let id = item.id;
         let t = s.track_mut(track).unwrap();
         let pos = t.items.partition_point(|i| i.start < item.start);
         t.items.insert(pos, item);
+        tidy_transitions(t);
         Ok(id)
     }
 
@@ -244,14 +246,14 @@ impl Project {
     /// Pass linked ids too (`expand_linked`) to take a clip's audio with it.
     pub fn remove_items(&mut self, seq: SequenceId, ids_in: &[ItemId], ripple: bool) -> EditResult<()> {
         let s = self.seq_mut(seq)?;
+        if s.tracks().any(|t| t.locked && t.items.iter().any(|i| ids_in.contains(&i.id))) {
+            return Err(EditError::Locked);
+        }
         for t in s.tracks_mut() {
             let mut doomed: Vec<(Time, Time)> =
                 t.items.iter().filter(|i| ids_in.contains(&i.id)).map(|i| (i.start, i.duration)).collect();
             if doomed.is_empty() {
                 continue;
-            }
-            if t.locked {
-                return Err(EditError::Locked);
             }
             t.items.retain(|i| !ids_in.contains(&i.id));
             // Transitions touching a removed item go with it.
@@ -263,6 +265,7 @@ impl Project {
                     shift_from(t, start + dur, -dur);
                 }
             }
+            tidy_transitions(t);
         }
         Ok(())
     }
@@ -270,45 +273,37 @@ impl Project {
     /// Cut `range` out of the sequence and close the hole (extract). Applies to `tracks`, or
     /// to every unlocked track when empty, so sync is kept. Sequence markers inside go too.
     pub fn ripple_delete_range(&mut self, seq: SequenceId, range: TimeRange, tracks: &[TrackId]) -> EditResult<()> {
+        let range = TimeRange::new(range.start.max(Time::ZERO), range.end);
         if range.is_empty() {
             return Ok(());
         }
         let ids = &self.next_id;
         let s = self.sequences.iter_mut().find(|s| s.id == seq).ok_or_else(|| not_found(seq))?;
         let d = range.duration();
+        let (mut end_map, mut start_map) = (Relink::new(), Relink::new());
         for t in s.tracks_mut() {
             if t.locked || (!tracks.is_empty() && !tracks.contains(&t.id)) {
                 continue;
             }
-            clear_on_track(t, range, ids);
+            clear_on_track_linked(t, range, ids, &mut end_map, &mut start_map);
             shift_from(t, range.end, -d);
+            tidy_transitions(t);
         }
         if tracks.is_empty() {
-            s.markers.retain(|m| !range.contains(m.time));
-            for m in &mut s.markers {
-                if m.time >= range.end {
-                    m.time -= d;
-                }
-            }
-            for c in &mut s.captions {
-                c.cues.retain(|q| !(q.start >= range.start && q.end <= range.end));
-                for q in &mut c.cues {
-                    if q.start >= range.end {
-                        q.start -= d;
-                        q.end -= d;
-                        for w in &mut q.words {
-                            w.start -= d;
-                            w.end -= d;
-                        }
-                    }
-                }
-            }
+            delete_extras(s, range);
         }
         Ok(())
     }
 
-    /// Open a gap of `d` at `at` on `tracks` (all unlocked when empty).
+    /// Open a gap of `d` at `at` on `tracks` (all unlocked when empty). With every track,
+    /// sequence markers and captions after `at` move too.
     pub fn insert_gap(&mut self, seq: SequenceId, at: Time, d: Time, tracks: &[TrackId]) -> EditResult<()> {
+        if d == Time::ZERO {
+            return Ok(());
+        }
+        if d < Time::ZERO || at < Time::ZERO {
+            return Err(invalid("a gap needs a positive length at a positive time"));
+        }
         let ids = &self.next_id;
         let s = self.sequences.iter_mut().find(|s| s.id == seq).ok_or_else(|| not_found(seq))?;
         let mut relink = HashMap::new();
@@ -318,16 +313,26 @@ impl Project {
             }
             split_on_track(t, at, ids, &mut relink);
             shift_from(t, at, d);
+            tidy_transitions(t);
+        }
+        if tracks.is_empty() {
+            shift_extras(s, at, d);
         }
         Ok(())
     }
 
     /// Move items by `delta` in time and `track_delta` tracks (positive = up for video, down
     /// for audio). Items keep their kind of track. Lands with overwrite or insert.
+    /// Insert mode opens one gap the length of the whole selection at its new position (on the
+    /// destination tracks and every sync-locked track), then drops the items into it, so linked
+    /// items stay in sync. The selection stops at time zero as a block.
     pub fn move_items(&mut self, seq: SequenceId, items: &[ItemId], delta: Time, track_delta: i32, mode: PlaceMode) -> EditResult<()> {
         let s = self.seq(seq)?;
         let mut taken: Vec<(bool, usize, Item)> = Vec::new();
         for id in items {
+            if taken.iter().any(|(_, _, i)| i.id == *id) {
+                continue;
+            }
             let (v, ti, ii) = locate(s, *id).ok_or_else(|| not_found(id))?;
             let t = if v { &s.video_tracks[ti] } else { &s.audio_tracks[ti] };
             if t.locked {
@@ -335,6 +340,8 @@ impl Project {
             }
             taken.push((v, ti, t.items[ii].clone()));
         }
+        let Some(earliest) = taken.iter().map(|(_, _, i)| i.start).min() else { return Ok(()) };
+        let delta = delta.max(-earliest);
         let (nv, na) = (s.video_tracks.len() as i32, s.audio_tracks.len() as i32);
         let mut dest = Vec::new();
         for (v, ti, it) in &taken {
@@ -343,15 +350,28 @@ impl Project {
             if to < 0 || to >= n {
                 return Err(EditError::Invalid("no track there".into()));
             }
-            let tid = if *v { s.video_tracks[to as usize].id } else { s.audio_tracks[to as usize].id };
+            let t = if *v { &s.video_tracks[to as usize] } else { &s.audio_tracks[to as usize] };
+            if t.locked {
+                return Err(EditError::Locked);
+            }
             let mut moved = it.clone();
-            moved.start = (moved.start + delta).max(Time::ZERO);
-            dest.push((tid, moved));
+            moved.start += delta;
+            dest.push((t.id, moved));
         }
+        let sync_tracks: Vec<TrackId> = s.tracks().filter(|t| t.sync_lock && !t.locked).map(|t| t.id).collect();
         self.remove_items(seq, items, false)?;
         dest.sort_by_key(|(_, i)| i.start);
+        if mode == PlaceMode::Insert {
+            let lo = dest.iter().map(|(_, i)| i.start).min().unwrap();
+            let hi = dest.iter().map(|(_, i)| i.end()).max().unwrap();
+            let mut tracks: Vec<TrackId> = dest.iter().map(|(t, _)| *t).collect();
+            tracks.extend(sync_tracks);
+            tracks.sort();
+            tracks.dedup();
+            self.insert_gap(seq, lo, hi - lo, &tracks)?;
+        }
         for (tid, it) in dest {
-            self.place_item(seq, tid, it, mode)?;
+            self.place_item(seq, tid, it, PlaceMode::Overwrite)?;
         }
         Ok(())
     }
@@ -388,27 +408,27 @@ impl Project {
         match (edge, mode) {
             (Edge::Head, TrimMode::Normal) => {
                 let min = -(head_room.min(it.start - prev.map(|p| p.end()).unwrap_or(Time::ZERO)));
-                d = d.clamp(min, it.duration - MIN_DURATION);
+                d = d.clamp(min, shrink_room(it));
             }
             (Edge::Tail, TrimMode::Normal) => {
                 let gap = next.map(|n| n.start - it.end()).unwrap_or(Time::MAX);
-                d = d.clamp(-(it.duration - MIN_DURATION), tail_room.min(gap));
+                d = d.clamp(-shrink_room(it), tail_room.min(gap));
             }
             (Edge::Head, TrimMode::Ripple) => {
-                d = d.clamp(-head_room, it.duration - MIN_DURATION);
+                d = d.clamp(-head_room, shrink_room(it));
             }
             (Edge::Tail, TrimMode::Ripple) => {
-                d = d.clamp(-(it.duration - MIN_DURATION), tail_room);
+                d = d.clamp(-shrink_room(it), tail_room);
             }
             (Edge::Tail, TrimMode::Roll) => {
                 let n = next.filter(|n| n.start == it.end()).ok_or_else(|| EditError::Invalid("no adjacent item to roll with".into()))?;
                 let n_head_room = head_room_of(self, n);
-                d = d.clamp(-(it.duration - MIN_DURATION).min(n_head_room), tail_room.min(n.duration - MIN_DURATION));
+                d = d.clamp(-shrink_room(it).min(n_head_room), tail_room.min(shrink_room(n)));
             }
             (Edge::Head, TrimMode::Roll) => {
                 let p = prev.filter(|p| p.end() == it.start).ok_or_else(|| EditError::Invalid("no adjacent item to roll with".into()))?;
                 let p_tail_room = tail_room_of(self, p);
-                d = d.clamp(-(head_room.min(p.duration - MIN_DURATION)), (it.duration - MIN_DURATION).min(p_tail_room));
+                d = d.clamp(-(head_room.min(shrink_room(p))), shrink_room(it).min(p_tail_room));
             }
         }
         if d == Time::ZERO {
@@ -416,9 +436,16 @@ impl Project {
         }
         let s = self.seq_mut(seq)?;
         let t = track_at(s, v, ti);
+        let (old_start, old_end) = (t.items[ii].start, t.items[ii].end());
         match (edge, mode) {
-            (Edge::Head, TrimMode::Normal) => move_head(&mut t.items[ii], d),
-            (Edge::Tail, TrimMode::Normal) => move_tail(&mut t.items[ii], d),
+            (Edge::Head, TrimMode::Normal) => {
+                move_head(&mut t.items[ii], d);
+                follow_edges(t, &[(old_start, old_start + d)]);
+            }
+            (Edge::Tail, TrimMode::Normal) => {
+                move_tail(&mut t.items[ii], d);
+                follow_edges(t, &[(old_end, old_end + d)]);
+            }
             (Edge::Head, TrimMode::Ripple) => {
                 // The head moves but the item stays put; everything after shifts left by d.
                 let end_before = t.items[ii].end();
@@ -451,6 +478,7 @@ impl Project {
                 }
             }
         }
+        tidy_transitions(t);
         Ok(d)
     }
 
@@ -486,13 +514,13 @@ impl Project {
         let mut lo = -(it.start - (ii > 0).then(|| t.items[ii - 1].start).unwrap_or(Time::ZERO));
         let mut hi = Time::MAX;
         if let Some(p) = prev {
-            lo = lo.max(-(p.duration - MIN_DURATION));
+            lo = lo.max(-shrink_room(p));
             hi = hi.min(tail_room_of(self, p));
         } else if ii > 0 {
             lo = lo.max(-(it.start - t.items[ii - 1].end()));
         }
         if let Some(n) = next {
-            hi = hi.min(n.duration - MIN_DURATION);
+            hi = hi.min(shrink_room(n));
             lo = lo.max(-head_room_of(self, n));
         } else if let Some(n) = t.items.get(ii + 1) {
             hi = hi.min(n.start - it.end());
@@ -502,6 +530,7 @@ impl Project {
             return Ok(d);
         }
         let (has_prev, has_next) = (prev.is_some(), next.is_some());
+        let (old_start, old_end) = (it.start, it.end());
         let s = self.seq_mut(seq)?;
         let t = track_at(s, v, ti);
         t.items[ii].start += d;
@@ -511,6 +540,8 @@ impl Project {
         if has_next {
             move_head(&mut t.items[ii + 1], d);
         }
+        // The cuts on both sides moved, so their transitions go with them.
+        follow_edges(t, &[(old_start, old_start + d), (old_end, old_end + d)]);
         Ok(d)
     }
 
@@ -523,9 +554,14 @@ impl Project {
         }
         let ii = t.index_of(id).unwrap();
         let it = &t.items[ii];
+        if matches!(it.kind, ItemKind::Multicam { .. }) {
+            return Err(invalid("multicam clips play at normal speed; flatten it first"));
+        }
         let limit = t.items.get(ii + 1).map(|n| n.start - it.start).unwrap_or(Time::MAX);
         let nd = new_duration.clamp(MIN_DURATION, limit);
         let old = it.duration;
+        let old_end = it.end();
+        let (v, ti, _) = locate(s, id).unwrap();
         let s = self.seq_mut(seq)?;
         let it = s.item_mut(id).unwrap();
         match &mut it.kind {
@@ -541,15 +577,10 @@ impl Project {
             }
             _ => {}
         }
-        let k = nd.0 as f64 / old.0 as f64;
-        for e in &mut it.effects {
-            for p in e.params.values_mut() {
-                for key in &mut p.keys {
-                    key.t = key.t.scale(k);
-                }
-            }
-        }
+        scale_item_keys(it, nd.0 as f64 / old.0 as f64);
         it.duration = nd;
+        let new_end = it.end();
+        follow_edges(track_at(s, v, ti), &[(old_end, new_end)]);
         Ok(())
     }
 
@@ -563,8 +594,12 @@ impl Project {
         let s = self.seq(seq)?;
         let (v, ti, ii) = locate(s, id).ok_or_else(|| not_found(id))?;
         let it = s.item(id).unwrap();
+        if it.speed().is_none() {
+            return Err(invalid("only media and nested clips have a speed"));
+        }
         let span = it.source_span();
         let old_end = it.end();
+        let old_dur = it.duration;
         let mut nd = span.scale(1.0 / rate).max(MIN_DURATION);
         let t = if v { &s.video_tracks[ti] } else { &s.audio_tracks[ti] };
         if t.locked {
@@ -583,11 +618,14 @@ impl Project {
             speed.reverse = reverse;
             speed.remap.clear();
         }
+        // Keyframes stay on the same content, like a rate stretch.
+        scale_item_keys(it, nd.0 as f64 / old_dur.0 as f64);
         it.duration = nd;
         let new_end = it.end();
         if ripple && new_end != old_end {
             shift_from(t, old_end, new_end - old_end);
         }
+        follow_edges(t, &[(old_end, new_end)]);
         Ok(())
     }
 
@@ -597,15 +635,32 @@ impl Project {
         let s = self.seq(seq)?;
         let it = s.item(id).ok_or_else(|| not_found(id))?;
         let track = s.track_of(id).unwrap().id;
+        if !it.range().contains(at) {
+            return Err(invalid("the freeze point has to be inside the clip"));
+        }
+        if it.speed().is_none() {
+            return Err(invalid("only media and nested clips can freeze a frame"));
+        }
+        if duration < MIN_DURATION {
+            return Err(invalid("freeze too short"));
+        }
         let src = it.source_time(at - it.start).ok_or_else(|| EditError::Invalid("nothing to freeze".into()))?;
         let mut frozen = it.clone();
         frozen.id = self.alloc();
         frozen.start = at;
         frozen.duration = duration;
         frozen.link = None;
+        frozen.group = None;
         frozen.markers.clear();
         for e in &mut frozen.effects {
             e.id = self.alloc();
+            // Animation holds where it was at the freeze point.
+            for p in e.params.values_mut() {
+                if p.animated() {
+                    p.value = p.eval(at - it.start);
+                    p.keys.clear();
+                }
+            }
         }
         if let ItemKind::Media { source_in, speed, .. } | ItemKind::Nested { source_in, speed, .. } = &mut frozen.kind {
             *source_in = src;
@@ -636,6 +691,7 @@ impl Project {
                 x.at += d;
             }
         }
+        tidy_transitions(t);
         Ok(())
     }
 
@@ -657,13 +713,19 @@ impl Project {
         } else {
             TimeRange::at(Time::ZERO, info.duration)
         };
-        let r = range.unwrap_or(full);
+        let mut r = range.unwrap_or(full);
+        // Ranges never reach outside the file (stills last as long as asked).
+        r.start = r.start.max(Time::ZERO);
+        if info.duration < Time::MAX {
+            r.end = r.end.min(info.duration);
+        }
         if r.duration() < MIN_DURATION {
             return Err(EditError::Invalid("range too short".into()));
         }
         let has_v = info.video.is_some() && want_video;
         let has_a = !info.audio.is_empty() && want_audio;
-        let link: Option<LinkId> = (has_v && has_a).then(|| self.alloc());
+        let parts = has_v as usize + if has_a { info.audio.len() } else { 0 };
+        let link: Option<LinkId> = (parts > 1).then(|| self.alloc());
         let video = has_v.then(|| Item {
             id: self.alloc(),
             name: m.name.clone(),
@@ -777,7 +839,28 @@ fn tail_room_of(p: &Project, it: &Item) -> Time {
     }
 }
 
-fn item_fits_track(item: &Item, kind: TrackKind) -> bool {
+/// How much an item may shrink before it hits `MIN_DURATION` (never negative, so a clamp range
+/// stays the right way round even for tiny pieces).
+fn shrink_room(it: &Item) -> Time {
+    (it.duration - MIN_DURATION).max(Time::ZERO)
+}
+
+/// Scale an item's keyframes and markers (its length changed with speed).
+pub(crate) fn scale_item_keys(item: &mut Item, k: f64) {
+    for e in &mut item.effects {
+        for p in e.params.values_mut() {
+            for key in &mut p.keys {
+                key.t = key.t.scale(k);
+            }
+        }
+    }
+    for m in &mut item.markers {
+        m.time = m.time.scale(k);
+    }
+}
+
+/// Whether an item may sit on a track of this kind.
+pub fn item_fits_track(item: &Item, kind: TrackKind) -> bool {
     match (&item.kind, kind) {
         (ItemKind::Media { stream: Stream::Video, .. }, TrackKind::Video) => true,
         (ItemKind::Media { stream: Stream::Audio { .. }, .. }, TrackKind::Audio) => true,
@@ -788,9 +871,13 @@ fn item_fits_track(item: &Item, kind: TrackKind) -> bool {
     }
 }
 
+/// Old link to new link for the right-hand pieces of one cut. Share one across tracks for the
+/// same cut so the pieces stay linked to each other.
+pub(crate) type Relink = HashMap<LinkId, LinkId>;
+
 /// Split the item covering `at` on this track; returns the right piece id. `relink` maps an
 /// old link id to the new link the right-hand pieces share.
-fn split_on_track(t: &mut Track, at: Time, ids: &IdCounter, relink: &mut HashMap<LinkId, LinkId>) -> Option<ItemId> {
+pub(crate) fn split_on_track(t: &mut Track, at: Time, ids: &IdCounter, relink: &mut Relink) -> Option<ItemId> {
     let i = t.item_at(at)?;
     if t.items[i].start == at {
         return None;
@@ -804,16 +891,22 @@ fn split_on_track(t: &mut Track, at: Time, ids: &IdCounter, relink: &mut HashMap
     Some(id)
 }
 
-fn clear_on_track(t: &mut Track, range: TimeRange, ids: &IdCounter) {
-    let mut relink = HashMap::new();
-    split_on_track(t, range.start, ids, &mut relink);
-    split_on_track(t, range.end, ids, &mut relink);
+/// Remove everything inside `range` on one track. Pass the same two maps for every track of one
+/// edit: the far edge is cut first, so the pieces left after the range stay linked across tracks.
+pub(crate) fn clear_on_track_linked(t: &mut Track, range: TimeRange, ids: &IdCounter, end_map: &mut Relink, start_map: &mut Relink) {
+    split_on_track(t, range.end, ids, end_map);
+    split_on_track(t, range.start, ids, start_map);
     t.items.retain(|i| !(i.start >= range.start && i.end() <= range.end));
     t.transitions.retain(|x| !(x.at > range.start && x.at < range.end));
+    tidy_transitions(t);
+}
+
+pub(crate) fn clear_on_track(t: &mut Track, range: TimeRange, ids: &IdCounter) {
+    clear_on_track_linked(t, range, ids, &mut HashMap::new(), &mut HashMap::new());
 }
 
 /// Move every item (and transition) starting at or after `at` by `d`.
-fn shift_from(t: &mut Track, at: Time, d: Time) {
+pub(crate) fn shift_from(t: &mut Track, at: Time, d: Time) {
     for i in &mut t.items {
         if i.start >= at {
             i.start += d;
