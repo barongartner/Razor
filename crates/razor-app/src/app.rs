@@ -91,6 +91,8 @@ pub struct RazorApp {
     dropped: Vec<PathBuf>,
     /// Import from phone, Premiere import, Project Manager (dialogs/).
     pub dialogs: crate::dialogs::Dialogs,
+    /// File > Import / Export of captions and timelines, and their result toast.
+    pub interchange: crate::shell::interchange::Interchange,
 }
 
 /// Bring the Export page forward (scripted exports show their queue).
@@ -173,6 +175,7 @@ impl RazorApp {
             script: None,
             dropped: Vec::new(),
             dialogs: Default::default(),
+            interchange: Default::default(),
         };
         app.panels.extend(crate::dialogs::panels());
         crate::wire::install(&mut app, cc, gpu_ctx);
@@ -1140,6 +1143,7 @@ impl eframe::App for RazorApp {
         }
         self.dialogs(&ctx);
         crate::dialogs::frame(self, &ctx);
+        self.interchange.frame(&ctx, &mut self.cx, self.prober.as_ref());
         self.run_commands(&ctx);
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();

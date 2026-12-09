@@ -31,7 +31,9 @@
 //!   `<shot>.<name>.png` without closing). Also `fx:<effects browser id>` (drop it on V1 at
 //!   the playhead; `razor.shape.rect|ellipse|line` for shapes), `shape:fill=#rrggbb,
 //!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
-//!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET).
+//!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
+//!   or a timeline, as File > Import after its dialog) and `export:<srt|vtt|edl|fcpxml|xmeml|
+//!   otio>:<file>` (File > Export).
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -435,6 +437,7 @@ pub fn dump_state(app: &RazorApp, label: &str) {
             out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
         }
     }
+    out += &format!("\n  sequence {:?} ({} in project), {} caption tracks", seq.name, app.cx.project.sequences.len(), seq.captions.len());
     if !seq.markers.is_empty() {
         out += &format!("\n  markers: {}", seq.markers.iter().map(|m| f(m.time)).collect::<Vec<_>>().join(" "));
     }
@@ -501,6 +504,31 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             }
         }
         "state" => dump_state(app, arg),
+        // `import:<file>`: captions (.srt, .vtt) or a timeline (.edl, .fcpxml, .xml, .otio),
+        // the same as File > Import after the file dialog.
+        "import" | "export" => {
+            use crate::shell::interchange::{self as ix, CaptionFormat, Xfer};
+            let (x, path) = if verb == "import" {
+                let caps = arg.to_ascii_lowercase().ends_with(".srt") || arg.to_ascii_lowercase().ends_with(".vtt");
+                (if caps { Xfer::ImportCaptions } else { Xfer::ImportTimeline }, arg)
+            } else {
+                // `export:<srt|vtt|edl|fcpxml|xmeml|otio>:<file>`
+                let (f, path) = arg.split_once(':').unwrap_or((arg, ""));
+                let x = match f {
+                    "srt" => Xfer::ExportCaptions(CaptionFormat::Srt),
+                    "vtt" => Xfer::ExportCaptions(CaptionFormat::Vtt),
+                    "edl" => Xfer::ExportTimeline(razor_interchange::Format::Edl),
+                    "fcpxml" => Xfer::ExportTimeline(razor_interchange::Format::Fcpxml),
+                    "xmeml" => Xfer::ExportTimeline(razor_interchange::Format::Xmeml),
+                    _ => Xfer::ExportTimeline(razor_interchange::Format::Otio),
+                };
+                (x, path)
+            };
+            let t = ix::run(&mut app.cx, x, std::path::Path::new(path), app.prober.as_ref());
+            eprintln!("script: {} -> {}{}", verb, t.summary(), t.lines.iter().skip(1).map(|l| format!("\n    {l}")).collect::<String>());
+            app.interchange.show(&mut app.cx, t);
+            app.timeline.fit();
+        }
         // `render:<out.mp4>`: RAZOR_SHOT_EXPORT at this point of the walk (after edits made
         // by the steps before it). Preset from RAZOR_SHOT_PRESET.
         "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),

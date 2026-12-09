@@ -14,7 +14,9 @@ use eframe::egui::{
     self, containers::menu::{MenuState as EguiMenuState, SubMenu}, pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Popup, PopupCloseBehavior, Rect, Sense, Shape, Stroke,
     TextureHandle, Ui,
 };
-use razor_core::{Label, TrackId, TrackKind};
+use super::interchange::{CaptionFormat, Xfer, format_name};
+use razor_core::{Label, SequenceId, TrackId, TrackKind};
+use razor_interchange::Format;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +36,10 @@ pub enum MenuCmd {
     MakeSubclip,
     SetLabel(Label),
     AddShape(ShapeChoice),
+    /// File > Import / Export of captions and timelines (`shell/interchange.rs`).
+    Xfer(Xfer),
+    /// Sequence > Open Sequence.
+    OpenSequence(SequenceId),
     AddColorMatte,
     AddAdjustmentLayer,
     ToggleFrameTimes,
@@ -179,14 +185,22 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                 b.cmd("From iPhone or Camera...", MenuCmd::Dialog(crate::dialogs::Open::PhoneImport), true);
                 b.cmd("Premiere Pro Project...", MenuCmd::Dialog(crate::dialogs::Open::Premiere), true);
                 b.sep();
-                b.todo("Captions (SRT, VTT)...");
-                b.todo("Timeline (EDL, FCPXML, OTIO)...");
+                b.cmd("Captions (SRT, VTT)...", MenuCmd::Xfer(Xfer::ImportCaptions), !busy);
+                b.cmd("Timeline (EDL, FCPXML, Final Cut XML, OTIO)...", MenuCmd::Xfer(Xfer::ImportTimeline), !busy);
             });
             b.sub("Export", |b| {
                 b.act_l(Action::PageExport, "Media...", true);
                 b.sep();
-                b.todo("Captions (SRT, VTT)...");
-                b.todo("Timeline (EDL, FCPXML, OTIO)...");
+                let caps = !seq.captions.is_empty();
+                b.sub("Captions", |b| {
+                    b.cmd("SRT...", MenuCmd::Xfer(Xfer::ExportCaptions(CaptionFormat::Srt)), caps);
+                    b.cmd("WebVTT...", MenuCmd::Xfer(Xfer::ExportCaptions(CaptionFormat::Vtt)), caps);
+                });
+                b.sub("Timeline", |b| {
+                    for f in [Format::Edl, Format::Fcpxml, Format::Xmeml, Format::Otio] {
+                        b.cmd(format!("{}...", format_name(f)), MenuCmd::Xfer(Xfer::ExportTimeline(f)), true);
+                    }
+                });
                 b.todo("Frame as Image...");
             });
             b.cmd("Offload Card...", MenuCmd::Dialog(crate::dialogs::Open::OffloadCard), true);
@@ -275,6 +289,11 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                 for (label, w, h) in CANVASES {
                     let cur = seq.settings.width == *w && seq.settings.height == *h;
                     b.cmd_check(*label, MenuCmd::Canvas(*w, *h), cur);
+                }
+            });
+            b.sub("Open Sequence", |b| {
+                for s in &cx.project.sequences {
+                    b.cmd_check(s.name.clone(), MenuCmd::OpenSequence(s.id), s.id == cx.seq);
                 }
             });
             b.todo("Render Previews");

@@ -56,6 +56,15 @@ impl RazorApp {
                 };
                 self.add_generated(label, move |p, track, at, d| p.add_shape(seq, track, at, d, shape));
             }
+            MenuCmd::Xfer(x) => self.interchange.start(ctx, &self.cx, x),
+            MenuCmd::OpenSequence(s) => {
+                if self.cx.project.sequence(s).is_some() && s != self.cx.seq {
+                    self.cx.seq = s;
+                    self.cx.project.active_sequence = Some(s);
+                    self.cx.selection = Default::default();
+                    self.timeline.fit();
+                }
+            }
             MenuCmd::AddColorMatte => self.add_generated("New Color Matte", move |p, track, at, d| p.add_color_matte(seq, track, at, d, Rgba::BLACK)),
             MenuCmd::AddAdjustmentLayer => self.add_generated("New Adjustment Layer", move |p, track, at, d| p.add_adjustment_layer(seq, track, at, d)),
             MenuCmd::ToggleFrameTimes => self.show_frame_times = !self.show_frame_times,
