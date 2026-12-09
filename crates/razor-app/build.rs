@@ -1,4 +1,6 @@
-//! Embeds the app icon, the .razorproj project icon and the version info into Razor.exe.
+//! Embeds the app icon, the .razorproj project icon and the version info into Razor.exe, and sets
+//! `razor_panels` when the panels agent's `src/panels/mod.rs` exists so the shell hosts
+//! `panels::all()` without a hand edit.
 //!
 //! Icon group 1 is the app icon (Explorer, taskbar, Start menu, Alt+Tab).
 //! Icon group 2 is the .razorproj document icon; the installer points the file
@@ -15,6 +17,14 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+
+    // Panels from the panels agent, picked up when they exist.
+    println!("cargo::rustc-check-cfg=cfg(razor_panels)");
+    println!("cargo:rerun-if-changed=src/panels");
+    if manifest_dir.join("src").join("panels").join("mod.rs").exists() {
+        println!("cargo:rustc-cfg=razor_panels");
+    }
+
     let app_dir = manifest_dir.join("..").join("..").join("assets").join("app");
     let app_icon = app_dir.join("razor.ico");
     let project_icon = app_dir.join("razor-project.ico");
