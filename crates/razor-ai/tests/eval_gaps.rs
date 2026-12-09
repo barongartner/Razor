@@ -290,3 +290,82 @@ fn markers_colors_chapters_edit_delete() {
     assert!(e.fails("edit_marker", json!({"marker": k, "item": s(e.broll), "color": "plaid"})).contains("bad color"));
     assert!(e.fails("add_marker", json!({"at": 30.0, "item": s(e.broll)})).contains("outside"));
 }
+
+// ---------------------------------------------------------------- source edits and the Cut page ----
+
+#[test]
+fn append_and_replace() {
+    let e = setup("append");
+    let m = s(e.f.talk1);
+    e.case("source_edit", json!({"mode": "append", "media": m, "source_start": 2.0, "source_end": 5.0}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        assert_eq!(s.duration(), Time::from_secs(35.0));
+        let ids: Vec<ItemId> = r["new"].as_array().unwrap().iter().map(id_of).collect();
+        assert_eq!(ids.len(), 2, "picture and sound");
+        for id in ids {
+            let it = s.item(id).unwrap();
+            assert_eq!((it.start, it.duration, it.source_in()), (Time::from_secs(32.0), Time::from_secs(3.0), Some(Time::from_secs(2.0))));
+        }
+        assert_eq!(r["playhead_after"], json!(35.0));
+    });
+    // Replace B-roll footage: same slot and effects, new source.
+    e.keep("set_param", json!({"item": s(e.broll), "effect": "opacity", "param": "opacity", "value": 50}));
+    e.case("source_edit", json!({"mode": "replace", "item": s(e.broll), "media": s(e.f.talk2), "source_start": 1.0, "audio": false}), |p, _| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let it = s.tracks().find(|t| t.name == "V2").unwrap().items[0].clone();
+        assert_eq!(it.media(), Some(e.f.talk2));
+        assert_eq!((it.start, it.duration, it.source_in()), (Time::from_secs(2.0), Time::from_secs(8.0), Some(Time::from_secs(1.0))));
+        assert_eq!(it.effect("razor.opacity").unwrap().param("opacity").unwrap().value.f(), 50.0, "effects kept");
+    });
+    assert!(e.fails("source_edit", json!({"mode": "append"})).contains("media or source_sequence"));
+    assert!(e.fails("source_edit", json!({"mode": "replace", "media": m})).contains("needs item"));
+    assert!(e.fails("source_edit", json!({"mode": "append", "media": m, "source_start": 50.0})).contains("past the end"));
+    assert!(e.fails("source_edit", json!({"mode": "append", "media": m, "source_start": 4.0, "source_end": 3.0})).contains("after source_start"));
+    assert!(e.fails("source_edit", json!({"mode": "append", "media": s(e.broll_media), "video": false})).contains("no sound"));
+    assert!(e.fails("source_edit", json!({"mode": "smart_insert", "media": m})).contains("needs at"));
+}
+
+#[test]
+fn cut_page_edits() {
+    let e = setup("cutpage");
+    let m = s(e.broll_media);
+    // Playhead at 19 s: the nearest cut is 20 s (between the talks), never mid-shot.
+    e.case("source_edit", json!({"mode": "smart_insert", "media": m, "source_end": 3.0, "at": 19.0}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let id: ItemId = id_of(&r["new"][0]);
+        assert_eq!(s.item(id).unwrap().start, Time::from_secs(20.0));
+        assert_eq!(s.item(e.f.clip2.0).unwrap().start, Time::from_secs(23.0), "later material moved right");
+        assert_eq!(s.item(e.f.clip2.1).unwrap().start, Time::from_secs(23.0), "and its sound with it");
+    });
+    // Ripple overwrite the second talk (12 s) with 4 s of B-roll: the sequence shrinks by 8 s.
+    e.case("source_edit", json!({"mode": "ripple_overwrite", "media": m, "source_end": 4.0, "at": 25.0}), |p, _| {
+        let s = p.sequence(e.f.seq).unwrap();
+        assert!(s.item(e.f.clip2.0).is_none());
+        assert_eq!(s.duration(), Time::from_secs(24.0));
+    });
+    e.case("source_edit", json!({"mode": "place_on_top", "media": m, "source_end": 2.0, "at": 3.0}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let id: ItemId = id_of(&r["new"][0]);
+        assert_eq!(s.track_of(id).unwrap().name, "V3", "above the B-roll on V2");
+        assert_eq!(s.item(e.broll).unwrap().start, Time::from_secs(2.0), "nothing under it changed");
+    });
+    e.case("close_up", json!({"at": 12.0, "end": 16.0, "scale": 140}), |p, r| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let id: ItemId = id_of(&r["new"]);
+        let it = s.item(id).unwrap();
+        assert_eq!((it.start, it.end()), (Time::from_secs(12.0), Time::from_secs(16.0)));
+        assert_eq!(it.media(), Some(e.f.talk1));
+        assert_eq!(it.effect("razor.transform").unwrap().param("scale").unwrap().value.f(), 140.0);
+    });
+    e.case("swap_clips", json!({"items": [s(e.f.clip1.0), s(e.f.clip2.0)]}), |p, _| {
+        let s = p.sequence(e.f.seq).unwrap();
+        let v1 = &s.video_tracks[0].items;
+        assert_eq!(v1[0].media(), Some(e.f.talk2));
+        assert_eq!((v1[1].media(), v1[1].start), (Some(e.f.talk1), Time::from_secs(12.0)));
+        let a1 = &s.audio_tracks[0].items;
+        assert_eq!(a1[0].media(), Some(e.f.talk2), "sound swapped too");
+    });
+    assert!(e.fails("close_up", json!({"at": 12.0, "scale": 90})).contains("above 100"));
+    assert!(e.fails("close_up", json!({"at": 50.0})).contains("no shot"));
+    assert!(e.fails("swap_clips", json!({"items": [s(e.f.clip1.0), s(e.broll)]})).contains("own track"));
+}

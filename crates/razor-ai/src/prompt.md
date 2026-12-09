@@ -24,6 +24,7 @@ Which tool for the job:
 - Long recordings: highlights_reel for a short cut of the best moments, split_at_scene_cuts to break up a long take, multicam_auto_switch for a multicam conversation.
 - Audio cleanup: enhance_speech for noisy dialogue, isolate_voice to separate voice from music. They render on the render helper; the original plays until they finish.
 - AI masks: mask_person (cut people out, or limit an effect to them), mask_object (points on one frame; find them with look first).
+- Placing shots: add_clip for an exact spot; source_edit to append to the end, replace a clip's footage (keeps timing and effects), smart_insert at the nearest cut, ripple_overwrite the shot under the playhead, or place_on_top. close_up punches in on a shot; swap_clips reorders two.
 - Sequences: list_sequences, then sequence to make (new), rename, switch or duplicate one; the active sequence is the default for every tool. nest / unnest build or break compound clips; add_sequence_clip drops one sequence into another.
 - Structure: add_adjustment_layer then add_effect on it to grade or blur everything below. frame_hold freezes a frame (add, or insert_segment for a 2 s hold). group keeps clips together. add_marker (chapter kind for YouTube chapters, colors, item for a clip marker) and edit_marker change or delete them.
 - Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions.

@@ -16,6 +16,7 @@
 //!   that name an item, the sequence that holds it).
 
 mod ai;
+mod cutpage;
 mod edit;
 mod fx;
 mod make;
@@ -228,6 +229,9 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "rate_stretch", edit::RateStretch, edit::rate_stretch, "Make an item last `duration` seconds by changing its speed, keeping the same source range. Linked items stretch too."),
     tool!(edit "set_canvas", edit::SetCanvas, edit::set_canvas, "Change the sequence frame size and/or frame rate. Presets: 9:16 (1080x1920), 16:9 (1920x1080), 1:1 (1080x1080), 4:5 (1080x1350). Footage keeps its transform; set razor.transform fit to fill to make wide footage cover a vertical frame."),
     tool!(edit "add_marker", edit::AddMarker, edit::add_marker, "Add a marker at a timeline time (standard, chapter, todo or beat) with optional name, note, color and duration. With item it is a clip marker that moves with the clip."),
+    tool!(edit "source_edit", cutpage::SourceEdit, cutpage::source_edit, "Edit a bin clip (or a whole sequence) into the timeline with source marks: append, replace, smart_insert, ripple_overwrite or place_on_top."),
+    tool!(edit "close_up", cutpage::CloseUp, cutpage::close_up, "Punch in: a scaled copy of the shot under `at` on the track above, to the end of the shot or `end`."),
+    tool!(edit "swap_clips", cutpage::Swap, cutpage::swap_clips, "Swap two clips on one track (with their linked sound); what sits between them shifts."),
     // Sequences and structure
     tool!(read "list_sequences", structure::ListSequences, structure::list_sequences, "Every sequence (id, name, canvas, fps, duration, which is active, nested uses) and the bin's adjustment layers."),
     tool!(edit "sequence", structure::SequenceArgs, structure::sequence, "Sequences: new (empty, same settings as the current one), rename, switch (make active; later tools default to it) or duplicate."),
@@ -755,6 +759,8 @@ pub fn summarize_call(name: &str, input: &J) -> String {
         "normalize_loudness" => format!("normalize to {} LUFS", f("target_lufs").unwrap_or(-14.0)),
         "export_timeline" => format!("export {}", s("format").unwrap_or_default()),
         "sequence" => format!("{} sequence{}", s("action").unwrap_or_default(), s("name").or_else(|| s("sequence")).map(|x| format!(" {x}")).unwrap_or_default()),
+        "source_edit" => format!("{} {}{}", s("mode").unwrap_or_default().replace('_', " "), s("media").or_else(|| s("source_sequence")).unwrap_or_default(), f("at").map(|x| format!(" at {}", t(x))).unwrap_or_default()),
+        "close_up" => format!("close up at {}", f("at").map(t).unwrap_or_default()),
         "unnest" => format!("break apart {}", s("item").unwrap_or_default()),
         "frame_hold" => format!("frame hold {} at {}", s("item").unwrap_or_default(), f("at").map(t).unwrap_or_default()),
         "group" => format!("{} {} items", if input.get("ungroup").and_then(|v| v.as_bool()).unwrap_or(false) { "ungroup" } else { "group" }, n("items")),
