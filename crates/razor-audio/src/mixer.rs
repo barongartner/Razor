@@ -92,8 +92,10 @@ struct SegNode {
     /// Timeline samples where the segment sounds (extended into handles by crossfades).
     play_start: i64,
     play_end: i64,
-    /// Timeline sample of item-local time zero.
+    /// First timeline sample at or after the item's start (item-local sample zero)...
     origin: i64,
+    /// ...and how far into the item it sits, in samples (0 up to 1).
+    offset: f64,
     fade_in: Option<Fade>,
     fade_out: Option<Fade>,
     reader: SegmentReader,
@@ -209,7 +211,12 @@ impl Mixer {
     pub fn set_graph(&mut self, g: &AudioGraph) {
         let rate = self.rate;
         let ch = self.channels;
-        let sp = |t: Time| t.samples(rate);
+        // A sample belongs to whatever covers its instant: an item spanning [start, end) owns
+        // samples ceil(start) .. ceil(end). Frame boundaries at 29.97 fps fall between samples,
+        // so rounding down would hand the cut's sample to the wrong side.
+        let sp = |t: Time| -(-t).samples(rate);
+        let fps = razor_core::FLICKS_PER_SECOND as i128;
+        let offset_of = |t: Time| (sp(t) as i128 * fps - t.0 as i128 * rate as i128) as f64 / fps as f64;
         let mut old_tracks: Vec<TrackNode> = std::mem::take(&mut self.tracks);
         let mut tracks = Vec::with_capacity(g.tracks.len());
         for tm in &g.tracks {
@@ -253,6 +260,7 @@ impl Mixer {
                             play_start,
                             play_end,
                             origin: sp(s.start),
+                            offset: offset_of(s.start),
                             fade_in,
                             fade_out,
                             reader: if same_audio { o.reader } else { SegmentReader::new(&s.speed, rate, ch, MAX_BLOCK) },
@@ -265,6 +273,7 @@ impl Mixer {
                         play_start,
                         play_end,
                         origin: sp(s.start),
+                        offset: offset_of(s.start),
                         fade_in,
                         fade_out,
                         reader: SegmentReader::new(&s.speed, rate, ch, MAX_BLOCK),
@@ -452,9 +461,10 @@ fn segments_sum(env: &Env, tr: &mut TrackNode, work: &mut Work, t: i64, n: usize
 
 fn render_segment(env: &Env, s: &mut SegNode, work: &mut Work, t: i64, n: usize) {
     let lat = s.fx.latency as i64;
-    let map = SourceMap { speed: &s.seg.speed, source_in: s.seg.source_in, duration: s.seg.duration, rate: env.rate };
+    let map = SourceMap { speed: &s.seg.speed, source_in: s.seg.source_in, duration: s.seg.duration, rate: env.rate, offset: s.offset };
     let reader = SourceReader { provider: env.provider, source: &s.seg.source, rate: env.rate, channels: env.channels };
-    let item_t = |ts: i64| Time::from_samples(ts - s.origin, env.rate);
+    let start = s.seg.start;
+    let item_t = |ts: i64| Time::from_samples(ts, env.rate) - start;
     if s.expected != Some(t) {
         s.fx.reset();
         s.reader.reset();
@@ -718,5 +728,37 @@ pub(crate) mod tests {
         let max_step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         assert!(max_step < 0.06, "discontinuity {max_step}");
         assert!((peak_freq(&out, 48000) - 440.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn through_edits_on_frame_cuts_are_seamless() {
+        // A clip razored into pieces on frame boundaries must play exactly like the uncut
+        // clip. At 29.97 fps a frame is 1601.6 samples, so most cuts fall between samples.
+        let data: Vec<f32> = (0..48000 * 6).map(|i| i as f32 * 1e-6).collect();
+        let prov = VecProvider { data, channels: 1 };
+        for fps in [Rate::FPS_29_97, Rate::FPS_23_976, Rate::FPS_59_94] {
+            let fd = fps.frame_duration();
+            // Pieces of 1, 2, 3 ... frames starting 17 frames in, source following the timeline.
+            let mut segs = Vec::new();
+            let mut at = fd.scale(17.0);
+            for k in 1..12u64 {
+                let len = Time(fd.0 * k as i64);
+                let mut s = seg(k, 1, 0.0, 0.0, 0.0);
+                s.start = at;
+                s.duration = len;
+                s.source_in = at + Time::from_secs(1.0);
+                segs.push(s);
+                at = at + len;
+            }
+            let first = segs[0].start.samples(48000) as usize + 1;
+            let last = at.samples(48000) as usize;
+            let mut m = Mixer::new(48000, 1);
+            m.set_graph(&graph_with(segs, vec![]));
+            let out = render_all(&mut m, &prov, 0, last + 10, 256);
+            for i in first..last {
+                let got = (out[i] as f64 * 1e6).round() as i64;
+                assert_eq!(got, i as i64 + 48000, "{fps:?}: timeline sample {i} plays the wrong source sample");
+            }
+        }
     }
 }

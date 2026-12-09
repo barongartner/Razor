@@ -98,21 +98,26 @@ pub struct SourceMap<'a> {
     pub source_in: Time,
     pub duration: Time,
     pub rate: u32,
+    /// Item-local time of sample `l = 0`, in samples (0 up to 1). Items start on frame
+    /// boundaries, which at 29.97 fps fall between samples: the item's first sample is the
+    /// first one at or after its start, `offset` samples into the item.
+    pub offset: f64,
 }
 
 impl SourceMap<'_> {
     pub fn at(&self, l: i64) -> f64 {
-        let local = Time::from_samples(l, self.rate);
+        let x = l as f64 + self.offset;
         if self.speed.remap.is_empty() {
             // Exact linear form: avoids rounding to flicks per sample.
             let base = time_to_samples_f(self.source_in, self.rate);
             let r = self.speed.rate;
             if self.speed.reverse {
                 let span = time_to_samples_f(self.duration, self.rate) * r.abs();
-                return base + span - l as f64 * r.abs();
+                return base + span - x * r.abs();
             }
-            return base + l as f64 * r;
+            return base + x * r;
         }
+        let local = Time((x * FLICKS_PER_SECOND as f64 / self.rate as f64).round() as i64);
         time_to_samples_f(self.speed.map(self.source_in, local, self.duration), self.rate)
     }
 }
@@ -526,7 +531,7 @@ pub(crate) mod tests {
         let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1 };
         let span = Time::from_secs(src_secs);
         let duration = if speed.rate == 0.0 { span } else { span.scale(1.0 / speed.rate.abs()) };
-        let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration, rate };
+        let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration, rate, offset: 0.0 };
         let mut seg = SegmentReader::new(&speed, rate, 1, 1024);
         let mut scratch = Scratch::new(1024, rate);
         let total = duration.samples(rate) as usize;
@@ -587,7 +592,7 @@ pub(crate) mod tests {
         let source = AudioSource::Media { media: MediaId(1), stream: 0 };
         let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1 };
         let speed = Speed { reverse: true, ..Speed::default() };
-        let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration: Time::from_secs(1.0), rate };
+        let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration: Time::from_secs(1.0), rate, offset: 0.0 };
         let mut seg = SegmentReader::new(&speed, rate, 1, 1024);
         let mut scratch = Scratch::new(1024, rate);
         let mut buf = Planar::new(1, 1024);
