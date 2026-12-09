@@ -39,6 +39,7 @@ use crate::panel::Panel;
 use razor_core::registry::EffectKind;
 use razor_core::{EffectId, ItemId, MediaId, Time};
 
+#[allow(unused_imports)]
 pub use effects_browser::{DropTarget, drop_effect};
 
 /// State the panels share with each other and with the shell. Lives in `AppCtx::panels`.

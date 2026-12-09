@@ -111,12 +111,12 @@ struct ControlOut {
 
 /// Draw one row and push what the user did.
 pub fn param_row(ui: &mut Ui, rc: &RowCtx, d: &ParamDescriptor, p: &Param, acts: &mut Vec<ParamAction>) {
-    let id = Id::new(("param", rc.owner, d.name));
+    let id = Id::unique(("param", rc.owner, d.name));
     let keyable = d.keyframable && rc.local.is_some();
     let local = rc.local.unwrap_or(Time::ZERO);
     let shown = if rc.local.is_some() { p.eval(local) } else { p.value.clone() };
     let tall = matches!(d.hint, Hint::Curve | Hint::Wheel);
-    let mut set = |acts: &mut Vec<ParamAction>, change: Change<Param>| {
+    let set = |acts: &mut Vec<ParamAction>, change: Change<Param>| {
         if !change.is_none() {
             acts.push(ParamAction::Set { owner: rc.owner, name: d.name.to_string(), change, label: format!("Change {}", d.label) });
         }

@@ -77,7 +77,7 @@ impl Panel for MulticamPanel {
             for (i, a) in mc.angles.iter().enumerate() {
                 let (r, c) = (i / cols, i % cols);
                 let tile = Rect::from_min_size(pos2(area.left() + c as f32 * (tw + gap), area.top() + r as f32 * (th + gap)), vec2(tw, th));
-                let resp = ui.interact(tile, ui.id().with(("angle", i)), Sense::click());
+                let resp = ui.interact(tile, ui.scope_id().with(("angle", i)), Sense::click());
                 let p = ui.painter();
                 p.rect_filled(tile, 2.0, Color32::from_gray(10));
                 let pic = frames.map(|f| f.picture(a.media, mc_time + a.offset, (tw * ui.ctx().pixels_per_point()) as u32)).unwrap_or(Picture::Unavailable);

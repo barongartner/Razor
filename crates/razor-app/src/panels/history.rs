@@ -4,7 +4,6 @@
 use super::style::{self, ROW_H};
 use crate::ctx::AppCtx;
 use crate::panel::Panel;
-use crate::panel::Panel;
 use eframe::egui::{self, Color32, Sense, Ui, pos2, vec2};
 
 #[derive(Default)]

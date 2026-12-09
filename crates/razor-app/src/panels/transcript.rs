@@ -369,7 +369,7 @@ impl Panel for Transcript {
         let current = self.words.partition_point(|w| w.start <= now).checked_sub(1).filter(|&i| self.words[i].end > now);
         let hit_set: HashSet<usize> = self.hits.iter().flat_map(|r| r.clone()).collect();
         let (sel_lo, sel_hi) = self.sel.map(|(a, b)| (a.min(b), a.max(b))).unwrap_or((usize::MAX, 0));
-        let drag_id = Id::new("transcript_drag");
+        let drag_id = Id::unique("transcript_drag");
         let mut hovered_word: Option<usize> = None;
         let mut clicked_word: Option<usize> = None;
         let mut drag_started_on: Option<usize> = None;

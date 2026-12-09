@@ -270,7 +270,7 @@ mod tests {
         assert!(said.matches(p.media(m).unwrap(), Some("and he goes Top Shelf")));
         let both = SmartRule::All { rules: vec![SmartRule::Kind { kind: MediaKind::Video }, fav.clone()] };
         assert!(both.matches(p.media(m).unwrap(), None));
-        assert!(contains_ignore_case("Équipe", "équipe"));
+        assert!(contains_ignore_case("\u{c9}quipe", "\u{e9}quipe"));
     }
 
     #[test]

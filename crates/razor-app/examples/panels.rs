@@ -372,7 +372,7 @@ impl DemoFrames {
         for m in &p.media {
             let f = Path::new(MEDIA_DIR).join("thumbs").join(format!("{}.ppm", m.name));
             if let Some(img) = load_ppm(&f) {
-                let size = [img.size[0] as u32, img.size[1] as u32];
+                let size = [img.resolution()[0] as u32, img.resolution()[1] as u32];
                 tex.insert(m.id, (ctx.load_texture(m.name.clone(), img, TextureOptions::LINEAR), size));
             }
         }
@@ -398,8 +398,8 @@ impl DemoScopes {
     fn new(ctx: &egui::Context) -> DemoScopes {
         let mut tex = HashMap::new();
         if let Some(img) = load_ppm(&Path::new(MEDIA_DIR).join("thumbs").join("scope_frame.ppm")) {
-            let [w, h] = img.size;
-            let px = |x: usize, y: usize| img.pixels[y * w + x];
+            let [w, h] = img.resolution();
+            let px = |x: usize, y: usize| img.pixels()[y * w + x];
             let luma = |c: Color32| 0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32;
             let tone = |n: u32, max: u32, col: [f32; 3]| {
                 let k = ((n as f32).ln_1p() / (max as f32).ln_1p()).clamp(0.0, 1.0);
@@ -458,7 +458,7 @@ impl DemoScopes {
             let vec_img = ColorImage::new([vs, vs], vpix);
             // Histogram.
             let mut hb = [[0u32; 256]; 3];
-            for c in &img.pixels {
+            for c in img.pixels() {
                 hb[0][c.r() as usize] += 1;
                 hb[1][c.g() as usize] += 1;
                 hb[2][c.b() as usize] += 1;
@@ -477,7 +477,7 @@ impl DemoScopes {
             }
             let hist = ColorImage::new([256, hh], hpix);
             for (k, im) in [(ScopeKind::Waveform, wf), (ScopeKind::Parade, parade), (ScopeKind::Vectorscope, vec_img), (ScopeKind::Histogram, hist)] {
-                let size = [im.size[0] as u32, im.size[1] as u32];
+                let size = [im.resolution()[0] as u32, im.resolution()[1] as u32];
                 tex.insert(k, (ctx.load_texture(format!("scope {k:?}"), im, TextureOptions::LINEAR), size));
             }
         }
@@ -730,7 +730,7 @@ struct Viewer<'a> {
 impl egui_dock::TabViewer for Viewer<'_> {
     type Tab = usize;
     fn id(&mut self, tab: &mut usize) -> egui::Id {
-        egui::Id::new(("panel_tab", *tab))
+        egui::Id::unique(("panel_tab", *tab))
     }
     fn title(&mut self, tab: &mut usize) -> egui::WidgetText {
         self.panels[*tab].title().into()
@@ -976,8 +976,8 @@ impl eframe::App for Demo {
                 self.shot_sent = true;
                 let done = self.shot_done.clone();
                 ctx.request_screenshot(move |img| {
-                    let raw: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-                    if let Err(e) = write_png(&path, img.size[0] as u32, img.size[1] as u32, &raw) {
+                    let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    if let Err(e) = write_png(&path, img.resolution()[0] as u32, img.resolution()[1] as u32, &raw) {
                         eprintln!("screenshot failed: {e}");
                     }
                     done.store(true, Ordering::SeqCst);

@@ -124,7 +124,7 @@ impl ColorWheels {
             let Some(d) = registry::get(&e.kind).filter(|d| d.category == Category::Color && has_hint(d, Hint::Wheel)) else { continue };
             any = true;
             let rc = row_ctx(s, item, e, cx.playhead);
-            let (open, _) = style::section(ui, Id::new(("wheels", e.id)), d.name, true, |ui| {
+            let (open, _) = style::section(ui, Id::unique(("wheels", e.id)), d.name, true, |ui| {
                 if style::icon_button(ui, Icon::Fx, e.enabled, if e.enabled { "Bypass" } else { "Turn on" }).clicked() {
                     self.bypass.push((item.id, e.id, !e.enabled));
                 }
@@ -159,7 +159,7 @@ impl ColorWheels {
                                 }
                             }
                         });
-                        let id = Id::new(("wheel", e.id, wd.name));
+                        let id = Id::unique(("wheel", e.id, wd.name));
                         let cur = p.eval(rc.local.unwrap()).as_vec2();
                         let lim = wd.max.abs().max(wd.min.abs()).min(1.0);
                         let (_, nv) = wheel::color_wheel(ui, id.with("w"), cur, lim, dia);
@@ -170,7 +170,7 @@ impl ColorWheels {
                         }
                         ui.label(egui::RichText::new(format!("{:+.2}  {:+.2}", cur[0], cur[1])).font(egui::FontId::monospace(9.5)).color(style::dim(ui)));
                         if let (Some(l), Some(lp)) = (luma, &lp) {
-                            let lid = Id::new(("wheel_luma", e.id, l.name));
+                            let lid = Id::unique(("wheel_luma", e.id, l.name));
                             let v = lp.eval(rc.local.unwrap()).f();
                             let (_, nv) = ValueSlider::new(v, l.min, l.max).soft(l.soft).step(if l.step >= 0.01 { 0.001 } else { l.step }).unit(l.unit).width(col_w - 8.0).decimals(3).show(ui, lid.with("s"));
                             let to = nv.map(|x| param_ui::with_value(lp, rc.local, Value::Float(x), rc.rate));
@@ -264,7 +264,7 @@ impl ColorCurves {
             let avail = ui.available_size() - vec2(0.0, foot);
             let side = avail.x.min(avail.y * 1.6).max(120.0);
             let size = vec2(side, (side / 1.6).min(avail.y).max(90.0));
-            let id = Id::new(("curves", e.id, pd.name));
+            let id = Id::unique(("curves", e.id, pd.name));
             let (_, nc) = ui.vertical_centered(|ui| curve::curve_editor(ui, id.with("ed"), &c, size, param_ui::curve_color(pd.name), neutral)).inner;
             let to = nc.map(|n| param_ui::with_value(&p, rc.local, Value::Curve(n), rc.rate));
             let ch = edit::track(ui, id, &p, to);
@@ -444,7 +444,7 @@ impl ColorTools {
                 continue;
             }
             let rc = row_ctx(s, item, e, cx.playhead);
-            let (open, _) = style::section(ui, Id::new(("ctools", e.id)), d.name, true, |_| {});
+            let (open, _) = style::section(ui, Id::unique(("ctools", e.id)), d.name, true, |_| {});
             if !open {
                 continue;
             }

@@ -213,7 +213,7 @@ impl Panel for EffectsBrowser {
                 if entries.is_empty() && !self.search.is_empty() {
                     continue;
                 }
-                let id = Id::new(("fx_group", gi));
+                let id = Id::unique(("fx_group", gi));
                 let (open, _) = style::section(ui, id, &format!("{name}  ({})", entries.len()), self.search.is_empty() || !entries.is_empty(), |_| {});
                 if !open {
                     continue;
@@ -228,7 +228,7 @@ impl Panel for EffectsBrowser {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(format!("   {:?}", d.category)).font(egui::FontId::proportional(10.0)).color(style::dim(ui)));
                     }
-                    let drag_id = Id::new(("fx_entry", d.id));
+                    let drag_id = Id::unique(("fx_entry", d.id));
                     let picked = self.picked == Some(d.id);
                     let resp = ui
                         .dnd_drag_source(drag_id, EffectDrag { kind: d.id, effect_kind: d.kind }, |ui| {
@@ -352,7 +352,8 @@ mod tests {
         assert_eq!(t.transitions[0].at, Time::from_secs(5.0));
         assert_eq!(t.transitions[0].align, TransitionAlign::Center);
         assert_eq!(t.transitions[0].duration, Time::from_secs(1.0));
-        // A video effect won't go on an audio drop.
-        assert!(!drop_effect(&mut cx, "razor.audio.gain", DropTarget::Item(t.items[0].id)));
+        let first = t.items[0].id;
+        // An audio effect won't go on a video clip.
+        assert!(!drop_effect(&mut cx, "razor.audio.gain", DropTarget::Item(first)));
     }
 }

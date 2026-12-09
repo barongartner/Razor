@@ -181,7 +181,7 @@ impl Panel for AskAi {
         // Input.
         style::rule(ui);
         ui.horizontal(|ui| {
-            let id = Id::new("ai_input");
+            let id = Id::unique("ai_input");
             let has_focus = ui.memory(|m| m.has_focus(id));
             let enter = has_focus && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             let te = egui::TextEdit::multiline(&mut self.input)

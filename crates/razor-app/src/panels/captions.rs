@@ -249,11 +249,11 @@ impl Captions {
         };
 
         // Style.
-        let (open, _) = style::section(ui, Id::new(("cap_style", t.id)), "Style", false, |_| {});
+        let (open, _) = style::section(ui, Id::unique(("cap_style", t.id)), "Style", false, |_| {});
         if open {
             let look = Look::of(t);
             let mut new: Option<Look> = None;
-            let id = Id::new(("cap_look", t.id));
+            let id = Id::unique(("cap_look", t.id));
             row(ui, "Name", |ui| {
                 let mut n = t.name.clone();
                 if ui.add(egui::TextEdit::singleline(&mut n).font(style::small()).desired_width(ui.available_width())).changed() {
@@ -336,7 +336,7 @@ impl Captions {
                     if nresp.on_hover_text("Go to this caption").clicked() {
                         self.acts.push(Act::Seek(q.start));
                     }
-                    let tid = Id::new(("cue_t", q.id));
+                    let tid = Id::unique(("cue_t", q.id));
                     let (_, ns) = timecode::timecode_field(ui, tid.with("in"), q.start, rate, 84.0);
                     let (_, ne) = timecode::timecode_field(ui, tid.with("out"), q.end, rate, 84.0);
                     let new = match (ns, ne) {

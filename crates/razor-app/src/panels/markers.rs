@@ -116,7 +116,7 @@ impl Markers {
         egui::ScrollArea::vertical().id_salt("markers").auto_shrink([false, false]).show_rows(ui, ROW_H + 2.0, rows.len(), |ui, range| {
             for ri in range {
                 let m = &s.markers[rows[ri]];
-                let id = Id::new(("marker", m.id));
+                let id = Id::unique(("marker", m.id));
                 let selected = cx.selection.marker == Some(m.id);
                 ui.horizontal(|ui| {
                     ui.set_height(ROW_H + 2.0);

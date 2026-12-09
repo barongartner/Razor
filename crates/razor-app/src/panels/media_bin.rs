@@ -347,7 +347,7 @@ impl Panel for MediaBin {
         ui.allocate_rect(body, Sense::hover());
 
         // Files dragged in from Explorer.
-        let dropped: Vec<PathBuf> = ui.input(|i| if i.pointer.hover_pos().map(|p| body.contains(p)).unwrap_or(false) { i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect() } else { Vec::new() });
+        let dropped: Vec<PathBuf> = ui.input(|i| if i.pointer.hover_pos().map(|p| body.contains(p)).unwrap_or(false) { i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect() } else { Vec::new() });
         if !dropped.is_empty() {
             self.acts.push(Act::Import(dropped));
         }
@@ -357,7 +357,7 @@ impl Panel for MediaBin {
         // Floating tag while media is dragged.
         if let Some(d) = egui::DragAndDrop::payload::<MediaDrag>(ui.ctx()) {
             if let Some(pos) = ui.ctx().pointer_interact_pos() {
-                let layer = egui::LayerId::new(egui::Order::Tooltip, Id::new("media_drag_tag"));
+                let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("media_drag_tag"));
                 let p = ui.ctx().layer_painter(layer);
                 let txt = if d.media.len() == 1 { cx.project.media(d.media[0]).map(|m| m.name.clone()).unwrap_or_default() } else { format!("{} clips", d.media.len()) };
                 let g = p.layout_no_wrap(txt, style::small(), Color32::WHITE);
@@ -643,7 +643,7 @@ impl MediaBin {
         let mut x = hr.left();
         let mut header = |ui: &mut Ui, col: SortCol, title: &str, cw: f32, x: &mut f32| {
             let r = Rect::from_min_size(pos2(*x, hr.top()), vec2(cw, ROW_H));
-            let resp = ui.interact(r, Id::new(("bin_hdr", title)), Sense::click());
+            let resp = ui.interact(r, Id::unique(("bin_hdr", title)), Sense::click());
             let on = self.sort == col;
             let txt = if on { format!("{title} {}", if self.asc { "^" } else { "v" }) } else { title.to_string() };
             ui.painter().text(pos2(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, txt, style::small(), if on { style::text(ui) } else { style::dim(ui) });
@@ -674,7 +674,7 @@ impl MediaBin {
                 let Some(m) = self.rows.get(ri).and_then(|&i| cx.project.media.get(i)) else { continue };
                 let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click_and_drag());
                 let selected = cx.selection.media.contains(&m.id);
-                let p = ui.painter();
+                let p = ui.painter().clone();
                 if selected {
                     p.rect_filled(rect, 0.0, style::selected_fill(ui).gamma_multiply(0.6));
                 } else if resp.hovered() {
@@ -692,7 +692,7 @@ impl MediaBin {
                     MediaKind::Audio => Icon::List,
                     MediaKind::Image => Icon::Grid,
                 };
-                style::paint_icon(p, Rect::from_center_size(pos2(x + 15.0, rect.center().y), vec2(12.0, 12.0)), glyph, style::dim(ui));
+                style::paint_icon(&p, Rect::from_center_size(pos2(x + 15.0, rect.center().y), vec2(12.0, 12.0)), glyph, style::dim(ui));
                 let renaming = self.renaming_media.as_ref().map(|(id, _)| *id == m.id).unwrap_or(false);
                 if renaming {
                     let tr = Rect::from_min_size(pos2(x + 24.0, rect.top() + 1.0), vec2(name_w - 28.0, row_h - 2.0));
@@ -726,8 +726,8 @@ impl MediaBin {
                 // Rating.
                 let rr = Rect::from_center_size(pos2(x + 14.0, rect.center().y), vec2(12.0, 12.0));
                 match m.rating {
-                    Rating::Favorite => style::paint_icon(p, rr, Icon::Star, style::WARN),
-                    Rating::Reject => style::paint_icon(p, rr, Icon::Reject, style::BAD),
+                    Rating::Favorite => style::paint_icon(&p, rr, Icon::Star, style::WARN),
+                    Rating::Reject => style::paint_icon(&p, rr, Icon::Reject, style::BAD),
                     Rating::None => {}
                 }
                 x += COLS[5].2;

@@ -125,7 +125,7 @@ impl Mixer {
 
     fn strip(&mut self, ui: &mut Ui, t: &Track, meter: Option<Meter>, silenced: bool) {
         ui.spacing_mut().item_spacing = vec2(2.0, 3.0);
-        let id = Id::new(("mixer", t.id));
+        let id = Id::unique(("mixer", t.id));
         // Name.
         let (nr, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
         ui.painter().text(nr.center(), egui::Align2::CENTER_CENTER, &t.name, style::body(), style::text(ui));
@@ -235,7 +235,7 @@ impl Mixer {
                 }
             });
         });
-        let lid = Id::new("master_level");
+        let lid = Id::unique("master_level");
         let (_, typed) = ValueSlider::new(s.master_volume_db as f64, fader::FLOOR_DB as f64, fader::TOP_DB as f64).soft(Some((-60.0, 6.0))).step(0.1).unit("dB").show(ui, lid.with("v"));
         let rect = ui.available_rect_before_wrap();
         let block = Rect::from_min_max(rect.min + vec2(18.0, 0.0), pos2(rect.right(), rect.bottom() - 4.0));

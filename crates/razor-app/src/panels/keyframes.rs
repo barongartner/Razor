@@ -346,7 +346,7 @@ impl KeyframeEditor {
         }
 
         // Drag state lives in egui memory so it survives frames.
-        let did = Id::new(("kf_drag", &r));
+        let did = Id::unique(("kf_drag", &r));
         #[derive(Clone, Copy)]
         enum Grab {
             Key(usize, usize),

@@ -7,11 +7,11 @@ use super::edit::{self, Change};
 use super::param_ui::{self, Browse, Owner, ParamAction, RowCtx};
 use super::style::{self, Icon, ROW_H, row};
 use super::widgets::text_style::{color_button, text_style_ui};
-use super::widgets::{ValueSlider, timecode};
+use super::widgets::{ValueSlider, curve, timecode};
 use crate::ctx::AppCtx;
 use crate::panel::Panel;
 use eframe::egui::{self, Id, Ui, vec2};
-use razor_core::registry::{self, Category, EffectKind};
+use razor_core::registry::{self, Category, EffectKind, Hint, ParamDescriptor};
 use razor_core::*;
 
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub struct Inspector {
     browse: Option<Browse>,
     add_search: String,
     style_name: String,
+    /// Which curve each multi-curve effect shows (per-channel tabs).
+    curve_tab: std::collections::HashMap<EffectId, &'static str>,
 }
 
 /// Effect being dragged to a new place in the stack.
@@ -131,8 +133,8 @@ impl Inspector {
         if let Some(sp) = item.speed() {
             row(ui, "Speed", |ui| {
                 let w = ui.available_width() - 80.0;
-                let (_, nv) = ValueSlider::new(sp.rate * 100.0, 1.0, 10000.0).soft(Some((10.0, 400.0))).step(1.0).unit("%").width(w).show(ui, Id::new(("speed", item.id)));
-                if let Some(v) = edit::on_release(ui, Id::new(("speed_rel", item.id)), nv) {
+                let (_, nv) = ValueSlider::new(sp.rate * 100.0, 1.0, 10000.0).soft(Some((10.0, 400.0))).step(1.0).unit("%").width(w).show(ui, Id::unique(("speed", item.id)));
+                if let Some(v) = edit::on_release(ui, Id::unique(("speed_rel", item.id)), nv) {
                     self.item_acts.push(Act::Speed(item.id, v / 100.0, sp.reverse));
                 }
                 let mut rev = sp.reverse;
@@ -148,7 +150,7 @@ impl Inspector {
             ItemKind::Shape(sh) => self.shape_ui(ui, s, item.id, sh),
             ItemKind::Generator(g) => {
                 if let Some(d) = registry::get(&g.kind) {
-                    let (open, _) = style::section(ui, Id::new(("gen", item.id)), d.name, true, |_| {});
+                    let (open, _) = style::section(ui, Id::unique(("gen", item.id)), d.name, true, |_| {});
                     if open {
                         let rc = RowCtx { owner: Owner::Generator(item.id), kind: d.id, local: Some(local), item_start: item.start, rate, frame_size: [s.settings.width, s.settings.height] };
                         for pd in &d.params {
@@ -196,7 +198,7 @@ impl Inspector {
 
     #[allow(clippy::too_many_arguments)]
     fn effect_ui(&mut self, ui: &mut Ui, s: &Sequence, item: &Item, e: &EffectInstance, index: usize, n_intrinsic: usize, local: Time) {
-        let id = Id::new(("fx", item.id, e.id));
+        let id = Id::unique(("fx", item.id, e.id));
         let d = registry::get(&e.kind);
         let intrinsic = d.map(|d| d.category == Category::Intrinsic).unwrap_or(false);
         let title = d.map(|d| d.name).unwrap_or(e.kind.as_str());
@@ -244,7 +246,11 @@ impl Inspector {
             ui.label(egui::RichText::new("Bypassed").font(style::small()).color(style::dim(ui)));
         }
         let rc = RowCtx { owner: Owner::Effect { item: item.id, effect: e.id }, kind: d.id, local: Some(local), item_start: item.start, rate: s.settings.rate, frame_size: [s.settings.width, s.settings.height] };
+        let curves: Vec<&'static ParamDescriptor> = d.params.iter().filter(|p| p.hint == Hint::Curve).collect();
         for pd in &d.params {
+            if pd.hint == Hint::Curve && curves.len() > 1 {
+                continue;
+            }
             let fallback;
             let p = match e.params.get(pd.name) {
                 Some(p) => p,
@@ -255,11 +261,55 @@ impl Inspector {
             };
             param_ui::param_row(ui, &rc, pd, p, &mut self.acts);
         }
+        if curves.len() > 1 {
+            self.curve_tabs(ui, &rc, e, &curves);
+        }
         ui.add_space(2.0);
     }
 
+    /// Several curves on one effect (master, red, green, blue): tabs over one editor.
+    fn curve_tabs(&mut self, ui: &mut Ui, rc: &RowCtx, e: &EffectInstance, curves: &[&'static ParamDescriptor]) {
+        let cur = *self.curve_tab.entry(e.id).or_insert(curves[0].name);
+        let pd = curves.iter().find(|c| c.name == cur).copied().unwrap_or(curves[0]);
+        ui.horizontal(|ui| {
+            ui.add_space(style::ICON + 4.0);
+            for c in curves {
+                let on = c.name == pd.name;
+                let txt = egui::RichText::new(c.label).font(style::small()).color(if on { param_ui::curve_color(c.name) } else { style::dim(ui) });
+                if ui.selectable_label(on, txt).clicked() {
+                    self.curve_tab.insert(e.id, c.name);
+                }
+            }
+        });
+        let fallback;
+        let p = match e.params.get(pd.name) {
+            Some(p) => p,
+            None => {
+                fallback = Param::new(pd.default.clone());
+                &fallback
+            }
+        };
+        let local = rc.local.unwrap_or(Time::ZERO);
+        let Value::Curve(c) = p.eval(local) else { return };
+        let neutral = match &pd.default {
+            Value::Curve(dc) => curve::Neutral::of(dc),
+            _ => curve::Neutral::Diagonal,
+        };
+        let id = Id::unique(("insp_curve", e.id, pd.name));
+        ui.horizontal(|ui| {
+            ui.add_space(style::ICON + 4.0);
+            let w = (ui.available_width() - 8.0).clamp(120.0, 360.0);
+            let (_, nc) = curve::curve_editor(ui, id.with("ed"), &c, vec2(w, (w * 0.62).min(220.0)), param_ui::curve_color(pd.name), neutral);
+            let to = nc.map(|n| param_ui::with_value(p, rc.local, Value::Curve(n), rc.rate));
+            let ch = edit::track(ui, id, p, to);
+            if !ch.is_none() {
+                self.acts.push(ParamAction::Set { owner: rc.owner, name: pd.name.to_string(), change: ch, label: format!("Change {}", pd.label) });
+            }
+        });
+    }
+
     fn title_ui(&mut self, ui: &mut Ui, cx: &AppCtx, s: &Sequence, item: ItemId, t: &Title) {
-        let (open, _) = style::section(ui, Id::new(("title", item)), "Text", true, |_| {});
+        let (open, _) = style::section(ui, Id::unique(("title", item)), "Text", true, |_| {});
         if !open {
             return;
         }
@@ -272,7 +322,7 @@ impl Inspector {
         }
 
         let fonts: &[String] = cx.panels.hooks.fonts.as_ref().map(|f| f.families()).unwrap_or(&[]);
-        let sid = Id::new(("title_style", item));
+        let sid = Id::unique(("title_style", item));
         let mut new: Option<Title> = None;
         if let Some(st) = text_style_ui(ui, sid, &t.style, fonts) {
             new = Some(Title { style: st, ..t.clone() });
@@ -352,13 +402,13 @@ impl Inspector {
     }
 
     fn shape_ui(&mut self, ui: &mut Ui, s: &Sequence, item: ItemId, sh: &Shape) {
-        let (open, _) = style::section(ui, Id::new(("shape", item)), "Shape", true, |_| {});
+        let (open, _) = style::section(ui, Id::unique(("shape", item)), "Shape", true, |_| {});
         if !open {
             return;
         }
-        let id = Id::new(("shape_ui", item));
+        let id = Id::unique(("shape_ui", item));
         let mut new: Option<Shape> = None;
-        let mut put = |new: &mut Option<Shape>, f: &dyn Fn(&mut Shape)| {
+        let put = |new: &mut Option<Shape>, f: &dyn Fn(&mut Shape)| {
             let mut n = new.clone().unwrap_or_else(|| sh.clone());
             f(&mut n);
             *new = Some(n);
@@ -446,7 +496,7 @@ impl Inspector {
             });
         });
         row(ui, "Duration", |ui| {
-            let id = Id::new(("xdur", x.id));
+            let id = Id::unique(("xdur", x.id));
             let (_, nt) = timecode::timecode_field(ui, id, x.duration, rate, 92.0);
             let frames = x.duration.frame_round(rate) as f64;
             let (_, nf) = ValueSlider::new(frames, 1.0, 100000.0).soft(Some((1.0, 120.0))).step(1.0).unit("fr").show(ui, id.with("frames"));

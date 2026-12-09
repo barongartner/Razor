@@ -109,7 +109,6 @@ pub fn apply<V>(cx: &mut AppCtx, label: &str, change: Change<V>, f: impl Fn(&mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use razor_core::*;
 
     #[test]
     fn preview_then_commit_is_one_undo_step() {
@@ -117,29 +116,35 @@ mod tests {
         let mut cx = AppCtx::new(Project::new("t"));
         let seq = cx.seq;
         let set = |p: &mut Project, db: f32| p.set_master_volume(seq, db);
-        let id = egui::Id::new("fader");
+        let id = egui::Id::unique("fader");
         let mut changes = Vec::new();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             let cur = cx.sequence().master_volume_db;
             changes.push(track_with(ui, id, &cur, Some(-3.0f32), true));
-        });
+        })
+        .textures_delta
+        .clear();
         for c in changes.drain(..) {
             apply(&mut cx, "Master", c, set);
         }
         assert_eq!(cx.sequence().master_volume_db, -3.0);
         assert!(!cx.history.can_undo(), "previews don't make undo steps");
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             let cur = cx.sequence().master_volume_db;
             changes.push(track_with(ui, id, &cur, Some(-6.0f32), true));
-        });
+        })
+        .textures_delta
+        .clear();
         for c in changes.drain(..) {
             apply(&mut cx, "Master", c, set);
         }
         // Gesture ends with no new value: commit from the original 0 dB to the shown -6 dB.
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             let cur = cx.sequence().master_volume_db;
             changes.push(track_with(ui, id, &cur, None::<f32>, false));
-        });
+        })
+        .textures_delta
+        .clear();
         assert_eq!(changes[0], Change::Commit { from: 0.0, to: -6.0 });
         for c in changes.drain(..) {
             apply(&mut cx, "Master", c, set);
@@ -153,15 +158,19 @@ mod tests {
     #[test]
     fn typed_value_commits_at_once() {
         let ctx = egui::Context::default();
-        let id = egui::Id::new("x");
+        let id = egui::Id::unique("x");
         let mut out = Change::None;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             out = track_with(ui, id, &1.0f64, Some(2.0), false);
-        });
+        })
+        .textures_delta
+        .clear();
         assert_eq!(out, Change::Commit { from: 1.0, to: 2.0 });
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        ctx.run_ui(Default::default(), |ui| {
             out = track_with(ui, id, &1.0f64, Some(1.0), false);
-        });
+        })
+        .textures_delta
+        .clear();
         assert_eq!(out, Change::None, "same value is no edit");
     }
 }
