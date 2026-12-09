@@ -69,6 +69,9 @@ pub struct AppCtx {
     pub attributes_from: Option<ItemId>,
     /// Items to light up on the timeline (the Ask AI panel sets this to what Claude touched).
     pub highlight: Vec<ItemId>,
+    /// panels: hooks the shell connects (frames, scopes, meters, export queue, Claude runner,
+    /// transcripts, analysis, fonts) and state the panels share. See `panels/hooks.rs`.
+    pub panels: crate::panels::Shared,
 }
 
 impl AppCtx {
@@ -92,6 +95,7 @@ impl AppCtx {
             clipboard: ops::Clipboard::default(),
             attributes_from: None,
             highlight: Vec::new(),
+            panels: Default::default(),
         }
     }
     /// Run an edit as one undo step. Errors go to the status bar.

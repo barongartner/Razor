@@ -17,7 +17,6 @@ mod app;
 mod ctx;
 mod monitors;
 mod panel;
-#[cfg(razor_panels)]
 mod panels;
 mod shell;
 mod theme;

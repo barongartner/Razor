@@ -25,6 +25,8 @@
 //!   markers, subclips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
+//! - `params.rs`: whole-parameter edits (inspector drags and the keyframe editor make one undo
+//!   step per gesture) for item effects, transitions and generator items
 //! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
 //!   track with its words as the transcript, plus optional captions
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
@@ -53,6 +55,7 @@ mod manage;
 mod media;
 mod multicam;
 mod nest;
+mod params;
 mod scenes;
 mod sequences;
 mod speed;
