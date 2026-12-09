@@ -816,13 +816,7 @@ pub fn import(text: &str, project: &mut Project, opts: &ImportOptions) -> Result
     let (tls, w) = read(text, project, opts)?;
     let mut rep = ImportReport { warnings: w, ..Default::default() };
     for tl in tls {
-        let mut r = tl.build(project, opts);
-        rep.sequences.append(&mut r.sequences);
-        rep.media_added.append(&mut r.media_added);
-        rep.media_reused.append(&mut r.media_reused);
-        rep.missing.append(&mut r.missing);
-        rep.unprobed.append(&mut r.unprobed);
-        rep.warnings.append(&mut r.warnings);
+        rep.merge(tl.build(project, opts));
     }
     Ok(rep)
 }

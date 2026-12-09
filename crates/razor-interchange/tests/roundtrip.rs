@@ -682,3 +682,65 @@ fn write_samples() {
         write(&format!("Cut No Head Fade {tag}.edl"), &edl::export(&nf.p, nf.seq, &Default::default()).unwrap().text);
     }
 }
+
+/// Real files made with ffmpeg on the render helper (testsrc2, smptebars, sine, and an HEVC
+/// 10-bit iPhone-style clip stored 1920x1080 with a 90 degree display matrix). Skipped when the
+/// folder isn't there.
+const MEDIA_DIR: &str = r"F:\Space\Razor\TestMedia\interchange\Media";
+
+#[test]
+fn real_media_is_found_and_relinked() {
+    let dir = std::path::Path::new(MEDIA_DIR);
+    if !dir.join("IMG_4821.MOV").is_file() {
+        eprintln!("skipped: no test media in {MEDIA_DIR}");
+        return;
+    }
+    let rate = Rate::FPS_30;
+    let mut p = Project::new("Real");
+    let seq = p.active_sequence.unwrap();
+    p.sequence_mut(seq).unwrap().name = "Real Cut".into();
+    let files = [("Capital Building 1.mov", 10.0, true), ("Rink (wide) #3.mp4", 6.0, true), ("IMG_4821.MOV", 4.0, true), ("Music Bed.wav", 12.0, false)];
+    let mut ids = vec![];
+    for (n, secs, video) in files {
+        let path = dir.join(n).to_string_lossy().into_owned();
+        ids.push(add_media(&mut p, &path, secs, rate, video, true));
+    }
+    // The phone clip is stored landscape with a 90 degree turn, like an iPhone.
+    p.media[2].info.video.as_mut().unwrap().rotation = 90;
+    let s = p.sequence(seq).unwrap();
+    let (v1, a1, a2) = (s.video_tracks[0].id, s.audio_tracks[0].id, s.audio_tracks[1].id);
+    let f = |n: i64| Time::from_frames(n, rate);
+    p.add_clip(seq, ids[0], Some(TimeRange::at(f(30), f(90))), f(0), Some(v1), Some(a1), PlaceMode::Overwrite).unwrap();
+    p.add_clip(seq, ids[2], Some(TimeRange::at(f(0), f(60))), f(90), Some(v1), Some(a1), PlaceMode::Overwrite).unwrap();
+    p.add_clip(seq, ids[1], Some(TimeRange::at(f(15), f(45))), f(150), Some(v1), Some(a1), PlaceMode::Overwrite).unwrap();
+    p.add_clip(seq, ids[3], None, f(0), None, Some(a2), PlaceMode::Overwrite).unwrap();
+    let before = Timeline::from_sequence(&p, seq).unwrap().0;
+    for fmt in [Format::Edl, Format::Fcpxml, Format::Otio, Format::Xmeml] {
+        let out = export_sequence(&p, seq, fmt).unwrap();
+        let mut q = Project::new("x");
+        let opts = ImportOptions { rate: Some(rate), size: Some((1080, 1920)), ..Default::default() };
+        let rep = import_timeline(&out.text, fmt, &mut q, &opts).unwrap();
+        assert!(rep.missing.is_empty(), "{fmt:?}: {:?}", rep.missing);
+        assert!(q.media.iter().all(|m| !m.offline && std::path::Path::new(&m.path).is_file()));
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&before, &got, fmt, &out.text);
+
+        // Same document, media "moved": the folder in it doesn't exist any more. With the real
+        // folder as a search folder everything is found again.
+        let moved = out
+            .text
+            .replace(&MEDIA_DIR.replace('\\', "/"), "D:/Gone/Footage")
+            .replace(MEDIA_DIR, r"D:\Gone\Footage")
+            .replace("F:/Space/Razor/TestMedia/interchange/Media", "D:/Gone/Footage");
+        assert_ne!(moved, out.text, "{fmt:?} document didn't mention the folder");
+        let mut q = Project::new("x");
+        let lost = import_timeline(&moved, fmt, &mut q, &opts).unwrap();
+        assert_eq!(lost.missing.len(), 4, "{fmt:?}");
+        let mut q = Project::new("x");
+        let o2 = ImportOptions { search_dirs: vec![dir.parent().unwrap().to_path_buf()], ..opts };
+        let found = import_timeline(&moved, fmt, &mut q, &o2).unwrap();
+        assert!(found.missing.is_empty(), "{fmt:?}: {:?}", found.missing);
+        let got = Timeline::from_sequence(&q, found.sequences[0]).unwrap().0;
+        assert_same(&before, &got, fmt, &moved);
+    }
+}

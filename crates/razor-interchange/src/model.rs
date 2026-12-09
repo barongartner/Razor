@@ -442,9 +442,25 @@ pub struct ImportReport {
     pub media_reused: Vec<MediaId>,
     /// Files that aren't on disk (added offline; relink them).
     pub missing: Vec<MissingMedia>,
+    /// Media the document pointed somewhere else, found by name in the search folders:
+    /// (path in the document, path used).
+    pub relinked: Vec<(String, String)>,
     /// Media whose info was made up because no probe was given or it failed. Probe these.
     pub unprobed: Vec<MediaId>,
     pub warnings: Vec<String>,
+}
+
+impl ImportReport {
+    /// Add another import's results (documents with several timelines).
+    pub fn merge(&mut self, mut o: ImportReport) {
+        self.sequences.append(&mut o.sequences);
+        self.media_added.append(&mut o.media_added);
+        self.media_reused.append(&mut o.media_reused);
+        self.missing.append(&mut o.missing);
+        self.relinked.append(&mut o.relinked);
+        self.unprobed.append(&mut o.unprobed);
+        self.warnings.append(&mut o.warnings);
+    }
 }
 
 /// Everything an exporter wrote, plus what it had to leave out.
@@ -835,7 +851,15 @@ impl Timeline {
         // Media.
         let mut ids: Vec<MediaId> = Vec::with_capacity(tl.media.len());
         for (i, x) in tl.media.iter().enumerate() {
-            let path = resolve_path(&x.path, opts);
+            let mut path = resolve_path(&x.path, opts);
+            // Moved media (another machine, a Mac path): look for the file name in the search
+            // folders before calling it missing.
+            if !std::path::Path::new(&path).is_file() && !opts.search_dirs.is_empty() {
+                if let Some(found) = search_media(&[file_name(&path)], opts) {
+                    rep.relinked.push((path.clone(), found.clone()));
+                    path = found;
+                }
+            }
             let key = path_key(&path);
             if let Some(m) = project.media.iter().find(|m| path_key(&m.path) == key) {
                 ids.push(m.id);
