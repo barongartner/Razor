@@ -122,6 +122,12 @@ pub trait EditorHost: Send + Sync + 'static {
         crate::services::helper()
     }
 
+    /// Frames for auto_color and match_color (clips drawn alone, media frames) of `project`.
+    /// None means the host can't decode pictures, and the color tools say so.
+    fn color_frames(&self, _project: Arc<Project>) -> Option<Box<dyn razor_color::auto::FrameSource + Send>> {
+        None
+    }
+
     /// Source audio for measuring the mix (normalize_loudness): the engine's decoder for
     /// `project`. None means the host can't decode audio, and loudness tools say so.
     fn audio_provider(&self, _project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {

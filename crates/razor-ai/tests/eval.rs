@@ -193,6 +193,8 @@ struct EvalHost {
     services: Arc<FakeServices>,
     levels: HashMap<MediaId, f64>,
     applied: Mutex<Vec<Applied>>,
+    /// Light (linear RGB) and exposure each video file was shot under, for the color tools.
+    lights: HashMap<MediaId, ([f32; 3], f32)>,
 }
 
 impl EditorHost for EvalHost {
@@ -215,6 +217,65 @@ impl EditorHost for EvalHost {
     }
     fn audio_provider(&self, _project: Arc<Project>) -> Option<Arc<dyn razor_audio::AudioProvider>> {
         Some(Arc::new(ToneProvider { levels: self.levels.clone() }))
+    }
+    fn color_frames(&self, project: Arc<Project>) -> Option<Box<dyn razor_color::auto::FrameSource + Send>> {
+        Some(Box::new(SceneFrames { project, lights: self.lights.clone() }))
+    }
+}
+
+/// The color tools' frames: a rink (ice, boards, jerseys, faces, dark stands) lit by each
+/// file's light; clips drawn graded show their Basic Correction (razor-color's CPU twin of
+/// the GPU pass).
+struct SceneFrames {
+    project: Arc<Project>,
+    lights: HashMap<MediaId, ([f32; 3], f32)>,
+}
+
+impl SceneFrames {
+    fn frame(light: [f32; 3], gain: f32, grade: &razor_color::auto::BasicParams) -> razor_color::auto::Rgba8 {
+        let (w, h) = (160u32, 90u32);
+        let m = razor_color::auto::BasicModel::new(grade);
+        let enc = |l: f32| if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+        let mut data = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let refl: [f32; 3] = if y < 22 {
+                    [0.05, 0.045, 0.042]
+                } else if y < 30 {
+                    if x % 40 < 14 { [0.45, 0.05, 0.05] } else { [0.8, 0.8, 0.8] }
+                } else if (x / 12) % 9 == 3 && y > 45 {
+                    [0.45, 0.06, 0.05]
+                } else if (x / 12) % 9 == 6 && y > 45 {
+                    [0.05, 0.1, 0.42]
+                } else if (x / 12) % 9 == 3 && y > 38 {
+                    [0.5, 0.33, 0.24]
+                } else if y > 85 {
+                    [0.02, 0.02, 0.02]
+                } else {
+                    [0.7, 0.7, 0.7]
+                };
+                let shade = 0.75 + 0.3 * (((x * 7 + y * 13) % 17) as f32 / 16.0);
+                let d = [0, 1, 2].map(|k| enc((refl[k] * light[k] * gain * shade).clamp(0.0, 1.0)));
+                let g = m.apply(d);
+                data.extend(g.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
+                data.push(255);
+            }
+        }
+        razor_color::auto::Rgba8 { width: w, height: h, data }
+    }
+}
+
+impl razor_color::auto::FrameSource for SceneFrames {
+    fn clip_frames(&mut self, seq: SequenceId, item: ItemId, times: &[Time], graded: bool) -> Result<Vec<razor_color::auto::Rgba8>, String> {
+        let it = self.project.sequence(seq).and_then(|s| s.item(item)).ok_or("no clip")?;
+        let ItemKind::Media { media, .. } = it.kind else { return Err("not media".into()) };
+        let (l, g) = *self.lights.get(&media).ok_or("no picture")?;
+        let grade = if graded { it.effect("razor.color.basic").map(razor_color::auto::BasicParams::of_effect).unwrap_or_default() } else { Default::default() };
+        Ok(times.iter().map(|_| SceneFrames::frame(l, g, &grade)).collect())
+    }
+    fn media_frames(&mut self, media: MediaId, times: &[Time]) -> Result<Vec<razor_color::auto::Rgba8>, String> {
+        let (l, g) = *self.lights.get(&media).ok_or("no picture")?;
+        Ok(times.iter().map(|_| SceneFrames::frame(l, g, &Default::default())).collect())
     }
 }
 
@@ -409,7 +470,14 @@ fn build(name: &str) -> Eval {
         levels.insert(*a, -20.0);
     }
     let services = Arc::new(FakeServices { voice: Some(Arc::new(FakeVoice { runs: AtomicUsize::new(0) })), ..Default::default() });
-    let host = Arc::new(EvalHost { project: Mutex::new(p), history: Mutex::new(History::default()), services, levels, applied: Mutex::new(Vec::new()) });
+    // Interview under clean light; B-roll under cool arena LEDs a stop under, sodium, green
+    // fluorescent, and clean but bright.
+    let mut lights = HashMap::new();
+    lights.insert(interview, ([1.0f32, 1.0, 1.0], 1.1f32));
+    for (m, l) in broll.iter().zip([([0.82f32, 1.0, 1.25], 0.45f32), ([1.6, 1.0, 0.3], 0.8), ([0.9, 1.1, 0.88], 0.9), ([1.0, 1.0, 1.0], 1.3)]) {
+        lights.insert(*m, l);
+    }
+    let host = Arc::new(EvalHost { project: Mutex::new(p), history: Mutex::new(History::default()), services, levels, applied: Mutex::new(Vec::new()), lights });
     let ctx = Ctx::new(host.clone(), EditGate::default());
     Eval { host, ctx, seq, podcast, interview, bed: bed_id, broll, talk: (talk[0], talk[1]), music, b_items, multicam_item, dir, pauses }
 }
@@ -1023,4 +1091,79 @@ fn one_message_is_one_undo_step() {
     assert!(e.host.undo());
     let after = e.p();
     assert_eq!(after.sequence(e.seq), before.sequence(e.seq), "one undo restores the sequence");
+}
+
+// ---------------------------------------------------------------- color ----
+
+fn basic(e: &Eval, item: ItemId) -> Option<razor_color::auto::BasicParams> {
+    e.p().sequence(e.seq).unwrap().item(item).unwrap().effect("razor.color.basic").map(razor_color::auto::BasicParams::of_effect)
+}
+
+#[test]
+fn auto_color_fixes_a_cool_dark_arena_clip() {
+    let e = build("autocolor");
+    let clip = e.b_items[0];
+    // A dry run reports and changes nothing.
+    let before = e.p();
+    let r = e.call("auto_color", json!({"items": [id(clip)], "dry_run": true}));
+    assert_eq!(r["dry_run"], true);
+    assert!(e.p() == before);
+    let g = &r["grades"][0];
+    println!("auto_color dry run: {g}");
+    assert!(g["basic"]["temperature"].as_f64().unwrap() > 10.0, "a blue cast is warmed: {g}");
+    assert!(g["basic"]["exposure"].as_f64().unwrap() > 0.5, "a dark clip is brought up: {g}");
+    assert!(g["before"]["cast"].as_f64().unwrap() > 0.02 && g["after"]["cast"].as_f64().unwrap() < 0.012, "{g}");
+    assert!(g["after"]["white"].as_f64().unwrap() > 0.88, "{g}");
+
+    e.host.begin("Ask AI: auto color");
+    let r = e.call("auto_color", json!({"items": [id(clip), id(e.b_items[1])], "at": 5.0}));
+    assert!(e.host.commit());
+    assert_eq!(r["grades"].as_array().unwrap().len(), 2);
+    let b = basic(&e, clip).expect("Basic Correction on the clip");
+    assert!(b.temperature > 10.0 && b.exposure > 0.5, "{b:?}");
+    // Sodium: corrected as far as the slider goes, said so, not boosted.
+    let sodium = basic(&e, e.b_items[1]).unwrap();
+    assert!(sodium.temperature <= -80.0 && sodium.saturation <= 100.0, "{sodium:?}");
+    assert!(r["grades"][1]["notes"].to_string().contains("warm"), "{r}");
+    e.valid();
+    // One undo step takes both back.
+    assert!(e.host.undo());
+    assert!(basic(&e, clip).is_none() && basic(&e, e.b_items[1]).is_none());
+
+    // Things that can't be measured say why.
+    assert!(e.fails("auto_color", json!({"items": [id(e.talk.1)]})).contains("video track"));
+    assert!(e.fails("auto_color", json!({"items": []})).contains("items"));
+}
+
+#[test]
+fn match_color_shot_matches_the_reel_to_the_interview() {
+    let e = build("matchcolor");
+    e.host.begin("Ask AI: match the b-roll to the interview");
+    let r = e.call("match_color", json!({"reference": id(e.talk.0), "all": true}));
+    assert!(e.host.commit());
+    let grades = r["grades"].as_array().unwrap();
+    assert_eq!(grades.len(), 4, "every B-roll clip, not the interview itself: {r}");
+    let s = e.s();
+    assert!(s.item(e.talk.0).unwrap().effect("razor.color.basic").is_none(), "the reference is left alone");
+    for g in grades {
+        println!("match_color: {g}");
+        let (b, a) = (&g["before"], &g["after"]);
+        assert!(a["cast"].as_f64().unwrap() < 0.015, "{g}");
+        assert!((a["median"].as_f64().unwrap() - grades[3]["after"]["median"].as_f64().unwrap()).abs() < 0.08, "brightness lines up: {g}");
+        let _ = b;
+    }
+    // The dark clip came up, the bright one went down.
+    assert!(basic(&e, e.b_items[0]).unwrap().exposure > 0.5);
+    assert!(basic(&e, e.b_items[3]).unwrap().exposure < 0.0);
+    e.valid();
+    assert!(e.host.undo());
+    assert!(e.b_items.iter().all(|i| basic(&e, *i).is_none()));
+
+    // One clip to a still in the bin works too; a bad reference fails cleanly.
+    e.host.begin("Ask AI: match to a still");
+    e.call("match_color", json!({"items": [id(e.b_items[2])], "reference": id(e.interview)}));
+    assert!(e.host.commit());
+    assert!(basic(&e, e.b_items[2]).is_some());
+    assert!(e.fails("match_color", json!({"items": [id(e.b_items[2])], "reference": "c99999"})).contains("c99999"));
+    assert!(e.fails("match_color", json!({"reference": id(e.talk.0)})).contains("all"));
 }

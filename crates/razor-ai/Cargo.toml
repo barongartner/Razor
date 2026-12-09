@@ -16,6 +16,8 @@ razor-segment = { path = "../razor-segment" }
 razor-enhance = { path = "../razor-enhance" }
 razor-audio = { path = "../razor-audio" }
 razor-interchange = { path = "../razor-interchange" }
+# CPU only: the Auto Color and Match Color solvers, without wgpu.
+razor-color = { path = "../razor-color", default-features = false }
 rmcp = { version = "3.12", features = ["server", "transport-io", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "net", "process", "io-util", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }

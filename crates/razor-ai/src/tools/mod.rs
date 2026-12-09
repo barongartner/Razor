@@ -18,6 +18,7 @@
 mod ai;
 mod cues;
 mod cutpage;
+mod color;
 mod edit;
 mod export;
 mod fx;
@@ -292,6 +293,8 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "normalize_loudness", ai::Normalize, ai::normalize_loudness, "Measure the mix (EBU R128) and set the master gain to hit a loudness target within a true peak ceiling."),
     tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
     tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
+    tool!(mixed "auto_color", color::AutoColor, color::auto_color, "Set clips' Basic Correction from their frames: neutral whites, blacks near 0, highlights near 100 IRE, faces unclipped."),
+    tool!(mixed "match_color", color::MatchColor, color::match_color, "Match clips to a reference clip or still (media id) via Basic Correction (+ Match Color). all: every other video clip."),
     tool!(edit "restyle_captions", make::RestyleCaptions, make::restyle_captions, "Change a caption track's look (subtitle, highlight, word_pop), size, colors, font, position or burn-in."),
     tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Interchange: write the sequence as FCPXML, EDL, OTIO or Premiere XML (xmeml) or its captions (srt, vtt) to a file."),
     tool!(read "export_queue", export::ExportQueueArgs, export::export_queue, "Export presets (ids) and the render queue's jobs with their state."),

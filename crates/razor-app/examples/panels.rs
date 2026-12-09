@@ -47,20 +47,22 @@ mod gaps {
         #[derive(Default)]
         pub struct Compare;
     }
-    /// Auto Color and Match Color need the app's grader hook; the example has none.
+    /// Auto Color and Match Color need the shell's GPU worker; here the buttons only say so.
     pub mod grade {
         use crate::ctx::AppCtx;
-        pub fn targets(cx: &AppCtx) -> Vec<razor_core::ItemId> {
-            cx.selection.items.clone()
+        use razor_core::ItemId;
+        pub fn targets(cx: &AppCtx) -> Vec<ItemId> {
+            cx.selection.items.clone().into_iter().collect()
         }
-        pub fn auto_color(_: &mut AppCtx) -> bool {
+        pub fn auto_color(cx: &mut AppCtx) -> bool {
+            cx.status("Auto Color needs the app's GPU worker");
             false
         }
-        pub fn match_color(_: &mut AppCtx, _: razor_color::auto::Reference) -> bool {
-            false
+        pub fn match_color(cx: &mut AppCtx, _r: razor_color::auto::Reference) -> bool {
+            auto_color(cx)
         }
-        pub fn match_all(_: &mut AppCtx) -> bool {
-            false
+        pub fn match_all(cx: &mut AppCtx) -> bool {
+            auto_color(cx)
         }
     }
 }

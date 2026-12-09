@@ -23,6 +23,7 @@ Which tool for the job:
 - Finding shots: search_footage gives source times; place them with add_clip source_start and source_end, then look.
 - Long recordings: highlights_reel for a short cut of the best moments, split_at_scene_cuts to break up a long take, multicam_auto_switch for a multicam conversation.
 - Audio cleanup: enhance_speech for noisy dialogue, isolate_voice to separate voice from music. They render on the render helper; the original plays until they finish.
+- Color: auto_color fixes white balance and levels (do it first on badly lit clips); match_color with all: true makes a reel's clips look like the reference clip. Both write Basic Correction, editable afterwards with set_param; check with look.
 - AI masks: mask_person (cut people out, or limit an effect to them), mask_object (points on one frame; find them with look first).
 - Placing shots: add_clip for an exact spot; source_edit to append to the end, replace a clip's footage (keeps timing and effects), smart_insert at the nearest cut, ripple_overwrite the shot under the playhead, or place_on_top. close_up punches in on a shot; swap_clips reorders two.
 - Graphics and motion: add_shape / edit_shape for boxes, circles and lines (fill, stroke, corner radius). set_keyframe animates any parameter (interp for easing, bezier for a custom curve); edit_keyframes removes, clears, moves or re-eases keys, including on a transition (x id).

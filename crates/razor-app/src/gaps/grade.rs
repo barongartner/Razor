@@ -73,7 +73,8 @@ pub fn match_all(cx: &mut AppCtx) -> bool {
     start(cx, GradeKind::Match { items, reference: Reference::Item { item: hero, at: None }, all: true })
 }
 
-/// Write a finished job as one undo step. Returns the status line.
+/// Write a finished job as one undo step. Returns the full note (values, notes, skips) for
+/// the Color panel; the status bar gets a short line.
 pub fn apply(cx: &mut AppCtx, done: GradeDone) -> String {
     let n = done.plans.len();
     let mut msg = if n == 0 {
@@ -100,12 +101,28 @@ pub fn apply(cx: &mut AppCtx, done: GradeDone) -> String {
     msg
 }
 
+/// The status bar's short version of a job's result.
+fn short(done: &GradeDone) -> String {
+    let n = done.plans.len();
+    let mut s = match n {
+        0 => format!("{}: nothing graded", done.label),
+        1 => format!("{}: Basic Correction set on 1 clip (Ctrl+Z undoes it)", done.label),
+        _ => format!("{}: Basic Correction set on {n} clips (Ctrl+Z undoes it)", done.label),
+    };
+    if !done.failed.is_empty() {
+        s += &format!(", {} skipped", done.failed.len());
+    }
+    s
+}
+
 pub fn frame(app: &mut RazorApp) {
     let done = app.cx.panels.hooks.grader.as_ref().and_then(|g| g.poll());
     if let Some(done) = done {
+        let line = short(&done);
         let msg = apply(&mut app.cx, done);
         eprintln!("Razor: {msg}");
+        let failed = msg.contains("the timeline changed");
         app.cx.panels.grade_note = Some(msg.clone());
-        app.status.set(msg);
+        app.status.set(if failed { msg } else { line });
     }
 }
