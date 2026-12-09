@@ -14,7 +14,7 @@
 //!   listener reacts) so holds stay near `reaction_after` (never past a third over it),
 //! - optionally the edit opens on the wide shot.
 
-use crate::signal::{Envelope, moving_average, percentile};
+use crate::signal::{Envelope, moving_average, percentiles};
 use razor_core::ops::smart::{AngleSwitch, SmartEdit, SmartPlan};
 use razor_core::{ItemId, Time, TimeRange};
 use serde::{Deserialize, Serialize};
@@ -219,8 +219,8 @@ pub fn smart_switch(angles: &[AngleTrack], opts: &SwitchOptions) -> SwitchPlan {
         .map(|(_, e)| {
             let v: Vec<f32> = (0..n).map(|i| e.mean(TimeRange::at(t_of(i), hop))).collect();
             let v = moving_average(&v, smooth);
-            let top = percentile(&v, 98.0);
-            let floor = percentile(&v, 10.0);
+            let pc = percentiles(&v, &[98.0, 10.0]);
+            let (top, floor) = (pc[0], pc[1]);
             if top - floor < 6.0 && top < -45.0 {
                 return vec![-100.0; v.len()];
             }
@@ -640,6 +640,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let p = smart_switch(&angles, &SwitchOptions::default());
         let took = t0.elapsed();
+        eprintln!("multicam, one hour: {took:?}");
         assert!(p.shots.len() > 200);
         assert!(took.as_secs_f64() < 3.0, "{took:?}");
     }

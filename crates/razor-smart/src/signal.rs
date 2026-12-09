@@ -151,15 +151,24 @@ pub fn moving_average(v: &[f32], w: usize) -> Vec<f32> {
 
 /// The `p`th percentile (0..100) of `values`, ignoring NaNs. 0 when there are none.
 pub fn percentile(values: &[f32], p: f64) -> f32 {
+    percentiles(values, &[p])[0]
+}
+
+/// Several percentiles from one sort.
+pub fn percentiles(values: &[f32], ps: &[f64]) -> Vec<f32> {
     let mut v: Vec<f32> = values.iter().copied().filter(|x| x.is_finite()).collect();
     if v.is_empty() {
-        return 0.0;
+        return vec![0.0; ps.len()];
     }
-    v.sort_by(|a, b| a.total_cmp(b));
-    let pos = (p.clamp(0.0, 100.0) / 100.0) * (v.len() - 1) as f64;
-    let i = pos.floor() as usize;
-    let k = (pos - i as f64) as f32;
-    if i + 1 < v.len() { v[i] + (v[i + 1] - v[i]) * k } else { v[i] }
+    v.sort_unstable_by(|a, b| a.total_cmp(b));
+    ps.iter()
+        .map(|p| {
+            let pos = (p.clamp(0.0, 100.0) / 100.0) * (v.len() - 1) as f64;
+            let i = pos.floor() as usize;
+            let k = (pos - i as f64) as f32;
+            if i + 1 < v.len() { v[i] + (v[i + 1] - v[i]) * k } else { v[i] }
+        })
+        .collect()
 }
 
 /// Robust 0..1 scaling: `lo` maps to 0, `hi` to 1, clamped.
@@ -173,7 +182,8 @@ impl Norm {
     /// Scale between two percentiles of `values` (20 and 95 suit loudness: noise floor to
     /// loud speech).
     pub fn percentiles(values: &[f32], lo_p: f64, hi_p: f64) -> Norm {
-        Norm { lo: percentile(values, lo_p), hi: percentile(values, hi_p) }
+        let p = percentiles(values, &[lo_p, hi_p]);
+        Norm { lo: p[0], hi: p[1] }
     }
     pub fn apply(&self, v: f32) -> f32 {
         let span = self.hi - self.lo;

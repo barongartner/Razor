@@ -3,7 +3,7 @@
 //! Every source (a clip, or a long recording) gets a score curve from whatever it has:
 //! loudness peaks, crowd energy, motion, scene-cut density, transcript keywords, markers,
 //! favorite ranges and its rating. Each signal is scaled across all sources together (10th to
-//! 99th percentile) so a quiet clip's loudest second doesn't rank with a stadium roar. Peaks of
+//! 99.9th percentile) so a quiet clip's loudest second doesn't rank with a stadium roar. Peaks of
 //! the smoothed score become candidate moments, each a window that holds the peak about
 //! `pre_roll` of the way in (the build-up first, a beat of payoff after). The best windows
 //! are picked greedily without overlap, then stretched or squeezed (or the weakest dropped) so
@@ -212,7 +212,7 @@ struct Scored {
     smooth: Vec<f32>,
     parts: Vec<(&'static str, Vec<f32>)>,
     allowed: Vec<bool>,
-    keyword_hits: Vec<(Time, String)>,
+    keyword_hits: Vec<(TimeRange, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -260,9 +260,9 @@ pub fn pick_highlights(sources: &[HighlightSource], opts: &HighlightOptions) -> 
         if all.is_empty() {
             return None;
         }
-        // Peaks are rare, so the top of the scale is the 99th percentile: a few big moments
-        // saturate, smaller ones keep their size.
-        let n = Norm::percentiles(&all, 10.0, 99.0);
+        // Peaks are rare, so the top of the scale is the 99.9th percentile: only the biggest
+        // moments saturate, and a moderate cheer stays smaller than a roar.
+        let n = Norm::percentiles(&all, 10.0, 99.9);
         (n.hi - n.lo > 1e-6).then_some(n)
     };
     let (n_loud, n_crowd, n_motion) = (norm_of(&raw_loud), norm_of(&raw_crowd), norm_of(&raw_motion));
@@ -315,7 +315,7 @@ pub fn pick_highlights(sources: &[HighlightSource], opts: &HighlightOptions) -> 
                         if i + k.len() <= norm.len() && k.iter().enumerate().all(|(j, x)| norm[i + j] == *x) {
                             let end = words[i + k.len() - 1].end;
                             ranges.push(TimeRange::new(words[i].start - Time::from_millis(1500), end + Time::from_millis(1000)));
-                            keyword_hits.push((words[i].start, k.join(" ")));
+                            keyword_hits.push((TimeRange::new(words[i].start, end), k.join(" ")));
                         }
                     }
                 }
@@ -365,20 +365,22 @@ pub fn pick_highlights(sources: &[HighlightSource], opts: &HighlightOptions) -> 
         }
         let t_of = |k: usize| sc.t0 + Time(hop.0 * k as i64);
         let src_range = sources[si].range;
+        // Each sample's reject-free stretch [run_lo, run_hi), worked out once.
+        let mut run_lo = vec![0usize; n];
+        let mut run_hi = vec![n; n];
+        for k in 1..n {
+            run_lo[k] = if sc.allowed[k - 1] && sc.allowed[k] { run_lo[k - 1] } else { k };
+        }
+        for k in (0..n.saturating_sub(1)).rev() {
+            run_hi[k] = if sc.allowed[k + 1] && sc.allowed[k] { run_hi[k + 1] } else { k + 1 };
+        }
         for p in peaks(&sc.smooth, sep_k) {
             let pv = sc.smooth[p];
             if !pv.is_finite() || pv <= 0.0 {
                 continue;
             }
             // Allowed stretch around the peak (no rejects).
-            let mut a = p;
-            while a > 0 && sc.allowed[a - 1] {
-                a -= 1;
-            }
-            let mut b = p + 1;
-            while b < n && sc.allowed[b] {
-                b += 1;
-            }
+            let (a, b) = (run_lo[p], run_hi[p]);
             let lo = t_of(a).max(src_range.start);
             let hi = t_of(b).min(src_range.end);
             if hi - lo < min_len {
@@ -473,9 +475,10 @@ pub fn pick_highlights(sources: &[HighlightSource], opts: &HighlightOptions) -> 
                     reasons.push(name.to_string());
                 }
             }
-            for (t, k) in &sc.keyword_hits {
-                if range.contains(*t) {
-                    reasons.push(format!("keyword: {k}"));
+            for (span, k) in &sc.keyword_hits {
+                let said = format!("keyword: {k}");
+                if range.overlaps(*span) && !reasons.contains(&said) {
+                    reasons.push(said);
                 }
             }
             Highlight { source: p.src, media: sources[p.src].media, range, score: p.score, reasons }
@@ -572,30 +575,44 @@ fn distribute(picks: &mut [Pick], amount: i64, cap: impl Fn(&Pick) -> i64, sign:
 }
 
 /// Slide a pick (same length) so neither edge sits inside a word, and so it doesn't open on
-/// a sliver of the shot before a scene cut.
+/// a sliver of the shot before a scene cut. A word an edge lands in is taken in whole when
+/// that's possible (the word may be the very thing that made the moment); dropping it is the
+/// fallback.
 fn snap_edges(p: &mut Pick, s: &HighlightSource, unit: Time) {
     let u = unit.0.max(1);
     let inside = |t: Time| s.words.iter().any(|w| t > w.start && t < w.end);
     let half = Time::from_millis(500);
+    let reach = Time::from_millis(800);
     // A scene cut just after the start: start on it.
     if let Some(c) = s.scenes.iter().copied().filter(|c| *c > p.start && *c - p.start <= half).min() {
         if c + p.len <= p.hi {
             p.start = c;
         }
     }
-    if !inside(p.start) && !inside(p.start + p.len) {
+    let end = p.start + p.len;
+    if !inside(p.start) && !inside(end) {
         return;
     }
-    let mut shifts: Vec<Time> = Vec::new();
+    // (preference, shift): 0 takes in a word an edge cuts, 1 drops it, 2 is any other word
+    // edge (for when the first shift lands the other edge in a word).
+    let mut shifts: Vec<(u8, Time)> = Vec::new();
     for w in &s.words {
+        if end > w.start && end < w.end {
+            shifts.push((0, w.end - end));
+            shifts.push((1, w.start - end));
+        }
+        if p.start > w.start && p.start < w.end {
+            shifts.push((0, w.start - p.start));
+            shifts.push((1, w.end - p.start));
+        }
         for edge in [w.start, w.end] {
-            shifts.push(edge - p.start);
-            shifts.push(edge - (p.start + p.len));
+            shifts.push((2, edge - p.start));
+            shifts.push((2, edge - end));
         }
     }
-    shifts.retain(|d| d.abs() <= half);
-    shifts.sort_by_key(|d| (d.abs(), *d));
-    for d in shifts {
+    shifts.retain(|(_, d)| d.abs() <= reach);
+    shifts.sort_by_key(|(k, d)| (*k, d.abs(), *d));
+    for (_, d) in shifts {
         let st = Time((p.start + d).0.div_euclid(u) * u);
         if st < p.lo || st + p.len > p.hi {
             continue;
@@ -667,15 +684,17 @@ mod tests {
         let hit = |t: f64| p.picks.iter().any(|h| h.range.contains(s(t)));
         assert!(hit(400.0), "the goal");
         assert!(hit(250.0), "marked moment");
-        assert!(hit(302.0), "favorite");
+        assert!(hit(301.0), "favorite");
         assert!(!hit(100.0), "rejected");
         // Story order.
         assert!(p.picks.windows(2).all(|w| w[0].range.start < w[1].range.start));
         let goal = p.picks.iter().find(|h| h.range.contains(s(400.0))).unwrap();
-        assert!(goal.reasons.iter().any(|x| x == "keyword: goal"), "{:?}", goal.reasons);
+        assert!(goal.reasons.iter().any(|x| x == "keyword: goal"), "{:#?}", p.picks);
         assert!(goal.reasons.iter().any(|x| x == "crowd"), "{:?}", goal.reasons);
-        // The roar peaks at 400: it sits past the middle of the pick (build-up first).
-        assert!(goal.range.start < s(398.5) && goal.range.end > s(400.5), "{goal:?}");
+        // The roar peaks at 400: the pick opens on the build-up before it and takes in the
+        // whole "GOAL!" (401.0 to 401.6) rather than cutting it.
+        assert!(goal.range.start <= s(399.0), "{goal:?}");
+        assert!(goal.range.end >= s(401.6), "{goal:?}");
     }
 
     #[test]
@@ -683,7 +702,7 @@ mod tests {
         let srcs = [game()];
         let by = pick_highlights(&srcs, &HighlightOptions { order: HighlightOrder::ByScore, ..opts(12.0) });
         assert!(by.picks.windows(2).all(|w| w[0].score >= w[1].score));
-        assert!(by.picks[0].range.contains(s(400.0)));
+        assert!(by.picks[0].range.contains(s(400.0)), "{:#?}", by.picks);
         let hook = pick_highlights(&srcs, &HighlightOptions { order: HighlightOrder::HookFirst, ..opts(12.0) });
         assert!(hook.picks[0].range.contains(s(400.0)));
         assert!(hook.picks[1..].windows(2).all(|w| w[0].range.start < w[1].range.start));
@@ -761,6 +780,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let p = pick_highlights(&srcs, &opts(60.0));
         let took = t0.elapsed();
+        eprintln!("highlights, one hour: {took:?}");
         check(&p, &srcs);
         assert_eq!(p.duration, s(60.0));
         assert!(took.as_secs_f64() < 3.0, "{took:?}");

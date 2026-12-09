@@ -516,6 +516,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let p = plan_cuts(&sil, &words, &CutOptions::default());
         let took = t0.elapsed();
+        eprintln!("silence, one hour: {took:?}");
         assert!(p.summary.silences > 300);
         assert!(p.summary.fillers > 400);
         assert!(took.as_secs_f64() < 2.0, "{took:?}");

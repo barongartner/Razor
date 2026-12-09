@@ -260,16 +260,25 @@ pub fn remix(music: &Music, opts: &RemixOptions) -> RemixPlan {
         }
     }
     let need_after = min_seg.min(outro);
+    let mut from: Vec<(usize, f32)> = Vec::with_capacity(kn);
     for j in 1..=jmax {
         for m in 0..mq {
+            // Only a few bars are reachable with exactly m bars played: jump from those.
+            from.clear();
+            from.extend((0..last).filter_map(|b| {
+                let v = a[idx(j - 1, b, m)];
+                v.is_finite().then_some((b, v))
+            }));
+            if from.is_empty() {
+                continue;
+            }
             for c in 0..kn {
                 if cands[c] + need_after > nb {
                     continue;
                 }
                 let (mut best, mut arg) = (inf, u32::MAX);
-                for b in 0..last {
-                    let v = a[idx(j - 1, b, m)];
-                    if !v.is_finite() || b == c || (!lengthen && cands[c] <= cands[b]) {
+                for &(b, v) in &from {
+                    if b == c || (!lengthen && cands[c] <= cands[b]) {
                         continue;
                     }
                     let x = v + cost[b * kn + c];
@@ -667,6 +676,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let p = remix(&m, &RemixOptions::new(s(1800.0)));
         let took = t0.elapsed();
+        eprintln!("remix, one hour: {took:?}");
         check_shape(&p, m.duration);
         assert!(p.error.abs() <= s(16.0), "{}", p.error);
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
