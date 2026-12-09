@@ -116,7 +116,7 @@ pub fn search(words: &[TWord], query: &str) -> Vec<Range<usize>> {
         return Vec::new();
     }
     let n = toks.len();
-    (0..words.len().saturating_sub(n - 1)).filter(|&i| toks.iter().enumerate().all(|(k, t)| ops::contains_ignore_case(&words[i + k].text, t))).map(|i| i..i + n).collect()
+    (0..words.len().saturating_sub(n - 1)).filter(|&i| toks.iter().enumerate().all(|(k, t)| style::contains_ci(&words[i + k].text, t))).map(|i| i..i + n).collect()
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -527,6 +527,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: vec![],
+            audio_role: None,
         });
         let s = p.sequence(seq).unwrap();
         let (v1, a1) = (s.video_tracks[0].id, s.audio_tracks[0].id);

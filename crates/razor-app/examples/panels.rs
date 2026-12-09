@@ -85,6 +85,7 @@ fn add_media(p: &mut Project, file: &str, kind: MediaKind, dur: f64, video: Opti
         analysis: Default::default(),
         offline: !path.exists(),
         markers: vec![],
+        audio_role: None,
     });
     id
 }
@@ -94,10 +95,10 @@ fn build(cx: &mut AppCtx, words: &[Word]) -> Ids {
     let mut media = Vec::new();
     cx.edit("Import 8 files", |p| {
         p.name = "Mustangs Game 3".into();
-        let footage = p.create_bin("Footage", None)?;
-        let cams = p.create_bin("Game Cams", Some(footage))?;
-        let audio = p.create_bin("Audio", None)?;
-        let gfx = p.create_bin("Graphics", None)?;
+        let footage = p.add_bin("Footage", None)?;
+        let cams = p.add_bin("Game Cams", Some(footage))?;
+        let audio = p.add_bin("Audio", None)?;
+        let gfx = p.add_bin("Graphics", None)?;
         let v = |w, h, r, rot, c: &'static str| Some((w, h, r, rot, c, "yuv420p", 8u8));
         media.push(add_media(p, "Interview.mp4", MediaKind::Video, 21.4, v(1080, 1920, Rate::FPS_30, 0, "h264"), Some((48000, 1)), Some(footage)));
         media.push(add_media(p, "Warmup Skate.mp4", MediaKind::Video, 12.0, v(1920, 1080, Rate::FPS_30, 0, "h264"), Some((44100, 1)), Some(footage)));
@@ -107,7 +108,7 @@ fn build(cx: &mut AppCtx, words: &[Word]) -> Ids {
         media.push(add_media(p, "Stands Cam.mp4", MediaKind::Video, 10.0, v(1920, 1080, Rate::FPS_30, 0, "h264"), Some((44100, 1)), Some(cams)));
         media.push(add_media(p, "Goal Horn.wav", MediaKind::Audio, 3.0, None, Some((44100, 1)), Some(audio)));
         media.push(add_media(p, "Team Logo.png", MediaKind::Image, 0.0, Some((1080, 1080, Rate::FPS_30, 0, "png", "rgb24", 8)), None, Some(gfx)));
-        p.add_smart_bin("Celly", SmartRule::Text { query: "celly".into() })?;
+        p.add_smart_bin("Celly", SmartRule::Text { query: "celly".into() });
         Ok(())
     });
     let [interview, skate, celly, _bars, bench, stands, horn, _logo] = media[..] else { panic!() };

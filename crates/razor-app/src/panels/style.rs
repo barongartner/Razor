@@ -114,6 +114,18 @@ pub fn from_u8(c: [u8; 4]) -> Rgba {
     Rgba { r: c[0] as f32 / 255.0, g: c[1] as f32 / 255.0, b: c[2] as f32 / 255.0, a: c[3] as f32 / 255.0 }
 }
 
+/// Case-insensitive substring test that doesn't allocate for ASCII (per-frame list filters).
+pub fn contains_ci(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if hay.is_ascii() && needle.is_ascii() {
+        let (h, n) = (hay.as_bytes(), needle.as_bytes());
+        return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    hay.to_lowercase().contains(&needle.to_lowercase())
+}
+
 /// "cross_dissolve" -> "Cross Dissolve".
 pub fn pretty(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
