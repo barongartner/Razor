@@ -1,7 +1,7 @@
 //! Blurs and the effects built on a blur: Gaussian, Fast Box, Directional, Radial, Sharpen,
 //! Unsharp Mask, Glow and Drop Shadow.
 //!
-//! Big blurs run on a downsampled copy: each halving is a 4-tap box, the Gaussian then runs at
+//! Big blurs run on a downsampled copy: each halving is a 4-tap [1 3 3 1] tent, the Gaussian then runs at
 //! a level where sigma is 2 to 4 texels, and the result is upsampled bilinearly. The variance
 //! the downsample and upsample add is subtracted from the kernel, so the blur width matches the
 //! full-resolution Gaussian. Cost stays flat from radius 10 to radius 500.
@@ -40,7 +40,7 @@ pub(crate) enum BlurOut<'a> {
 }
 
 /// Number of halvings and the kernel size left at that level, for one axis. `lin_in`: the
-/// first halving linearizes and uses a 2-texel box instead of the 4-texel one.
+/// first halving linearizes and uses a 2-texel box instead of the [1 3 3 1] tent.
 pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32, lin_in: bool) -> (u32, f32) {
     if s <= 0.0 {
         return (0, 0.0);
@@ -67,15 +67,15 @@ pub(crate) fn plan_axis(s: f32, boxy: bool, dim: u32, lin_in: bool) -> (u32, f32
 }
 
 /// Sigma left to apply at level `k` (in that level's texels) so the total matches `s`: each
-/// 4-texel downsample box adds 1.25 texel^2 (in the texels it reads), the linearizing 2-texel
+/// [1 3 3 1] downsample tent adds 0.75 texel^2 (in the texels it reads), the linearizing 2-texel
 /// first box 0.25, and the final bilinear upsample about 1/6 of a level texel^2.
 pub(crate) fn level_sigma(s: f32, k: u32, lin_in: bool) -> f32 {
     if k == 0 {
         return s;
     }
     let f = (1u32 << k) as f32;
-    let first = if lin_in { 0.25 } else { 1.25 };
-    let pre = first + 1.25 * (f * f - 4.0) / 3.0 + f * f / 6.0;
+    let first = if lin_in { 0.25 } else { 0.75 };
+    let pre = first + 0.75 * (f * f - 4.0) / 3.0 + f * f / 6.0;
     ((s * s - pre).max(0.25)).sqrt() / f
 }
 
@@ -407,9 +407,9 @@ mod tests {
                 assert!(k >= 1, "sigma {s} should downsample");
                 assert!((1.5..4.5).contains(&sk), "sigma {s}: level sigma {sk}");
                 // Rebuild the total variance level by level.
-                let mut var = if lin_in { 0.25 } else { 1.25 };
+                let mut var = if lin_in { 0.25 } else { 0.75 };
                 for l in 1..k {
-                    var += 1.25 * 4f32.powi(l as i32);
+                    var += 0.75 * 4f32.powi(l as i32);
                 }
                 let f = (1u32 << k) as f32;
                 var += f * f / 6.0 + (sk * f).powi(2);

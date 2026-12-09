@@ -344,7 +344,9 @@ fn gaussian_blur_of_a_line_keeps_energy_position_and_width() {
                 let (sum, mean, sigma) = centroid_and_sigma(&row);
                 let want_sigma = radius as f32 / 3.0;
                 assert!((sum - 1.0).abs() < 0.03, "{w}: radius {radius}: energy {sum}");
-                let _ = mean;
+                // A 2x box decimation puts a lone pixel's mass half a pixel to one side (which
+                // side alternates with its parity); anything more is a misaligned level.
+                assert!((mean - (x0 as f32 + 0.5)).abs() < 0.55 + 0.02 * want_sigma, "{w}: radius {radius}: line at {} moved to {mean}", x0 as f32 + 0.5);
                 assert!((sigma - want_sigma).abs() < 0.08 * want_sigma + 0.2, "{w}: radius {radius}: sigma {sigma}, want {want_sigma}");
             }
         }

@@ -39,8 +39,9 @@ fn level_uv(pos: vec4<f32>, s: vec2<f32>) -> vec2<f32> {
 }
 
 // Downsample by 2 on the flagged axes. Gamma input: an exact box of whole texels, each
-// linearized (down_lin). Already-linear input: a 4-tap box 4 source texels wide (each bilinear
-// tap averages 2x2), centered where down_lin puts it.
+// linearized (down_lin). Already-linear input: a [1 3 3 1] / 8 tent per axis from 4 bilinear
+// taps 0.75 texel either side of the center down_lin uses. Unlike a 4-texel box it keeps a
+// lone pixel's position, so blurred detail doesn't wobble as it moves.
 // P(0): halve x, halve y (0 or 1), linearize, transparent edges
 @fragment
 fn fs_down(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -52,7 +53,7 @@ fn fs_down(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     let c = select(pos.xy, 2.0 * floor(pos.xy) + 1.0, m > vec2<f32>(0.5));
     let uv = c * a_texel();
-    let o = m * a_texel();
+    let o = m * 0.75 * a_texel();
     let t = tap(uv + vec2<f32>(-o.x, -o.y), false, trans)
         + tap(uv + vec2<f32>(o.x, -o.y), false, trans)
         + tap(uv + vec2<f32>(-o.x, o.y), false, trans)
