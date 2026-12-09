@@ -232,18 +232,23 @@ pub fn tripod(t: &[f64], want: &[f64], half: &[f64], valid: &[(f64, f64)], speed
     let mut moves: Vec<(f64, f64, f64, f64)> = Vec::new();
     let mut hold = at(0);
     let mut busy_until = t0;
-    let mut j = 0;
     for i in 0..n {
         if t[i] < busy_until || (at(i) - hold).abs() <= half[i] {
             continue;
         }
-        while j < n - 1 && t[j] < t[i] + ease {
-            j += 1;
+        // Follow the subject while it keeps going this way (up to 3 s): the move lands where
+        // it settles and lasts about as long as its own motion, so the camera doesn't step
+        // behind a subject that's still moving.
+        let dir = (at(i) - hold).signum();
+        let mut k = i;
+        while k + 1 < n && t[k + 1] - t[i] <= 3.0 && (at(k + 1) - at(k)) * dir > 0.01 * half[k] {
+            k += 1;
         }
-        let to = at(j.max(i));
+        let to = at(k);
         // EaseInOut peaks at about 1.72x its average speed.
-        let d = ease.max(1.72 * (to - hold).abs() / speed.max(1e-9));
-        let want_s = (t[i] - d / 2.0).max(busy_until).max(t0);
+        let d = ease.max(1.72 * (to - hold).abs() / speed.max(1e-9)).max(t[k] - t[i] + ease / 2.0);
+        // Centered on the subject's own motion (on the jump itself for a sudden one).
+        let want_s = (t[i] - (d - (t[k] - t[i])) / 2.0).max(busy_until).max(t0);
         let si = t.partition_point(|&x| x < want_s - 1e-9).min(n - 1);
         let ei = t.partition_point(|&x| x < t[si] + d - 1e-9).min(n - 1);
         if ei <= si {
@@ -272,9 +277,11 @@ pub fn tripod(t: &[f64], want: &[f64], half: &[f64], valid: &[(f64, f64)], speed
     out
 }
 
-/// Solve one axis of one shot. `want` is the wanted center, `crop` the crop size on this axis
-/// (per sample, after zoom), `conf` how sure each wanted center is.
-fn solve_axis(t: &[f64], want: &[f64], crop: &[f64], conf: &[f64], opts: &ReframeOptions, crop1: f64, hz: f64) -> Vec<f64> {
+/// Solve one axis of one shot. `want` is the wanted center, `ext` the subject's size and
+/// `crop` the crop size on this axis (per sample, after zoom), `conf` how sure each wanted
+/// center is.
+#[allow(clippy::too_many_arguments)]
+fn solve_axis(t: &[f64], want: &[f64], ext: &[f64], crop: &[f64], conf: &[f64], opts: &ReframeOptions, crop1: f64, hz: f64) -> Vec<f64> {
     let n = t.len();
     if crop.iter().all(|&c| c >= 0.999) {
         return vec![0.5; n];
@@ -286,8 +293,12 @@ fn solve_axis(t: &[f64], want: &[f64], crop: &[f64], conf: &[f64], opts: &Refram
     let (mut lo, mut hi, mut half, mut valid) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![(0.0, 0.0); n]);
     for i in 0..n {
         let (vmin, vmax) = (crop[i] / 2.0, (1.0 - crop[i] / 2.0).max(crop[i] / 2.0));
+        // A subject that fits the crop may only drift as far as it can without being cut (but
+        // the camera still gets a little slack, or it would chase every twitch). One bigger
+        // than the crop can't be kept whole: the plain zone applies.
+        let fit = if ext[i] < crop[i] { ((crop[i] - ext[i].max(0.0)) / 2.0).max(0.05 * crop[i]) } else { f64::INFINITY };
         // Unsure targets get a wider corridor, so the camera doesn't chase noise.
-        half[i] = zone.clamp(0.0, 1.0) * crop[i] / 2.0 + (1.0 - conf[i].clamp(0.0, 1.0)) * 0.25 * crop[i];
+        half[i] = (zone.clamp(0.0, 1.0) * crop[i] / 2.0).min(fit) + (1.0 - conf[i].clamp(0.0, 1.0)) * 0.2 * crop[i];
         let (a, b) = ((want[i] - half[i]).clamp(vmin, vmax), (want[i] + half[i]).clamp(vmin, vmax));
         lo[i] = a.min(b);
         hi[i] = a.max(b);
@@ -406,8 +417,10 @@ pub fn solve_at(a: &SubjectAnalysis, opts: &ReframeOptions, crop: [f64; 2], time
         };
         let cw: Vec<f64> = zoom.iter().map(|z| crop[0] / z).collect();
         let ch: Vec<f64> = zoom.iter().map(|z| crop[1] / z).collect();
-        let cx = solve_axis(&t, &wx, &cw, &conf, opts, crop[0], hz);
-        let cy = solve_axis(&t, &wy, &ch, &conf, opts, crop[1], hz);
+        let ew = gaussian(&interp(&|x| x.w), sm);
+        let eh = gaussian(&interp(&|x| x.h), sm);
+        let cx = solve_axis(&t, &wx, &ew, &cw, &conf, opts, crop[0], hz);
+        let cy = solve_axis(&t, &wy, &eh, &ch, &conf, opts, crop[1], hz);
         let samples = (0..n).map(|i| CameraSample { t: t[i], cx: cx[i], cy: cy[i], zoom: zoom[i] }).collect();
         shots.push(CameraShot { start: s0, end: s1, samples, pick, coverage });
     }

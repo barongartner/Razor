@@ -66,13 +66,17 @@ pub fn group_window(boxes: &[&PersonBox], crop: (f64, f64), prev: Option<(f64, f
         return None;
     }
     let (cw, ch) = (crop.0.clamp(0.0, 1.0), crop.1.clamp(0.0, 1.0));
-    let total: f64 = boxes.iter().map(|b| weight(b)).sum();
+    // A box touching the picture's edge (on an axis the camera can move along) is someone
+    // partly out of shot: their box looks smaller than they are, so they count for less.
+    let at_edge = |p: &PersonBox| (cw < 0.999 && (p.x <= 0.005 || p.x + p.w >= 0.995)) || (ch < 0.999 && (p.y <= 0.005 || p.y + p.h >= 0.995));
+    let wt = |p: &PersonBox| weight(p) * if at_edge(p) { 0.4 } else { 1.0 };
+    let total: f64 = boxes.iter().map(|b| wt(b)).sum();
     let score = |cx: f64, cy: f64| {
         let s: f64 = boxes
             .iter()
             .map(|b| {
                 let o = inside_1d(cx, cw, b.x, b.w) * inside_1d(cy, ch, b.y, b.h);
-                weight(b) * (o - 2.4 * o * (1.0 - o))
+                wt(b) * (o - 2.4 * o * (1.0 - o))
             })
             .sum();
         let stick = prev.map(|(px, py)| (-(((cx - px) / (0.5 * cw).max(1e-3)).powi(2) + ((cy - py) / (0.5 * ch).max(1e-3)).powi(2))).exp()).unwrap_or(0.0);
@@ -107,9 +111,30 @@ pub fn group_window(boxes: &[&PersonBox], crop: (f64, f64), prev: Option<(f64, f
     let (_, mut x, mut y) = best;
     // Center the window on the people it holds whole (any spot that holds them all scores
     // the same).
-    let whole: Vec<&&PersonBox> = boxes.iter().filter(|b| inside_1d(x, cw, b.x, b.w) * inside_1d(y, ch, b.y, b.h) > 0.98).collect();
+    let whole: Vec<&&PersonBox> = boxes.iter().filter(|b| !at_edge(b) && inside_1d(x, cw, b.x, b.w) * inside_1d(y, ch, b.y, b.h) > 0.98).collect();
     if whole.is_empty() {
-        return Some((x, y, 0.0, 0.0, 0));
+        // Nobody fits (close-ups bigger than the crop): frame one person the way a single
+        // subject is framed, on the head. Stay with the person framed last time until they
+        // reach the edge of the picture, then take the most visible one.
+        let kept = prev.and_then(|(qx, qy)| {
+            boxes
+                .iter()
+                .min_by(|a, b| {
+                    let d = |p: &PersonBox| {
+                        let (fx, fy) = person_center(p, ch);
+                        (fx - qx).abs() / cw.max(1e-3) + (fy - qy).abs() / ch.max(1e-3)
+                    };
+                    d(a).total_cmp(&d(b))
+                })
+                .filter(|p| !at_edge(p) && (person_center(p, ch).0 - qx).abs() < cw)
+        });
+        // (Judged on the whole picture: the best window leans toward the last one, so judging
+        // by it would never let go.)
+        let main = kept.unwrap_or_else(|| boxes.iter().max_by(|a, b| wt(a).total_cmp(&wt(b))).unwrap());
+        let (px, py) = person_center(main, ch);
+        let fx = if cw < 0.999 { px.clamp(cw / 2.0, 1.0 - cw / 2.0) } else { 0.5 };
+        let fy = if ch < 0.999 { py.clamp(ch / 2.0, 1.0 - ch / 2.0) } else { 0.5 };
+        return Some((fx, fy, main.w, main.h, 1));
     }
     let (x0, x1) = whole.iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.x), a.1.max(b.x + b.w)));
     let (y0, y1) = whole.iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.y), a.1.max(b.y + b.h)));
@@ -249,8 +274,12 @@ pub fn shot_targets(a: &SubjectAnalysis, tracks: &[Track], frames: Range<usize>,
 fn fill_gaps(fr: &[crate::analysis::SubjectFrame], mut found: Vec<Option<Target>>) -> Vec<Target> {
     let n = found.len();
     let known: Vec<usize> = (0..n).filter(|&i| found[i].is_some()).collect();
+    // A peaky saliency map (one thing clearly stands out) is worth following more closely.
     let sal = |i: usize| {
-        fr[i].sal.map(|s| Target { t: fr[i].t.secs(), x: s[0], y: s[1], w: s[2], h: s[3], conf: 0.3, source: TargetSource::Saliency })
+        fr[i].sal.map(|s| {
+            let conf = ((s[4] - 3.0) / 12.0).clamp(0.15, 0.6);
+            Target { t: fr[i].t.secs(), x: s[0], y: s[1], w: s[2], h: s[3], conf, source: TargetSource::Saliency }
+        })
     };
     for i in 0..n {
         if found[i].is_some() {
