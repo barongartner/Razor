@@ -2,6 +2,7 @@
 //! the status bar, project files, import, and the screenshot and benchmark modes.
 
 pub mod actions;
+pub mod crash;
 pub mod demo;
 pub mod dock;
 pub mod import;
