@@ -373,6 +373,7 @@ mod tests {
             analysis: Default::default(),
             offline: false,
             markers: Vec::new(),
+            audio_role: None,
         });
         id
     }

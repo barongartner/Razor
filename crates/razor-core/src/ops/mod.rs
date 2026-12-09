@@ -35,12 +35,12 @@
 //!   an "Original" marker holding the device path; says which need proxies and transcripts
 //! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
 //!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
+//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 
 pub(crate) mod common;
 mod captions;
 mod edit3pt;
 mod audio;
-//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
 mod ai_audio;
 mod effects;
 mod items;

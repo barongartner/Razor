@@ -56,6 +56,7 @@ impl SmartRule {
                 }
                 text_matches(query, &fields)
             }
+            SmartRule::AudioRole { role } => m.audio_role == Some(*role),
             SmartRule::All { rules } => rules.iter().all(|r| r.matches(m, transcript)),
             SmartRule::Any { rules } => rules.iter().any(|r| r.matches(m, transcript)),
         }
@@ -98,6 +99,7 @@ impl Project {
             analysis: Default::default(),
             offline: false,
             markers: Vec::new(),
+            audio_role: None,
         });
         Ok(id)
     }
