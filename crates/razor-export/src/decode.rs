@@ -235,7 +235,7 @@ pub fn decode_audio(path: &Path) -> Result<DecodedAudio> {
             buf.resize((n + 256) * ch as usize, 0.0);
             let got = unsafe {
                 let mut o = [buf.as_mut_ptr() as *mut u8];
-                check(swr_convert(swr.0, o.as_mut_ptr(), (n + 256) as c_int, f.extended_data as *const *const u8, n as c_int), "converting audio")?
+                check(swr_convert(swr.0, o.as_mut_ptr(), (n + 256) as c_int, f.extended_data as _, n as c_int), "converting audio")?
             };
             out.extend_from_slice(&buf[..got as usize * ch as usize]);
             continue;
