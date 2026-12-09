@@ -165,8 +165,9 @@ fn remove_parts(dir: &Path) {
 
 fn load_state(target: &Path) -> HashMap<String, Record> {
     let mut m = HashMap::new();
-    if let Ok(text) = std::fs::read_to_string(target.join(CLONE_STATE)) {
-        for l in text.lines() {
+    // Lossy: a line torn inside a multi-byte character (a crash mid-write) costs only that line.
+    if let Ok(bytes) = std::fs::read(target.join(CLONE_STATE)) {
+        for l in String::from_utf8_lossy(&bytes).lines() {
             if let Ok(r) = serde_json::from_str::<Record>(l) {
                 m.insert(r.rel.to_lowercase(), r);
             }
@@ -176,9 +177,13 @@ fn load_state(target: &Path) -> HashMap<String, Record> {
 }
 
 fn append_state(target: &Path, r: &Record) -> anyhow::Result<()> {
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(target.join(CLONE_STATE))?;
+    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(target.join(CLONE_STATE))?;
     let mut line = serde_json::to_string(r)?;
     line.push('\n');
+    if !crate::manifest::ends_with_newline(&mut f)? {
+        // A crash left half a line: end it, or this record joins it and is lost on load.
+        line.insert(0, '\n');
+    }
     f.write_all(line.as_bytes())?;
     f.sync_data()?;
     Ok(())
@@ -510,6 +515,37 @@ mod tests {
         let r = clone_folder(&opts2, &mut |_| {}, &CancelToken::new()).unwrap();
         assert!(r.ok());
         same_tree(&src, t);
+    }
+
+    #[test]
+    fn resume_survives_a_torn_state_line() {
+        // Files at the card's root, so the test reads the same on any OS.
+        let dir = scratch("clone-torn");
+        let src = dir.join("Card");
+        put(&src.join("Caf\u{e9} A.MP4"), &pseudo_random(100_000, 21), Some("2026-12-05T12:00:00"));
+        put(&src.join("Caf\u{e9} B.MP4"), &pseudo_random(120_000, 22), Some("2026-12-05T12:01:00"));
+        let opts = CloneOptions::new(&src, vec![dir.join("A")]);
+        let state = opts.targets()[0].join(CLONE_STATE);
+        let tear = |cut: &dyn Fn(&str) -> usize| {
+            let line = serde_json::to_string(&Record { rel: "Caf\u{e9} C.MP4".into(), size: 1, mtime: 1, hash: "x".into() }).unwrap();
+            let mut f = std::fs::OpenOptions::new().append(true).open(&state).unwrap();
+            f.write_all(&line.as_bytes()[..cut(&line)]).unwrap();
+        };
+        let r = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!(r.copied, 2);
+
+        // A crash mid-line, inside the two bytes of the accented letter.
+        tear(&|s| s.find('\u{e9}').unwrap() + 1);
+        let r = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!((r.already, r.copied), (2, 0), "the finished files stay done");
+
+        // A crash mid-line, then a new file on the card: its record must not join the torn line.
+        tear(&|s| s.len() / 2);
+        put(&src.join("Caf\u{e9} D.MP4"), &pseudo_random(90_000, 23), Some("2026-12-05T12:02:00"));
+        let r = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!((r.already, r.copied), (2, 1));
+        let r = clone_folder(&opts, &mut |_| {}, &CancelToken::new()).unwrap();
+        assert_eq!((r.already, r.copied), (3, 0), "the new file's record survived");
     }
 
     #[test]
