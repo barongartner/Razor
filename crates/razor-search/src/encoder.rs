@@ -1,11 +1,17 @@
 //! Turning a search query into a CLIP text embedding.
 //!
-//! Measured on the helper (i5-3550, onnxruntime, MobileCLIP2-S0 text tower, 2 threads):
-//! a warm query server answers in about 0.1 s; a cold one (SSH connect, Python start, model
-//! load, first query) takes a couple of seconds. So [`HelperTextEncoder`] keeps one server running
-//! over a single SSH connection and lets it quit by itself after `idle_secs` (default 5 minutes)
-//! without queries. Running the text tower on this PC instead would add a 250 MB model and
-//! onnxruntime to Razor (its RAM target is 1 GB) to save under 0.1 s, so it doesn't.
+//! Measured 2026-12-08 (MobileCLIP2-S0 text tower, onnxruntime fp32):
+//! - warm query server on the helper, 4 threads, round trip from this PC: median 67 ms
+//!   (53 to 75 ms over 8 queries);
+//! - cold (SSH connect, Python start, model load, first query): 1.1 to 2.3 s, usually 1.5 s;
+//! - the same tower here on the i7-4790 (2 threads, PC busy): 76 ms per query after a 1.1 s load,
+//!   plus 254 MB of model and onnxruntime inside Razor (its RAM target is 1 GB);
+//! - int8 quantizing the tower made it no faster on the helper's AVX-only CPU and moved vectors
+//!   (cosine 0.94 to fp32), so it stays fp32.
+//!
+//! So [`HelperTextEncoder`] keeps one server running over a single SSH connection and lets it quit
+//! by itself after `idle_secs` (default 5 minutes) without queries; local encoding would cost RAM
+//! for no speed.
 //!
 //! On top of that, [`crate::Index`] caches every query's vector in `prompts.json`, so a repeated
 //! search is instant and works with the helper off.

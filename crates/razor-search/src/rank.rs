@@ -75,6 +75,10 @@ pub struct SearchOpts {
     /// as weak matches (their low score says so). Set it to `min_visual` to turn that off.
     #[serde(default = "default_min_weak")]
     pub min_weak: f32,
+    /// An end-square view can raise a frame's score to at most this many times the whole
+    /// frame's own score (see [`frame_score`]).
+    #[serde(default = "default_view_lift")]
+    pub view_lift: f32,
     /// A frame also needs at least this fraction of the best visual probability in the library,
     /// so a strong match elsewhere hides weak ones instead of listing everything.
     pub relative: f32,
@@ -93,6 +97,18 @@ pub struct SearchOpts {
 fn default_min_weak() -> f32 {
     0.2
 }
+fn default_view_lift() -> f32 {
+    2.5
+}
+
+/// A frame's score from its views: the whole frame's probability, raised by the best end-square
+/// view but never past `lift` times the whole frame's own evidence. Squares see small things and
+/// split screens at full resolution, but a lone square of grass or sky also "matches" odd
+/// queries against the generic captions; tested on real clips: a concert crowd in the top half
+/// of a split screen goes 0.35 -> 0.88, a Fortnite square that "was" a goalie save stays 0.14.
+pub fn frame_score(full: f32, best_view: f32, lift: f32) -> f32 {
+    full.max(best_view.min(full * lift))
+}
 
 impl Default for SearchOpts {
     fn default() -> Self {
@@ -100,6 +116,7 @@ impl Default for SearchOpts {
             k: 20,
             min_visual: 0.5,
             min_weak: default_min_weak(),
+            view_lift: default_view_lift(),
             relative: 0.5,
             min_said: 0.5,
             visual: true,
@@ -266,6 +283,14 @@ mod tests {
         // Still image.
         let r = visual_runs(&[0.0], &[0], &[], f64::INFINITY, &[0.9], 0.5);
         assert_eq!((r[0].start, r[0].end), (0.0, 0.0));
+    }
+
+    #[test]
+    fn views_lift_but_only_with_support() {
+        assert!((frame_score(0.352, 0.898, 2.5) - 0.88).abs() < 1e-6);
+        assert!((frame_score(0.054, 0.627, 2.5) - 0.135).abs() < 1e-6);
+        assert_eq!(frame_score(0.9, 0.2, 2.5), 0.9);
+        assert_eq!(frame_score(0.3, 0.9, 1.0), 0.3);
     }
 
     #[test]

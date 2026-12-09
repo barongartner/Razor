@@ -2,7 +2,7 @@
 //! the one `query` the media bin's search box and the Ask AI tool both call.
 
 use crate::encoder::TextEncoder;
-use crate::rank::{Hit, SearchOpts, VisualScorer, Why, merge, visual_runs, widen};
+use crate::rank::{Hit, SearchOpts, VisualScorer, Why, frame_score, merge, visual_runs, widen};
 use crate::store::{MediaEmbeddings, PromptCache, media_key, model_root};
 use crate::tags::BACKGROUND_PROMPTS;
 use crate::transcript::{SpokenWord, load_words, search_words};
@@ -187,6 +187,11 @@ impl Index {
                 }
             }
         }
+        // Weak visual matches only stand in when nothing else matched (they never inflate a
+        // spoken match into "both").
+        if visual.iter().all(|h| h.score < opts.min_visual) && !said.is_empty() {
+            visual.clear();
+        }
         let mut out = merge(visual, said, usize::MAX, Time::from_secs(1.0));
         if !opts.require_tags.is_empty() {
             out.retain(|h| opts.require_tags.iter().all(|t| h.tags.contains(t)));
@@ -207,8 +212,13 @@ impl Index {
             if emb.dim() != q.len() {
                 continue;
             }
-            // A frame matches as well as its best view.
-            let ps: Vec<f32> = (0..emb.len()).map(|i| (0..emb.views()).map(|v| scorer.score(emb.view(i, v)).1).fold(0.0, f32::max)).collect();
+            let ps: Vec<f32> = (0..emb.len())
+                .map(|i| {
+                    let full = scorer.score(emb.view(i, 0)).1;
+                    let best_view = (1..emb.views()).map(|v| scorer.score(emb.view(i, v)).1).fold(0.0, f32::max);
+                    frame_score(full, best_view, opts.view_lift)
+                })
+                .collect();
             best = ps.iter().copied().fold(best, f32::max);
             per.push((e, ps));
         }
@@ -367,15 +377,22 @@ mod tests {
     fn best_view_counts_and_weak_matches_come_back() {
         let dir = std::env::temp_dir().join(format!("razor-search-ix3-{}", std::process::id()));
         let mut ix = toy_index(&dir);
-        // Clip 2 re-indexed with 3 views: the whole frame is crowd, the right-end square shows
-        // a sunset (a split screen).
-        let mut e = emb(&[frame(2, 1.0), frame(2, 1.0), frame(1, 1.0)], &[1.0, 1.0, 1.0], 6.0);
+        // Clip 2 re-indexed with 3 views: the whole frame is mostly crowd with a hint of sunset
+        // (p about 0.31), the right-end square is all sunset (a split screen).
+        let mut full = frame(2, 1.0);
+        full[1] = 0.36;
+        let mut e = emb(&[full, frame(2, 1.0), frame(1, 1.0)], &[1.0, 1.0, 1.0], 6.0);
         e.meta.samples.truncate(1);
         e.meta.views = 3;
         ix.set_embeddings(MediaId(2), e);
         let mut enc = StaticEncoder { key: "toy".into(), table: vec![("sunset".into(), axis(1, 8)), ("faint".into(), vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.25, 0.25])] };
         let hits = ix.query(Some(&mut enc), "sunset", &SearchOpts::default()).unwrap();
-        assert!(hits.iter().any(|h| h.media == MediaId(2)), "{hits:?}");
+        let h2 = hits.iter().find(|h| h.media == MediaId(2)).unwrap_or_else(|| panic!("{hits:?}"));
+        // Lifted by the square, capped at 2.5x the whole frame's 0.31.
+        assert!(h2.score > 0.7 && h2.score < 0.8, "{}", h2.score);
+        // A square alone, with no support from the whole frame, can't make a match.
+        let no_lift = ix.query(Some(&mut enc), "sunset", &SearchOpts { view_lift: 1.0, ..SearchOpts::default() }).unwrap();
+        assert!(no_lift.iter().all(|h| h.media != MediaId(2) || h.score < 0.5));
         // "faint" fits nothing well: weak matches come back with low scores, or none at all
         // when weak matches are off.
         let weak = ix.query(Some(&mut enc), "faint", &SearchOpts::default()).unwrap();

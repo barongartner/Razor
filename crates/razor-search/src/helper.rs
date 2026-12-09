@@ -258,7 +258,7 @@ impl Worker {
         let stdin = child.stdin.take();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let stderr = Arc::new(Mutex::new(String::new()));
-        {
+        let reader = {
             let mut e = child.stderr.take().unwrap();
             let buf = stderr.clone();
             std::thread::spawn(move || {
@@ -275,14 +275,16 @@ impl Worker {
                         b.drain(..cut);
                     }
                 }
-            });
-        }
+            })
+        };
         let mut line = String::new();
         let n = stdout.read_line(&mut line)?;
         if n == 0 {
-            let _ = child.wait();
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            bail!("helper worker did not start: {}", stderr.lock().unwrap().trim());
+            // ssh is gone: its stderr is complete once the reader thread ends.
+            let status = child.wait().map(|s| s.to_string()).unwrap_or_default();
+            let _ = reader.join();
+            let err = stderr.lock().unwrap().trim().to_string();
+            bail!("helper worker did not start ({status}): {}", if err.is_empty() { "no message" } else { &err });
         }
         let ready: Ready = serde_json::from_str(line.trim()).with_context(|| format!("bad ready line {line:?}"))?;
         Ok(Worker { child, stdin, stdout, stderr, ready })

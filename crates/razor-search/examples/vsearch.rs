@@ -234,7 +234,14 @@ fn main() -> Result<()> {
                         let sc = razor_search::rank::VisualScorer { q, background: bg, logit_scale: index.prompts().logit_scale };
                         for e in index.entries() {
                             if let Some(emb) = &e.emb {
-                                let s: Vec<(f32, f32)> = (0..emb.len()).map(|i| sc.score(emb.vec(i))).collect();
+                                // Whole-frame cosine, and the frame score the search uses.
+                                let s: Vec<(f32, f32)> = (0..emb.len())
+                                    .map(|i| {
+                                        let (c, full) = sc.score(emb.view(i, 0));
+                                        let best_view = (1..emb.views()).map(|v| sc.score(emb.view(i, v)).1).fold(0.0f32, f32::max);
+                                        (c, razor_search::rank::frame_score(full, best_view, opts.view_lift))
+                                    })
+                                    .collect();
                                 let bc = s.iter().map(|x| x.0).fold(f32::MIN, f32::max);
                                 let bp = s.iter().map(|x| x.1).fold(f32::MIN, f32::max);
                                 let mc = s.iter().map(|x| x.0).sum::<f32>() / s.len() as f32;
