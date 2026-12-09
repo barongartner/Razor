@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! cargo run -p razor-runtime --features gpu --example monitor_bench -- [--secs 5] [--load 6]
-//!     [--proxy <proxy file>] [--only source|program] <clip>
+//!     [--proxy <proxy file>] [--only seek|play|source|program] <clip>
 //! ```
 //!
 //! `--load N` keeps N busy threads spinning at normal priority while it plays (CPU load, for
@@ -82,13 +82,12 @@ impl Drop for Load {
     }
 }
 
-/// Forget every decoded and composited frame, so each run decodes from scratch.
-fn cold(rt: &Runtime<GpuFrame>) {
-    for e in [Some(rt.program()), rt.source()].into_iter().flatten() {
-        e.set_cache_budget(0);
-        e.set_cache_budget(RuntimeConfig::default().engine.cache_bytes);
-        e.flush();
-    }
+/// Forget the decoded frames and `e`'s composited frames, so its run decodes from scratch. The
+/// other monitor keeps its paused frame (decoding that again would compete with the run).
+fn cold(rt: &Runtime<GpuFrame>, e: &Engine<MediaDecoder, GpuFrame>) {
+    e.set_cache_budget(0);
+    e.set_cache_budget(RuntimeConfig::default().engine.cache_bytes);
+    e.flush();
     rt.decode().cache().clear();
 }
 
@@ -179,12 +178,15 @@ fn main() -> anyhow::Result<()> {
     let start = Time::from_secs(0.2);
     let fd = rate.frame_duration();
     let secs = a.secs.min(info.duration.secs() - 0.5).max(1.0);
-    let want_source = a.only.as_deref() != Some("program");
-    let want_program = a.only.as_deref() != Some("source");
+    // --only seek | play | source (both) | program
+    let only = a.only.as_deref();
+    let want_seek = matches!(only, None | Some("source") | Some("seek"));
+    let want_play = matches!(only, None | Some("source") | Some("play"));
+    let want_program = matches!(only, None | Some("program"));
 
-    if want_source {
+    if want_seek {
         // The old way: seek the paused source engine to the wall clock every UI frame.
-        cold(&rt);
+        cold(&rt, src);
         src.seek(start);
         wait(Duration::from_secs(20), || src.latest().is_some_and(|f| f.time <= start && start - f.time < fd));
         let _load = Load::start(a.load);
@@ -211,10 +213,12 @@ fn main() -> anyhow::Result<()> {
             s1.presented - s0.presented
         );
         drop(_load);
+    }
 
+    if want_play {
         // Now: the source engine plays the clip, with its sound.
         src.seek(Time::from_secs(5.5));
-        cold(&rt);
+        cold(&rt, src);
         src.seek(start);
         wait(Duration::from_secs(20), || src.latest().is_some_and(|f| f.time <= start && start - f.time < fd));
         let _load = Load::start(a.load);
@@ -242,7 +246,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     if want_program {
-        cold(&rt);
+        cold(&rt, rt.program());
         rt.seek(start);
         wait(Duration::from_secs(20), || rt.latest().is_some_and(|f| f.time <= start && start - f.time <= p.sequence(seq).unwrap().settings.rate.frame_duration()));
         let _load = Load::start(a.load);

@@ -30,6 +30,8 @@ const MAX_DEPTH: usize = 48;
 /// queues them, which raises latency and wastes work on frames that end up too late; with a cap
 /// the frames that get decoded are the nearest ones that can still make it.
 const MAX_INFLIGHT: usize = 8;
+/// A frame whose decode is under way stays wanted this many frames past its time.
+const KEEP_LATE: i64 = 8;
 /// Shuttle at or above this speed decodes the nearest keyframe instead of the exact frame.
 const FAST_SHUTTLE: f64 = 4.0;
 /// Render-preview frames decoding or rendering at once.
@@ -180,6 +182,9 @@ struct Req {
     submitted: Duration,
     /// Requests already outstanding when this one was submitted.
     ahead: usize,
+    /// Submitted while playing: only these teach the throughput model (paused frames and
+    /// scrubbing are random access with seeks, nothing like playing in order).
+    playback: bool,
 }
 
 /// A resolved frame ready to become a job. Its decode needs are in `Core::scratch_needs`.
@@ -199,6 +204,7 @@ struct Info {
 struct Orphan {
     submitted: Duration,
     ahead: usize,
+    playback: bool,
     /// Old enough in the queue that a worker probably had it when it was cancelled.
     running: bool,
 }
@@ -483,12 +489,12 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         let now = self.now();
         let Some(req) = self.reqs.remove(&r.id) else {
             if let Some(o) = self.orphans.remove(&r.id) {
-                self.note_completion(now, o.submitted, o.ahead);
+                self.note_completion(now, o.submitted, o.ahead, o.playback);
             }
             return;
         };
         self.req_index.remove(&req.key);
-        self.note_completion(now, req.submitted, req.ahead);
+        self.note_completion(now, req.submitted, req.ahead, req.playback);
         let lf = match r.result {
             Ok(d) => LayerFrame::Ready(d),
             Err(e) => LayerFrame::Failed(e),
@@ -511,16 +517,19 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         self.subs_pool.push(subs);
     }
 
-    /// Feed the decode throughput model.
-    fn note_completion(&mut self, now: Duration, submitted: Duration, ahead: usize) {
+    /// Feed the decode throughput model (playback requests only: scrubbing a clip and then
+    /// pressing Play used to start playback with the seeks' slow numbers, and drop frames).
+    fn note_completion(&mut self, now: Duration, submitted: Duration, ahead: usize, playback: bool) {
         let l = now.saturating_sub(submitted);
         self.stats.s.decode_ms = ewma(self.stats.s.decode_ms, l.as_secs_f32() * 1000.0, 0.1);
-        if ahead == 0 {
-            self.svc = Some(self.svc.map_or(l, |s| (s * 3 + l) / 4));
-        }
-        if let Some(prev) = self.busy_since {
-            let i = now.saturating_sub(prev);
-            self.interval = Some(self.interval.map_or(i, |x| (x * 4 + i) / 5));
+        if playback {
+            if ahead == 0 {
+                self.svc = Some(self.svc.map_or(l, |s| (s * 3 + l) / 4));
+            }
+            if let Some(prev) = self.busy_since {
+                let i = now.saturating_sub(prev);
+                self.interval = Some(self.interval.map_or(i, |x| (x * 4 + i) / 5));
+            }
         }
         self.busy_since = (!self.reqs.is_empty()).then_some(now);
     }
@@ -1129,7 +1138,8 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         subs.push(job);
         let ahead = self.reqs.len();
         self.req_index.insert(key.clone(), id);
-        self.reqs.insert(id, Req { key, subs, submitted: now, ahead });
+        let playback = self.transport.playing();
+        self.reqs.insert(id, Req { key, subs, submitted: now, ahead, playback });
         id
     }
 
@@ -1172,7 +1182,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
             }
             let rank = self.reqs.keys().filter(|&&k| k < r).count();
             let running = rank < self.parallelism();
-            self.orphans.insert(r, Orphan { submitted: req.submitted, ahead: req.ahead, running });
+            self.orphans.insert(r, Orphan { submitted: req.submitted, ahead: req.ahead, playback: req.playback, running });
             if self.reqs.is_empty() {
                 // Idle from here: the next completion's gap isn't a throughput sample.
                 self.busy_since = None;
@@ -1321,7 +1331,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         self.svc_floor = self
             .reqs
             .values()
-            .filter(|r| r.ahead == 0)
+            .filter(|r| r.ahead == 0 && r.playback)
             .map(|r| now.saturating_sub(r.submitted))
             .max()
             .unwrap_or(Duration::ZERO);
@@ -1354,12 +1364,27 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         let mut stale = std::mem::take(&mut self.drop_list);
         stale.clear();
         let reach = (MAX_DEPTH as i64) * m;
+        // The request a decoder is working on right now (the oldest one out).
+        let front = self.reqs.keys().min().copied();
         for (id, j) in &self.jobs {
             if j.kind == Kind::Preview || j.state == JobState::Rendering {
                 continue;
             }
             let ours = j.key.target == target && j.key.scale == scale;
             if ours && frames.iter().any(|&(_, f)| f == j.key.frame) {
+                continue;
+            }
+            // A frame that just went late while its decode is under way: let it finish and
+            // show it (late beats stale). Cancelling it threw the decoder's work away, and when
+            // decoding is slow (just after a seek, a busy CPU) every request went late before
+            // it finished, so nothing ever came back and the picture froze.
+            let behind = (tf - j.key.frame) * dir;
+            if j.key.target == target
+                && j.state == JobState::Decoding
+                && (0..=KEEP_LATE * m).contains(&behind)
+                && front.is_some_and(|r| j.needs.iter().any(|n| n.req == Some(r) && n.result.is_none()))
+            {
+                self.wanted.push((j.key, j.kind));
                 continue;
             }
             // Started before the auto preview resolution stepped down: let it finish (its
@@ -1404,7 +1429,10 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
                 if frontier.is_some_and(|fr| i < fr) || inflight >= cap {
                     continue;
                 }
-                if inflight >= par && now.saturating_sub(self.last_start) < pace {
+                // Pacing evens out several workers finishing in clumps. One decoder playing a
+                // clip in order is the opposite case: it should always have the next frame
+                // queued behind the one it's decoding, or it idles for a round trip per frame.
+                if par > 1 && inflight >= par && now.saturating_sub(self.last_start) < pace {
                     continue;
                 }
                 // Only start frames that can be composited before their display time is over.

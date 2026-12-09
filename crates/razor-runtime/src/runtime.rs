@@ -58,6 +58,12 @@ impl Default for RuntimeConfig {
 
 type DynCompositor<O> = Box<dyn Compositor<Input = MediaFrame, Output = O>>;
 
+/// GPU memory for composited frames the monitor that isn't playing keeps (its paused frame and
+/// a few neighbours). The one playing gets `EngineConfig::cache_bytes`. With the full budget
+/// (768 MB) on both, the 2 GB R7 ran out of memory once both monitors had played a clip, and
+/// every frame after that failed to draw.
+pub const IDLE_CACHE_BYTES: usize = 96 << 20;
+
 /// The render thread's compositor, swappable while everything runs. Empty until the app fills
 /// it; frames rendered while it's empty fail (the engine shows nothing for them).
 pub struct CompositorSlot<O> {
@@ -115,6 +121,8 @@ pub struct Runtime<O: FrameHandle> {
     hub: Arc<DecodeHub>,
     project: Mutex<Option<Arc<Project>>>,
     engine_cache_bytes: usize,
+    /// The source monitor is the one playing (or last played); it has the big cache budget.
+    source_active: std::sync::atomic::AtomicBool,
     #[cfg(feature = "gpu")]
     gpu_stats: Mutex<Option<Arc<Mutex<GpuStats>>>>,
     _timer: Option<crate::timer::FineTimer>,
@@ -137,6 +145,9 @@ impl<O: FrameHandle> Runtime<O> {
         let port = |i: usize| ports.get(i).map(|p| p.clone() as Arc<dyn AudioOut>);
         let program = Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), port(0), encoders);
         let source = cfg.source_monitor.then(|| Engine::new(cfg.engine.clone(), hub.decoder(), render.handle(), port(1), None));
+        if let Some(s) = &source {
+            s.set_cache_budget(IDLE_CACHE_BYTES.min(cfg.engine.cache_bytes));
+        }
         Runtime {
             program,
             source,
@@ -147,6 +158,7 @@ impl<O: FrameHandle> Runtime<O> {
             hub,
             project: Mutex::new(None),
             engine_cache_bytes: cfg.engine.cache_bytes,
+            source_active: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "gpu")]
             gpu_stats: Mutex::new(None),
             _timer: timer,
@@ -168,8 +180,8 @@ impl<O: FrameHandle> Runtime<O> {
     pub fn redraw(&self) {
         for e in self.engines() {
             e.set_cache_budget(0);
-            e.set_cache_budget(self.engine_cache_bytes);
         }
+        self.apply_budgets();
         // A fresh Arc makes the engines forget frames that failed with the old compositor.
         let cur = self.project.lock().clone();
         if let Some(p) = cur {
@@ -183,6 +195,25 @@ impl<O: FrameHandle> Runtime<O> {
 
     fn engines(&self) -> impl Iterator<Item = &Engine<MediaDecoder, O>> {
         std::iter::once(&self.program).chain(self.source.as_ref())
+    }
+
+    /// The monitor about to play gets the full composited-frame budget, the other one keeps
+    /// `IDLE_CACHE_BYTES` (its oldest frames go now).
+    fn focus(&self, source: bool) {
+        let source = source && self.source.is_some();
+        if self.source_active.swap(source, std::sync::atomic::Ordering::AcqRel) != source {
+            self.apply_budgets();
+        }
+    }
+
+    fn apply_budgets(&self) {
+        let full = self.engine_cache_bytes;
+        let idle = IDLE_CACHE_BYTES.min(full);
+        let source = self.source_active.load(std::sync::atomic::Ordering::Acquire);
+        self.program.set_cache_budget(if source { idle } else { full });
+        if let Some(s) = &self.source {
+            s.set_cache_budget(if source { full } else { idle });
+        }
     }
 
     /// A new project revision (after every History commit, undo and redo).
@@ -242,6 +273,7 @@ impl<O: FrameHandle> Runtime<O> {
         if let Some(s) = &self.source {
             s.pause();
         }
+        self.focus(false);
         self.program.play();
     }
 
@@ -251,6 +283,7 @@ impl<O: FrameHandle> Runtime<O> {
     pub fn play_source(&self) {
         let Some(s) = &self.source else { return };
         self.program.pause();
+        self.focus(true);
         s.play();
     }
     pub fn pause_source(&self) {
@@ -267,6 +300,7 @@ impl<O: FrameHandle> Runtime<O> {
         self.program.pause();
     }
     pub fn toggle_play(&self) {
+        self.focus(false);
         self.program.toggle_play();
     }
     pub fn seek(&self, t: Time) {
@@ -276,6 +310,9 @@ impl<O: FrameHandle> Runtime<O> {
         self.program.step(frames);
     }
     pub fn shuttle(&self, key: ShuttleKey, pressed: bool) {
+        if pressed {
+            self.focus(false);
+        }
         self.program.shuttle(key, pressed);
     }
     pub fn scrub(&self, t: Time) {
@@ -288,6 +325,7 @@ impl<O: FrameHandle> Runtime<O> {
         self.program.set_loop(on);
     }
     pub fn play_around(&self) {
+        self.focus(false);
         self.program.play_around();
     }
     pub fn playhead(&self) -> Time {

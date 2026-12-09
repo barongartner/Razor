@@ -12,6 +12,8 @@
 //!   or before the time, or a frame already decoded nearer). `exact` is always true for
 //!   Accurate, and for Fast only when the frame returned shows at the requested time.
 //! - `Priority::Now`, `Soon`, `Background` are pool priorities 2, 1, 0 (FIFO within each).
+//! - Each engine is its own decoder group, so the source and program monitors reading one file
+//!   use a decoder each.
 //! - Proxy or original: the engine already picked the file (`razor_engine::choose_file`, from
 //!   `MediaItem::proxy` and `ProjectSettings::proxy_mode`). The hub tells the two apart by path,
 //!   so proxy frames are cached apart from original frames and come out with `from_proxy` set,
@@ -311,6 +313,9 @@ impl DecodeService for MediaDecoder {
             accuracy,
             lane,
             priority: priority(req.priority),
+            // Each engine decodes on its own decoders: two monitors on one clip never seek
+            // one decoder back and forth between their two places.
+            group: self.owner,
         };
         inner.pool.request(fr, &inner.reply_tx);
     }
