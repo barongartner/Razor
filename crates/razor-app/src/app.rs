@@ -675,6 +675,9 @@ impl RazorApp {
             let s = self.cx.sequence();
             let track = video.or(audio);
             let item = track.and_then(|tid| s.track(tid)).and_then(|t| t.item_at(at).map(|i| t.items[i].id));
+            // Transitions go to the edit point nearest the pointer, even when it's over a clip.
+            let transition = matches!(drag.effect_kind, razor_core::registry::EffectKind::Transition | razor_core::registry::EffectKind::AudioTransition);
+            let item = if transition { None } else { item };
             let target = match (item, track) {
                 (Some(i), _) => crate::panels::DropTarget::Item(i),
                 (None, Some(track)) => crate::panels::DropTarget::Track { track, at },
