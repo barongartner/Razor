@@ -1,19 +1,39 @@
-//! FCPXML 1.10 (Final Cut Pro 10.6 and later, DaVinci Resolve 18 and later read it).
+//! FCPXML 1.10 (Final Cut Pro 10.6 and later, DaVinci Resolve 18 and later read it). Every
+//! document Razor writes validates against Apple's FCPXML 1.10 DTD (the `outside_validators`
+//! test checks it with xmllint).
 //!
 //! Export: formats, assets with `media-rep` file URLs, a project whose spine holds V1 (gaps
-//! fill the holes and run to the end of the longest track), cross dissolves on V1 cuts,
-//! connected clips for V2 and up (positive lanes) and for audio that isn't V1's own (negative
-//! lanes), markers, chapter markers and to-dos, speed and reverse through `timeMap`, titles as
-//! Basic Titles with their text and style, and position, scale, rotation, crop, opacity and
-//! volume where FCP has a matching adjustment. Element order follows the 1.10 DTD.
+//! fill the holes and run to the end of the longest track), V1 transitions (the A1 crossfade
+//! under a dissolve rides in it as `filter-audio`), connected clips for V2 and up (positive
+//! lanes) and for audio that isn't V1's own (negative lanes), connected storylines for tracks
+//! with transitions (dissolves and fades on V2+, audio-only crossfades on audio tracks),
+//! markers, chapter markers and to-dos, speed and reverse through `timeMap`, titles as Basic
+//! Titles with their text and style, position, scale, rotation, crop, opacity and volume as
+//! FCP adjustments with their keyframes (`keyframeAnimation`), color mattes as FCP's Custom
+//! solid, other Razor generators, shapes and adjustment layers as `video` on Razor effects,
+//! captions as anchored `caption` elements (role `iTT?captionFormat=ITT.<language>`), multicam
+//! clips as `mc-clip` on a `multicam` media (one `mc-angle` per camera), and nested sequences
+//! as `ref-clip` compound clips holding every track. Element order follows the 1.10 DTD.
+//!
+//! What FCPXML has no place for rides in `<metadata><md key="com.razor.clip">` (JSON) on the
+//! clip (a `razor` param on generator `video` elements, which have no metadata) and
+//! `com.razor.sequence` on the sequence: clip labels, marker colors (no FCPXML version has
+//! one), effects other than transform, opacity and volume, Hold and Bezier keyframe easing,
+//! Razor's whole title (animation, background, wrap width), and caption track names, styles,
+//! looks and word timings. Each is only used on import when it still matches what FCP left
+//! (a title whose text was edited in FCP keeps FCP's text, easing only applies when the key
+//! count matches), so edits made in Final Cut Pro win.
 //!
 //! Import reads the same things back from FCP, Resolve and Razor files, plus `clip`,
-//! `sync-clip`, `video`/`audio`, `ref-clip` compound clips (flattened), auditions (active
-//! pick) and connected storylines.
+//! `sync-clip`, `video`/`audio`, `ref-clip` compound clips (as nested sequences), titles from
+//! any Motion template (their text and style, as Razor titles), auditions (active pick),
+//! multicam angles (their first clip) and connected storylines.
 //!
 //! Units: FCP positions are percent of the frame height from the center, y up; Razor's are
 //! normalized from the top left. Rotation is counterclockwise in FCP and the other way in
-//! Razor.
+//! Razor. Keyframe times are the element's local time (the same space as its `start`).
+//! Easing: Razor Linear, EaseIn, EaseOut and EaseInOut are FCP's `linear`, `easeIn`,
+//! `easeOut` and `ease`.
 
 use crate::fileurl::{file_name, path_to_url, url_to_path};
 use crate::model::*;
@@ -238,6 +258,8 @@ struct Writer<'a> {
     multicam_ids: Vec<String>,
     next_style: u32,
     next_id: u32,
+    /// Writing the clips of an audio storyline (they have no lane of their own).
+    in_audio_story: bool,
     warnings: Vec<String>,
 }
 
@@ -667,6 +689,7 @@ impl<'a> Writer<'a> {
         let (l, o) = (lane.to_string(), rational(offset));
         self.w.open("spine", &[("lane", &l), ("offset", &o)]);
         let mut xi = 0;
+        let outer = std::mem::replace(&mut self.in_audio_story, audio);
         for c in clips {
             while xi < xs.len() && xs[xi].at <= c.start {
                 self.transition(&xs[xi], base, !audio, audio);
@@ -674,6 +697,7 @@ impl<'a> Writer<'a> {
             }
             self.clip(c, None, None, c.start - base, &[], &c.markers);
         }
+        self.in_audio_story = outer;
         while xi < xs.len() {
             self.transition(&xs[xi], base, !audio, audio);
             xi += 1;
@@ -740,7 +764,8 @@ impl<'a> Writer<'a> {
         let lane_s = lane.map(|l| l.to_string());
         let mut a: Vec<(&str, String)> = Vec::new();
         let local_zero;
-        let video_side = !matches!(&c.content, XContent::Media { stream: XStream::Audio(_), .. }) && !(lane.map(|l| l < 0).unwrap_or(false) && !matches!(c.content, XContent::Media { .. }));
+        let audio_lane = lane.map(|l| l < 0).unwrap_or(self.in_audio_story);
+        let video_side = !matches!(&c.content, XContent::Media { stream: XStream::Audio(_), .. }) && !(audio_lane && !matches!(c.content, XContent::Media { .. }));
         let common = |a: &mut Vec<(&str, String)>, zero: Time| {
             if let Some(l) = &lane_s {
                 a.push(("lane", l.clone()));
@@ -891,7 +916,7 @@ impl<'a> Writer<'a> {
                 a.push(("ref", self.compound_ids[*seq].clone()));
                 common(&mut a, local_zero);
                 if audio_of.is_none() {
-                    a.push(("srcEnable", if video_side && lane.map(|l| l >= 0).unwrap_or(true) { "video" } else { "audio" }.into()));
+                    a.push(("srcEnable", if video_side { "video" } else { "audio" }.into()));
                 }
                 if let Some(ac) = audio_of.filter(|ac| ac.start != c.start || ac.duration != c.duration) {
                     a.push(("audioStart", rational(local_zero + (ac.start - c.start))));
@@ -899,7 +924,7 @@ impl<'a> Writer<'a> {
                 }
                 let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 self.w.open("ref-clip", &refs);
-                let audio_only = audio_of.is_none() && lane.map(|l| l < 0).unwrap_or(false);
+                let audio_only = audio_of.is_none() && audio_lane;
                 if !audio_only {
                     self.adjustments(&c.look, None, local_zero);
                 }
@@ -916,7 +941,7 @@ impl<'a> Writer<'a> {
                 local_zero = *source_in;
                 a.push(("ref", self.multicam_ids[*mc].clone()));
                 common(&mut a, local_zero);
-                let audio_only = audio_of.is_none() && lane.map(|l| l < 0).unwrap_or(false);
+                let audio_only = audio_of.is_none() && audio_lane;
                 if audio_of.is_none() {
                     a.push(("srcEnable", if audio_only { "audio" } else { "video" }.into()));
                 }
@@ -1176,7 +1201,7 @@ fn caption_role(c: &CaptionTrack, _i: usize) -> String {
 
 /// Write a timeline as FCPXML.
 pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
-    let mut warnings = lossy_warnings(tl, Caps { keys: true, effects: true, captions: true });
+    let mut warnings = lossy_warnings(tl, Caps { keys: true, effects: true, captions: true, all_params: false });
     let mut t = tl.clone();
     t.sort();
     t.center_transitions();
@@ -1196,6 +1221,7 @@ pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
         multicam_ids: Vec::new(),
         next_style: 0,
         next_id: 0,
+        in_audio_story: false,
         warnings: Vec::new(),
     };
     wr.w.declaration(Some("fcpxml"));

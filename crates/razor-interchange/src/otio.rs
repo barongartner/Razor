@@ -6,9 +6,15 @@
 //! media time of its first frame (media timecode included) and lasts as long as the clip is on
 //! the timeline; a time warp effect says how fast it plays. Transitions sit between items and
 //! take no time; `in_offset` reaches back into the outgoing item, `out_offset` forward into the
-//! incoming one. Things OTIO has no field for (Razor speed ramps, marker kinds, labels,
-//! transform and opacity, titles) ride along in `metadata.razor`, so a Razor round trip is
-//! exact and other apps just ignore them.
+//! incoming one. Nested sequences are Stacks inside tracks (OTIO's own way to nest): the
+//! nested sequence's video tracks under a video track, its audio tracks under an audio track,
+//! trimmed by the Stack's `source_range`. Multicam clips are written as their active angle.
+//!
+//! Things OTIO has no field for ride along in `metadata.razor`, so a Razor round trip is exact
+//! and other apps just ignore them: each clip's whole effect stack (keyframes, masks and all),
+//! look keyframes, speed ramps, marker kinds and colors, labels, links, titles, generators,
+//! shapes, adjustment layers, the multicam behind a multicam clip, the nested sequence's
+//! settings, and the caption tracks.
 
 use crate::fileurl::{path_to_url, url_to_path};
 use crate::model::*;
@@ -428,7 +434,7 @@ impl OW<'_> {
 /// keyframes, titles, multicams, captions, labels, links) ride in `metadata.razor`.
 pub fn write(tl: &Timeline) -> Exported {
     let r = tl.rate;
-    let mut w = OW { root: tl, warnings: lossy_warnings(tl, Caps { keys: true, effects: true, captions: true }) };
+    let mut w = OW { root: tl, warnings: lossy_warnings(tl, Caps { keys: true, effects: true, captions: true, all_params: true }) };
     let mut tracks = Vec::new();
     for t in &tl.video {
         tracks.push(w.track_json(r, t, "Video"));

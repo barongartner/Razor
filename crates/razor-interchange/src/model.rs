@@ -742,6 +742,8 @@ pub struct Caps {
     /// Effects other than transform, opacity and volume, and keyframes on other params.
     pub effects: bool,
     pub captions: bool,
+    /// Every param of the intrinsic effects (anchor, flip, blend mode, pan, crop keyframes).
+    pub all_params: bool,
 }
 
 /// Warnings for what a format leaves out of this timeline.
@@ -755,13 +757,37 @@ pub fn lossy_warnings(tl: &Timeline, caps: Caps) -> Vec<String> {
         if all.iter().any(|c| c.effects.iter().any(|e| !LOOK_EFFECTS.contains(&e.kind.as_str()))) {
             warn_once(&mut w, "clip effects other than transform, opacity and volume are not exported".into());
         }
-        let other_keys = all.iter().any(|c| {
-            c.effects.iter().any(|e| {
-                e.params.iter().any(|(n, p)| p.animated() && !matches!((e.kind.as_str(), n.as_str()), ("razor.transform", "position" | "scale" | "scale_x" | "scale_y" | "rotation") | ("razor.opacity", "opacity") | ("razor.volume", "level")))
-            })
-        });
+        let other_keys = all.iter().any(|c| c.effects.iter().filter(|e| !LOOK_EFFECTS.contains(&e.kind.as_str())).any(|e| e.params.values().any(|p| p.animated())));
         if other_keys {
-            warn_once(&mut w, "keyframes on crop, anchor and other params are exported as their first value".into());
+            warn_once(&mut w, "keyframes on effect params are exported as their first value".into());
+        }
+    }
+    if !caps.all_params {
+        let handled = |k: &str, n: &str| {
+            matches!((k, n), ("razor.transform", "position" | "scale" | "scale_x" | "scale_y" | "rotation" | "fit" | "crop_left" | "crop_top" | "crop_right" | "crop_bottom") | ("razor.opacity", "opacity") | ("razor.volume", "level"))
+        };
+        let mut crop_keys = false;
+        let mut other = false;
+        for c in &all {
+            for e in c.effects.iter().filter(|e| LOOK_EFFECTS.contains(&e.kind.as_str()) && e.enabled) {
+                let d = registry::get(&e.kind);
+                for (n, p) in &e.params {
+                    if n.starts_with("crop_") && p.animated() {
+                        crop_keys = true;
+                    } else if !handled(&e.kind, n) {
+                        let default = d.and_then(|d| d.param_desc(n)).map(|pd| pd.default.clone());
+                        if p.animated() || default.map(|v| v != p.value).unwrap_or(false) {
+                            other = true;
+                        }
+                    }
+                }
+            }
+        }
+        if crop_keys {
+            warn_once(&mut w, "crop keyframes are exported as the crop at each clip's first frame".into());
+        }
+        if other {
+            warn_once(&mut w, "anchor point, flips, blend modes and pan are not exported".into());
         }
     }
     if !caps.captions && !tl.captions.is_empty() {

@@ -1361,3 +1361,42 @@ print(tl.duration().to_seconds())
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A nested sequence's sound crossfading into music on A2: an audio storyline holding a
+/// compound clip.
+#[test]
+fn fcpxml_nested_audio_in_a_storyline() {
+    let rate = Rate::FPS_25;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let inner = fx.p.add_sequence("Sound Bed", SequenceSettings { width: 1920, height: 1080, rate, ..Default::default() });
+    let ia = fx.p.sequence(inner).unwrap().audio_tracks[0].id;
+    let m3 = fx.m[3];
+    fx.p.add_clip(inner, m3, Some(TimeRange::at(Time::ZERO, fx.f(100))), Time::ZERO, None, Some(ia), PlaceMode::Overwrite).unwrap();
+    let mut n = gen_item(&fx, ItemKind::Nested { sequence: inner, source_in: fx.f(10), speed: Speed::default() }, 0, 50, "Sound Bed");
+    n.effects = fx.p.intrinsic_effects(false, true);
+    let a2 = fx.a[1];
+    place(&mut fx, a2, n);
+    fx.clip(3, 200, 50, 50, None, Some(1));
+    fx.p.add_transition(fx.seq, a2, fx.f(50), "razor.transition.audio_crossfade", fx.f(10), TransitionAlign::Center).unwrap();
+    fx.clip(0, 0, 100, 0, Some(0), Some(0));
+    let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(out.text.contains("srcEnable=\"audio\""), "{}", out.text);
+    let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+    let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+    assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+}
+
+#[test]
+fn fcpxml_reports_what_it_drops() {
+    let rate = Rate::FPS_30;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let ids = fx.clip(0, 0, 60, 0, Some(0), None);
+    key(&mut fx, ids[0], "razor.transform", "crop_left", 0, Value::Float(0.0), Interp::Linear);
+    key(&mut fx, ids[0], "razor.transform", "crop_left", 30, Value::Float(20.0), Interp::Linear);
+    fx.set(ids[0], "razor.transform", "flip_h", Value::Bool(true));
+    let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.warnings.iter().any(|w| w.contains("crop keyframes")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("flips")), "{:?}", out.warnings);
+    assert!(otio::export(&fx.p, fx.seq).unwrap().warnings.is_empty());
+}

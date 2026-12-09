@@ -1,12 +1,16 @@
 //! Timeline and caption interchange: CMX 3600 EDL, FCPXML 1.10, OpenTimelineIO, Premiere XML
 //! (xmeml), SRT and WebVTT.
 //!
-//! Every timeline format goes through `model::Timeline`, a flat copy of one sequence:
-//! - Export: `Timeline::from_sequence` (flattens nested and multicam clips), then the
-//!   format's `write`. Each format module also has `export(project, seq, opts)`.
+//! Every timeline format goes through `model::Timeline`, a copy of one sequence:
+//! - Export: `Timeline::from_sequence` keeps nested sequences (as `compounds`, every track),
+//!   multicam clips (with their angles), look keyframes, each clip's whole effect stack,
+//!   generators, shapes, adjustment layers and caption tracks; then the format's `write`
+//!   flattens what it can't hold (`flatten_nested`, `flatten_multicam`) and reports the rest
+//!   through `lossy_warnings`. Each format module also has `export(project, seq, opts)`.
 //! - Import: the format's `read` gives a `Timeline`, then `Timeline::build` adds it to the
 //!   project as a new sequence with its media (reused when already in the bin, added offline
-//!   and listed in `ImportReport::missing` when the file isn't there). Each format module has
+//!   and listed in `ImportReport::missing` when the file isn't there), its nested sequences
+//!   (`ImportReport::nested`) and multicams. Each format module has
 //!   `import(text, project, opts)`. Run imports inside a `History` transaction.
 //! - Captions: `captions::parse_srt` / `parse_vtt` give `Cue`s, `write_srt` / `write_vtt`
 //!   write them, `captions::caption_track` wraps cues in a `CaptionTrack`.
@@ -14,6 +18,33 @@
 //! Media info: pass a `MediaProbe` (razor-media's probe) in `ImportOptions` to fill real
 //! durations, rates and streams on import. Without one the info comes from the document and
 //! the media is listed in `ImportReport::unprobed`.
+//!
+//! What survives a Razor round trip (the tests in `tests/roundtrip.rs` check each of these):
+//!
+//! - OTIO: everything. Effects, masks and keyframes of every param, generators, shapes,
+//!   adjustment layers, titles, multicams, nested sequences, captions, labels, links, marker
+//!   kinds and colors, speed ramps.
+//! - FCPXML: cuts, gaps, links, split edits, speed and reverse (ramps as time maps), every
+//!   transition placement on every track (kind by name; FCP shows them as Cross Dissolve),
+//!   audio crossfades, markers with kinds and colors, titles, color mattes and every Razor
+//!   generator, shapes, adjustment layers and their effects, look keyframes (position,
+//!   scale, rotation, opacity, volume) with their easing, other effects, multicams, nested
+//!   sequences with every track, caption tracks. Lossy: crop keyframes (the crop at the
+//!   first frame stays), anchor point, flips, blend mode and pan; hidden and muted tracks;
+//!   track names and locks; multicam angles hold one file each; speed changes on nested
+//!   clips. Effects other than the look come back exactly only from Razor's metadata (FCP
+//!   shows nothing for them).
+//! - Premiere XML: cuts, gaps, links, transitions (as Cross Dissolve and Cross Fade),
+//!   constant speed and reverse, opacity, position, uniform scale, rotation and volume with
+//!   their keyframes, color mattes, text titles (text, font, size, alignment, position),
+//!   clip and sequence markers, nested sequences with every track, track enable and lock.
+//!   Lossy: keyframe easing (keys come back linear), speed ramps (average speed), crop,
+//!   non-uniform scale, marker kinds and colors, labels, effects other than the look, other
+//!   generators, shapes, adjustment layers, multicam (active angle), captions, title styling
+//!   beyond font, size and alignment.
+//! - EDL: one video and four audio tracks of cuts, dissolves, speed and reverse, markers as
+//!   locators. Lossy: everything else (nested sequences and multicams are flattened to their
+//!   first track and active angle).
 
 pub mod captions;
 pub mod edl;
