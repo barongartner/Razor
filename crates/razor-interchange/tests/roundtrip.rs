@@ -1400,3 +1400,71 @@ fn fcpxml_reports_what_it_drops() {
     assert!(out.warnings.iter().any(|w| w.contains("flips")), "{:?}", out.warnings);
     assert!(otio::export(&fx.p, fx.seq).unwrap().warnings.is_empty());
 }
+
+/// Premiere's keyframes: `when` in source frames, starting at the clip's `in`.
+#[test]
+fn xmeml_premiere_keyframes() {
+    let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+  <sequence id="sequence-1">
+    <name>Keys</name>
+    <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
+    <media>
+      <video>
+        <format><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></format>
+        <track>
+          <clipitem id="clipitem-1">
+            <name>A.mov</name>
+            <rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
+            <start>0</start><end>100</end><in>500</in><out>600</out>
+            <file id="file-1"><name>A.mov</name><pathurl>file://localhost/D%3a/A.mov</pathurl>
+              <media><video><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></video><audio><channelcount>2</channelcount></audio></media></file>
+            <filter><effect><name>Opacity</name><effectid>opacity</effectid><effecttype>motion</effecttype><mediatype>video</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>opacity</parameterid><name>Opacity</name><valuemin>0</valuemin><valuemax>100</valuemax><value>100</value>
+                <keyframe><when>500</when><value>0</value></keyframe>
+                <keyframe><when>525</when><value>100</value></keyframe>
+              </parameter></effect></filter>
+            <filter><effect><name>Basic Motion</name><effectid>basic</effectid><effecttype>motion</effecttype><mediatype>video</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>scale</parameterid><name>Scale</name><value>100</value>
+                <keyframe><when>550</when><value>100</value></keyframe>
+                <keyframe><when>600</when><value>120</value></keyframe>
+              </parameter>
+              <parameter authoringApp="PremierePro"><parameterid>center</parameterid><name>Center</name><value><horiz>0</horiz><vert>0</vert></value>
+                <keyframe><when>500</when><value><horiz>0</horiz><vert>0</vert></value></keyframe>
+                <keyframe><when>600</when><value><horiz>-0.25</horiz><vert>0.1</vert></value></keyframe>
+              </parameter></effect></filter>
+          </clipitem>
+        </track>
+      </video>
+      <audio>
+        <track>
+          <clipitem id="clipitem-2">
+            <name>A.mov</name>
+            <start>0</start><end>100</end><in>500</in><out>600</out>
+            <file id="file-1"/>
+            <filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>
+              <parameter authoringApp="PremierePro"><parameterid>level</parameterid><name>Level</name><value>1</value>
+                <keyframe><when>575</when><value>1</value></keyframe>
+                <keyframe><when>600</when><value>0.5011872336</value></keyframe>
+              </parameter></effect></filter>
+          </clipitem>
+        </track>
+      </audio>
+    </media>
+  </sequence>
+</xmeml>"#;
+    let mut q = Project::new("x");
+    let rep = import_timeline(doc, Format::Xmeml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    let f = |n: i64| Time::from_frames(n, Rate::FPS_25);
+    let v = &s.video_tracks[0].items[0];
+    let op = v.effect("razor.opacity").unwrap().param("opacity").unwrap();
+    assert_eq!(op.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(0), 0.0), (f(25), 100.0)]);
+    let sc = v.effect("razor.transform").unwrap().param("scale").unwrap();
+    assert_eq!(sc.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(50), 100.0), (f(100), 120.0)]);
+    let pos = v.effect("razor.transform").unwrap().param("position").unwrap();
+    assert_eq!(pos.keys[1].v.as_vec2(), [0.25, 0.6]);
+    let lv = s.audio_tracks[0].items[0].effect("razor.volume").unwrap().param("level").unwrap();
+    assert_eq!(lv.keys.iter().map(|k| (k.t, k.v.f())).collect::<Vec<_>>(), vec![(f(75), 0.0), (f(100), -6.0)]);
+}
