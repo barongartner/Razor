@@ -338,3 +338,274 @@ fn fast_lookups_and_reused_graphs_match() {
     eprintln!("layers, captions, transitions, titles, nests drawn: {seen:?}");
     assert!(seen.iter().all(|k| *k > 50), "the frames missed whole kinds of layer: {seen:?}");
 }
+
+// ---- History against the whole-project snapshot history it replaced -------------------
+
+/// The snapshot History razor-core had before patches, kept here as the reference.
+struct RefHistory {
+    undo: Vec<(String, Project)>,
+    redo: Vec<(String, Project)>,
+    pending: Option<(String, Project)>,
+    depth: usize,
+    limit: usize,
+}
+
+/// `IdCounter::bump_to` from outside the crate: hand out ids until the counter reaches `high`.
+fn bump(p: &Project, high: u64) {
+    while p.ids().peek() < high {
+        let _: ItemId = p.alloc();
+    }
+}
+
+impl RefHistory {
+    fn new(limit: usize) -> RefHistory {
+        RefHistory { undo: vec![], redo: vec![], pending: None, depth: 0, limit }
+    }
+    fn begin(&mut self, label: &str, p: &Project) {
+        if self.depth == 0 {
+            self.pending = Some((label.into(), p.clone()));
+        }
+        self.depth += 1;
+    }
+    fn commit(&mut self, p: &mut Project) -> bool {
+        if self.depth == 0 {
+            return false;
+        }
+        self.depth -= 1;
+        if self.depth > 0 {
+            return false;
+        }
+        let Some(e) = self.pending.take() else { return false };
+        let mut cmp = e.1.clone();
+        cmp.revision = p.revision;
+        if cmp == *p {
+            return false;
+        }
+        p.revision += 1;
+        self.undo.push(e);
+        if self.undo.len() > self.limit {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        true
+    }
+    fn abort(&mut self, p: &mut Project) {
+        if let Some(e) = self.pending.take() {
+            let rev = p.revision + 1;
+            let high = p.ids().peek();
+            *p = e.1;
+            p.revision = rev;
+            bump(p, high);
+        }
+        self.depth = 0;
+    }
+    fn apply<T>(&mut self, label: &str, p: &mut Project, f: impl FnOnce(&mut Project) -> EditResult<T>) -> EditResult<T> {
+        if self.depth > 0 {
+            let before = p.clone();
+            return match f(p) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let high = p.ids().peek();
+                    *p = before;
+                    bump(p, high);
+                    Err(e)
+                }
+            };
+        }
+        self.begin(label, p);
+        match f(p) {
+            Ok(v) => {
+                self.commit(p);
+                Ok(v)
+            }
+            Err(e) => {
+                self.abort(p);
+                Err(e)
+            }
+        }
+    }
+    fn undo(&mut self, p: &mut Project) -> bool {
+        let Some((l, before)) = self.undo.pop() else { return false };
+        let rev = p.revision + 1;
+        let high = p.ids().peek();
+        let now = std::mem::replace(p, before);
+        p.revision = rev;
+        bump(p, high);
+        self.redo.push((l, now));
+        true
+    }
+    fn redo(&mut self, p: &mut Project) -> bool {
+        let Some((l, before)) = self.redo.pop() else { return false };
+        let rev = p.revision + 1;
+        let high = p.ids().peek();
+        let now = std::mem::replace(p, before);
+        p.revision = rev;
+        bump(p, high);
+        self.undo.push((l, now));
+        true
+    }
+}
+
+/// A change made straight to the project, the way caches and analysis results get written:
+/// not an op and not inside a transaction.
+fn outside_edit(p: &mut Project, seq: SequenceId, r: &mut Lcg) {
+    match r.below(5) {
+        0 => {
+            if let Some(m) = p.media.first_mut() {
+                m.notes = format!("note {}", r.below(100));
+            }
+        }
+        1 => {
+            let s = p.sequence_mut(seq).unwrap();
+            let n = s.video_tracks.len();
+            let t = &mut s.video_tracks[r.below(n as u64) as usize];
+            if !t.items.is_empty() {
+                let i = r.below(t.items.len() as u64) as usize;
+                t.items[i].name = format!("renamed {}", r.below(100));
+            }
+        }
+        2 => {
+            let s = p.sequence_mut(seq).unwrap();
+            if let Some(t) = s.audio_tracks.first_mut() {
+                t.volume_db = -(r.below(12) as f32);
+            }
+        }
+        3 => {
+            // Deep inside an item: an effect parameter changed in place.
+            let s = p.sequence_mut(seq).unwrap();
+            if let Some(it) = s.video_tracks.iter_mut().flat_map(|t| t.items.iter_mut()).nth(r.below(20) as usize) {
+                if let Some(param) = it.effects.first_mut().and_then(|e| e.params.values_mut().next()) {
+                    if let Value::Float(x) = &mut param.value {
+                        *x += 1.0;
+                    }
+                }
+            }
+        }
+        _ => p.name = format!("project {}", r.below(100)),
+    }
+}
+
+fn same_state(p: &Project, q: &Project) -> bool {
+    p == q && p.revision == q.revision && p.ids().peek() == q.ids().peek()
+}
+
+#[test]
+fn patch_history_matches_snapshot_history() {
+    let mut counts = [0usize; 8];
+    for (seed, limit) in [(5u64, 500usize), (17, 6), (23, 500), (808, 3), (1999, 40)] {
+        let (mut p, w) = setup();
+        let mut q = p.clone();
+        let mut h = History::default();
+        h.limit = limit;
+        let mut g = RefHistory::new(limit);
+        let mut r = Lcg(seed);
+        let mut trace: Vec<u64> = Vec::new();
+        for step in 0..400 {
+            let ctx = format!("seed {seed} step {step}");
+            if items(&p, w.seq).len() > 80 {
+                // Trim the timeline back down, as an undoable edit in both.
+                let ids = items(&p, w.seq);
+                let sel = p.expand_linked(w.seq, &[r.pick(&ids).unwrap()]);
+                let a = h.apply("trim down", &mut p, |p| p.remove_items(w.seq, &sel, true));
+                let b = g.apply("trim down", &mut q, |q| q.remove_items(w.seq, &sel, true));
+                assert_eq!(a, b, "{ctx}");
+            }
+            let action = r.below(100);
+            let seed_op = r.next();
+            trace.push(action);
+            match action {
+                // One edit, one undo step.
+                0..=44 => {
+                    counts[0] += 1;
+                    let a = h.apply("edit", &mut p, |p| random_op(p, &w, &mut Lcg(seed_op)));
+                    let b = g.apply("edit", &mut q, |q| random_op(q, &w, &mut Lcg(seed_op)));
+                    assert_eq!(a, b, "{ctx}: edit result");
+                }
+                // An Ask AI message: several tool calls, some failing halfway, then commit or Stop.
+                45..=54 => {
+                    counts[1] += 1;
+                    h.begin("ai", &p);
+                    g.begin("ai", &q);
+                    for k in 0..(seed_op % 5 + 1) {
+                        let s2 = seed_op.wrapping_add(k);
+                        let fail = s2 % 3 == 0;
+                        let run = |x: &mut Project| -> EditResult<()> {
+                            let mut rr = Lcg(s2);
+                            let _ = random_op(x, &w, &mut rr);
+                            if fail { Err(EditError::Invalid("tool failed".into())) } else { random_op(x, &w, &mut rr) }
+                        };
+                        let a = h.apply("tool", &mut p, run);
+                        let b = g.apply("tool", &mut q, run);
+                        assert_eq!(a, b, "{ctx}: tool call {k}");
+                        assert!(same_state(&p, &q), "{ctx}: after tool call {k}");
+                    }
+                    if seed_op % 4 == 0 {
+                        counts[2] += 1;
+                        h.abort(&mut p);
+                        g.abort(&mut q);
+                    } else {
+                        assert_eq!(h.commit(&mut p), g.commit(&mut q), "{ctx}: ai commit");
+                    }
+                }
+                // Ops called directly inside begin/commit (the public begin path).
+                55..=59 => {
+                    counts[3] += 1;
+                    h.begin("direct", &p);
+                    g.begin("direct", &q);
+                    let _ = random_op(&mut p, &w, &mut Lcg(seed_op));
+                    let _ = random_op(&mut q, &w, &mut Lcg(seed_op));
+                    assert_eq!(h.commit(&mut p), g.commit(&mut q), "{ctx}: direct commit");
+                }
+                // A transaction that changes nothing.
+                60..=62 => {
+                    h.begin("nothing", &p);
+                    g.begin("nothing", &q);
+                    assert_eq!(h.commit(&mut p), g.commit(&mut q), "{ctx}: empty commit");
+                }
+                63..=79 => {
+                    counts[4] += 1;
+                    assert_eq!(h.undo(&mut p), g.undo(&mut q), "{ctx}: undo");
+                }
+                80..=91 => {
+                    counts[5] += 1;
+                    assert_eq!(h.redo(&mut p), g.redo(&mut q), "{ctx}: redo");
+                }
+                // Outside History, then carry on.
+                _ => {
+                    counts[6] += 1;
+                    outside_edit(&mut p, w.seq, &mut Lcg(seed_op));
+                    outside_edit(&mut q, w.seq, &mut Lcg(seed_op));
+                }
+            }
+            if !same_state(&p, &q) {
+                let (a, b) = (p.to_json(), q.to_json());
+                let diff = a.lines().zip(b.lines()).enumerate().find(|(_, (x, y))| x != y);
+                panic!(
+                    "{ctx} (last actions {:?}): History diverged from the snapshot history (revision {} vs {}, ids {} vs {}); first difference: {diff:?}",
+                    &trace[trace.len().saturating_sub(6)..],
+                    p.revision,
+                    q.revision,
+                    p.ids().peek(),
+                    q.ids().peek()
+                );
+            }
+            assert_eq!((h.can_undo(), h.can_redo()), (!g.undo.is_empty(), !g.redo.is_empty()), "{ctx}: can undo/redo");
+            assert_eq!(h.undo_label(), g.undo.last().map(|e| e.0.as_str()), "{ctx}: undo label");
+            assert_eq!(h.redo_label(), g.redo.last().map(|e| e.0.as_str()), "{ctx}: redo label");
+            counts[7] = counts[7].max(g.undo.len());
+        }
+        // Walk the whole stack back and forth.
+        while g.undo(&mut q) {
+            assert!(h.undo(&mut p));
+            assert!(same_state(&p, &q), "seed {seed}: unwinding undo");
+        }
+        assert!(!h.undo(&mut p));
+        while g.redo(&mut q) {
+            assert!(h.redo(&mut p));
+            assert!(same_state(&p, &q), "seed {seed}: replaying redo");
+        }
+        assert!(!h.redo(&mut p));
+    }
+    eprintln!("edits, ai messages, stops, direct, undos, redos, outside edits, deepest stack: {counts:?}");
+    assert!(counts.iter().all(|c| *c > 10), "some kind of step barely ran: {counts:?}");
+}
