@@ -33,11 +33,11 @@ use std::collections::{HashMap, HashSet};
 use visuals::ClipVisuals;
 
 pub const TOOLBAR_W: f32 = 30.0;
-pub const HEADER_W: f32 = 178.0;
-pub const RULER_H: f32 = 32.0;
+pub const HEADER_W: f32 = 180.0;
+pub const RULER_H: f32 = 28.0;
 pub const NAV_H: f32 = 14.0;
 pub const VSCROLL_W: f32 = 10.0;
-const EDGE_PX: f32 = 7.0;
+const EDGE_PX: f32 = 6.0;
 const SNAP_PX: f32 = 9.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -749,7 +749,11 @@ impl TimelineView {
         let ry = cy - row.y;
         if ry < (row.h * 0.5).max(12.0) {
             for x in &track.transitions {
-                let r = x.range();
+                // Cheap reject on the cut before transition_range walks the items.
+                if (x.at - t).abs() > x.duration {
+                    continue;
+                }
+                let r = track.transition_range(x);
                 if pos.x >= map.x(r.start) && pos.x <= map.x(r.end) {
                     return Hit::Transition { id: x.id, track: track.id };
                 }

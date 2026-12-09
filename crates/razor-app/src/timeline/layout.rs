@@ -6,10 +6,10 @@ use razor_core::{Sequence, TrackId, TrackKind};
 use std::collections::HashMap;
 
 pub const DIVIDER: f32 = 7.0;
-pub const MIN_HEIGHT: f32 = 22.0;
-pub const MAX_HEIGHT: f32 = 240.0;
-pub const DEFAULT_VIDEO: f32 = 54.0;
-pub const DEFAULT_AUDIO: f32 = 46.0;
+pub const MIN_HEIGHT: f32 = 24.0;
+pub const MAX_HEIGHT: f32 = 200.0;
+pub const DEFAULT_VIDEO: f32 = 56.0;
+pub const DEFAULT_AUDIO: f32 = 48.0;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Row {

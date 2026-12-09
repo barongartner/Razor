@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 macro_rules! actions {
-    ($($name:ident => $label:literal, $group:literal, $repeat:literal;)*) => {
+    ($($name:ident => $id:literal, $label:literal, $group:literal, $repeat:literal;)*) => {
         #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub enum Action { $($name),* }
         impl Action {
@@ -28,95 +28,103 @@ macro_rules! actions {
             pub fn from_name(s: &str) -> Option<Action> {
                 match s { $(stringify!($name) => Some(Action::$name),)* _ => None }
             }
+            /// Stable command id, shared with razor-prproj's Premiere shortcut import
+            /// (`razor_prproj::shortcuts::COMMANDS`) and anything else that names commands.
+            pub fn id(self) -> &'static str {
+                match self { $(Action::$name => $id),* }
+            }
+            pub fn from_id(s: &str) -> Option<Action> {
+                match s { $($id => Some(Action::$name),)* _ => None }
+            }
         }
     };
 }
 
 actions! {
-    PlayPause => "Play / Pause", "Playback", false;
-    PlayInToOut => "Play In to Out", "Playback", false;
-    ShuttleLeft => "Shuttle Left", "Playback", false;
-    ShuttleStop => "Shuttle Stop", "Playback", false;
-    ShuttleRight => "Shuttle Right", "Playback", false;
-    StepBack => "Step Back 1 Frame", "Playback", true;
-    StepForward => "Step Forward 1 Frame", "Playback", true;
-    StepBack5 => "Step Back 5 Frames", "Playback", true;
-    StepForward5 => "Step Forward 5 Frames", "Playback", true;
-    PrevEdit => "Go to Previous Edit Point", "Playback", true;
-    NextEdit => "Go to Next Edit Point", "Playback", true;
-    GoToStart => "Go to Start", "Playback", false;
-    GoToEnd => "Go to End", "Playback", false;
-    ToggleLoop => "Loop Playback", "Playback", false;
-    MarkIn => "Mark In", "Marking", false;
-    MarkOut => "Mark Out", "Marking", false;
-    GoToIn => "Go to In", "Marking", false;
-    GoToOut => "Go to Out", "Marking", false;
-    ClearInOut => "Clear In and Out", "Marking", false;
-    MarkClip => "Mark Clip", "Marking", false;
-    AddMarker => "Add Marker", "Marking", false;
-    NextMarker => "Go to Next Marker", "Marking", true;
-    PrevMarker => "Go to Previous Marker", "Marking", true;
-    ClearMarker => "Clear Marker at Playhead", "Marking", false;
-    Insert => "Insert", "Editing", false;
-    Overwrite => "Overwrite", "Editing", false;
-    Lift => "Lift", "Editing", false;
-    Extract => "Extract", "Editing", false;
-    Delete => "Clear", "Editing", false;
-    RippleDelete => "Ripple Delete", "Editing", false;
-    SplitAtPlayhead => "Add Edit", "Editing", false;
-    SplitAllTracks => "Add Edit to All Tracks", "Editing", false;
-    RippleTrimPrev => "Ripple Trim Previous Edit to Playhead", "Editing", false;
-    RippleTrimNext => "Ripple Trim Next Edit to Playhead", "Editing", false;
-    NudgeLeft => "Nudge Clip Left 1 Frame", "Editing", true;
-    NudgeRight => "Nudge Clip Right 1 Frame", "Editing", true;
-    NudgeLeft5 => "Nudge Clip Left 5 Frames", "Editing", true;
-    NudgeRight5 => "Nudge Clip Right 5 Frames", "Editing", true;
-    DefaultTransition => "Apply Video Transition", "Editing", false;
-    DefaultAudioTransition => "Apply Audio Transition", "Editing", false;
-    ToggleEnable => "Enable / Disable Clip", "Editing", false;
-    LinkUnlink => "Link / Unlink", "Editing", false;
-    SpeedDuration => "Speed / Duration...", "Editing", false;
-    CloseGaps => "Close Gaps on Targeted Tracks", "Editing", false;
-    AddTitle => "New Title at Playhead", "Editing", false;
-    Undo => "Undo", "Edit", true;
-    Redo => "Redo", "Edit", true;
-    Cut => "Cut", "Edit", false;
-    Copy => "Copy", "Edit", false;
-    Paste => "Paste", "Edit", false;
-    PasteInsert => "Paste Insert", "Edit", false;
-    PasteAttributes => "Paste Attributes", "Edit", false;
-    Duplicate => "Duplicate", "Edit", false;
-    SelectAll => "Select All", "Edit", false;
-    DeselectAll => "Deselect All", "Edit", false;
-    ToolSelection => "Selection Tool", "Tools", false;
-    ToolTrackSelect => "Track Select Forward Tool", "Tools", false;
-    ToolRipple => "Ripple Edit Tool", "Tools", false;
-    ToolRoll => "Rolling Edit Tool", "Tools", false;
-    ToolRateStretch => "Rate Stretch Tool", "Tools", false;
-    ToolRazor => "Razor Tool", "Tools", false;
-    ToolSlip => "Slip Tool", "Tools", false;
-    ToolSlide => "Slide Tool", "Tools", false;
-    ToolHand => "Hand Tool", "Tools", false;
-    ToolZoom => "Zoom Tool", "Tools", false;
-    ToolText => "Type Tool", "Tools", false;
-    ToggleSnap => "Snap in Timeline", "View", false;
-    ToggleLinked => "Linked Selection", "View", false;
-    ZoomIn => "Zoom In", "View", true;
-    ZoomOut => "Zoom Out", "View", true;
-    ZoomFit => "Zoom to Sequence", "View", false;
-    ToggleSafeMargins => "Safe Margins", "View", false;
-    ToggleFullscreen => "Full Screen", "View", false;
-    NewProject => "New Project", "File", false;
-    OpenProject => "Open Project...", "File", false;
-    Save => "Save", "File", false;
-    SaveAs => "Save As...", "File", false;
-    Import => "Import...", "File", false;
-    PageMedia => "Media Page", "Pages", false;
-    PageEdit => "Edit Page", "Pages", false;
-    PageColor => "Color Page", "Pages", false;
-    PageAudio => "Audio Page", "Pages", false;
-    PageExport => "Export Page", "Pages", false;
-    ShortcutEditor => "Keyboard Shortcuts...", "Pages", false;
+    PlayPause => "transport.toggle_play", "Play / Pause", "Playback", false;
+    PlayInToOut => "transport.play_in_to_out", "Play In to Out", "Playback", false;
+    ShuttleLeft => "transport.shuttle_left", "Shuttle Left", "Playback", false;
+    ShuttleStop => "transport.shuttle_stop", "Shuttle Stop", "Playback", false;
+    ShuttleRight => "transport.shuttle_right", "Shuttle Right", "Playback", false;
+    StepBack => "transport.step_back", "Step Back 1 Frame", "Playback", true;
+    StepForward => "transport.step_forward", "Step Forward 1 Frame", "Playback", true;
+    StepBack5 => "transport.step_back_5", "Step Back 5 Frames", "Playback", true;
+    StepForward5 => "transport.step_forward_5", "Step Forward 5 Frames", "Playback", true;
+    PrevEdit => "transport.prev_edit", "Go to Previous Edit Point", "Playback", true;
+    NextEdit => "transport.next_edit", "Go to Next Edit Point", "Playback", true;
+    GoToStart => "transport.go_to_start", "Go to Start", "Playback", false;
+    GoToEnd => "transport.go_to_end", "Go to End", "Playback", false;
+    ToggleLoop => "transport.toggle_loop", "Loop Playback", "Playback", false;
+    MarkIn => "mark.set_in", "Mark In", "Marking", false;
+    MarkOut => "mark.set_out", "Mark Out", "Marking", false;
+    GoToIn => "transport.go_to_in", "Go to In", "Marking", false;
+    GoToOut => "transport.go_to_out", "Go to Out", "Marking", false;
+    ClearInOut => "mark.clear_in_out", "Clear In and Out", "Marking", false;
+    MarkClip => "mark.clip", "Mark Clip", "Marking", false;
+    AddMarker => "marker.add", "Add Marker", "Marking", false;
+    NextMarker => "marker.next", "Go to Next Marker", "Marking", true;
+    PrevMarker => "marker.prev", "Go to Previous Marker", "Marking", true;
+    ClearMarker => "marker.remove", "Clear Marker at Playhead", "Marking", false;
+    Insert => "edit.insert", "Insert", "Editing", false;
+    Overwrite => "edit.overwrite", "Overwrite", "Editing", false;
+    Lift => "timeline.lift", "Lift", "Editing", false;
+    Extract => "timeline.extract", "Extract", "Editing", false;
+    Delete => "edit.delete", "Clear", "Editing", false;
+    RippleDelete => "edit.ripple_delete", "Ripple Delete", "Editing", false;
+    SplitAtPlayhead => "timeline.split", "Add Edit", "Editing", false;
+    SplitAllTracks => "timeline.split_all", "Add Edit to All Tracks", "Editing", false;
+    RippleTrimPrev => "timeline.ripple_trim_prev", "Ripple Trim Previous Edit to Playhead", "Editing", false;
+    RippleTrimNext => "timeline.ripple_trim_next", "Ripple Trim Next Edit to Playhead", "Editing", false;
+    NudgeLeft => "clip.nudge_left", "Nudge Clip Left 1 Frame", "Editing", true;
+    NudgeRight => "clip.nudge_right", "Nudge Clip Right 1 Frame", "Editing", true;
+    NudgeLeft5 => "clip.nudge_left_5", "Nudge Clip Left 5 Frames", "Editing", true;
+    NudgeRight5 => "clip.nudge_right_5", "Nudge Clip Right 5 Frames", "Editing", true;
+    DefaultTransition => "timeline.add_video_transition", "Apply Video Transition", "Editing", false;
+    DefaultAudioTransition => "timeline.add_audio_transition", "Apply Audio Transition", "Editing", false;
+    ToggleEnable => "clip.toggle_enabled", "Enable / Disable Clip", "Editing", false;
+    LinkUnlink => "clip.toggle_link", "Link / Unlink", "Editing", false;
+    SpeedDuration => "clip.speed", "Speed / Duration...", "Editing", false;
+    CloseGaps => "timeline.close_gaps", "Close Gaps on Targeted Tracks", "Editing", false;
+    AddTitle => "timeline.add_title", "New Title at Playhead", "Editing", false;
+    Undo => "edit.undo", "Undo", "Edit", true;
+    Redo => "edit.redo", "Redo", "Edit", true;
+    Cut => "edit.cut", "Cut", "Edit", false;
+    Copy => "edit.copy", "Copy", "Edit", false;
+    Paste => "edit.paste", "Paste", "Edit", false;
+    PasteInsert => "edit.paste_insert", "Paste Insert", "Edit", false;
+    PasteAttributes => "edit.paste_attributes", "Paste Attributes", "Edit", false;
+    Duplicate => "edit.duplicate", "Duplicate", "Edit", false;
+    SelectAll => "edit.select_all", "Select All", "Edit", false;
+    DeselectAll => "edit.deselect_all", "Deselect All", "Edit", false;
+    ToolSelection => "tool.selection", "Selection Tool", "Tools", false;
+    ToolTrackSelect => "tool.track_select", "Track Select Forward Tool", "Tools", false;
+    ToolRipple => "tool.ripple", "Ripple Edit Tool", "Tools", false;
+    ToolRoll => "tool.roll", "Rolling Edit Tool", "Tools", false;
+    ToolRateStretch => "tool.rate_stretch", "Rate Stretch Tool", "Tools", false;
+    ToolRazor => "tool.razor", "Razor Tool", "Tools", false;
+    ToolSlip => "tool.slip", "Slip Tool", "Tools", false;
+    ToolSlide => "tool.slide", "Slide Tool", "Tools", false;
+    ToolHand => "tool.hand", "Hand Tool", "Tools", false;
+    ToolZoom => "tool.zoom", "Zoom Tool", "Tools", false;
+    ToolText => "tool.text", "Type Tool", "Tools", false;
+    ToggleSnap => "timeline.toggle_snap", "Snap in Timeline", "View", false;
+    ToggleLinked => "timeline.toggle_linked", "Linked Selection", "View", false;
+    ZoomIn => "timeline.zoom_in", "Zoom In", "View", true;
+    ZoomOut => "timeline.zoom_out", "Zoom Out", "View", true;
+    ZoomFit => "timeline.zoom_fit", "Zoom to Sequence", "View", false;
+    ToggleSafeMargins => "view.safe_margins", "Safe Margins", "View", false;
+    ToggleFullscreen => "view.fullscreen", "Full Screen", "View", false;
+    NewProject => "file.new_project", "New Project", "File", false;
+    OpenProject => "file.open", "Open Project...", "File", false;
+    Save => "file.save", "Save", "File", false;
+    SaveAs => "file.save_as", "Save As...", "File", false;
+    Import => "file.import", "Import...", "File", false;
+    PageMedia => "page.media", "Media Page", "Pages", false;
+    PageEdit => "page.edit", "Edit Page", "Pages", false;
+    PageColor => "page.color", "Color Page", "Pages", false;
+    PageAudio => "page.audio", "Audio Page", "Pages", false;
+    PageExport => "page.export", "Export Page", "Pages", false;
+    ShortcutEditor => "app.shortcuts", "Keyboard Shortcuts...", "Pages", false;
 }
 
 pub const GROUPS: &[&str] = &["Playback", "Marking", "Editing", "Edit", "Tools", "View", "File", "Pages"];
@@ -373,6 +381,25 @@ impl Keymap {
             .collect()
     }
 
+    /// Take `(command id, chord)` pairs, e.g. a Premiere .kys mapped by razor-prproj's
+    /// `map_shortcuts`. Each imported command loses its old keys first. Unknown ids and chords
+    /// are skipped; returns how many were bound.
+    pub fn import(&mut self, pairs: &[(String, String)]) -> usize {
+        let mut n = 0;
+        let mut cleared = std::collections::BTreeSet::new();
+        for (id, chord) in pairs {
+            let (Some(a), Some(c)) = (Action::from_id(id), KeyCombo::parse(chord)) else { continue };
+            if cleared.insert(a) {
+                if let Some(v) = self.bindings.get_mut(&a) {
+                    v.clear();
+                }
+            }
+            self.bind(a, c);
+            n += 1;
+        }
+        n
+    }
+
     pub fn from_saved(saved: &BTreeMap<String, Vec<String>>) -> Keymap {
         let mut k = Keymap::premiere();
         for (name, combos) in saved {
@@ -541,6 +568,21 @@ mod tests {
         // Shift+= arrives as logical +.
         assert_eq!(km.lookup(Key::Plus, Some(Key::Equals), Modifiers::SHIFT), Some(Action::ZoomIn));
         assert_eq!(km.lookup(Key::M, None, Modifiers::CTRL), Some(Action::PageExport));
+    }
+
+    #[test]
+    fn command_ids_are_unique_and_import() {
+        let mut seen = std::collections::HashSet::new();
+        for a in Action::ALL {
+            assert!(seen.insert(a.id()), "duplicate id {}", a.id());
+            assert_eq!(Action::from_id(a.id()), Some(*a));
+        }
+        let mut km = Keymap::premiere();
+        let pairs = vec![("timeline.split".to_string(), "Ctrl+Shift+B".to_string()), ("nope.nope".into(), "X".into()), ("tool.razor".into(), "Ctrl+Q".into())];
+        assert_eq!(km.import(&pairs), 2);
+        assert_eq!(km.lookup(Key::B, None, Modifiers::CTRL | Modifiers::SHIFT), Some(Action::SplitAtPlayhead));
+        assert_eq!(km.lookup(Key::K, None, Modifiers::CTRL), None);
+        assert_eq!(km.lookup(Key::Q, None, Modifiers::CTRL), Some(Action::ToolRazor));
     }
 
     #[test]

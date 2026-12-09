@@ -1,38 +1,70 @@
-//! Razor's look. Near-neutral graphite so the grade isn't biased by the UI around the monitor,
-//! with one warm accent: the yellow of the china marker film editors used to mark cuts on a
-//! workprint. The playhead, selection, in/out and the active tool all wear that mark.
+//! Razor's look, from Design.md (the brand agent's tokens): graphite surfaces, one amber
+//! accent ("Temper", the straw color tempered steel turns), clip colors by type and label.
 //!
-//! Fonts: SF Pro Text for the UI (F:\Space\SF Pro Fonts) and Cascadia Mono for timecode, both
-//! loaded at startup with egui's defaults kept as fallbacks.
+//! Fonts: SF Pro Text for the UI (F:\Space\SF Pro Fonts, loaded at runtime, never bundled),
+//! Segoe UI when that folder is missing, Cascadia Mono for timecode; egui's fonts stay as the
+//! last fallback.
 
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2};
 use razor_core::{ItemKind, Label, Stream};
 use std::sync::Arc;
 
-pub const BG0: Color32 = Color32::from_rgb(0x10, 0x11, 0x12);
-pub const BG1: Color32 = Color32::from_rgb(0x17, 0x18, 0x1a);
-pub const BG2: Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22);
-pub const BG3: Color32 = Color32::from_rgb(0x28, 0x29, 0x2d);
-pub const BG4: Color32 = Color32::from_rgb(0x33, 0x35, 0x3a);
-pub const LINE: Color32 = Color32::from_rgb(0x2c, 0x2e, 0x32);
-pub const LINE_SOFT: Color32 = Color32::from_rgb(0x22, 0x23, 0x26);
-pub const TEXT: Color32 = Color32::from_rgb(0xd8, 0xd9, 0xdb);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0x8d, 0x90, 0x95);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x5c, 0x5f, 0x65);
-/// China marker yellow.
-pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0xc2, 0x3c);
-pub const ACCENT_DEEP: Color32 = Color32::from_rgb(0x8a, 0x6c, 0x1c);
-pub const DANGER: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x4e);
-pub const OK: Color32 = Color32::from_rgb(0x6f, 0xbf, 0x86);
-/// Snap indicator, distinct from the playhead.
-pub const SNAP: Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf0);
+const fn hex(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
 
-pub const VIDEO_CLIP: Color32 = Color32::from_rgb(0x3a, 0x52, 0x66);
-pub const AUDIO_CLIP: Color32 = Color32::from_rgb(0x46, 0x5c, 0x44);
-pub const TITLE_CLIP: Color32 = Color32::from_rgb(0x6a, 0x4a, 0x5d);
-pub const NESTED_CLIP: Color32 = Color32::from_rgb(0x36, 0x60, 0x5c);
-pub const GEN_CLIP: Color32 = Color32::from_rgb(0x58, 0x55, 0x44);
-pub const ADJUST_CLIP: Color32 = Color32::from_rgb(0x55, 0x59, 0x60);
+/// `bg.app`: window background and the gutters between panels.
+pub const BG0: Color32 = hex(0x0E0F12);
+/// `bg.panel`.
+pub const BG1: Color32 = hex(0x16171B);
+/// `bg.raised`: headers, tab strips, ruler, track headers.
+pub const BG2: Color32 = hex(0x1D1F24);
+/// `bg.control`.
+pub const BG3: Color32 = hex(0x25272D);
+/// `bg.hover`.
+pub const BG4: Color32 = hex(0x2D3037);
+/// `bg.active`.
+pub const BG_ACTIVE: Color32 = hex(0x363A42);
+/// `bg.popover`.
+pub const POPOVER: Color32 = hex(0x202227);
+/// `bg.viewer`: monitor surround.
+pub const VIEWER: Color32 = hex(0x0A0B0D);
+/// `timeline.lane` and `timeline.lane-target`.
+pub const LANE: Color32 = hex(0x131418);
+pub const LANE_TARGET: Color32 = hex(0x171920);
+/// `border.subtle`: hairlines between rows and lanes.
+pub const LINE_SOFT: Color32 = hex(0x24262C);
+/// `border.default`.
+pub const LINE: Color32 = hex(0x31343B);
+/// `border.strong`.
+pub const LINE_STRONG: Color32 = hex(0x454952);
+pub const TEXT: Color32 = hex(0xE8E9EC);
+pub const TEXT_DIM: Color32 = hex(0xA9ADB7);
+pub const TEXT_FAINT: Color32 = hex(0x737884);
+pub const TEXT_DISABLED: Color32 = hex(0x4C5059);
+pub const TEXT_ON_ACCENT: Color32 = hex(0x1A1206);
+pub const TEXT_ON_CLIP: Color32 = hex(0xF4F5F7);
+/// `accent` "Temper": playhead, selection, focus, active tool, live timecode.
+pub const ACCENT: Color32 = hex(0xF2A93B);
+pub const ACCENT_HOVER: Color32 = hex(0xF7BA5C);
+pub const ACCENT_DEEP: Color32 = hex(0xD9922A);
+pub const ACCENT_MUTED: Color32 = hex(0x392E20);
+pub const DANGER: Color32 = hex(0xF0453F);
+pub const OK: Color32 = hex(0x3CCB6E);
+/// Snap line: ice blue so it never reads as the playhead.
+pub const SNAP: Color32 = hex(0x7CD8FF);
+/// Claude's color: clips the Ask AI panel touched.
+pub const AI: Color32 = hex(0x8FB4FF);
+pub const WAVEFORM: Color32 = hex(0x8EDDBB);
+pub const MUTE_ON: Color32 = hex(0xF0453F);
+
+pub const VIDEO_CLIP: Color32 = hex(0x3D6FA8);
+pub const AUDIO_CLIP: Color32 = hex(0x287A5B);
+pub const TITLE_CLIP: Color32 = hex(0x9152B0);
+pub const NESTED_CLIP: Color32 = hex(0xAE4F6E);
+pub const GEN_CLIP: Color32 = hex(0x75695A);
+pub const ADJUST_CLIP: Color32 = hex(0x676C7A);
+pub const OFFLINE_CLIP: Color32 = hex(0x5A1F22);
 
 pub const MONO: &str = "mono";
 pub const MEDIUM: &str = "medium";
@@ -51,10 +83,10 @@ pub fn body(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
-/// Clip body color for a label, or the item kind's color when unlabeled.
+/// Clip body color: the label's clip color, or the item type's.
 pub fn clip_color(kind: &ItemKind, label: Label) -> Color32 {
-    if let Some(c) = label_color(label) {
-        return muted(c);
+    if let Some((_, clip)) = label_colors(label) {
+        return clip;
     }
     match kind {
         ItemKind::Media { stream: Stream::Audio { .. }, .. } => AUDIO_CLIP,
@@ -66,25 +98,44 @@ pub fn clip_color(kind: &ItemKind, label: Label) -> Color32 {
     }
 }
 
-/// Bright label swatch (markers, label menus). None for `Label::None`.
-pub fn label_color(l: Label) -> Option<Color32> {
+/// The lighter name strip over a clip body (Design.md: the strip is the lighter value).
+pub fn strip_color(body: Color32) -> Color32 {
+    let known = [
+        (VIDEO_CLIP, hex(0x4E82BD)),
+        (AUDIO_CLIP, hex(0x33906C)),
+        (TITLE_CLIP, hex(0xA566C4)),
+        (ADJUST_CLIP, hex(0x7A7F8E)),
+        (NESTED_CLIP, hex(0xC26383)),
+        (GEN_CLIP, hex(0x877B6B)),
+        (OFFLINE_CLIP, hex(0x7A2A2E)),
+    ];
+    known.iter().find(|(b, _)| *b == body).map(|(_, s)| *s).unwrap_or_else(|| lighten(body, 0.12))
+}
+
+/// (swatch, clip body) for a label. None for `Label::None`.
+pub fn label_colors(l: Label) -> Option<(Color32, Color32)> {
     Some(match l {
         Label::None => return None,
-        Label::Red => Color32::from_rgb(0xd8, 0x55, 0x4c),
-        Label::Orange => Color32::from_rgb(0xe0, 0x88, 0x3a),
-        Label::Yellow => Color32::from_rgb(0xd9, 0xc2, 0x4a),
-        Label::Green => Color32::from_rgb(0x6a, 0xb8, 0x5e),
-        Label::Cyan => Color32::from_rgb(0x4c, 0xb8, 0xc2),
-        Label::Blue => Color32::from_rgb(0x55, 0x86, 0xd6),
-        Label::Purple => Color32::from_rgb(0x95, 0x6c, 0xd0),
-        Label::Pink => Color32::from_rgb(0xd6, 0x6f, 0xa8),
-        Label::Gray => Color32::from_rgb(0x8c, 0x8f, 0x94),
+        Label::Red => (hex(0xF0524A), hex(0xC0443F)),
+        Label::Orange => (hex(0xF5893A), hex(0xAD5A1C)),
+        Label::Yellow => (hex(0xF2D43D), hex(0x85700F)),
+        Label::Green => (hex(0x5CCB5F), hex(0x3D7D3A)),
+        Label::Cyan => (hex(0x3FC9DB), hex(0x2A7A87)),
+        Label::Blue => (hex(0x5B8DEF), hex(0x3D66B8)),
+        Label::Purple => (hex(0xA879F0), hex(0x7A4FB8)),
+        Label::Pink => (hex(0xF06BB4), hex(0xB04A85)),
+        Label::Gray => (hex(0x9AA0AB), hex(0x5F646F)),
     })
 }
 
-/// Marker color: the label, or a cool teal so unlabeled markers never read as the playhead.
+/// Bright label swatch (markers, label menus). None for `Label::None`.
+pub fn label_color(l: Label) -> Option<Color32> {
+    label_colors(l).map(|c| c.0)
+}
+
+/// Marker color: the label swatch, or `text.secondary` for unlabeled markers.
 pub fn marker_color(l: Label) -> Color32 {
-    label_color(l).unwrap_or(Color32::from_rgb(0x58, 0xc4, 0xb0))
+    label_color(l).unwrap_or(TEXT_DIM)
 }
 
 pub const LABELS: [Label; 10] = [
@@ -99,14 +150,6 @@ pub const LABELS: [Label; 10] = [
     Label::Pink,
     Label::Gray,
 ];
-
-/// A label swatch pushed down to clip-body brightness.
-pub fn muted(c: Color32) -> Color32 {
-    let k = 0.55;
-    let g = 0.18;
-    let f = |v: u8| ((v as f32 * k) + 255.0 * g * 0.25) as u8;
-    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
-}
 
 pub fn lighten(c: Color32, k: f32) -> Color32 {
     let f = |v: u8| (v as f32 + (255.0 - v as f32) * k) as u8;
@@ -153,12 +196,19 @@ pub fn install_fonts(ctx: &egui::Context) -> FontReport {
         list.extend(fallback_prop.iter().cloned());
         list
     };
-    let reg_list = fam("regular", regular.clone(), "sf-text");
-    let med_list = fam("medium", med.or(regular.clone()), "sf-text-medium");
-    let semi_list = fam("semibold", semi.or(regular.clone()), "sf-text-semibold");
-    if regular.is_some() {
-        report.ui = "SF Pro Text".into();
-    }
+    // Design.md fallback order: SF Pro Text, then the installed Segoe UI, then egui's own.
+    let (regular, med, semi, ui_name) = if regular.is_some() {
+        (regular, med, semi, "SF Pro Text")
+    } else {
+        let win = |f: &str| read_font(&format!(r"C:\Windows\Fonts\{f}"));
+        let r = win("segoeui.ttf");
+        let name = if r.is_some() { "Segoe UI" } else { "egui default" };
+        (r, win("seguisb.ttf"), win("seguisb.ttf"), name)
+    };
+    let reg_list = fam("regular", regular.clone(), "ui-regular");
+    let med_list = fam("medium", med.or(regular.clone()), "ui-medium");
+    let semi_list = fam("semibold", semi.or(regular.clone()), "ui-semibold");
+    report.ui = ui_name.into();
     defs.families.insert(FontFamily::Proportional, reg_list);
     defs.families.insert(FontFamily::Name(MEDIUM.into()), med_list);
     defs.families.insert(FontFamily::Name(SEMIBOLD.into()), semi_list);
@@ -185,19 +235,19 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|s| {
         s.text_styles = [
-            (TextStyle::Heading, FontId::new(14.0, FontFamily::Name(SEMIBOLD.into()))),
-            (TextStyle::Body, FontId::proportional(12.5)),
-            (TextStyle::Button, FontId::proportional(12.5)),
-            (TextStyle::Small, FontId::proportional(10.5)),
-            (TextStyle::Monospace, FontId::monospace(12.0)),
+            (TextStyle::Heading, FontId::new(15.0, FontFamily::Name(SEMIBOLD.into()))),
+            (TextStyle::Body, FontId::proportional(12.0)),
+            (TextStyle::Button, FontId::proportional(12.0)),
+            (TextStyle::Small, FontId::proportional(11.0)),
+            (TextStyle::Monospace, FontId::monospace(11.0)),
         ]
         .into();
         s.animation_time = 0.08;
         let sp = &mut s.spacing;
         sp.item_spacing = Vec2::new(6.0, 4.0);
-        sp.button_padding = Vec2::new(7.0, 2.0);
-        sp.interact_size = Vec2::new(36.0, 20.0);
-        sp.menu_margin = Margin::same(5);
+        sp.button_padding = Vec2::new(8.0, 4.0);
+        sp.interact_size = Vec2::new(36.0, 22.0);
+        sp.menu_margin = Margin::same(6);
         sp.window_margin = Margin::same(8);
         sp.indent = 14.0;
         sp.slider_width = 120.0;
@@ -208,20 +258,21 @@ pub fn apply(ctx: &egui::Context) {
         v.dark_mode = true;
         v.override_text_color = None;
         v.panel_fill = BG1;
-        v.window_fill = BG2;
+        v.window_fill = POPOVER;
         v.faint_bg_color = BG2;
         v.extreme_bg_color = BG0;
-        v.text_edit_bg_color = Some(BG0);
+        v.text_edit_bg_color = Some(BG3);
         v.window_stroke = Stroke::new(1.0, LINE);
-        v.window_corner_radius = CornerRadius::same(5);
-        v.menu_corner_radius = CornerRadius::same(4);
-        v.window_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(120) };
-        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(110) };
+        v.window_corner_radius = CornerRadius::same(8);
+        v.menu_corner_radius = CornerRadius::same(6);
+        let shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(128) };
+        v.window_shadow = shadow;
+        v.popup_shadow = shadow;
         v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = alpha(ACCENT, 0.30);
+        v.selection.bg_fill = alpha(ACCENT, 0.35);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
-        v.warn_fg_color = ACCENT;
-        v.error_fg_color = DANGER;
+        v.warn_fg_color = hex(0xE8D13A);
+        v.error_fg_color = hex(0xFF6B64);
         v.striped = true;
         v.slider_trailing_fill = true;
         v.indent_has_left_vline = false;
@@ -240,14 +291,14 @@ pub fn apply(ctx: &egui::Context) {
         w.inactive.corner_radius = r;
         w.hovered.bg_fill = BG4;
         w.hovered.weak_bg_fill = BG4;
-        w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x46, 0x48, 0x4e));
-        w.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        w.hovered.bg_stroke = Stroke::new(1.0, LINE_STRONG);
+        w.hovered.fg_stroke = Stroke::new(1.0, TEXT);
         w.hovered.corner_radius = r;
         w.hovered.expansion = 0.0;
-        w.active.bg_fill = Color32::from_rgb(0x3d, 0x3f, 0x45);
-        w.active.weak_bg_fill = Color32::from_rgb(0x3d, 0x3f, 0x45);
-        w.active.bg_stroke = Stroke::new(1.0, ACCENT_DEEP);
-        w.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        w.active.bg_fill = BG_ACTIVE;
+        w.active.weak_bg_fill = BG_ACTIVE;
+        w.active.bg_stroke = Stroke::new(1.0, LINE_STRONG);
+        w.active.fg_stroke = Stroke::new(1.0, TEXT);
         w.active.corner_radius = r;
         w.active.expansion = 0.0;
         w.open.bg_fill = BG4;
@@ -264,14 +315,14 @@ pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
     d.main_surface_border_stroke = Stroke::NONE;
     d.main_surface_border_rounding = CornerRadius::ZERO;
     d.dock_area_padding = None;
-    d.separator.width = 3.0;
+    d.separator.width = 2.0;
     d.separator.extra = 120.0;
     d.separator.color_idle = BG0;
-    d.separator.color_hovered = ACCENT_DEEP;
+    d.separator.color_hovered = LINE_STRONG;
     d.separator.color_dragged = ACCENT;
-    d.tab_bar.bg_fill = BG0;
-    d.tab_bar.height = 24.0;
-    d.tab_bar.hline_color = BG0;
+    d.tab_bar.bg_fill = BG2;
+    d.tab_bar.height = 28.0;
+    d.tab_bar.hline_color = LINE_SOFT;
     d.tab_bar.corner_radius = CornerRadius::ZERO;
     d.tab.tab_body.bg_fill = BG1;
     d.tab.tab_body.stroke = Stroke::NONE;
@@ -280,16 +331,16 @@ pub fn dock_style(style: &egui::Style) -> egui_dock::Style {
     d.tab.active.bg_fill = BG1;
     d.tab.active.text_color = TEXT;
     d.tab.active.outline_color = BG1;
-    d.tab.active.corner_radius = CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
-    d.tab.inactive.bg_fill = BG0;
-    d.tab.inactive.text_color = TEXT_FAINT;
-    d.tab.inactive.outline_color = BG0;
+    d.tab.active.corner_radius = CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 };
+    d.tab.inactive.bg_fill = BG2;
+    d.tab.inactive.text_color = TEXT_DIM;
+    d.tab.inactive.outline_color = BG2;
     d.tab.focused.bg_fill = BG1;
-    d.tab.focused.text_color = Color32::WHITE;
+    d.tab.focused.text_color = TEXT;
     d.tab.focused.outline_color = BG1;
-    d.tab.hovered.bg_fill = BG2;
+    d.tab.hovered.bg_fill = BG4;
     d.tab.hovered.text_color = TEXT;
-    d.tab.hovered.outline_color = BG2;
+    d.tab.hovered.outline_color = BG4;
     d.tab.hline_below_active_tab_name = true;
     d.tab.tab_body.stroke = Stroke::NONE;
     d.buttons.close_tab_color = TEXT_FAINT;

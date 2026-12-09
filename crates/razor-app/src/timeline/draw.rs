@@ -5,7 +5,7 @@ use super::*;
 use eframe::egui::{Align2, Color32, CornerRadius, Mesh, Painter, Shape, Stroke, StrokeKind};
 use razor_core::registry;
 
-const STRIP_H: f32 = 15.0;
+const STRIP_H: f32 = 16.0;
 const INTRINSIC: [&str; 4] = ["razor.transform", "razor.opacity", "razor.volume", "razor.pan"];
 
 fn row_rect(reg: &Regions, row: &layout::Row, scroll_y: f32) -> Rect {
@@ -68,9 +68,10 @@ impl TimelineView {
             if r.bottom() < reg.tracks.top() || r.top() > reg.tracks.bottom() {
                 continue;
             }
-            let fill = if row.kind == TrackKind::Video { Color32::from_rgb(0x15, 0x16, 0x18) } else { Color32::from_rgb(0x14, 0x16, 0x16) };
+            let targeted = s.track(row.track).map(|t| t.target).unwrap_or(false);
+            let fill = if targeted { theme::LANE_TARGET } else { theme::LANE };
             p.rect_filled(r.shrink2(vec2(0.0, 0.5)), CornerRadius::ZERO, fill);
-            p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::BG0));
+            p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::LINE_SOFT));
             if s.track(row.track).map(|t| t.locked).unwrap_or(false) {
                 // Hatch locked tracks.
                 let st = Stroke::new(1.0, Color32::from_white_alpha(10));
@@ -148,18 +149,22 @@ impl TimelineView {
             }
             flush(&mut run);
             for x in &track.transitions {
-                let tr = x.range();
+                // Cheap reject on the cut first; transition_range walks the track's items.
+                if x.at + x.duration < t0 || x.at - x.duration > t1 {
+                    continue;
+                }
+                let tr = track.transition_range(x);
                 if tr.end < t0 || tr.start > t1 {
                     continue;
                 }
                 let r = Rect::from_min_max(pos2(map.x(tr.start), body.top()), pos2(map.x(tr.end), body.top() + (body.height() * 0.5).max(12.0)));
                 let selected = cx.selection.transition == Some(x.id);
-                p.rect_filled(r, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0x2a, 0x2c, 0x31, 235));
+                p.rect_filled(r, CornerRadius::same(3), theme::alpha(theme::BG_ACTIVE, 0.94));
                 p.line_segment([pos2(r.left() + 1.0, r.bottom() - 1.0), pos2(r.right() - 1.0, r.top() + 1.0)], Stroke::new(1.0, theme::TEXT_FAINT));
-                p.rect_stroke(r, CornerRadius::same(2), Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { theme::ACCENT } else { theme::BG4 }), StrokeKind::Inside);
+                p.rect_stroke(r, CornerRadius::same(3), Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else { theme::LINE_STRONG }), StrokeKind::Inside);
                 if r.width() > 70.0 {
                     let name = registry::get(&x.kind).map(|d| d.name).unwrap_or("Transition");
-                    p.with_clip_rect(r.intersect(reg.tracks)).text(pos2(r.left() + 5.0, r.center().y), Align2::LEFT_CENTER, name, theme::body(10.5), theme::TEXT);
+                    p.with_clip_rect(r.intersect(reg.tracks)).text(pos2(r.left() + 5.0, r.center().y), Align2::LEFT_CENTER, name, theme::medium(10.0), theme::TEXT);
                 }
             }
         }
@@ -170,15 +175,30 @@ impl TimelineView {
         let selected = self.sel.contains(&it.id);
         let highlighted = self.hl.contains(&it.id);
         let offline = it.media().and_then(|m| cx.project.media(m)).map(|m| m.offline).unwrap_or(false);
-        let mut base = theme::clip_color(&it.kind, it.label);
-        if !it.enabled {
-            base = theme::darken(base, 0.5);
-        }
+        let mut base = if offline { theme::OFFLINE_CLIP } else { theme::clip_color(&it.kind, it.label) };
+        let mut strip_c = theme::strip_color(base);
         if selected {
-            base = theme::lighten(base, 0.16);
+            // Design.md: the selected body mixes 10% toward white.
+            base = theme::lighten(base, 0.10);
+            strip_c = theme::lighten(strip_c, 0.10);
         }
-        let radius = CornerRadius::same(2);
+        if !it.enabled {
+            base = theme::alpha(base, 0.35);
+            strip_c = theme::alpha(strip_c, 0.35);
+        }
+        let radius = CornerRadius::same(3);
         p.rect_filled(r, radius, base);
+        if matches!(it.kind, ItemKind::Adjustment) {
+            // 45 degree hatch, white at 6%, 6 px apart.
+            let hp = p.with_clip_rect(r.intersect(reg.tracks));
+            let st = Stroke::new(1.0, Color32::from_white_alpha(15));
+            let mut x = r.left().max(reg.tracks.left() - r.height()) - r.height();
+            let end = r.right().min(reg.tracks.right() + r.height());
+            while x < end {
+                hp.line_segment([pos2(x, r.bottom()), pos2(x + r.height(), r.top())], st);
+                x += 6.0;
+            }
+        }
         let vis_rect = r.intersect(reg.tracks);
         let tall = r.height() >= 26.0;
         let content = if tall { Rect::from_min_max(pos2(r.left(), r.top() + STRIP_H), r.max) } else { r };
@@ -201,13 +221,12 @@ impl TimelineView {
             }
         }
         if offline {
-            p.rect_filled(content, CornerRadius::ZERO, theme::alpha(theme::DANGER, 0.35));
-            p.with_clip_rect(vis_rect).text(pos2(r.left().max(reg.tracks.left()) + 6.0, content.center().y), Align2::LEFT_CENTER, "Media Offline", theme::semibold(10.5), Color32::WHITE);
+            p.with_clip_rect(vis_rect).text(pos2(r.left().max(reg.tracks.left()) + 6.0, content.center().y), Align2::LEFT_CENTER, "Media offline", theme::medium(10.0), theme::TEXT_ON_CLIP);
         }
 
         if tall {
             let strip = Rect::from_min_max(r.min, pos2(r.right(), r.top() + STRIP_H));
-            p.rect_filled(strip, CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, theme::darken(base, 0.28));
+            p.rect_filled(strip, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, strip_c);
             let sp = p.with_clip_rect(strip.intersect(reg.tracks).shrink2(vec2(1.0, 0.0)));
             let mut right = r.right().min(reg.tracks.right()) - 4.0;
             // Badges: speed, then fx.
@@ -218,29 +237,29 @@ impl TimelineView {
                     } else {
                         format!("{}{:.0}%", if spd.reverse { "-" } else { "" }, spd.rate * 100.0)
                     };
-                    let g = sp.layout_no_wrap(txt, theme::semibold(9.5), theme::TEXT);
+                    let g = sp.layout_no_wrap(txt, theme::medium(10.0), theme::TEXT_ON_CLIP);
                     let br = Rect::from_min_size(pos2(right - g.size().x - 6.0, strip.top() + 2.0), vec2(g.size().x + 6.0, STRIP_H - 4.0));
                     sp.rect_filled(br, CornerRadius::same(2), Color32::from_black_alpha(90));
-                    sp.galley(pos2(br.left() + 3.0, br.center().y - g.size().y / 2.0), g, theme::TEXT);
+                    sp.galley(pos2(br.left() + 3.0, br.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
                     right = br.left() - 3.0;
                 }
             }
             let fx = it.effects.iter().any(|e| !INTRINSIC.contains(&e.kind.as_str()));
             if fx && r.width() > 40.0 {
                 let br = Rect::from_min_size(pos2(right - 15.0, strip.top() + 2.0), vec2(15.0, STRIP_H - 4.0));
-                sp.rect_filled(br, CornerRadius::same(2), theme::alpha(theme::ACCENT, 0.85));
-                sp.text(br.center(), Align2::CENTER_CENTER, "fx", theme::semibold(9.5), theme::BG0);
+                sp.rect_filled(br, CornerRadius::same(2), theme::ACCENT);
+                sp.text(br.center(), Align2::CENTER_CENTER, "fx", theme::semibold(10.0), theme::TEXT_ON_ACCENT);
                 right = br.left() - 3.0;
             }
             if r.width() > 18.0 {
                 let x = r.left().max(reg.tracks.left()) + 5.0;
                 let np = sp.with_clip_rect(Rect::from_min_max(pos2(x - 2.0, strip.top()), pos2(right, strip.bottom())).intersect(strip));
-                let color = if it.enabled { theme::TEXT } else { theme::TEXT_FAINT };
-                np.text(pos2(x, strip.center().y), Align2::LEFT_CENTER, &it.name, theme::medium(10.5), color);
+                let color = if it.enabled { theme::TEXT_ON_CLIP } else { theme::TEXT_FAINT };
+                np.text(pos2(x, strip.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), color);
             }
         } else if r.width() > 24.0 {
             let x = r.left().max(reg.tracks.left()) + 4.0;
-            p.with_clip_rect(vis_rect.shrink2(vec2(2.0, 0.0))).text(pos2(x, r.center().y), Align2::LEFT_CENTER, &it.name, theme::medium(10.0), theme::TEXT);
+            p.with_clip_rect(vis_rect.shrink2(vec2(2.0, 0.0))).text(pos2(x, r.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP);
         }
 
         // Clip markers along the top edge.
@@ -253,14 +272,17 @@ impl TimelineView {
             p.add(Shape::convex_polygon(vec![pos2(x - 3.5, r.top()), pos2(x + 3.5, r.top()), pos2(x, r.top() + 5.0)], c, Stroke::NONE));
         }
 
-        let outline = if selected {
-            Stroke::new(1.5, theme::ACCENT)
+        if selected {
+            // 2 px accent inside the clip, then a 1 px dark line so it reads on yellow clips.
+            p.rect_stroke(r, radius, Stroke::new(2.0, theme::ACCENT), StrokeKind::Inside);
+            p.rect_stroke(r.shrink(2.0), CornerRadius::same(2), Stroke::new(1.0, theme::BG0), StrokeKind::Inside);
         } else {
-            Stroke::new(1.0, theme::darken(base, 0.45))
-        };
-        p.rect_stroke(r, radius, outline, StrokeKind::Inside);
+            p.rect_stroke(r, radius, Stroke::new(1.0, theme::darken(base, 0.45)), StrokeKind::Inside);
+        }
         if highlighted {
-            p.rect_stroke(r.expand(1.5), CornerRadius::same(3), Stroke::new(2.0, theme::alpha(theme::ACCENT, 0.55)), StrokeKind::Outside);
+            // Clips Claude touched: periwinkle outline and a soft outer glow.
+            p.rect_stroke(r.expand(1.0), CornerRadius::same(4), Stroke::new(3.0, theme::alpha(theme::AI, 0.35)), StrokeKind::Outside);
+            p.rect_stroke(r, radius, Stroke::new(1.0, theme::AI), StrokeKind::Inside);
         }
         let _ = kind;
     }
@@ -312,7 +334,7 @@ impl TimelineView {
         }
         let mid = content.center().y;
         let amp = content.height() * 0.46;
-        let color = theme::lighten(base, 0.38);
+        let color = theme::WAVEFORM;
         let mut mesh = Mesh::default();
         let step = (b - a) / cols as f32;
         for (i, (lo, hi)) in self.peaks.iter().take(cols).enumerate() {
@@ -433,13 +455,13 @@ impl TimelineView {
                 let hovered = p.ctx().input(|i| i.pointer.hover_pos()).map(|q| b.rect.contains(q)).unwrap_or(false);
                 match b.kind {
                     HeaderButtonKind::Target => {
-                        let (fill, txt) = if b.on { (theme::ACCENT, theme::BG0) } else { (if hovered { theme::BG4 } else { theme::BG3 }, theme::TEXT_DIM) };
+                        let (fill, txt) = if b.on { (theme::ACCENT, theme::TEXT_ON_ACCENT) } else { (if hovered { theme::BG4 } else { theme::BG3 }, theme::TEXT_DIM) };
                         p.rect_filled(b.rect, CornerRadius::same(3), fill);
                         p.text(b.rect.center(), Align2::CENTER_CENTER, &label, theme::semibold(10.5), txt);
                     }
                     HeaderButtonKind::Mute | HeaderButtonKind::Solo => {
-                        let on_fill = if b.kind == HeaderButtonKind::Mute { Color32::from_rgb(0x3e, 0x8f, 0x67) } else { theme::ACCENT };
-                        let (fill, txt) = if b.on { (on_fill, theme::BG0) } else { (if hovered { theme::BG4 } else { theme::BG3 }, theme::TEXT_DIM) };
+                        let on_fill = if b.kind == HeaderButtonKind::Mute { theme::MUTE_ON } else { theme::ACCENT };
+                        let (fill, txt) = if b.on { (on_fill, theme::TEXT_ON_ACCENT) } else { (if hovered { theme::BG4 } else { theme::BG3 }, theme::TEXT_DIM) };
                         p.rect_filled(b.rect, CornerRadius::same(3), fill);
                         p.text(b.rect.center(), Align2::CENTER_CENTER, if b.kind == HeaderButtonKind::Mute { "M" } else { "S" }, theme::semibold(10.0), txt);
                     }
@@ -483,7 +505,7 @@ impl TimelineView {
             let x = map.x(Time::from_frames(f, rate)).round() + 0.5;
             if f % ticks.major_frames == 0 {
                 p.vline(x, (r.bottom() - 11.0)..=r.bottom(), Stroke::new(1.0, theme::TEXT_DIM));
-                p.text(pos2(x + 4.0, r.top() + 3.0), Align2::LEFT_TOP, Time::from_frames(f, rate).timecode(rate), theme::mono(10.5), theme::TEXT_DIM);
+                p.text(pos2(x + 4.0, r.top() + 3.0), Align2::LEFT_TOP, Time::from_frames(f, rate).timecode(rate), theme::medium(10.0), theme::TEXT_FAINT);
             } else {
                 p.vline(x, (r.bottom() - 5.0)..=r.bottom(), tick);
             }

@@ -162,7 +162,7 @@ impl MonitorView {
         let ppp = ui.ctx().pixels_per_point();
         let canvas = canvas_rect(area, frame_px, self.zoom, ppp);
         let pp = p.with_clip_rect(area);
-        pp.rect_filled(area, CornerRadius::ZERO, theme::BG0);
+        pp.rect_filled(area, CornerRadius::ZERO, theme::VIEWER);
         let max_size = [(canvas.width() * ppp).round().max(1.0) as u32, (canvas.height() * ppp).round().max(1.0) as u32];
         let image = engine.and_then(|e| {
             let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
@@ -173,7 +173,7 @@ impl MonitorView {
                 pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
-                pp.rect_filled(canvas, CornerRadius::ZERO, Color32::from_rgb(0x07, 0x07, 0x08));
+                pp.rect_filled(canvas, CornerRadius::ZERO, Color32::BLACK);
                 pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
                 let msg = match (self.kind, media) {
                     (MonitorKind::Source, None) => "No clip loaded\nDouble-click media in the bin",
