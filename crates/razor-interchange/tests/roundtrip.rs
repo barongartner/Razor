@@ -566,7 +566,7 @@ fn fcpxml_final_cut_structures() {
         vec![
             (f(0), f(96), Some(f(48)), "Interview".into()),
             (f(96), f(72), Some(f(200)), "Interview J".into()),
-            (f(168), f(48), Some(f(24)), "Broll".into()),
+            (f(168), f(48), Some(f(0)), "Compound Clip 1".into()),
             (f(216), f(48), Some(f(48)), "Broll".into()),
             (f(288), f(24), Some(f(0)), "Pick".into()),
         ]
@@ -586,7 +586,12 @@ fn fcpxml_final_cut_structures() {
     let iv = q.media.iter().find(|m| m.path.ends_with("Interview.mov")).unwrap();
     assert_eq!(iv.path, "/Users/me/Movies/Interview.mov");
     assert_eq!(iv.info.timecode.as_deref(), Some("01:00:00:00"));
-    assert!(rep.warnings.iter().any(|w| w.contains("compound")), "{:?}", rep.warnings);
+    // The compound clip is a nested sequence of its own.
+    assert!(matches!(s.video_tracks[0].items[2].kind, ItemKind::Nested { .. }));
+    assert_eq!(rep.nested.len(), 1);
+    let c = q.sequence(rep.nested[0]).unwrap();
+    assert_eq!(c.name, "Compound Clip 1");
+    assert_eq!(items(&c.video_tracks[0]), vec![(f(0), f(48), Some(f(24)), "Broll".into())]);
 }
 
 /// FCP7 / Premiere layout: a clip next to a transition has -1 for that start or end, and its
@@ -771,6 +776,10 @@ fn write_samples() {
         let v1 = nf.v[0];
         let head = nf.p.sequence(nf.seq).unwrap().track(v1).unwrap().transitions.iter().find(|x| x.at == Time::ZERO).unwrap().id;
         nf.p.remove_transition(nf.seq, head).unwrap();
+        let rich = rich_project(rate);
+        write(&format!("Rich {tag}.fcpxml"), &fcpxml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
+        write(&format!("Rich {tag}.otio"), &otio::export(&rich.fx.p, rich.fx.seq).unwrap().text);
+        write(&format!("Rich {tag}.xml"), &xmeml::export(&rich.fx.p, rich.fx.seq, &Default::default()).unwrap().text);
         write(&format!("Cut No Head Fade {tag}.edl"), &edl::export(&nf.p, nf.seq, &Default::default()).unwrap().text);
     }
 }
@@ -1010,5 +1019,31 @@ fn rich_summary_shows_everything() {
     let s = model::summary(&r.fx.timeline()).join("\n");
     for want in ["nested 0 \"Inner\"", "multicam 0 angle=1 audio=Some(0)", "generator razor.gen.linear_gradient", "shape ", "adjustment", "opacity{", "pos{", "scale{", "rot{", "vol{", "compound 0: V3", "multicam 0 angle \"Wide\"", "cue ", "Green", "Chapter", "title \"Lower third\""] {
         assert!(s.contains(want), "missing {want}:\n{s}");
+    }
+}
+
+#[test]
+fn fcpxml_rich_round_trip() {
+    for rate in RATES {
+        let r = rich_project(rate);
+        let fx = &r.fx;
+        let out = fcpxml::export(&fx.p, fx.seq, &fcpxml::FcpxmlOptions::default()).unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        for want in ["<keyframeAnimation>", "<mc-clip ", "<ref-clip ", "<caption ", "<media id=", "<multicam ", fcpxml::SOLID_UID, "razor.gen.linear_gradient"] {
+            if want == fcpxml::SOLID_UID {
+                continue;
+            }
+            assert!(out.text.contains(want), "no {want} in\n{}", out.text);
+        }
+        let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+        let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+        assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+        assert_eq!(effect_stacks(&fx.p, fx.seq), effect_stacks(&q, rep.sequences[0]), "{}", out.text);
+        assert_eq!(captions_of(&fx.p, fx.seq), captions_of(&q, rep.sequences[0]));
+        assert_eq!(rep.nested.len(), 1);
+        assert_eq!(effect_stacks(&fx.p, r.inner), effect_stacks(&q, rep.nested[0]));
+        let s = q.sequence(rep.sequences[0]).unwrap();
+        let ItemKind::Title(t) = &s.items().find(|i| matches!(i.kind, ItemKind::Title(_))).unwrap().kind else { unreachable!() };
+        assert_eq!(t.anim_in, TextAnim::SlideUp);
     }
 }

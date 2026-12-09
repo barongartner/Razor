@@ -103,6 +103,13 @@ fn f6(v: f64) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
+/// Positions in FCP units need more digits than 6 to come back to the same normalized value.
+fn f10(v: f64) -> String {
+    let s = format!("{:.10}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    if s == "-0" { "0".into() } else { s }
+}
+
 fn color_attr(c: Rgba) -> String {
     format!("{} {} {} {}", f6(c.r as f64), f6(c.g as f64), f6(c.b as f64), f6(c.a as f64))
 }
@@ -124,7 +131,9 @@ fn to_fcp_pos(p: [f64; 2], w: u32, h: u32) -> [f64; 2] {
 
 fn from_fcp_pos(p: [f64; 2], w: u32, h: u32) -> [f64; 2] {
     let aspect = w as f64 / h.max(1) as f64;
-    [0.5 + p[0] / 100.0 / aspect, 0.5 - p[1] / 100.0]
+    // Rounded to 1e-10 of the frame (far below a pixel) so Razor's own values come back exact.
+    let r = |v: f64| (v * 1e10).round() / 1e10;
+    [r(0.5 + p[0] / 100.0 / aspect), r(0.5 - p[1] / 100.0)]
 }
 
 fn pair(s: &str) -> Option<[f64; 2]> {
@@ -132,14 +141,103 @@ fn pair(s: &str) -> Option<[f64; 2]> {
     (v.len() == 2).then(|| [v[0], v[1]])
 }
 
+/// The FCP solid color generator ("Custom" under Solids) and its color parameter, as Final Cut
+/// Pro writes them.
+pub const SOLID_UID: &str = ".../Generators.localized/Solids.localized/Custom.localized/Custom.motn";
+const SOLID_COLOR_KEY: &str = "9999/10008/10006/2/1/1";
+/// Final Cut Pro's audio crossfade (the audio half of a transition).
+pub const AUDIO_CROSSFADE_UID: &str = "FFAudioTransition";
+/// Effects for Razor items Final Cut Pro has no match for. FCP shows them as missing effects;
+/// Razor reads them back.
+const RAZOR_SHAPE_UID: &str = "razor.shape";
+const RAZOR_ADJUSTMENT_UID: &str = "razor.adjustment";
+/// `md` key of the Razor extras on a clip, and on the sequence.
+pub const MD_CLIP: &str = "com.razor.clip";
+pub const MD_SEQUENCE: &str = "com.razor.sequence";
+
+fn interp_attrs(i: Interp) -> (&'static str, &'static str, bool) {
+    match i {
+        Interp::Linear => ("linear", "linear", true),
+        Interp::EaseIn => ("easeIn", "smooth", true),
+        Interp::EaseOut => ("easeOut", "smooth", true),
+        Interp::EaseInOut => ("ease", "smooth", true),
+        Interp::Hold | Interp::Bezier { .. } => ("linear", "linear", false),
+    }
+}
+
+pub(crate) fn interp_from(s: Option<&str>) -> Interp {
+    match s {
+        Some("easeIn") => Interp::EaseIn,
+        Some("easeOut") => Interp::EaseOut,
+        Some("ease") => Interp::EaseInOut,
+        _ => Interp::Linear,
+    }
+}
+
+/// Exact Razor interpolation of every look key, when FCP's own can't say it.
+fn interp_json(k: &XKeys) -> Option<serde_json::Value> {
+    let odd = |v: Vec<Interp>| v.iter().any(|i| !interp_attrs(*i).2);
+    let all = [
+        ("opacity", k.opacity.iter().map(|x| x.interp).collect::<Vec<_>>()),
+        ("position", k.position.iter().map(|x| x.interp).collect()),
+        ("scale", k.scale.iter().map(|x| x.interp).collect()),
+        ("rotation", k.rotation.iter().map(|x| x.interp).collect()),
+        ("volume_db", k.volume_db.iter().map(|x| x.interp).collect()),
+    ];
+    if !all.iter().any(|(_, v)| odd(v.clone())) {
+        return None;
+    }
+    let mut m = serde_json::Map::new();
+    for (n, v) in all {
+        m.insert(n.into(), serde_json::to_value(v).unwrap());
+    }
+    Some(serde_json::Value::Object(m))
+}
+
+const LOOK_KINDS: &[&str] = &["razor.transform", "razor.opacity", "razor.volume", "razor.pan"];
+
+fn label_str(l: Label) -> serde_json::Value {
+    serde_json::to_value(l).unwrap()
+}
+
+/// One connected thing hanging off a storyline element.
+#[derive(Clone)]
+enum Anchored<'a> {
+    Clip(i32, &'a XClip),
+    /// A storyline of touching clips joined by transitions.
+    Story(i32, Vec<&'a XClip>, Vec<XTransition>, bool),
+    /// Caption track index and cue.
+    Caption(i32, usize, &'a Cue),
+}
+
+impl Anchored<'_> {
+    fn start(&self) -> Time {
+        match self {
+            Anchored::Clip(_, c) => c.start,
+            Anchored::Story(_, cs, ..) => cs[0].start,
+            Anchored::Caption(_, _, q) => q.start,
+        }
+    }
+}
+
 struct Writer<'a> {
+    /// The top timeline: media, compounds, multicams.
     tl: &'a Timeline,
+    /// Size and rate of the timeline being written (the top one or a compound).
+    frame: (u32, u32),
+    rate: Rate,
+    captions: &'a [CaptionTrack],
     w: XmlWriter,
     asset_ids: Vec<String>,
     format_ids: HashMap<(u32, u32, Option<Rate>), String>,
     title_effect: Option<String>,
     dissolve_effect: Option<String>,
+    xfade_effect: Option<String>,
+    gen_effects: HashMap<String, String>,
+    compound_ids: Vec<String>,
+    multicam_ids: Vec<String>,
     next_style: u32,
+    next_id: u32,
     warnings: Vec<String>,
 }
 
@@ -154,8 +252,21 @@ struct SpineEl<'a> {
     /// Local time of the element's first frame.
     start: Time,
     el: El<'a>,
-    anchored: Vec<(i32, &'a XClip)>,
+    anchored: Vec<Anchored<'a>>,
     markers: Vec<XMarker>,
+}
+
+/// Everything in the document, compounds included.
+fn all_parts(tl: &Timeline) -> Vec<&Timeline> {
+    std::iter::once(tl).chain(tl.compounds.iter()).collect()
+}
+
+fn same_inner(a: &XContent, b: &XContent) -> bool {
+    match (a, b) {
+        (XContent::Nested { seq: s1, source_in: i1 }, XContent::Nested { seq: s2, source_in: i2 }) => s1 == s2 && i1 == i2,
+        (XContent::Multicam { mc: m1, source_in: i1, .. }, XContent::Multicam { mc: m2, source_in: i2, .. }) => m1 == m2 && i1 == i2,
+        _ => false,
+    }
 }
 
 impl<'a> Writer<'a> {
@@ -166,28 +277,41 @@ impl<'a> Writer<'a> {
         }
     }
 
+    fn id(&mut self) -> String {
+        self.next_id += 1;
+        format!("r{}", self.next_id)
+    }
+
+    fn media_format_key(&self, m: &XMedia) -> (u32, u32, Option<Rate>) {
+        let (w, h) = m.size.unwrap_or((self.tl.width, self.tl.height));
+        (w, h, if m.is_still() { None } else { Some(m.rate.unwrap_or(self.tl.rate)) })
+    }
+
+    fn effect(&mut self, name: &str, uid: &str) -> String {
+        let i = self.id();
+        self.w.empty("effect", &[("id", &i), ("name", name), ("uid", uid)]);
+        i
+    }
+
     fn resources(&mut self) {
         let tl = self.tl;
-        let mut next = 1;
-        let mut id = || {
-            let s = format!("r{next}");
-            next += 1;
-            s
-        };
         self.w.open("resources", &[]);
-        // Sequence format first.
-        let seq_key = (tl.width, tl.height, Some(tl.rate));
-        let sid = id();
-        self.format_ids.insert(seq_key, sid.clone());
-        let mut fmts: Vec<((u32, u32, Option<Rate>), String)> = vec![(seq_key, sid)];
+        let mut fmts: Vec<((u32, u32, Option<Rate>), String)> = Vec::new();
+        for p in all_parts(tl) {
+            let key = (p.width, p.height, Some(p.rate));
+            if !self.format_ids.contains_key(&key) {
+                let i = self.id();
+                self.format_ids.insert(key, i.clone());
+                fmts.push((key, i));
+            }
+        }
         for m in &tl.media {
             if !m.has_video {
                 continue;
             }
-            let (w, h) = m.size.unwrap_or((tl.width, tl.height));
-            let key = (w, h, if m.is_still() { None } else { Some(m.rate.unwrap_or(tl.rate)) });
+            let key = self.media_format_key(m);
             if !self.format_ids.contains_key(&key) {
-                let i = id();
+                let i = self.id();
                 self.format_ids.insert(key, i.clone());
                 fmts.push((key, i));
             }
@@ -208,13 +332,18 @@ impl<'a> Writer<'a> {
         }
         // How long each file is, for media whose length isn't known.
         let mut used = vec![Time::ZERO; tl.media.len()];
-        for c in tl.video.iter().chain(tl.audio.iter()).flat_map(|t| t.clips.iter()) {
+        for c in all_parts(tl).into_iter().flat_map(|p| p.clips()) {
             if let (Some(m), Some((_, hi))) = (c.media(), c.source_extent()) {
                 used[m] = used[m].max(hi + Time::from_secs(1.0));
             }
         }
+        for mc in &tl.multicams {
+            for a in &mc.angles {
+                used[a.media] = used[a.media].max(mc.duration + a.offset);
+            }
+        }
         for (i, m) in tl.media.iter().enumerate() {
-            let aid = id();
+            let aid = self.id();
             let mut a: Vec<(&str, String)> = vec![("id", aid.clone()), ("name", crate::fileurl::file_stem(&m.name).to_string())];
             a.push(("start", rational(m.start_tc)));
             // Whole frames of the file's own rate (FCP wants frame-aligned times).
@@ -222,8 +351,7 @@ impl<'a> Writer<'a> {
             a.push(("duration", rational(dur)));
             a.push(("hasVideo", if m.has_video { "1" } else { "0" }.into()));
             if m.has_video {
-                let (w, h) = m.size.unwrap_or((tl.width, tl.height));
-                let key = (w, h, if m.is_still() { None } else { Some(m.rate.unwrap_or(tl.rate)) });
+                let key = self.media_format_key(m);
                 a.push(("format", self.format_ids[&key].clone()));
                 a.push(("videoSources", "1".into()));
             }
@@ -240,47 +368,162 @@ impl<'a> Writer<'a> {
             self.w.close();
             self.asset_ids.push(aid);
         }
-        let has_titles = tl.video.iter().flat_map(|t| t.clips.iter()).any(|c| matches!(c.content, XContent::Title(_)));
-        if has_titles {
-            let i = id();
-            self.w.empty("effect", &[("id", &i), ("name", "Basic Title"), ("uid", BASIC_TITLE_UID)]);
-            self.title_effect = Some(i);
+        // Effects for what the document uses.
+        let parts = all_parts(tl);
+        let clips: Vec<&XClip> = parts.iter().flat_map(|p| p.clips()).collect();
+        if clips.iter().any(|c| matches!(c.content, XContent::Title(_))) {
+            self.title_effect = Some(self.effect("Basic Title", BASIC_TITLE_UID));
         }
-        if tl.video.first().map(|t| !t.transitions.is_empty()).unwrap_or(false) {
-            let i = id();
-            self.w.empty("effect", &[("id", &i), ("name", "Cross Dissolve"), ("uid", CROSS_DISSOLVE_UID)]);
-            self.dissolve_effect = Some(i);
+        if parts.iter().any(|p| p.video.iter().any(|t| !t.transitions.is_empty())) {
+            self.dissolve_effect = Some(self.effect("Cross Dissolve", CROSS_DISSOLVE_UID));
+        }
+        if parts.iter().any(|p| p.audio.iter().any(|t| !t.transitions.is_empty())) {
+            self.xfade_effect = Some(self.effect("Audio Crossfade", AUDIO_CROSSFADE_UID));
+        }
+        for c in &clips {
+            let (name, uid) = match &c.content {
+                XContent::Solid(_) => ("Custom".to_string(), SOLID_UID.to_string()),
+                XContent::Generator(e) => (registry::get(&e.kind).map(|d| d.name.to_string()).unwrap_or_else(|| e.kind.clone()), e.kind.clone()),
+                XContent::Shape(_) => ("Razor Shape".into(), RAZOR_SHAPE_UID.into()),
+                XContent::Adjustment => ("Razor Adjustment Layer".into(), RAZOR_ADJUSTMENT_UID.into()),
+                _ => continue,
+            };
+            if !self.gen_effects.contains_key(&uid) {
+                let i = self.effect(&name, &uid);
+                self.gen_effects.insert(uid, i);
+            }
+        }
+        // Multicams: one angle per camera, its file placed so angle time lines up.
+        let seq_fmt = self.format_ids[&(tl.width, tl.height, Some(tl.rate))].clone();
+        for (mi, mc) in tl.multicams.iter().enumerate() {
+            let id = self.id();
+            self.multicam_ids.push(id.clone());
+            self.w.open("media", &[("id", &id), ("name", &mc.name)]);
+            let d = rational(mc.duration);
+            self.w.open("multicam", &[("format", &seq_fmt), ("duration", &d), ("tcStart", "0s"), ("tcFormat", if can_drop(tl.rate) { "DF" } else { "NDF" })]);
+            for (ai, a) in mc.angles.iter().enumerate() {
+                let aid = format!("razor-mc{}-angle{}", mi + 1, ai + 1);
+                self.w.open("mc-angle", &[("name", &a.name), ("angleID", &aid)]);
+                let m = &tl.media[a.media];
+                let (off, src) = if a.offset >= Time::ZERO { (Time::ZERO, a.offset) } else { (-a.offset, Time::ZERO) };
+                let len = (mc.duration - off).min(m.duration.filter(|d| *d < Time::MAX).map(|d| d - src).unwrap_or(mc.duration));
+                if off > Time::ZERO {
+                    let o = rational(off);
+                    self.w.empty("gap", &[("name", "Gap"), ("offset", "0s"), ("start", &rational(GENERATOR_START)), ("duration", &o)]);
+                }
+                let (o, s, l) = (rational(off), rational(src + m.start_tc), rational(len.max(Time::ZERO)));
+                let mut at: Vec<(&str, String)> = vec![("ref", self.asset_ids[a.media].clone()), ("offset", o), ("name", a.name.clone()), ("start", s), ("duration", l)];
+                if m.has_video {
+                    at.push(("format", self.format_ids[&self.media_format_key(m)].clone()));
+                }
+                let refs: Vec<(&str, &str)> = at.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                self.w.empty("asset-clip", &refs);
+                self.w.close();
+            }
+            self.w.close();
+            self.w.close();
+        }
+        // Compound clips (nested sequences), inner ones first.
+        for (i, c) in tl.compounds.iter().enumerate() {
+            let id = self.id();
+            self.compound_ids.push(id.clone());
+            let _ = i;
+            self.w.open("media", &[("id", &id), ("name", &c.name)]);
+            self.sequence(c);
+            self.w.close();
         }
         self.w.close();
     }
 
+    /// `<sequence>` with its spine for the top timeline or a compound.
+    fn sequence(&mut self, part: &'a Timeline) {
+        let fid = self.format_ids[&(part.width, part.height, Some(part.rate))].clone();
+        let dur = rational(part.end());
+        let tcf = if can_drop(part.rate) { "DF" } else { "NDF" };
+        let layout = match part.channels {
+            1 => "mono",
+            2 => "stereo",
+            _ => "surround",
+        };
+        let ar = match part.sample_rate {
+            32000 => "32k",
+            44100 => "44.1k",
+            88200 => "88.2k",
+            96000 => "96k",
+            176400 => "176.4k",
+            192000 => "192k",
+            _ => "48k",
+        };
+        self.w.open("sequence", &[("format", &fid), ("duration", &dur), ("tcStart", "0s"), ("tcFormat", tcf), ("audioLayout", layout), ("audioRate", ar)]);
+        let (frame, rate, caps) = (self.frame, self.rate, self.captions);
+        self.frame = (part.width, part.height);
+        self.rate = part.rate;
+        self.captions = &part.captions;
+        self.spine(part);
+        // Caption track settings FCP has no place for.
+        if !part.captions.is_empty() {
+            let tracks: Vec<serde_json::Value> = part
+                .captions
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "role": caption_role(c, 0), "name": c.name, "style": c.style, "look": c.look,
+                        "highlight": c.highlight, "position": c.position, "burn_in": c.burn_in, "enabled": c.enabled,
+                        "words": c.cues.iter().map(|q| &q.words).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            let v = serde_json::json!({ "captions": tracks }).to_string();
+            self.w.open("metadata", &[]);
+            self.w.empty("md", &[("key", MD_SEQUENCE), ("value", &v)]);
+            self.w.close();
+        }
+        self.frame = frame;
+        self.rate = rate;
+        self.captions = caps;
+        self.w.close();
+    }
+
     fn markers(&mut self, ms: &[XMarker], local_zero: Time) {
-        let one = self.tl.rate.frame_duration();
+        let one = self.rate.frame_duration();
         for m in ms {
             let start = rational(local_zero + m.time);
             let dur = rational(if m.duration > Time::ZERO { m.duration } else { one });
             let mut a: Vec<(&str, String)> = vec![("start", start), ("duration", dur), ("value", m.name.clone())];
-            if !m.note.is_empty() {
-                a.push(("note", m.note.clone()));
-            }
             let name = match m.kind {
-                MarkerKind::Chapter => {
-                    a.push(("posterOffset", "0s".into()));
-                    "chapter-marker"
-                }
+                MarkerKind::Chapter => "chapter-marker",
                 MarkerKind::Todo => {
                     a.push(("completed", "0".into()));
                     "marker"
                 }
                 _ => "marker",
             };
+            if !m.note.is_empty() {
+                a.push(("note", m.note.clone()));
+            }
+            if m.kind == MarkerKind::Chapter {
+                a.push(("posterOffset", "0s".into()));
+            }
             let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
             self.w.empty(name, &refs);
         }
     }
 
-    fn adjustments(&mut self, look: &XLook, title_pos: Option<[f64; 2]>) {
-        let (w, h) = (self.tl.width, self.tl.height);
+    fn keyframes<T>(&mut self, param: &str, keys: &[XKey<T>], local_zero: Time, value: impl Fn(&T) -> String) {
+        self.w.open("param", &[("name", param)]);
+        self.w.open("keyframeAnimation", &[]);
+        for k in keys {
+            let (i, c, _) = interp_attrs(k.interp);
+            let (t, v) = (rational(local_zero + k.t), value(&k.v));
+            self.w.empty("keyframe", &[("time", &t), ("value", &v), ("interp", i), ("curve", c)]);
+        }
+        self.w.close();
+        self.w.close();
+    }
+
+    /// Video adjustments. `title_pos` is a title's own text position, added to its transform.
+    fn adjustments(&mut self, look: &XLook, title_pos: Option<[f64; 2]>, local_zero: Time) {
+        let (w, h) = self.frame;
         if let Some([l, t, r, b]) = look.crop {
             let k = w as f64 / h.max(1) as f64;
             self.w.open("adjust-crop", &[("mode", "trim")]);
@@ -299,45 +542,218 @@ impl<'a> Writer<'a> {
             };
             self.w.empty("adjust-conform", &[("type", ty)]);
         }
-        let mut pos = look.position.map(|p| to_fcp_pos(p, w, h));
-        if let Some(tp) = title_pos {
-            let t = to_fcp_pos(tp, w, h);
-            let p = pos.unwrap_or([0.0, 0.0]);
-            pos = Some([p[0] + t[0], p[1] + t[1]]);
+        let tp = title_pos.map(|p| to_fcp_pos(p, w, h)).unwrap_or([0.0, 0.0]);
+        let fcp_pos = |p: &[f64; 2]| {
+            let q = to_fcp_pos(*p, w, h);
+            [q[0] + tp[0], q[1] + tp[1]]
+        };
+        let pos = match look.position {
+            Some(p) => Some(fcp_pos(&p)),
+            None => title_pos.map(|_| tp),
         }
-        let pos = pos.filter(|p| *p != [0.0, 0.0]);
-        if pos.is_some() || look.scale.is_some() || look.rotation.is_some() {
+        .filter(|p| *p != [0.0, 0.0]);
+        let k = &look.keys;
+        let animated = !k.position.is_empty() || !k.scale.is_empty() || !k.rotation.is_empty();
+        if pos.is_some() || look.scale.is_some() || look.rotation.is_some() || animated {
             let mut a: Vec<(&str, String)> = Vec::new();
-            if let Some(p) = pos {
-                a.push(("position", format!("{} {}", f6(p[0]), f6(p[1]))));
+            if let Some(p) = pos.filter(|_| k.position.is_empty()) {
+                a.push(("position", format!("{} {}", f10(p[0]), f10(p[1]))));
             }
-            if let Some(s) = look.scale {
+            if let Some(s) = look.scale.filter(|_| k.scale.is_empty()) {
                 a.push(("scale", format!("{} {}", f6(s[0] / 100.0), f6(s[1] / 100.0))));
             }
-            if let Some(r) = look.rotation {
+            if let Some(r) = look.rotation.filter(|_| k.rotation.is_empty()) {
                 a.push(("rotation", f6(-r)));
             }
             let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            self.w.empty("adjust-transform", &refs);
+            if animated {
+                self.w.open("adjust-transform", &refs);
+                if !k.position.is_empty() {
+                    self.keyframes("position", &k.position.clone(), local_zero, |p| {
+                        let q = fcp_pos(p);
+                        format!("{} {}", f10(q[0]), f10(q[1]))
+                    });
+                }
+                if !k.scale.is_empty() {
+                    self.keyframes("scale", &k.scale.clone(), local_zero, |s| format!("{} {}", f6(s[0] / 100.0), f6(s[1] / 100.0)));
+                }
+                if !k.rotation.is_empty() {
+                    self.keyframes("rotation", &k.rotation.clone(), local_zero, |r| f6(-r));
+                }
+                self.w.close();
+            } else {
+                self.w.empty("adjust-transform", &refs);
+            }
         }
-        if let Some(o) = look.opacity {
+        if !k.opacity.is_empty() {
+            self.w.open("adjust-blend", &[]);
+            self.keyframes("amount", &k.opacity.clone(), local_zero, |o| f6(o / 100.0));
+            self.w.close();
+        } else if let Some(o) = look.opacity {
             self.w.empty("adjust-blend", &[("amount", &f6(o / 100.0))]);
         }
     }
 
-    fn volume(&mut self, look: &XLook) {
-        if let Some(v) = look.volume_db {
+    fn volume(&mut self, look: &XLook, local_zero: Time) {
+        if !look.keys.volume_db.is_empty() {
+            self.w.open("adjust-volume", &[]);
+            self.keyframes("amount", &look.keys.volume_db.clone(), local_zero, |v| format!("{}dB", f6(*v)));
+            self.w.close();
+        } else if let Some(v) = look.volume_db {
             self.w.empty("adjust-volume", &[("amount", &format!("{}dB", f6(v)))]);
         }
     }
 
-    /// Write a clip element. `lane` is None for spine items. `anchor` gives the anchored
-    /// children (only spine items have them). Returns nothing; writes into `self.w`.
-    fn clip(&mut self, c: &XClip, audio_of: Option<&XClip>, lane: Option<i32>, offset: Time, anchored: &[(i32, &XClip)], markers: &[XMarker]) {
+    /// Razor extras for a clip (and its integrated audio): label, marker colors, effects
+    /// FCP can't hold, exact keyframe easing, the whole title.
+    fn extras(&self, c: &XClip, audio_of: Option<&XClip>, markers: &[XMarker]) -> Option<String> {
+        let mut m = serde_json::Map::new();
+        if c.label != Label::None {
+            m.insert("label".into(), label_str(c.label));
+        }
+        if !c.markers.is_empty() && markers.len() != c.markers.len() {
+            m.insert("clip_markers".into(), serde_json::json!(c.markers.len()));
+        }
+        if markers.iter().any(|x| x.color != Label::None) {
+            m.insert("marker_colors".into(), serde_json::Value::Array(markers.iter().map(|x| label_str(x.color)).collect()));
+        }
+        let extra = |c: &XClip| -> Vec<EffectInstance> { c.effects.iter().filter(|e| !LOOK_KINDS.contains(&e.kind.as_str())).cloned().collect() };
+        let fx = extra(c);
+        if !fx.is_empty() {
+            m.insert("effects".into(), serde_json::to_value(fx).unwrap());
+        }
+        if let Some(i) = interp_json(&c.look.keys) {
+            m.insert("interp".into(), i);
+        }
+        if let XContent::Title(t) = &c.content {
+            m.insert("title".into(), serde_json::to_value(t).unwrap());
+        }
+        if let Some(a) = audio_of {
+            if a.label != Label::None {
+                m.insert("audio_label".into(), label_str(a.label));
+            }
+            let fx = extra(a);
+            if !fx.is_empty() {
+                m.insert("audio_effects".into(), serde_json::to_value(fx).unwrap());
+            }
+            if let Some(i) = interp_json(&a.look.keys) {
+                m.insert("audio_interp".into(), i);
+            }
+        }
+        (!m.is_empty()).then(|| serde_json::Value::Object(m).to_string())
+    }
+
+    fn metadata(&mut self, extras: Option<String>) {
+        if let Some(v) = extras {
+            self.w.open("metadata", &[]);
+            self.w.empty("md", &[("key", MD_CLIP), ("value", &v)]);
+            self.w.close();
+        }
+    }
+
+    fn anchored(&mut self, items: &[Anchored<'a>], parent_offset: Time, parent_zero: Time) {
+        for a in items {
+            let off = parent_zero + (a.start() - parent_offset);
+            match a {
+                Anchored::Clip(l, c) => self.clip(c, None, Some(*l), off, &[], &c.markers),
+                Anchored::Story(l, clips, xs, audio) => self.story(*l, off, clips, xs, *audio),
+                Anchored::Caption(l, ti, q) => self.caption(*l, off, *ti, q),
+            }
+        }
+    }
+
+    fn story(&mut self, lane: i32, offset: Time, clips: &[&'a XClip], xs: &[XTransition], audio: bool) {
+        let base = clips[0].start;
+        let (l, o) = (lane.to_string(), rational(offset));
+        self.w.open("spine", &[("lane", &l), ("offset", &o)]);
+        let mut xi = 0;
+        for c in clips {
+            while xi < xs.len() && xs[xi].at <= c.start {
+                self.transition(&xs[xi], base, !audio, audio);
+                xi += 1;
+            }
+            self.clip(c, None, None, c.start - base, &[], &c.markers);
+        }
+        while xi < xs.len() {
+            self.transition(&xs[xi], base, !audio, audio);
+            xi += 1;
+        }
+        self.w.close();
+    }
+
+    fn caption(&mut self, lane: i32, offset: Time, ti: usize, q: &Cue) {
+        let Some(ct) = self.captions.get(ti) else { return };
+        let role = caption_role(ct, ti);
+        let (l, o, s, d) = (lane.to_string(), rational(offset), rational(GENERATOR_START), rational(q.end - q.start));
+        let name: String = q.text.lines().next().unwrap_or("").chars().take(64).collect();
+        self.w.open("caption", &[("lane", &l), ("offset", &o), ("name", &name), ("start", &s), ("duration", &d), ("role", &role)]);
+        self.next_style += 1;
+        let sid = format!("ts{}", self.next_style);
+        let mut inner = format!("<text-style ref=\"{sid}\">");
+        escape_text(&q.text, &mut inner);
+        inner.push_str("</text-style>");
+        let place = if ct.position[1] < 0.5 { "top" } else { "bottom" };
+        self.w.raw_leaf("text", &[("placement", place)], &inner);
+        self.w.open("text-style-def", &[("id", &sid)]);
+        let st = &ct.style;
+        let mut ta: Vec<(&str, String)> = vec![("font", st.font.clone()), ("fontSize", f6(st.size)), ("fontColor", color_attr(st.color))];
+        if let Some((bg, _)) = st.background {
+            ta.push(("backgroundColor", color_attr(bg)));
+        }
+        ta.push(("bold", if st.weight >= 600 { "1" } else { "0" }.into()));
+        ta.push(("italic", if st.italic { "1" } else { "0" }.into()));
+        let refs: Vec<(&str, &str)> = ta.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.w.empty("text-style", &refs);
+        self.w.close();
+        self.w.close();
+    }
+
+    fn generator_params(&mut self, c: &XClip) {
+        match &c.content {
+            XContent::Solid(col) => {
+                let v = format!("{} {} {}", f6(col.r as f64), f6(col.g as f64), f6(col.b as f64));
+                self.w.empty("param", &[("name", "Color"), ("key", SOLID_COLOR_KEY), ("value", &v)]);
+                if col.a < 1.0 {
+                    self.w.empty("param", &[("name", "razor.alpha"), ("key", "razor/alpha"), ("value", &f6(col.a as f64))]);
+                }
+            }
+            XContent::Generator(e) => {
+                for (n, p) in &e.params {
+                    let v = serde_json::to_string(p).unwrap();
+                    let key = format!("razor/{n}");
+                    self.w.empty("param", &[("name", n), ("key", &key), ("value", &v)]);
+                }
+            }
+            XContent::Shape(sh) => {
+                let v = serde_json::to_string(sh).unwrap();
+                self.w.empty("param", &[("name", "shape"), ("key", "razor/shape"), ("value", &v)]);
+            }
+            _ => {}
+        }
+    }
+
+    /// Write a clip element. `lane` is None for storyline items; `audio_of` is the A1 clip
+    /// riding inside a V1 clip.
+    #[allow(clippy::too_many_arguments)]
+    fn clip(&mut self, c: &'a XClip, audio_of: Option<&'a XClip>, lane: Option<i32>, offset: Time, anchored: &[Anchored<'a>], markers: &[XMarker]) {
         let tl = self.tl;
         let lane_s = lane.map(|l| l.to_string());
         let mut a: Vec<(&str, String)> = Vec::new();
         let local_zero;
+        let video_side = !matches!(&c.content, XContent::Media { stream: XStream::Audio(_), .. }) && !(lane.map(|l| l < 0).unwrap_or(false) && !matches!(c.content, XContent::Media { .. }));
+        let common = |a: &mut Vec<(&str, String)>, zero: Time| {
+            if let Some(l) = &lane_s {
+                a.push(("lane", l.clone()));
+            }
+            a.push(("offset", rational(offset)));
+            a.push(("name", c.name.clone()));
+            a.push(("start", rational(zero)));
+            a.push(("duration", rational(c.duration)));
+            if !c.enabled {
+                a.push(("enabled", "0".into()));
+            }
+        };
+        let extras = self.extras(c, audio_of, markers);
         match &c.content {
             XContent::Media { media, speed, stream, .. } => {
                 let m = &tl.media[*media];
@@ -346,16 +762,7 @@ impl<'a> Writer<'a> {
                 // own convention); retimed ones anchor their time map there too.
                 local_zero = c.source_at(Time::ZERO).unwrap() + m.start_tc;
                 a.push(("ref", self.asset_ids[*media].clone()));
-                if let Some(l) = &lane_s {
-                    a.push(("lane", l.clone()));
-                }
-                a.push(("offset", rational(offset)));
-                a.push(("name", c.name.clone()));
-                a.push(("start", rational(local_zero)));
-                a.push(("duration", rational(c.duration)));
-                if !c.enabled {
-                    a.push(("enabled", "0".into()));
-                }
+                common(&mut a, local_zero);
                 let is_audio = matches!(stream, XStream::Audio(_));
                 let src_enable = if is_audio {
                     m.has_video.then_some("audio")
@@ -368,9 +775,7 @@ impl<'a> Writer<'a> {
                     a.push(("srcEnable", s.into()));
                 }
                 if m.has_video && !is_audio {
-                    let (w, h) = m.size.unwrap_or((tl.width, tl.height));
-                    let key = (w, h, if m.is_still() { None } else { Some(m.rate.unwrap_or(tl.rate)) });
-                    a.push(("format", self.format_ids[&key].clone()));
+                    a.push(("format", self.format_ids[&self.media_format_key(m)].clone()));
                 }
                 if is_audio || audio_of.is_some() {
                     a.push(("audioRole", if m.has_video { "dialogue" } else { "music" }.into()));
@@ -397,26 +802,25 @@ impl<'a> Writer<'a> {
                     self.w.close();
                 }
                 if !is_audio {
-                    self.adjustments(&c.look, None);
+                    self.adjustments(&c.look, None, local_zero);
                 }
-                let vol = if let Some(ac) = audio_of { &ac.look } else { &c.look };
                 if is_audio || audio_of.is_some() {
-                    self.volume(vol);
+                    // Audio keys are in the audio clip's own time; FCP's are the element's.
+                    let (vol, z) = match audio_of {
+                        Some(ac) => (&ac.look, local_zero + (ac.start - c.start)),
+                        None => (&c.look, local_zero),
+                    };
+                    self.volume(vol, z);
                 }
+                self.anchored(anchored, c.start, local_zero);
+                self.markers(markers, local_zero);
+                self.metadata(extras);
+                self.w.close();
             }
             XContent::Title(t) => {
                 local_zero = GENERATOR_START;
                 a.push(("ref", self.title_effect.clone().unwrap()));
-                if let Some(l) = &lane_s {
-                    a.push(("lane", l.clone()));
-                }
-                a.push(("offset", rational(offset)));
-                a.push(("name", c.name.clone()));
-                a.push(("start", rational(local_zero)));
-                a.push(("duration", rational(c.duration)));
-                if !c.enabled {
-                    a.push(("enabled", "0".into()));
-                }
+                common(&mut a, local_zero);
                 let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 self.w.open("title", &refs);
                 self.next_style += 1;
@@ -428,14 +832,13 @@ impl<'a> Writer<'a> {
                 self.w.raw_leaf("text", &[], &inner);
                 self.w.open("text-style-def", &[("id", &sid)]);
                 let st = &t.style;
-                let k = tl.height as f64 / 1080.0;
+                let k = self.frame.1 as f64 / 1080.0;
                 let mut ta: Vec<(&str, String)> = vec![
                     ("font", st.font.clone()),
                     ("fontSize", f6(st.size * k)),
                     ("fontColor", color_attr(st.color)),
                     ("bold", if st.weight >= 600 { "1" } else { "0" }.into()),
                     ("italic", if st.italic { "1" } else { "0" }.into()),
-                    ("alignment", match st.align { Align::Left => "left", Align::Center => "center", Align::Right => "right" }.into()),
                 ];
                 if let Some((col, width)) = st.stroke {
                     ta.push(("strokeColor", color_attr(col)));
@@ -445,57 +848,171 @@ impl<'a> Writer<'a> {
                     ta.push(("shadowColor", color_attr(sh.color)));
                     ta.push(("shadowBlurRadius", f6(sh.blur * k)));
                 }
-                if st.line_height != 1.0 {
-                    ta.push(("lineSpacing", f6((st.line_height - 1.0) * st.size * k)));
-                }
                 if st.tracking != 0.0 {
                     ta.push(("kerning", f6(st.tracking)));
+                }
+                ta.push(("alignment", match st.align { Align::Left => "left", Align::Center => "center", Align::Right => "right" }.into()));
+                if st.line_height != 1.0 {
+                    ta.push(("lineSpacing", f6((st.line_height - 1.0) * st.size * k)));
                 }
                 let refs: Vec<(&str, &str)> = ta.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 self.w.empty("text-style", &refs);
                 self.w.close();
-                self.adjustments(&c.look, Some(t.position));
+                self.adjustments(&c.look, Some(t.position), local_zero);
+                self.anchored(anchored, c.start, local_zero);
+                self.markers(markers, local_zero);
+                self.metadata(extras);
+                self.w.close();
             }
-            _ => unreachable!("written as gaps"),
+            XContent::Solid(_) | XContent::Generator(_) | XContent::Shape(_) | XContent::Adjustment => {
+                local_zero = GENERATOR_START;
+                let uid = match &c.content {
+                    XContent::Solid(_) => SOLID_UID.to_string(),
+                    XContent::Generator(e) => e.kind.clone(),
+                    XContent::Shape(_) => RAZOR_SHAPE_UID.into(),
+                    _ => RAZOR_ADJUSTMENT_UID.into(),
+                };
+                a.push(("ref", self.gen_effects[&uid].clone()));
+                common(&mut a, local_zero);
+                let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                self.w.open("video", &refs);
+                self.generator_params(c);
+                // `video` has no metadata: Razor extras ride in a parameter.
+                if let Some(x) = &extras {
+                    self.w.empty("param", &[("name", "razor"), ("key", MD_CLIP), ("value", x)]);
+                }
+                self.adjustments(&c.look, None, local_zero);
+                self.anchored(anchored, c.start, local_zero);
+                self.markers(markers, local_zero);
+                self.w.close();
+            }
+            XContent::Nested { seq, source_in } => {
+                local_zero = *source_in;
+                a.push(("ref", self.compound_ids[*seq].clone()));
+                common(&mut a, local_zero);
+                if audio_of.is_none() {
+                    a.push(("srcEnable", if video_side && lane.map(|l| l >= 0).unwrap_or(true) { "video" } else { "audio" }.into()));
+                }
+                if let Some(ac) = audio_of.filter(|ac| ac.start != c.start || ac.duration != c.duration) {
+                    a.push(("audioStart", rational(local_zero + (ac.start - c.start))));
+                    a.push(("audioDuration", rational(ac.duration)));
+                }
+                let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                self.w.open("ref-clip", &refs);
+                let audio_only = audio_of.is_none() && lane.map(|l| l < 0).unwrap_or(false);
+                if !audio_only {
+                    self.adjustments(&c.look, None, local_zero);
+                }
+                let vol = audio_of.map(|a| (&a.look, local_zero + (a.start - c.start))).or(audio_only.then_some((&c.look, local_zero)));
+                if let Some((v, z)) = vol {
+                    self.volume(v, z);
+                }
+                self.anchored(anchored, c.start, local_zero);
+                self.markers(markers, local_zero);
+                self.metadata(extras);
+                self.w.close();
+            }
+            XContent::Multicam { mc, source_in, angle, audio_angle } => {
+                local_zero = *source_in;
+                a.push(("ref", self.multicam_ids[*mc].clone()));
+                common(&mut a, local_zero);
+                let audio_only = audio_of.is_none() && lane.map(|l| l < 0).unwrap_or(false);
+                if audio_of.is_none() {
+                    a.push(("srcEnable", if audio_only { "audio" } else { "video" }.into()));
+                }
+                let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                self.w.open("mc-clip", &refs);
+                let vol = audio_of.map(|a| (&a.look, local_zero + (a.start - c.start))).or(audio_only.then_some((&c.look, local_zero)));
+                if let Some((v, z)) = vol {
+                    self.volume(v, z);
+                }
+                let angle_id = |i: u32| format!("razor-mc{}-angle{}", mc + 1, i + 1);
+                let sound = if audio_only { audio_angle.unwrap_or(*angle) } else { audio_of.and_then(|a| if let XContent::Multicam { angle, audio_angle, .. } = a.content { Some(audio_angle.unwrap_or(angle)) } else { None }).unwrap_or(*angle) };
+                if audio_only {
+                    self.w.empty("mc-source", &[("angleID", &angle_id(sound)), ("srcEnable", "audio")]);
+                } else {
+                    let both = audio_of.is_some() && sound == *angle;
+                    self.w.open("mc-source", &[("angleID", &angle_id(*angle)), ("srcEnable", if both { "all" } else { "video" })]);
+                    self.adjustments(&c.look, None, local_zero);
+                    self.w.close();
+                    if audio_of.is_some() && !both {
+                        self.w.empty("mc-source", &[("angleID", &angle_id(sound)), ("srcEnable", "audio")]);
+                    }
+                }
+                self.anchored(anchored, c.start, local_zero);
+                self.markers(markers, local_zero);
+                self.metadata(extras);
+                self.w.close();
+            }
+            XContent::Other(_) => unreachable!("written as gaps"),
         }
-        // Anchored items sit at this clip's local time (spine clips start at their offset).
-        for (l, ac) in anchored {
-            let off = local_zero + (ac.start - c.start);
-            self.clip(ac, None, Some(*l), off, &[], &ac.markers);
-        }
-        self.markers(markers, local_zero);
-        self.w.close();
     }
 
-    fn spine(&mut self) {
-        let tl = self.tl;
-        let v1: Vec<&XClip> = tl.video.first().map(|t| t.clips.iter().collect()).unwrap_or_default();
-        let end = tl.end();
-        // A1 audio that is V1's own (same file, timing and link) rides inside the V1 clip.
-        let mut integrated: HashMap<*const XClip, &XClip> = HashMap::new();
-        let mut consumed: Vec<*const XClip> = Vec::new();
-        if let Some(a1) = tl.audio.first() {
-            for v in &v1 {
-                let XContent::Media { media, source_in, speed, stream: XStream::Video } = &v.content else { continue };
-                if v.link.is_none() {
-                    continue;
+    /// Integrated A1 audio for V1 clips: same file (or nested sequence or multicam), link and
+    /// timing, a split edit allowed on unretimed media.
+    fn integrate(&self, v1: &[&'a XClip], a1: Option<&'a XTrack>) -> HashMap<*const XClip, &'a XClip> {
+        let mut out = HashMap::new();
+        let Some(a1) = a1 else { return out };
+        for v in v1 {
+            if v.link.is_none() {
+                continue;
+            }
+            let found = a1.clips.iter().find(|a| {
+                if a.link != v.link || a.enabled != v.enabled {
+                    return false;
                 }
-                // Same range, or a split edit (J/L cut) on an unretimed clip whose audio lines
-                // up with its picture: FCP holds that as audioStart/audioDuration.
-                if let Some(a) = a1.clips.iter().find(|a| {
-                    let same = a.start == v.start && a.duration == v.duration;
-                    let split_ok = speed.is_normal() && *source_in + (a.start - v.start) >= Time::ZERO;
-                    a.link == v.link
-                        && (same || split_ok)
-                        && a.enabled == v.enabled
-                        && matches!(&a.content, XContent::Media { media: m2, source_in: s2, speed: sp2, stream: XStream::Audio(0) }
-                            if m2 == media && sp2 == speed && (if same { s2 == source_in } else { *s2 == *source_in + (a.start - v.start) }))
-                }) {
-                    integrated.insert(*v as *const XClip, a);
-                    consumed.push(a as *const XClip);
+                let same = a.start == v.start && a.duration == v.duration;
+                match (&v.content, &a.content) {
+                    (XContent::Media { media, source_in, speed, stream: XStream::Video }, XContent::Media { media: m2, source_in: s2, speed: sp2, stream: XStream::Audio(0) }) => {
+                        let split_ok = speed.is_normal() && *source_in + (a.start - v.start) >= Time::ZERO;
+                        m2 == media && sp2 == speed && (same || split_ok) && (if same { s2 == source_in } else { *s2 == *source_in + (a.start - v.start) })
+                    }
+                    (XContent::Nested { seq, source_in }, XContent::Nested { seq: s2, source_in: i2 }) => seq == s2 && (if same { i2 == source_in } else { *i2 == *source_in + (a.start - v.start) && *i2 >= Time::ZERO }),
+                    (XContent::Multicam { .. }, XContent::Multicam { .. }) => same && same_inner(&v.content, &a.content),
+                    _ => false,
+                }
+            });
+            if let Some(a) = found {
+                out.insert(*v as *const XClip, a);
+            }
+        }
+        out
+    }
+
+    fn spine(&mut self, part: &'a Timeline) {
+        let v1: Vec<&'a XClip> = part.video.first().map(|t| t.clips.iter().collect()).unwrap_or_default();
+        let end = part.end().max(part.captions.iter().flat_map(|c| c.cues.iter()).map(|q| q.end).max().unwrap_or(Time::ZERO));
+        let a1 = part.audio.first();
+        let mut integrated = self.integrate(&v1, a1);
+        // V1 transitions: the A1 crossfade under a dissolve rides in it when both sides'
+        // audio is integrated. Any other A1 transition needs its clips connected instead.
+        let v1_tr: Vec<XTransition> = part.video.first().map(|t| t.transitions.clone()).unwrap_or_default();
+        let mut with_audio: Vec<bool> = vec![false; v1_tr.len()];
+        if let Some(a1) = a1 {
+            let consumed_by = |integrated: &HashMap<*const XClip, &XClip>, a: Option<usize>| a.map(|i| integrated.values().find(|x| std::ptr::eq(**x, &a1.clips[i])).is_some());
+            let v_at = |integrated: &HashMap<*const XClip, &XClip>, a: Option<usize>| a.and_then(|i| integrated.iter().find(|(_, x)| std::ptr::eq(**x, &a1.clips[i])).map(|(k, _)| *k));
+            for x in &a1.transitions {
+                let (o, i) = a1.sides(x.at);
+                let y = v1_tr.iter().position(|y| y.at == x.at && y.before == x.before && y.after == x.after);
+                let vo = v1.iter().position(|c| c.end() == x.at).map(|k| v1[k] as *const XClip);
+                let vi = v1.iter().position(|c| c.start == x.at).map(|k| v1[k] as *const XClip);
+                let ok = y.is_some()
+                    && consumed_by(&integrated, o).unwrap_or(true)
+                    && consumed_by(&integrated, i).unwrap_or(true)
+                    && v_at(&integrated, o) == vo.filter(|_| o.is_some())
+                    && v_at(&integrated, i) == vi.filter(|_| i.is_some());
+                if ok {
+                    with_audio[y.unwrap()] = true;
+                } else {
+                    for k in [o, i].into_iter().flatten() {
+                        let p: *const XClip = &a1.clips[k];
+                        integrated.retain(|_, x| !std::ptr::eq(*x, p));
+                    }
                 }
             }
         }
+        let consumed: Vec<*const XClip> = integrated.values().map(|x| *x as *const XClip).collect();
+
         // Spine elements: V1 clips with gaps between and after.
         let mut els: Vec<SpineEl> = Vec::new();
         let mut cursor = Time::ZERO;
@@ -503,13 +1020,13 @@ impl<'a> Writer<'a> {
             if c.start > cursor {
                 els.push(SpineEl { offset: cursor, duration: c.start - cursor, start: GENERATOR_START, el: El::Gap, anchored: vec![], markers: vec![] });
             }
-            let representable = matches!(c.content, XContent::Media { .. } | XContent::Title(_));
-            if !representable {
-                self.warn(format!("{} clips on V1 can't go in FCPXML; written as gaps", c.content.what()));
+            if let XContent::Other(k) = &c.content {
+                self.warn(format!("{k} clips on V1 can't go in FCPXML; written as gaps"));
                 els.push(SpineEl { offset: c.start, duration: c.duration, start: GENERATOR_START, el: El::Gap, anchored: vec![], markers: c.markers.clone() });
             } else {
                 let zero = match &c.content {
-                    XContent::Media { media, .. } => c.source_at(Time::ZERO).unwrap() + tl.media[*media].start_tc,
+                    XContent::Media { media, .. } => c.source_at(Time::ZERO).unwrap() + self.tl.media[*media].start_tc,
+                    XContent::Nested { source_in, .. } | XContent::Multicam { source_in, .. } => *source_in,
                     _ => GENERATOR_START,
                 };
                 els.push(SpineEl { offset: c.start, duration: c.duration, start: zero, el: El::Clip(c, integrated.get(&(*c as *const XClip)).copied()), anchored: vec![], markers: c.markers.clone() });
@@ -520,7 +1037,7 @@ impl<'a> Writer<'a> {
             els.push(SpineEl { offset: cursor, duration: end - cursor, start: GENERATOR_START, el: El::Gap, anchored: vec![], markers: vec![] });
         }
         // Sequence markers go on the element under them (as clip-local times).
-        for m in &tl.markers {
+        for m in &part.markers {
             if let Some(e) = els.iter_mut().find(|e| m.time >= e.offset && m.time < e.offset + e.duration).or(None) {
                 let mut x = m.clone();
                 x.time = m.time - e.offset;
@@ -533,74 +1050,58 @@ impl<'a> Writer<'a> {
                 self.warn("markers on an empty sequence can't be written");
             }
         }
-        // Connected clips.
-        let anchor = |els: &mut Vec<SpineEl<'a>>, lane: i32, c: &'a XClip, warn: &mut Vec<String>| {
-            match els.iter_mut().find(|e| c.start >= e.offset && c.start < e.offset + e.duration) {
-                Some(e) => e.anchored.push((lane, c)),
+        // Connected clips and storylines.
+        let mut anchors: Vec<Anchored<'a>> = Vec::new();
+        for (ti, t) in part.video.iter().enumerate().skip(1) {
+            for a in runs(t, |c| matches!(c.content, XContent::Other(_)), false) {
+                anchors.extend(a.into_iter().map(|x| relane(x, ti as i32)));
+            }
+            if t.clips.iter().any(|c| matches!(c.content, XContent::Other(_))) {
+                self.warn(format!("clips Razor read from other apps on V{} left out of FCPXML", ti + 1));
+            }
+        }
+        for (ti, t) in part.audio.iter().enumerate() {
+            let skip = |c: &XClip| consumed.contains(&(c as *const XClip)) || !matches!(c.content, XContent::Media { .. } | XContent::Nested { .. } | XContent::Multicam { .. });
+            for a in runs(t, skip, true) {
+                anchors.extend(a.into_iter().map(|x| relane(x, -(ti as i32 + 1))));
+            }
+        }
+        let nv = part.video.len().max(1) as i32;
+        for (ci, ct) in part.captions.iter().enumerate() {
+            for q in &ct.cues {
+                anchors.push(Anchored::Caption(nv + ci as i32, ci, q));
+            }
+        }
+        for a in anchors {
+            let s = a.start();
+            match els.iter_mut().find(|e| s >= e.offset && s < e.offset + e.duration).or(None) {
+                Some(e) => e.anchored.push(a),
                 None => match els.last_mut() {
-                    Some(e) => e.anchored.push((lane, c)),
-                    None => warn.push("a connected clip had nothing to attach to".into()),
+                    Some(e) => e.anchored.push(a),
+                    None => self.warn("a connected clip had nothing to attach to"),
                 },
             }
-        };
-        let mut w = Vec::new();
-        for (ti, t) in tl.video.iter().enumerate().skip(1) {
-            for c in &t.clips {
-                if matches!(c.content, XContent::Media { .. } | XContent::Title(_)) {
-                    anchor(&mut els, ti as i32, c, &mut w);
-                } else {
-                    w.push(format!("color mattes and other generated clips on V{} left out of FCPXML", ti + 1));
-                }
-            }
-            if !t.transitions.is_empty() {
-                w.push(format!("transitions on V{} left out (FCPXML connected clips can't hold them)", ti + 1));
-            }
         }
-        for (ti, t) in tl.audio.iter().enumerate() {
-            for c in &t.clips {
-                if consumed.contains(&(c as *const XClip)) {
-                    continue;
-                }
-                if matches!(c.content, XContent::Media { .. }) {
-                    anchor(&mut els, -(ti as i32 + 1), c, &mut w);
-                }
-            }
-            for x in &t.transitions {
-                let on_v1 = ti == 0 && tl.video.first().map(|v| v.transitions.iter().any(|y| y.at == x.at)).unwrap_or(false);
-                if !on_v1 {
-                    w.push(format!("audio transitions on A{} left out (FCPXML only has transitions in the main storyline)", ti + 1));
-                } else {
-                    w.push("A1 crossfades under V1 dissolves are left to the dissolve".into());
-                }
-            }
-        }
-        for s in w {
-            self.warn(s);
-        }
-        if tl.video.iter().chain(tl.audio.iter()).any(|t| !t.enabled) {
+        if part.video.iter().chain(part.audio.iter()).any(|t| !t.enabled) {
             self.warn("hidden and muted tracks are exported as normal (FCPXML has no track switches)");
         }
 
-        let transitions: Vec<XTransition> = tl.video.first().map(|t| t.transitions.clone()).unwrap_or_default();
-        if transitions.iter().any(|x| x.kind != "razor.transition.cross_dissolve") {
-            self.warn("V1 transitions are written as Cross Dissolve");
-        }
         self.w.open("spine", &[]);
         let mut ti = 0;
         for e in &els {
-            while ti < transitions.len() && transitions[ti].at <= e.offset {
-                self.transition(&transitions[ti]);
+            while ti < v1_tr.len() && v1_tr[ti].at <= e.offset {
+                self.transition(&v1_tr[ti], Time::ZERO, true, with_audio[ti]);
                 ti += 1;
             }
             match &e.el {
                 El::Gap => {
                     let (o, d, s) = (rational(e.offset), rational(e.duration), rational(e.start));
                     self.w.open("gap", &[("name", "Gap"), ("offset", &o), ("start", &s), ("duration", &d)]);
-                    for (l, ac) in &e.anchored {
-                        let off = e.start + (ac.start - e.offset);
-                        self.clip(ac, None, Some(*l), off, &[], &ac.markers);
-                    }
+                    let anchored = e.anchored.clone();
+                    self.anchored(&anchored, e.offset, e.start);
                     self.markers(&e.markers, e.start);
+                    let colors = e.markers.iter().any(|m| m.color != Label::None).then(|| serde_json::json!({ "marker_colors": e.markers.iter().map(|m| label_str(m.color)).collect::<Vec<_>>() }).to_string());
+                    self.metadata(colors);
                     self.w.close();
                 }
                 El::Clip(c, audio) => {
@@ -609,40 +1110,93 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        while ti < transitions.len() {
-            self.transition(&transitions[ti]);
+        while ti < v1_tr.len() {
+            self.transition(&v1_tr[ti], Time::ZERO, true, with_audio[ti]);
             ti += 1;
         }
         self.w.close();
     }
 
-    fn transition(&mut self, x: &XTransition) {
-        let (o, d) = (rational(x.at - x.before), rational(x.duration()));
-        self.w.open("transition", &[("name", "Cross Dissolve"), ("offset", &o), ("duration", &d)]);
-        if let Some(id) = self.dissolve_effect.clone() {
-            self.w.empty("filter-video", &[("ref", &id), ("name", "Cross Dissolve")]);
+    fn transition(&mut self, x: &XTransition, base: Time, video: bool, audio: bool) {
+        let (o, d) = (rational(x.at - x.before - base), rational(x.duration()));
+        let name = registry::get(&x.kind).filter(|_| video).map(|d| d.name).unwrap_or(if video { "Cross Dissolve" } else { "Audio Crossfade" });
+        self.w.open("transition", &[("name", name), ("offset", &o), ("duration", &d)]);
+        if video {
+            if let Some(id) = self.dissolve_effect.clone() {
+                self.w.empty("filter-video", &[("ref", &id), ("name", "Cross Dissolve")]);
+            }
+        }
+        if audio {
+            if let Some(id) = self.xfade_effect.clone() {
+                self.w.empty("filter-audio", &[("ref", &id), ("name", "Audio Crossfade")]);
+            }
         }
         self.w.close();
     }
 }
 
+fn relane(a: Anchored<'_>, lane: i32) -> Anchored<'_> {
+    match a {
+        Anchored::Clip(_, c) => Anchored::Clip(lane, c),
+        Anchored::Story(_, c, x, au) => Anchored::Story(lane, c, x, au),
+        other => other,
+    }
+}
+
+/// Clips of a connected track grouped for FCP: touching clips joined by a transition (and
+/// head or tail fades) become one storyline, the rest single connected clips.
+fn runs<'b>(t: &'b XTrack, skip: impl Fn(&XClip) -> bool, audio: bool) -> Vec<Vec<Anchored<'b>>> {
+    let clips: Vec<&XClip> = t.clips.iter().filter(|c| !skip(c)).collect();
+    let tr_at = |at: Time| t.transitions.iter().find(|x| x.at == at);
+    let mut groups: Vec<Vec<&XClip>> = Vec::new();
+    for c in clips {
+        match groups.last_mut() {
+            Some(g) if g.last().unwrap().end() == c.start && tr_at(c.start).is_some() => g.push(c),
+            _ => groups.push(vec![c]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|g| {
+            let xs: Vec<XTransition> = t.transitions.iter().filter(|x| g.iter().any(|c| c.start == x.at || c.end() == x.at)).cloned().collect();
+            if xs.is_empty() {
+                g.into_iter().map(|c| Anchored::Clip(0, c)).collect()
+            } else {
+                vec![Anchored::Story(0, g, xs, audio)]
+            }
+        })
+        .collect()
+}
+
+/// FCP caption role: `iTT?captionFormat=ITT.<language>`.
+fn caption_role(c: &CaptionTrack, _i: usize) -> String {
+    let lang = if c.language.trim().is_empty() { "en" } else { c.language.trim() };
+    format!("iTT?captionFormat=ITT.{lang}")
+}
+
 /// Write a timeline as FCPXML.
 pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
-    let mut warnings = lossy_warnings(tl, Caps::default());
+    let mut warnings = lossy_warnings(tl, Caps { keys: true, effects: true, captions: true });
     let mut t = tl.clone();
     t.sort();
-    t.flatten_multicam(&mut warnings);
-    t.flatten_nested(&mut warnings);
     t.center_transitions();
     let mut wr = Writer {
         tl: &t,
+        frame: (t.width, t.height),
+        rate: t.rate,
+        captions: &[],
         w: XmlWriter::new(),
         asset_ids: Vec::new(),
         format_ids: HashMap::new(),
         title_effect: None,
         dissolve_effect: None,
+        xfade_effect: None,
+        gen_effects: HashMap::new(),
+        compound_ids: Vec::new(),
+        multicam_ids: Vec::new(),
         next_style: 0,
-        warnings,
+        next_id: 0,
+        warnings: Vec::new(),
     };
     wr.w.declaration(Some("fcpxml"));
     wr.w.open("fcpxml", &[("version", &opts.version)]);
@@ -650,26 +1204,8 @@ pub fn write(tl: &Timeline, opts: &FcpxmlOptions) -> Exported {
     wr.w.open("library", &[]);
     wr.w.open("event", &[("name", &opts.event_name)]);
     wr.w.open("project", &[("name", &t.name)]);
-    let fid = wr.format_ids[&(t.width, t.height, Some(t.rate))].clone();
-    let dur = rational(t.end());
-    let tcf = if can_drop(t.rate) { "DF" } else { "NDF" };
-    let layout = match t.channels {
-        1 => "mono",
-        2 => "stereo",
-        _ => "surround",
-    };
-    let ar = match t.sample_rate {
-        32000 => "32k",
-        44100 => "44.1k",
-        88200 => "88.2k",
-        96000 => "96k",
-        176400 => "176.4k",
-        192000 => "192k",
-        _ => "48k",
-    };
-    wr.w.open("sequence", &[("format", &fid), ("duration", &dur), ("tcStart", "0s"), ("tcFormat", tcf), ("audioLayout", layout), ("audioRate", ar)]);
-    wr.spine();
-    let warnings = wr.warnings;
+    wr.sequence(&t);
+    warnings.extend(wr.warnings.drain(..));
     let text = wr.w.finish();
     Exported { text, warnings }
 }
@@ -698,13 +1234,20 @@ struct Asset {
 }
 
 struct Reader<'a> {
+    project: &'a Project,
+    /// Captions found so far: (role, lane, start, end, text).
+    cues: Vec<(String, i32, Time, Time, String)>,
+    /// Compound / multicam index per `media` resource id.
+    compound_of: HashMap<String, usize>,
+    multicam_of: HashMap<String, (usize, Vec<String>)>,
     tl: Timeline,
     res: HashMap<String, &'a Element>,
     assets: HashMap<String, Asset>,
     styles: HashMap<String, &'a Element>,
     warnings: Vec<String>,
     next_link: u32,
-    pending_tr: Vec<(i32, bool, XTransition)>,
+    /// Storyline transitions: lane, (has video, has audio), transition.
+    pending_tr: Vec<(i32, (bool, bool), XTransition)>,
     inherit_name: Option<String>,
     opts: &'a ImportOptions<'a>,
 }
@@ -807,12 +1350,25 @@ impl<'a> Reader<'a> {
         self.assets.get(id)
     }
 
-    fn look(&self, e: &Element) -> XLook {
+    /// Keyframes of a `param` inside an adjustment: (clip-local time, value text, easing).
+    fn param_keys<'e>(adj: &'e Element, name: &str, local_zero: Time) -> Vec<(Time, &'e str, Interp)> {
+        let Some(p) = adj.children_named("param").find(|p| p.attr("name") == Some(name)) else { return Vec::new() };
+        let Some(ka) = p.child("keyframeAnimation") else { return Vec::new() };
+        let mut v: Vec<(Time, &str, Interp)> = ka.children_named("keyframe").filter_map(|k| Some((t_attr(k, "time")? - local_zero, k.attr("value")?, interp_from(k.attr("interp"))))).collect();
+        v.sort_by_key(|k| k.0);
+        v
+    }
+
+    /// Look of an element. `title_off` is a title's own text position in FCP units, taken out
+    /// of its transform.
+    fn look(&self, e: &Element, local_zero: Time, title_off: [f64; 2]) -> XLook {
         let (w, h) = (self.tl.width, self.tl.height);
         let mut l = XLook::default();
+        let pos = |p: [f64; 2]| from_fcp_pos([p[0] - title_off[0], p[1] - title_off[1]], w, h);
+        let db = |a: &str| a.trim_end_matches("dB").trim().parse::<f64>().ok();
         if let Some(t) = e.child("adjust-transform").filter(|t| t.attr("enabled") != Some("0")) {
-            if let Some(p) = t.attr("position").and_then(pair).filter(|p| *p != [0.0, 0.0]) {
-                l.position = Some(from_fcp_pos(p, w, h));
+            if let Some(p) = t.attr("position").and_then(pair).map(pos).filter(|p| *p != [0.5, 0.5]) {
+                l.position = Some(p);
             }
             if let Some(s) = t.attr("scale").and_then(pair).filter(|s| *s != [1.0, 1.0]) {
                 l.scale = Some([s[0] * 100.0, s[1] * 100.0]);
@@ -820,16 +1376,37 @@ impl<'a> Reader<'a> {
             if let Some(r) = t.attr("rotation").and_then(|r| r.parse::<f64>().ok()).filter(|r| *r != 0.0) {
                 l.rotation = Some(-r);
             }
+            l.keys.position = Self::param_keys(t, "position", local_zero).into_iter().filter_map(|(t, v, i)| Some(XKey { t, v: pos(pair(v)?), interp: i })).collect();
+            l.keys.scale = Self::param_keys(t, "scale", local_zero).into_iter().filter_map(|(t, v, i)| pair(v).map(|s| XKey { t, v: [s[0] * 100.0, s[1] * 100.0], interp: i })).collect();
+            l.keys.rotation = Self::param_keys(t, "rotation", local_zero).into_iter().filter_map(|(t, v, i)| v.trim().parse::<f64>().ok().map(|r| XKey { t, v: 0.0 - r + 0.0, interp: i })).collect();
         }
         if let Some(b) = e.child("adjust-blend") {
             if let Some(a) = b.attr("amount").and_then(|v| v.parse::<f64>().ok()).filter(|a| *a != 1.0) {
                 l.opacity = Some(a * 100.0);
             }
+            l.keys.opacity = Self::param_keys(b, "amount", local_zero).into_iter().filter_map(|(t, v, i)| v.trim().parse::<f64>().ok().map(|a| XKey { t, v: a * 100.0, interp: i })).collect();
         }
         if let Some(v) = e.child("adjust-volume") {
-            if let Some(db) = v.attr("amount").map(|a| a.trim_end_matches("dB").trim()).and_then(|a| a.parse::<f64>().ok()).filter(|d| *d != 0.0) {
-                l.volume_db = Some(db);
+            if let Some(d) = v.attr("amount").and_then(db).filter(|d| *d != 0.0) {
+                l.volume_db = Some(d);
             }
+            l.keys.volume_db = Self::param_keys(v, "amount", local_zero).into_iter().filter_map(|(t, v, i)| db(v).map(|d| XKey { t, v: d, interp: i })).collect();
+        }
+        // Animated properties: the static value is the first key's.
+        if let Some(k) = l.keys.position.first() {
+            l.position = Some(k.v);
+        }
+        if let Some(k) = l.keys.scale.first() {
+            l.scale = Some(k.v);
+        }
+        if let Some(k) = l.keys.rotation.first() {
+            l.rotation = Some(k.v);
+        }
+        if let Some(k) = l.keys.opacity.first() {
+            l.opacity = Some(k.v);
+        }
+        if let Some(k) = l.keys.volume_db.first() {
+            l.volume_db = Some(k.v);
         }
         if let Some(c) = e.child("adjust-crop").filter(|c| c.attr("enabled") != Some("0")) {
             let rect = match c.attr("mode") {
@@ -853,6 +1430,52 @@ impl<'a> Reader<'a> {
             }
         }
         l
+    }
+
+    /// Razor extras written on an element (`md` in its metadata, or a `razor` param).
+    fn extras(e: &Element) -> serde_json::Value {
+        let v = e
+            .child("metadata")
+            .and_then(|m| m.children_named("md").find(|d| d.attr("key") == Some(MD_CLIP)))
+            .and_then(|d| d.attr("value"))
+            .or_else(|| e.children_named("param").find(|p| p.attr("key") == Some(MD_CLIP)).and_then(|p| p.attr("value")));
+        v.and_then(|v| serde_json::from_str(v).ok()).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Apply extras to a clip: label, effects FCP can't hold, exact easing. `audio` picks the
+    /// audio side's entries.
+    fn apply_extras(&self, c: &mut XClip, x: &serde_json::Value, audio: bool, video: bool) {
+        if x.is_null() {
+            return;
+        }
+        let k = |n: &str| if audio { format!("audio_{n}") } else { n.to_string() };
+        if let Some(l) = x.get(k("label")).and_then(|v| serde_json::from_value::<Label>(v.clone()).ok()) {
+            c.label = l;
+        }
+        if let Some(i) = x.get(k("interp")) {
+            let get = |n: &str| i.get(n).and_then(|v| serde_json::from_value::<Vec<Interp>>(v.clone()).ok()).unwrap_or_default();
+            fn put<T>(keys: &mut [XKey<T>], v: Vec<Interp>) {
+                if keys.len() == v.len() {
+                    for (k, i) in keys.iter_mut().zip(v) {
+                        k.interp = i;
+                    }
+                }
+            }
+            let ks = &mut c.look.keys;
+            put(&mut ks.opacity, get("opacity"));
+            put(&mut ks.position, get("position"));
+            put(&mut ks.scale, get("scale"));
+            put(&mut ks.rotation, get("rotation"));
+            put(&mut ks.volume_db, get("volume_db"));
+        }
+        if let Some(fx) = x.get(k("effects")).and_then(|v| serde_json::from_value::<Vec<EffectInstance>>(v.clone()).ok()) {
+            if !fx.is_empty() {
+                let mut effects = self.project.intrinsic_effects(video, !video);
+                crate::model::apply_look(&mut effects, &c.look);
+                effects.extend(fx);
+                c.effects = effects;
+            }
+        }
     }
 
     fn markers(&self, e: &Element, local_zero: Time) -> Vec<XMarker> {
@@ -941,6 +1564,201 @@ impl<'a> Reader<'a> {
         Title { text, style, position: pos, max_width: 1.0, anim_in: TextAnim::None, anim_out: TextAnim::None, anim_duration: Time::from_millis(400) }
     }
 
+    /// Generator `video` element: FCP's Custom solid, or Razor's own generators, shapes and
+    /// adjustment layers.
+    fn generator(&mut self, fx: &Element, e: &Element) -> Option<XContent> {
+        let uid = fx.attr("uid").unwrap_or("");
+        let param = |n: &str| e.children_named("param").find(|p| p.attr("name") == Some(n) || p.attr("key") == Some(n)).and_then(|p| p.attr("value"));
+        if uid.contains("Solids.localized/Custom.localized") || uid == SOLID_UID {
+            let mut c = param("Color").and_then(parse_color).unwrap_or(Rgba::BLACK);
+            if let Some(a) = param("razor/alpha").and_then(|v| v.parse::<f32>().ok()) {
+                c.a = a;
+            }
+            return Some(XContent::Solid(c));
+        }
+        if uid == RAZOR_SHAPE_UID {
+            return param("razor/shape").and_then(|v| serde_json::from_str(v).ok()).map(XContent::Shape);
+        }
+        if uid == RAZOR_ADJUSTMENT_UID {
+            return Some(XContent::Adjustment);
+        }
+        if let Some(mut g) = self.project.new_effect(uid).filter(|g| registry::get(&g.kind).map(|d| d.kind == registry::EffectKind::Generator).unwrap_or(false)) {
+            for (n, p) in g.params.iter_mut() {
+                if let Some(v) = param(&format!("razor/{n}")).and_then(|v| serde_json::from_str::<Param>(v).ok()) {
+                    *p = v;
+                }
+            }
+            return Some(XContent::Generator(g));
+        }
+        let n = fx.attr("name").unwrap_or(uid);
+        self.warn(format!("generator \"{n}\" has no Razor match; left out"));
+        None
+    }
+
+    /// Read a compound clip's sequence once into `tl.compounds`.
+    fn compound(&mut self, rid: &str) -> Option<usize> {
+        if let Some(i) = self.compound_of.get(rid) {
+            return Some(*i);
+        }
+        let media = self.res.get(rid).copied()?;
+        let sq = media.child("sequence")?;
+        let fmt = sq.attr("format").and_then(|f| self.res.get(f).copied());
+        let named = fmt.and_then(|f| f.attr("name")).and_then(parse_format_name);
+        let rate = fmt.and_then(|f| f.attr("frameDuration")).and_then(rate_from_frame_duration).or(named.and_then(|n| n.2)).unwrap_or(self.tl.rate);
+        let w = fmt.and_then(|f| f.attr("width")).and_then(|v| v.parse().ok()).or(named.map(|n| n.0)).unwrap_or(self.tl.width);
+        let h = fmt.and_then(|f| f.attr("height")).and_then(|v| v.parse().ok()).or(named.map(|n| n.1)).unwrap_or(self.tl.height);
+        let mut part = Timeline::new(media.attr("name").unwrap_or("Compound Clip"), w, h, rate);
+        part.video.push(XTrack::new("V1"));
+        part.audio.push(XTrack::new("A1"));
+        // Read it with the compound in place of the current timeline (media stay shared).
+        self.swap_part(&mut part);
+        let saved_tr = std::mem::take(&mut self.pending_tr);
+        let saved_cues = std::mem::take(&mut self.cues);
+        let tc = t_attr(sq, "tcStart").unwrap_or(Time::ZERO);
+        if let Some(sp) = sq.child("spine") {
+            self.spine(sp, Time::ZERO, 0, None, true, true, true);
+        }
+        self.finish_part(tc, seq_meta(sq));
+        self.pending_tr = saved_tr;
+        self.cues = saved_cues;
+        self.swap_part(&mut part);
+        self.tl.compounds.push(part);
+        let i = self.tl.compounds.len() - 1;
+        self.compound_of.insert(rid.to_string(), i);
+        Some(i)
+    }
+
+    /// Swap the tracks, markers and captions being read with `part`'s.
+    fn swap_part(&mut self, part: &mut Timeline) {
+        std::mem::swap(&mut self.tl.name, &mut part.name);
+        std::mem::swap(&mut self.tl.width, &mut part.width);
+        std::mem::swap(&mut self.tl.height, &mut part.height);
+        std::mem::swap(&mut self.tl.rate, &mut part.rate);
+        std::mem::swap(&mut self.tl.video, &mut part.video);
+        std::mem::swap(&mut self.tl.audio, &mut part.audio);
+        std::mem::swap(&mut self.tl.markers, &mut part.markers);
+        std::mem::swap(&mut self.tl.captions, &mut part.captions);
+    }
+
+    /// After a storyline is read: transitions onto their tracks, captions into tracks,
+    /// overlaps spread, links restored.
+    fn finish_part(&mut self, tc: Time, meta: serde_json::Value) {
+        if tc != Time::ZERO {
+            shift_all(&mut self.tl, -tc);
+            for x in &mut self.pending_tr {
+                x.2.at -= tc;
+            }
+            for q in &mut self.cues {
+                q.2 -= tc;
+                q.3 -= tc;
+            }
+        }
+        let tl = &mut self.tl;
+        // Storyline transitions: video on the lane's track and the audio crossfade on its audio
+        // track when the transition carries one. Audio storylines (negative lanes) only fade
+        // sound.
+        for (lane, (has_video, has_audio), x) in std::mem::take(&mut self.pending_tr) {
+            if lane >= 0 && has_video {
+                if let Some(t) = tl.video.get_mut(lane as usize) {
+                    let (o, i) = t.sides(x.at);
+                    if o.is_some() || i.is_some() {
+                        t.transitions.push(x.clone());
+                    }
+                }
+            }
+            if has_audio || lane < 0 {
+                let ai = if lane >= 0 { lane as usize } else { (-lane - 1) as usize };
+                if let Some(t) = tl.audio.get_mut(ai) {
+                    let (o, i) = t.sides(x.at);
+                    if o.is_some() || i.is_some() {
+                        t.transitions.push(XTransition { kind: "razor.transition.audio_crossfade".into(), ..x });
+                    }
+                }
+            }
+        }
+        // Captions: one track per role and lane, settings from Razor's metadata when there.
+        let mut groups: Vec<((String, i32), Vec<(Time, Time, String)>)> = Vec::new();
+        for (role, lane, a, b, text) in std::mem::take(&mut self.cues) {
+            match groups.iter_mut().find(|g| g.0 == (role.clone(), lane)) {
+                Some(g) => g.1.push((a, b, text)),
+                None => groups.push(((role, lane), vec![(a, b, text)])),
+            }
+        }
+        groups.sort_by_key(|g| g.0 .1);
+        let saved: Vec<serde_json::Value> = meta.get("captions").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        for (gi, ((role, _), mut cues)) in groups.into_iter().enumerate() {
+            cues.sort_by_key(|c| c.0);
+            let lang = role.rsplit_once('.').map(|(_, l)| l.to_string()).unwrap_or_else(|| "en".into());
+            let list: Vec<Cue> = cues.into_iter().map(|(a, b, text)| Cue { id: CueId(0), start: a, end: b, text, words: Vec::new() }).collect();
+            let mut ct = crate::captions::caption_track(self.project, &format!("Captions ({lang})"), &lang, list);
+            if let Some(m) = saved.get(gi).filter(|m| m.get("role").and_then(|r| r.as_str()) == Some(role.as_str())) {
+                if let Some(n) = m.get("name").and_then(|v| v.as_str()) {
+                    ct.name = n.to_string();
+                }
+                if let Some(v) = m.get("style").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+                    ct.style = v;
+                }
+                if let Some(v) = m.get("look").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+                    ct.look = v;
+                }
+                if let Some(v) = m.get("highlight").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+                    ct.highlight = v;
+                }
+                if let Some(v) = m.get("position").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+                    ct.position = v;
+                }
+                ct.burn_in = m.get("burn_in").and_then(|v| v.as_bool()).unwrap_or(ct.burn_in);
+                ct.enabled = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(ct.enabled);
+                if let Some(words) = m.get("words").and_then(|v| serde_json::from_value::<Vec<Vec<Word>>>(v.clone()).ok()) {
+                    if words.len() == ct.cues.len() {
+                        for (q, w) in ct.cues.iter_mut().zip(words) {
+                            q.words = w;
+                        }
+                    }
+                }
+            }
+            tl.captions.push(ct);
+        }
+        spread_overlaps(tl);
+        tl.sort();
+        tl.auto_link();
+    }
+
+    /// Read a multicam once: its index, angle ids in order, and its tcStart.
+    fn multicam(&mut self, rid: &str) -> Option<(usize, Vec<String>, Time)> {
+        let media = self.res.get(rid).copied()?;
+        let mc = media.child("multicam")?;
+        let tc = t_attr(mc, "tcStart").unwrap_or(Time::ZERO);
+        if let Some((i, ids)) = self.multicam_of.get(rid) {
+            return Some((*i, ids.clone(), tc));
+        }
+        let mut angles = Vec::new();
+        let mut ids = Vec::new();
+        for a in mc.children_named("mc-angle") {
+            // The angle's file: its first clip. Angle source time = multicam time + offset.
+            let Some(c) = a.elements().find(|c| matches!(c.name.as_str(), "asset-clip" | "video" | "audio" | "clip")) else { continue };
+            let c = if c.name == "clip" { c.elements().find(|x| matches!(x.name.as_str(), "video" | "audio" | "asset-clip")).unwrap_or(c) } else { c };
+            let Some(asset) = c.attr("ref").map(str::to_string) else { continue };
+            let Some(info) = self.asset(&asset) else { continue };
+            let (media_i, astart) = (info.media, info.start);
+            let off = t_attr(c, "offset").unwrap_or(Time::ZERO) - tc;
+            let start = t_attr(c, "start").unwrap_or(astart);
+            if a.elements().filter(|x| x.name != "gap").count() > 1 {
+                self.warn("multicam angles with more than one clip use their first clip");
+            }
+            ids.push(a.attr("angleID").unwrap_or("").to_string());
+            angles.push(XAngle { name: a.attr("name").unwrap_or("").to_string(), media: media_i, offset: (start - astart) - off });
+        }
+        if angles.is_empty() {
+            return None;
+        }
+        let duration = t_attr(mc, "duration").unwrap_or(Time::ZERO);
+        self.tl.multicams.push(XMulticam { name: media.attr("name").unwrap_or("Multicam").to_string(), angles, duration });
+        let i = self.tl.multicams.len() - 1;
+        self.multicam_of.insert(rid.to_string(), (i, ids.clone()));
+        Some((i, ids, tc))
+    }
+
     fn push(&mut self, video: bool, lane: i32, c: XClip) {
         let list = if video { &mut self.tl.video } else { &mut self.tl.audio };
         let idx = if video { lane.max(0) as usize } else if lane >= 0 { lane as usize } else { (-lane - 1) as usize };
@@ -965,8 +1783,16 @@ impl<'a> Reader<'a> {
             "asset-clip" | "video" | "audio" => {
                 let Some(r) = e.attr("ref") else { return duration.unwrap_or(Time::ZERO) };
                 let r = r.to_string();
-                if self.res.get(&r).map(|x| x.name == "effect").unwrap_or(false) {
-                    self.warn("generators (video elements pointing at effects) aren't imported");
+                if let Some(fx) = self.res.get(&r).copied().filter(|x| x.name == "effect") {
+                    let dur = duration.unwrap_or(Time::ZERO);
+                    if let Some(content) = self.generator(fx, e) {
+                        let mut c = XClip::new(name.clone(), seq_start, dur, content);
+                        c.enabled = en;
+                        c.look = self.look(e, local_start, [0.0, 0.0]);
+                        c.look.volume_db = None;
+                        c.look.keys.volume_db.clear();
+                        made.push((true, c));
+                    }
                 } else if let Some(a) = self.asset(&r) {
                     let (media, astart, hv, ha, adur) = (a.media, a.start, a.has_video, a.has_audio, a.duration);
                     let dur = duration.or(adur.map(|d| d - (local_start - astart))).unwrap_or(Time::ZERO);
@@ -1002,7 +1828,7 @@ impl<'a> Reader<'a> {
                             }
                         }
                     };
-                    let look = self.look(e);
+                    let look = self.look(e, local_start, [0.0, 0.0]);
                     let link = (want_v && want_a).then(|| {
                         self.next_link += 1;
                         self.next_link
@@ -1022,18 +1848,21 @@ impl<'a> Reader<'a> {
                     if want_v {
                         let mut v = base.clone();
                         v.look.volume_db = None;
+                        v.look.keys.volume_db.clear();
                         made.push((true, v));
                     }
                     if want_a {
                         let mut a = base.clone();
                         a.content = XContent::Media { media, source_in, speed: speed.clone(), stream: XStream::Audio(0) };
-                        a.look = XLook { volume_db: base.look.volume_db, ..XLook::default() };
+                        a.look = XLook { volume_db: base.look.volume_db, keys: XKeys { volume_db: base.look.keys.volume_db.clone(), ..XKeys::default() }, ..XLook::default() };
                         // J and L cuts: the audio runs over its own range of local time (and
                         // stays linked to the video, like a split edit in Razor).
                         if let (Some(a_start), Some(a_dur)) = (t_attr(e, "audioStart"), t_attr(e, "audioDuration")) {
                             if speed.is_normal() && a_dur > Time::ZERO {
                                 a.start = shift + a_start;
                                 a.duration = a_dur;
+                                // Keys are in the element's time; the audio clip starts at audioStart.
+                                a.look.keys.shift(a_start - local_start);
                                 a.content = XContent::Media { media, source_in: a_start - astart, speed, stream: XStream::Audio(0) };
                             } else {
                                 self.warn("split edits on retimed clips use the video's range for audio");
@@ -1045,10 +1874,24 @@ impl<'a> Reader<'a> {
             }
             "title" => {
                 let dur = duration.unwrap_or(Time::ZERO);
-                let t = self.title(e);
-                let mut look = self.look(e);
-                look.position = None;
-                made.push((true, XClip { name: name.clone(), start: seq_start, duration: dur, content: XContent::Title(t), enabled: en, link: None, markers: Vec::new(), look, label: Label::None, effects: Vec::new() }));
+                let mut t = self.title(e);
+                if let Some(rt) = Self::extras(e).get("title").and_then(|v| serde_json::from_value::<Title>(v.clone()).ok()) {
+                    // Razor's own title, unless the text was changed in FCP.
+                    let shown = if rt.style.uppercase { rt.text.to_uppercase() } else { rt.text.clone() };
+                    if shown == t.text {
+                        t = rt;
+                    }
+                }
+                let ref_uid = e.attr("ref").and_then(|r| self.res.get(r)).and_then(|x| x.attr("uid")).unwrap_or("");
+                if !ref_uid.ends_with("Basic Title.moti") {
+                    let n = e.attr("ref").and_then(|r| self.res.get(r)).and_then(|x| x.attr("name")).unwrap_or("custom");
+                    self.warn(format!("\"{n}\" titles imported as plain Razor titles with their text and style"));
+                }
+                let look = self.look(e, local_start, to_fcp_pos(t.position, self.tl.width, self.tl.height));
+                let mut c = XClip::new(name.clone(), seq_start, dur, XContent::Title(t));
+                c.enabled = en;
+                c.look = look;
+                made.push((true, c));
             }
             "gap" => {}
             "clip" | "sync-clip" => {
@@ -1078,21 +1921,100 @@ impl<'a> Reader<'a> {
             }
             "ref-clip" => {
                 let dur = duration.unwrap_or(Time::ZERO);
-                let w = TimeRange::at(seq_start, dur);
-                let w = window.and_then(|x| x.intersect(w)).unwrap_or(w);
-                let media = e.attr("ref").and_then(|r| self.res.get(r).copied());
-                match media.and_then(|m| m.child("sequence")) {
-                    Some(sq) => {
-                        self.warn("compound clips are flattened into the sequence");
-                        // The ref-clip's local time is the compound's own sequence time.
-                        if let Some(sp) = sq.child("spine") {
-                            self.spine(sp, shift, lane, Some(w), false, en, true);
+                let rid = e.attr("ref").unwrap_or("").to_string();
+                match self.compound(&rid) {
+                    Some(seq) => {
+                        let comp = &self.tl.compounds[seq];
+                        let (has_v, has_a) = (comp.video.iter().any(|t| !t.clips.is_empty()), comp.audio.iter().any(|t| !t.clips.is_empty()));
+                        let tc = self.res.get(&rid).and_then(|m| m.child("sequence")).and_then(|s| t_attr(s, "tcStart")).unwrap_or(Time::ZERO);
+                        let src = e.attr("srcEnable").unwrap_or("all");
+                        let want_v = has_v && src != "audio" && lane >= 0;
+                        let want_a = (has_a || !has_v) && src != "video" && (lane <= 0 || !want_v);
+                        if TimeMap::from(e).is_some() {
+                            self.warn("speed changes on compound clips aren't imported");
+                        }
+                        let look = self.look(e, local_start, [0.0, 0.0]);
+                        let link = (want_v && want_a).then(|| {
+                            self.next_link += 1;
+                            self.next_link
+                        });
+                        let mut base = XClip::new(name.clone(), seq_start, dur, XContent::Nested { seq, source_in: local_start - tc });
+                        base.enabled = en;
+                        base.link = link;
+                        if want_v {
+                            let mut v = base.clone();
+                            v.look = XLook { volume_db: None, keys: XKeys { volume_db: vec![], ..look.keys.clone() }, ..look.clone() };
+                            made.push((true, v));
+                        }
+                        if want_a {
+                            let mut a = base.clone();
+                            a.look = XLook { volume_db: look.volume_db, keys: XKeys { volume_db: look.keys.volume_db.clone(), ..XKeys::default() }, ..XLook::default() };
+                            if let (Some(a_start), Some(a_dur)) = (t_attr(e, "audioStart"), t_attr(e, "audioDuration")) {
+                                a.start = shift + a_start;
+                                a.duration = a_dur;
+                                a.content = XContent::Nested { seq, source_in: a_start - tc };
+                                a.look.keys.shift(a_start - local_start);
+                            }
+                            made.push((false, a));
                         }
                     }
-                    None => self.warn("multicam and other referenced media aren't imported"),
+                    None => self.warn("referenced media that isn't a compound clip was left out"),
                 }
             }
-            "mc-clip" => self.warn("multicam clips aren't imported (left as gaps)"),
+            "mc-clip" => {
+                let dur = duration.unwrap_or(Time::ZERO);
+                let rid = e.attr("ref").unwrap_or("").to_string();
+                match self.multicam(&rid) {
+                    Some((mc, angle_ids, tc)) => {
+                        let find = |id: &str| angle_ids.iter().position(|a| a == id).map(|i| i as u32);
+                        let mut vid = None;
+                        let mut aud = None;
+                        let mut vsrc = None;
+                        for s in e.children_named("mc-source") {
+                            let Some(i) = s.attr("angleID").and_then(find) else { continue };
+                            match s.attr("srcEnable").unwrap_or("all") {
+                                "all" => {
+                                    vid = vid.or(Some(i));
+                                    aud = aud.or(Some(i));
+                                    vsrc = vsrc.or(Some(s));
+                                }
+                                "video" => {
+                                    vid = Some(i);
+                                    vsrc = Some(s);
+                                }
+                                "audio" => aud = Some(i),
+                                _ => {}
+                            }
+                        }
+                        let src = e.attr("srcEnable").unwrap_or("all");
+                        let want_v = vid.is_some() && src != "audio" && lane >= 0;
+                        let want_a = aud.is_some() && src != "video";
+                        let vlook = vsrc.map(|s| self.look(s, local_start, [0.0, 0.0])).unwrap_or_default();
+                        let alook = self.look(e, local_start, [0.0, 0.0]);
+                        let link = (want_v && want_a).then(|| {
+                            self.next_link += 1;
+                            self.next_link
+                        });
+                        let source_in = local_start - tc;
+                        let angle = vid.or(aud).unwrap_or(0);
+                        if want_v {
+                            let mut v = XClip::new(name.clone(), seq_start, dur, XContent::Multicam { mc, source_in, angle, audio_angle: None });
+                            v.enabled = en;
+                            v.link = link;
+                            v.look = XLook { volume_db: None, keys: XKeys { volume_db: vec![], ..vlook.keys.clone() }, ..vlook };
+                            made.push((true, v));
+                        }
+                        if want_a {
+                            let mut a = XClip::new(name.clone(), seq_start, dur, XContent::Multicam { mc, source_in, angle, audio_angle: aud });
+                            a.enabled = en;
+                            a.link = link;
+                            a.look = XLook { volume_db: alook.volume_db, keys: XKeys { volume_db: alook.keys.volume_db.clone(), ..XKeys::default() }, ..XLook::default() };
+                            made.push((false, a));
+                        }
+                    }
+                    None => self.warn("a multicam clip without its multicam was left out"),
+                }
+            }
             "audition" => {
                 if let Some(first) = e.elements().find(|c| CLIP_ITEMS.contains(&c.name.as_str())) {
                     let off = seq_start;
@@ -1105,10 +2027,28 @@ impl<'a> Reader<'a> {
             _ => {}
         }
         let dur = duration.unwrap_or(Time::ZERO);
+        let x = Self::extras(e);
+        let has_v = made.iter().any(|(v, _)| *v);
+        for (video, c) in made.iter_mut() {
+            self.apply_extras(c, &x, !*video && has_v, *video);
+        }
         // Markers: sequence markers on the primary storyline, clip markers elsewhere.
-        let ms = self.markers(e, local_start);
+        let mut ms = self.markers(e, local_start);
+        if let Some(cols) = x.get("marker_colors").and_then(|v| serde_json::from_value::<Vec<Label>>(v.clone()).ok()) {
+            if cols.len() == ms.len() {
+                for (m, c) in ms.iter_mut().zip(cols) {
+                    m.color = c;
+                }
+            }
+        }
         if main && lane == 0 {
-            for mut m in ms {
+            // Razor says how many of them are the clip's own.
+            let own = x.get("clip_markers").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let rest = if own > 0 && own <= ms.len() && !made.is_empty() { ms.split_off(own) } else { std::mem::take(&mut ms) };
+            if !ms.is_empty() {
+                made[0].1.markers = ms;
+            }
+            for mut m in rest {
                 m.time += seq_start;
                 self.tl.markers.push(m);
             }
@@ -1139,10 +2079,19 @@ impl<'a> Reader<'a> {
         // Anchored (connected) items, in this element's local time.
         for c in e.elements() {
             let Some(l) = c.attr("lane").and_then(|l| l.parse::<i32>().ok()).filter(|l| *l != 0) else { continue };
+            let off = t_attr(c, "offset").unwrap_or(Time::ZERO);
+            if c.name == "caption" {
+                let start = shift + off;
+                let len = t_attr(c, "duration").unwrap_or(Time::ZERO);
+                let text: Vec<String> = c.children_named("text").map(|t| t.text()).collect();
+                if len > Time::ZERO && en && c.attr("enabled") != Some("0") {
+                    self.cues.push((c.attr("role").unwrap_or("iTT?captionFormat=ITT.en").to_string(), if lane == 0 { l } else { lane + l }, start, start + len, text.join("\n")));
+                }
+                continue;
+            }
             if !CLIP_ITEMS.contains(&c.name.as_str()) {
                 continue;
             }
-            let off = t_attr(c, "offset").unwrap_or(Time::ZERO);
             let child_lane = if lane == 0 { l } else { lane + l };
             if c.name == "spine" {
                 self.spine(c, shift + off, child_lane, window, false, en, false);
@@ -1162,31 +2111,39 @@ impl<'a> Reader<'a> {
         let origin = seq_start - first_off;
         let mut cursor = first_off;
         let mut prev_end: Option<Time> = None;
-        let mut pending: Option<(Option<Time>, Time, bool)> = None;
+        let mut pending: Option<(Option<Time>, Time, (bool, bool), String)> = None;
         for c in items {
             if c.name == "transition" {
                 let d = t_attr(c, "duration").unwrap_or(Time::ZERO);
                 let has_audio = c.child("filter-audio").is_some();
+                let has_video = c.child("filter-video").is_some() || !has_audio;
+                // Razor writes its transition's name; anything else is a cross dissolve.
+                let name = c.attr("name").unwrap_or("");
+                let kind = registry::all()
+                    .iter()
+                    .find(|d| d.kind == registry::EffectKind::Transition && d.name.eq_ignore_ascii_case(name))
+                    .map(|d| d.id.to_string())
+                    .unwrap_or_else(|| "razor.transition.cross_dissolve".into());
                 // Resolved against the next item: the cut is where it starts. A transition
                 // after the last item (a fade out) is resolved below.
-                pending = Some((t_attr(c, "offset").map(|o| origin + o), d, has_audio));
+                pending = Some((t_attr(c, "offset").map(|o| origin + o), d, (has_video, has_audio), kind));
                 continue;
             }
             let off = t_attr(c, "offset").unwrap_or(cursor);
             let start = origin + off;
             let dur = self.element(c, start, lane, window, main, enabled);
-            if let Some((st, d, ha)) = pending.take() {
+            if let Some((st, d, ha, kind)) = pending.take() {
                 let cut = start;
                 let st = st.unwrap_or(cut - Time(d.0 / 2));
                 let before = (cut - st).max(Time::ZERO).min(d);
-                self.pending_tr.push((lane, ha, XTransition { at: cut, before, after: d - before, kind: "razor.transition.cross_dissolve".into() }));
+                self.pending_tr.push((lane, ha, XTransition { at: cut, before, after: d - before, kind }));
             }
             cursor = off + dur;
             prev_end = Some(start + dur);
         }
-        if let (Some(pe), Some((st, d, ha))) = (prev_end, pending) {
+        if let (Some(pe), Some((st, d, ha, kind))) = (prev_end, pending) {
             let st = st.unwrap_or(pe - d);
-            self.pending_tr.push((lane, ha, XTransition { at: pe, before: (pe - st).max(Time::ZERO), after: (d - (pe - st)).max(Time::ZERO), kind: "razor.transition.cross_dissolve".into() }));
+            self.pending_tr.push((lane, ha, XTransition { at: pe, before: (pe - st).max(Time::ZERO), after: (d - (pe - st)).max(Time::ZERO), kind }));
         }
     }
 }
@@ -1255,42 +2212,28 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
         };
         tl.video.push(XTrack::new("V1"));
         tl.audio.push(XTrack::new("A1"));
-        let mut r = Reader { tl, res: res.clone(), assets: HashMap::new(), styles: styles.clone(), warnings: Vec::new(), next_link: 0, pending_tr: Vec::new(), inherit_name: None, opts };
+        let mut r = Reader {
+            project,
+            cues: Vec::new(),
+            compound_of: HashMap::new(),
+            multicam_of: HashMap::new(),
+            tl,
+            res: res.clone(),
+            assets: HashMap::new(),
+            styles: styles.clone(),
+            warnings: Vec::new(),
+            next_link: 0,
+            pending_tr: Vec::new(),
+            inherit_name: None,
+            opts,
+        };
         let tc = t_attr(seq, "tcStart").unwrap_or(Time::ZERO);
         if let Some(sp) = seq.child("spine") {
             r.spine(sp, Time::ZERO, 0, None, true, true, true);
-            // The main storyline's offsets are sequence time from tcStart.
-            if tc != Time::ZERO {
-                shift_all(&mut r.tl, -tc);
-                for x in &mut r.pending_tr {
-                    x.2.at -= tc;
-                }
-            }
         }
-        let mut tl = r.tl;
-        // Storyline transitions: video on the lane's track; FCP's audio crossfade too when the
-        // transition carries one.
-        for (lane, audio, x) in std::mem::take(&mut r.pending_tr) {
-            let vi = lane.max(0) as usize;
-            if let Some(t) = tl.video.get_mut(vi) {
-                let (o, i) = t.sides(x.at);
-                if o.is_some() || i.is_some() {
-                    t.transitions.push(x.clone());
-                }
-            }
-            if audio {
-                let ai = if lane >= 0 { lane as usize } else { (-lane - 1) as usize };
-                if let Some(t) = tl.audio.get_mut(ai) {
-                    let (o, i) = t.sides(x.at);
-                    if o.is_some() || i.is_some() {
-                        t.transitions.push(XTransition { kind: "razor.transition.audio_crossfade".into(), ..x });
-                    }
-                }
-            }
-        }
-        spread_overlaps(&mut tl);
-        tl.sort();
-        tl.auto_link();
+        // The main storyline's offsets are sequence time from tcStart.
+        r.finish_part(tc, seq_meta(seq));
+        let tl = r.tl;
         warnings.extend(r.warnings);
         out.push(tl);
     }
@@ -1298,6 +2241,15 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
         return Err(anyhow!("no sequences found in the FCPXML projects"));
     }
     Ok((out, warnings))
+}
+
+/// Razor's sequence extras (caption track settings).
+fn seq_meta(seq: &Element) -> serde_json::Value {
+    seq.child("metadata")
+        .and_then(|m| m.children_named("md").find(|d| d.attr("key") == Some(MD_SEQUENCE)))
+        .and_then(|d| d.attr("value"))
+        .and_then(|v| serde_json::from_str(v).ok())
+        .unwrap_or(serde_json::Value::Null)
 }
 
 fn shift_all(tl: &mut Timeline, d: Time) {

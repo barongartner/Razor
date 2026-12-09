@@ -1503,13 +1503,24 @@ fn set_keys<T: Copy>(effects: &mut [EffectInstance], kind: &str, name: &str, key
     if keys.is_empty() {
         return;
     }
+    // The static value stays as it was: Razor ignores it while a param has keys.
+    let _ = &f;
     if let Some(p) = param_mut(effects, kind, name) {
-        p.value = f(keys[0].v);
         p.keys = keys.iter().map(|k| Keyframe { t: k.t, v: f(k.v), interp: k.interp }).collect();
     }
 }
 
-fn apply_look(effects: &mut [EffectInstance], l: &XLook) {
+pub(crate) fn apply_look(effects: &mut [EffectInstance], l: &XLook) {
+    // Animated properties get keys below; their static values are just the first key's.
+    let k = &l.keys;
+    let l = &XLook {
+        position: l.position.filter(|_| k.position.is_empty()),
+        scale: l.scale.filter(|_| k.scale.is_empty()),
+        rotation: l.rotation.filter(|_| k.rotation.is_empty()),
+        opacity: l.opacity.filter(|_| k.opacity.is_empty()),
+        volume_db: l.volume_db.filter(|_| k.volume_db.is_empty()),
+        ..l.clone()
+    };
     if let Some(p) = l.position {
         set(effects, "razor.transform", "position", Value::Vec2(p));
     }
