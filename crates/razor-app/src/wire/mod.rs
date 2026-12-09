@@ -46,7 +46,6 @@ pub fn cache_dir(p: &Project) -> PathBuf {
 }
 
 pub struct Wire {
-    pub gpu: Gpu,
     pub rt: Arc<Runtime<GpuFrame>>,
     pub visuals: visuals::Visuals,
     pub snapshot: hooks::Snapshot,
@@ -86,7 +85,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         cfg.mute = true;
     }
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
-    rt.set_compositor(render::GpuCompositor::new(&gpu));
+    rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
     let shown = Arc::new(Mutex::new(None));
     let mut mon = monitor::EngineMonitor::new(rt.clone(), rs.clone(), ctx.clone(), gpu.describe());
     mon.shown_out = Some(shown.clone());
@@ -153,7 +152,6 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
 
     app.wire = Some(Wire {
-        gpu,
         rt,
         visuals: vis,
         snapshot,

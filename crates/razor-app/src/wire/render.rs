@@ -1,14 +1,14 @@
-//! razor-render behind the engine and export: decoded razor-media frames go up to the GPU
-//! (`Upload`), the playback engine draws with `GpuCompositor`, and export, the Ask AI `look`
-//! tool and stills draw with `Offline`, which decodes synchronously on its own thread.
+//! razor-render for export, the Ask AI `look` tool and stills: `Offline` decodes synchronously
+//! on its caller's thread, uploads with `Upload` and draws with a `Renderer` that has every
+//! razor-fx and razor-color pass. (Playback uses razor-runtime's `GpuCompositor`, the same
+//! renderer behind the engine.)
 
 use razor_audio::AudioProvider;
-use razor_core::{AudioGraph, FrameGraph, Layer, LayerSource, MediaId, MediaKind, Project, SequenceId, Time, TimeRange};
-use razor_engine::{Compositor, DecodedFrame, FrameSet};
+use razor_core::{AudioGraph, Layer, LayerSource, MediaId, MediaKind, Project, SequenceId, Time, TimeRange};
 use razor_gpu::{Frame, Gpu};
-use razor_media::{DecoderOptions, PixelLayout, RgbaConverter, VideoDecoder, VideoFrame, fit_size};
+use razor_media::{DecoderOptions, PixelLayout, RgbaConverter, VideoDecoder, VideoFrame};
 use razor_render::{ColorMatrix, CpuFrame, FrameSources, PixelFormat, Renderer, Rotation, Transfer, Uploader};
-use razor_runtime::{GpuFrame, MediaAudio, MediaFrame, Shared};
+use razor_runtime::MediaAudio;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -106,76 +106,10 @@ impl FrameSources for Uploaded {
 }
 
 impl Uploaded {
-    fn has(&self, media: MediaId, time: Time) -> bool {
-        self.0.iter().any(|(m, t, _)| *m == media && *t == time)
-    }
     fn recycle(&mut self, r: &mut Renderer) {
         for (_, _, f) in self.0.drain(..) {
             r.recycle(f);
         }
-    }
-}
-
-pub fn scaled(w: u32, h: u32, scale: f32) -> (u32, u32) {
-    (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1))
-}
-
-/// The playback engine's compositor: razor-render on the shared device.
-pub struct GpuCompositor {
-    r: Renderer,
-    up: Upload,
-    warned: bool,
-}
-
-impl GpuCompositor {
-    pub fn new(gpu: &Gpu) -> GpuCompositor {
-        GpuCompositor { r: new_renderer(gpu), up: Upload::default(), warned: false }
-    }
-}
-
-impl Compositor for GpuCompositor {
-    type Input = MediaFrame;
-    type Output = GpuFrame;
-
-    fn render(&mut self, graph: &FrameGraph, frames: &FrameSet<MediaFrame>, scale: f32) -> anyhow::Result<GpuFrame> {
-        let (w, h) = scaled(graph.width, graph.height, scale);
-        let mut src = Uploaded::default();
-        for e in &frames.entries {
-            let Some(d) = e.frame.ready() else { continue };
-            if src.has(e.media, e.time) {
-                continue;
-            }
-            match self.up.frame(&mut self.r, &d.frame.video) {
-                Ok(f) => src.0.push((e.media, e.time, f)),
-                Err(err) => {
-                    if !self.warned {
-                        self.warned = true;
-                        eprintln!("Razor: upload failed for media {}: {err}", e.media);
-                    }
-                }
-            }
-        }
-        let out = self.r.render(graph, &src, w, h, scale);
-        src.recycle(&mut self.r);
-        Ok(Shared::new(out?))
-    }
-
-    fn render_single(&mut self, frame: Option<&DecodedFrame<MediaFrame>>, width: u32, height: u32) -> anyhow::Result<GpuFrame> {
-        let up = match frame {
-            Some(d) => Some(self.up.frame(&mut self.r, &d.frame.video)?),
-            None => None,
-        };
-        let (w, h) = match &up {
-            Some(f) => fit_size(f.width, f.height, width.max(1), height.max(1)),
-            None => (width.max(1), height.max(1)),
-        };
-        let target = self.r.frame(w, h);
-        let res = self.r.render_single_into(up.as_ref(), &target);
-        if let Some(f) = up {
-            self.r.recycle(f);
-        }
-        res?;
-        Ok(Shared::new(target))
     }
 }
 
