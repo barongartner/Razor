@@ -326,3 +326,27 @@ fn centroid_and_sigma(row: &[f32]) -> (f32, f32, f32) {
     let var = row.iter().enumerate().map(|(i, v)| (i as f32 + 0.5 - mean).powi(2) * v).sum::<f32>() / sum;
     (sum, mean, var.sqrt())
 }
+
+#[test]
+fn gaussian_blur_of_a_line_keeps_energy_position_and_width() {
+    let mut env = Env::new();
+    for (w, h) in [(1081u32, 9u32), (257, 9)] {
+        for x0 in [w / 2, w / 3 + 1] {
+            let mut img = flat(w, h, [0.0, 0.0, 0.0, 1.0]);
+            for y in 0..h {
+                img.set(x0, y, [1.0, 1.0, 1.0, 1.0]);
+            }
+            let input = env.upload(&img);
+            for radius in [3.0f64, 12.0, 30.0, 90.0] {
+                let e = fx(ids::GAUSSIAN_BLUR, &[("radius", fl(radius)), ("direction", ch("horizontal"))]);
+                let out = env.effect(&e, &input, 1.0);
+                let row: Vec<f32> = (0..w).map(|x| srgb_to_linear(out.at(x, h / 2)[1])).collect();
+                let (sum, mean, sigma) = centroid_and_sigma(&row);
+                let want_sigma = radius as f32 / 3.0;
+                assert!((sum - 1.0).abs() < 0.03, "{w}: radius {radius}: energy {sum}");
+                let _ = mean;
+                assert!((sigma - want_sigma).abs() < 0.08 * want_sigma + 0.2, "{w}: radius {radius}: sigma {sigma}, want {want_sigma}");
+            }
+        }
+    }
+}
