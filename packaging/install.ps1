@@ -41,6 +41,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $Source 'Razor.exe'))) {
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 $exe = Join-Path $InstallDir 'Razor.exe'
 
+# Must match razor_core::PROJECT_EXT. Blazor uses .razor for its component files too
+# (PowerToys registers a preview handler for it); the installer only sets the default
+# app and leaves anything else under the extension's key alone.
+$Ext = '.razor'
+
 # Never overwrite a running copy.
 $running = Get-Process -Name Razor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) { throw "Razor is running from $InstallDir. Close it, then run the installer again." }
@@ -90,10 +95,10 @@ function Set-Key([string]$sub, [hashtable]$values) {
 Set-Key 'Classes\Razor.Project' @{ '' = 'Razor Project'; 'FriendlyTypeName' = 'Razor Project' }
 Set-Key 'Classes\Razor.Project\DefaultIcon' @{ '' = "$exe,-2" }
 Set-Key 'Classes\Razor.Project\shell\open\command' @{ '' = "`"$exe`" `"%1`"" }
-Set-Key 'Classes\.razor' @{ '' = 'Razor.Project'; 'Content Type' = 'application/x-razor-project' }
-Set-Key 'Classes\.razor\OpenWithProgids' @{ 'Razor.Project' = '' }
+Set-Key "Classes\$Ext" @{ '' = 'Razor.Project'; 'Content Type' = 'application/x-razor-project' }
+Set-Key "Classes\$Ext\OpenWithProgids" @{ 'Razor.Project' = '' }
 Set-Key 'Classes\Applications\Razor.exe' @{ 'FriendlyAppName' = 'Razor' }
-Set-Key 'Classes\Applications\Razor.exe\SupportedTypes' @{ '.razor' = '' }
+Set-Key 'Classes\Applications\Razor.exe\SupportedTypes' @{ $Ext = '' }
 Set-Key 'Microsoft\Windows\CurrentVersion\App Paths\Razor.exe' @{ '' = $exe; 'Path' = $InstallDir }
 
 $sizeKb = [int]((Get-ChildItem -LiteralPath $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum / 1KB)
@@ -114,6 +119,7 @@ $record = [ordered]@{
     version      = $version
     installDir   = $InstallDir
     registryRoot = $RegistryRoot
+    extension    = $Ext
     keys         = $keys
     shortcut     = $lnk
     files        = $files
@@ -128,5 +134,5 @@ if (-not $NoNotify) {
 
 Write-Host "Razor $version installed to $InstallDir"
 Write-Host "  Start menu: $lnk"
-Write-Host "  .razor files open in Razor"
+Write-Host "  $Ext files open in Razor"
 Write-Host "  Uninstall: Apps & features, or $InstallDir\uninstall.ps1"

@@ -29,14 +29,18 @@ $exe = Join-Path $InstallDir 'Razor.exe'
 $running = Get-Process -Name Razor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) { throw "Razor is running from $InstallDir. Close it, then uninstall." }
 
-# Registry. Only keys install.ps1 made, and the .razor extension only while it still points at Razor.
+# Registry. Only keys install.ps1 made. The extension key is shared (Blazor and PowerToys
+# use .razor too), so only Razor's own values come out of it, and the key itself only if
+# nothing else is left in it.
 $hkcu = [Microsoft.Win32.Registry]::CurrentUser
 $root = $record.registryRoot
+$extName = if ($record.extension) { $record.extension } else { '.razor' }
+$extKey = "$root\Classes\$extName"
 foreach ($path in $record.keys) {
-    if ($path -like "$root\Classes\.razor*") { continue }
+    if ($path -eq $extKey -or $path.StartsWith("$extKey\")) { continue }
     if ($hkcu.OpenSubKey($path)) { $hkcu.DeleteSubKeyTree($path, $false) }
 }
-$ext = $hkcu.OpenSubKey("$root\Classes\.razor", $true)
+$ext = $hkcu.OpenSubKey($extKey, $true)
 if ($ext) {
     $progids = $ext.OpenSubKey('OpenWithProgids', $true)
     if ($progids) {
@@ -51,7 +55,7 @@ if ($ext) {
     }
     $left = $ext.ValueCount + $ext.SubKeyCount
     $ext.Close()
-    if ($left -eq 0) { $hkcu.DeleteSubKey("$root\Classes\.razor", $false) }
+    if ($left -eq 0) { $hkcu.DeleteSubKey($extKey, $false) }
 }
 
 # Start menu shortcut, if it still points at this install.
