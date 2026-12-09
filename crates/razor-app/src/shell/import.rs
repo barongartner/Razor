@@ -125,6 +125,10 @@ pub fn parse_ffprobe(json: &str, file_size: u64) -> Result<MediaInfo, String> {
             let codec = s(st, "codec_name");
             let pix_fmt = s(st, "pix_fmt");
             let fps = ratio(&s(st, "avg_frame_rate")).or_else(|| ratio(&s(st, "r_frame_rate"))).unwrap_or(30.0);
+            // Variable rate when the average is off the base rate (ffprobe reads no packets here).
+            let (avg, base) = (ratio(&s(st, "avg_frame_rate")).unwrap_or(0.0), ratio(&s(st, "r_frame_rate")).unwrap_or(0.0));
+            let vfr = avg > 0.0 && base > 0.0 && (avg - base).abs() / base > 0.01;
+            let (avg_fps, max_fps) = (avg, if vfr { base.max(avg) } else { 0.0 });
             // Display matrix rotation is counter-clockwise; MediaInfo wants clockwise.
             let mut rotation = 0i32;
             if let Some(list) = st.get("side_data_list").and_then(|l| l.as_array()) {
@@ -159,6 +163,10 @@ pub fn parse_ffprobe(json: &str, file_size: u64) -> Result<MediaInfo, String> {
                 color_matrix: s(st, "color_space"),
                 full_range: s(st, "color_range") == "pc",
                 stream_index: index,
+                sar: razor_core::Sar::parse(&s(st, "sample_aspect_ratio")).unwrap_or_default(),
+                vfr,
+                avg_fps,
+                max_fps,
             });
         } else if kind == "audio" {
             audio.push(AudioInfo {
