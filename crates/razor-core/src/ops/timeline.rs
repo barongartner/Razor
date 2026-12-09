@@ -882,6 +882,15 @@ fn tail_room_of(p: &Project, it: &Item) -> Time {
     }
 }
 
+impl Project {
+    /// Media handles of an item in sequence time: how far its head could extend earlier and
+    /// its tail later before running out of source media. `Time::MAX` where there's no limit
+    /// (stills, titles, generators, adjustment items, remapped speed).
+    pub fn handles(&self, it: &Item) -> (Time, Time) {
+        (head_room_of(self, it), tail_room_of(self, it))
+    }
+}
+
 /// How much an item may shrink before it hits `MIN_DURATION` (never negative, so a clamp range
 /// stays the right way round even for tiny pieces).
 fn shrink_room(it: &Item) -> Time {
