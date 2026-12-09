@@ -55,8 +55,9 @@ pub struct Wire {
     analysis_events: Option<crossbeam_channel::Receiver<razor_analysis::jobs::JobEvent>>,
     /// The project's analysis queue being opened on a worker (one queue per cache folder).
     analysis_open: Option<crate::dialogs::jobs::AnalysisOpen>,
-    /// Folder of the queue that's open or opening.
+    /// Folder of the queue that's open or opening, and the project setting it came from.
     analysis_dir: PathBuf,
+    analysis_setting: String,
     ctx: eframe::egui::Context,
     pub ai: Option<Arc<ai::AiShared>>,
     /// razor-ai's tool server (what Claude calls), for the scripted self-test.
@@ -147,6 +148,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         analysis_events,
         analysis_open,
         analysis_dir,
+        analysis_setting: app.cx.project.settings.cache_dir.clone(),
         ctx: ctx.clone(),
         ai: Some(ai_shared),
         tools,
@@ -221,7 +223,12 @@ pub fn tick(app: &mut RazorApp) {
 
     // The project's analysis queue: reopen when the project's cache folder changes, install it
     // once it's open.
-    let dir = crate::dialogs::jobs::analysis_dir(&app.cx.project);
+    // (`analysis_dir` looks at the disk: only when the project's cache setting changed.)
+    let setting_changed = app.cx.project.settings.cache_dir != w.analysis_setting;
+    let dir = if setting_changed { crate::dialogs::jobs::analysis_dir(&app.cx.project) } else { w.analysis_dir.clone() };
+    if setting_changed {
+        w.analysis_setting = app.cx.project.settings.cache_dir.clone();
+    }
     if dir != w.analysis_dir {
         w.analysis_dir = dir.clone();
         if let Some(old) = w.analysis.take() {

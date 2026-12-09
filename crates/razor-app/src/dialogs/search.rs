@@ -73,6 +73,8 @@ pub struct FootageSearch {
     cache: PathBuf,
     known: HashMap<MediaId, (String, Option<String>)>,
     rev: u64,
+    /// (cache setting, revision, media count) last looked at.
+    seen: Option<(String, u64, usize)>,
     encoder: Arc<Mutex<razor_search::HelperTextEncoder>>,
     query: Option<Task<(), QueryResult>>,
     pub hits: Vec<Hit>,
@@ -95,6 +97,7 @@ impl Default for FootageSearch {
             cache: PathBuf::new(),
             known: HashMap::new(),
             rev: u64::MAX,
+            seen: None,
             encoder: Arc::new(Mutex::new(razor_search::HelperTextEncoder::new(razor_search::HelperConfig::default()))),
             query: None,
             hits: Vec::new(),
@@ -137,6 +140,13 @@ impl FootageSearch {
     /// Follow the project: a new cache folder starts a new index; new and changed media (a
     /// transcript finished) and freshly indexed media are queued for the index.
     pub fn sync(&mut self, p: &Project) {
+        // Cheap test first: nothing to do unless the project (or its cache setting) changed or
+        // indexing finished something. `cache_dir` looks at the disk, so not every frame.
+        let same = self.seen.as_ref().map(|(c, r, n)| *c == p.settings.cache_dir && *r == p.revision && *n == p.media.len()).unwrap_or(false);
+        if same && self.indexed.lock().is_empty() {
+            return;
+        }
+        self.seen = Some((p.settings.cache_dir.clone(), p.revision, p.media.len()));
         let cache = crate::wire::cache_dir(p);
         if cache != self.cache {
             // Another project (or its cache moved): start a new index.

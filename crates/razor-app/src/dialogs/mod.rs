@@ -112,8 +112,8 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     d.premiere.show(app, ctx);
     d.manager.show(app, ctx);
     app.dialogs = d;
-    let p = app.cx.project.clone();
-    app.cx.media.search.tick(&p, ctx);
+    let cx = &mut app.cx;
+    cx.media.search.tick(&cx.project, ctx);
 }
 
 /// After media came into the project (any import path): proxies and transcripts for what
