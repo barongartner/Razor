@@ -100,6 +100,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | Loudness meter (LUFS) and normalize to a target (-14 LUFS for social) | Core | |
 | Auto ducking (music drops under talking) | Core | |
 | Voiceover recording | Core | |
+| Speech Generator: type a script, get a voiceover clip with word timings (Kokoro on the helper, 11 voices) | Next | |
 | Beat detection (markers on the beat, cut to music) | Next | |
 | Enhance speech (heavier AI cleanup, rendered on the helper) | Next | |
 | Reverb, de-esser, hum removal | Next | |
@@ -141,7 +142,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 - **Other companies' apps:** After Effects, Dynamic Link, Audition, Photoshop, Firefly, Adobe Fonts, Media Encoder, Motion, Compressor, Logic, Pixelmator, Apple Content Hub, and the iPad and iPhone apps.
 - **Plugin systems:** UXP, FxPlug, OpenFX. Maybe later.
 - **Camera RAW:** ARRI, RED, BRAW, Canon and Sony RAW need each company's SDK. ProRes RAW isn't open.
-- **Generative AI:** Generative Extend, generated media, Speech Generator, face aging and reshaping, Relight, depth maps, CineFocus. They need big GPU models your hardware can't run. FreeVoice could plug in for voiceover later.
+- **Generative AI:** Generative Extend, generated media, face aging and reshaping, Relight, depth maps, CineFocus. They need big GPU models your hardware can't run. (The Speech Generator moved up to Audio: Kokoro is small enough for the helper's CPU.)
 - **Fusion-style node compositing,** 3D and particles. That's a whole separate app.
 - **HDR, Dolby Vision, 360 and spatial video:** your monitors and GPU can't show them anyway.
 - **Content Credentials, and Resolve's Photo page.**

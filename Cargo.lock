@@ -2911,6 +2911,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "razor-analysis",
  "razor-core",
  "rmcp",
  "schemars",
@@ -2975,26 +2976,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-cli"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "ffmpeg-next",
- "png",
- "pollster",
- "razor-core",
- "serde",
- "serde_json",
- "wgpu",
-]
-
-[[package]]
 name = "razor-color"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "png",
  "razor-core",
  "razor-gpu",
  "wgpu",
@@ -3022,24 +3008,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-enhance"
-version = "0.1.0"
-dependencies = [
- "hound",
- "razor-core",
- "rustfft",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "razor-export"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ffmpeg-next",
+ "razor-audio",
  "razor-core",
+ "razor-engine",
+ "razor-gpu",
+ "razor-media",
+ "razor-render",
  "serde",
  "serde_json",
 ]
@@ -3050,12 +3029,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "png",
- "pollster",
  "razor-core",
  "razor-gpu",
- "serde",
- "serde_json",
  "wgpu",
 ]
 
@@ -3071,18 +3046,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-import"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "razor-core",
- "serde",
- "serde_json",
- "windows",
- "xxhash-rust",
-]
-
-[[package]]
 name = "razor-interchange"
 version = "0.1.0"
 dependencies = [
@@ -3094,17 +3057,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-manage"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "razor-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "razor-media"
 version = "0.1.0"
 dependencies = [
@@ -3113,27 +3065,6 @@ dependencies = [
  "ffmpeg-next",
  "image",
  "parking_lot 0.13.0",
- "razor-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "razor-prproj"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "flate2",
- "quick-xml 0.42.0",
- "razor-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "razor-reframe"
-version = "0.1.0"
-dependencies = [
  "razor-core",
  "serde",
  "serde_json",
@@ -3158,29 +3089,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-search"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "half",
- "razor-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "razor-segment"
-version = "0.1.0"
-dependencies = [
- "png",
- "razor-core",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "razor-smart"
 version = "0.1.0"
 dependencies = [
@@ -3190,12 +3098,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-testkit"
+name = "razor-voice"
 version = "0.1.0"
 dependencies = [
  "razor-core",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4825,12 +4734,6 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
-
-[[package]]
-name = "xxhash-rust"
-version = "0.8.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yazi"
