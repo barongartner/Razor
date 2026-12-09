@@ -75,7 +75,8 @@ jobs:
 
       - name: Build
         run: |
-          bins=(-p razor-app)
+          # --bin applies to every -p, so name both binaries.
+          bins=(-p razor-app --bin Razor)
           if grep -q 'name = "razor-mcp"' crates/razor-ai/Cargo.toml 2>/dev/null; then
             bins+=(-p razor-ai --bin razor-mcp)
           fi
