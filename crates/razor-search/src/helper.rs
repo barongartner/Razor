@@ -2,8 +2,9 @@
 //! with a JSON-line + binary protocol on stdin/stdout. Nothing is written on the helper except the
 //! scripts themselves; frames go over the pipe and embeddings come back the same way.
 //!
-//! Image work runs under `flock ~/razor-helper.lock` like every other helper job. The text-only
-//! query server skips the lock (it is about 300 MB and idles out after `idle_secs`).
+//! Image work holds the shared `~/razor-helper.lock` (flock) like every other helper job; the
+//! worker takes it itself so it can notice Razor giving up while it waits in the queue. The
+//! text-only query server skips the lock (it is about 300 MB and idles out after `idle_secs`).
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -230,7 +231,7 @@ impl Worker {
     /// Image session: holds the helper lock until dropped or closed.
     pub fn start_images(cfg: &HelperConfig) -> Result<Worker> {
         let remote = format!(
-            "cd ~/{h} && exec flock -w {w} ~/{lock} rt/bin/python worker.py --model {m} --towers image,text --fit {fit} --threads 4",
+            "cd ~/{h} && exec rt/bin/python worker.py --model {m} --towers image,text --fit {fit} --threads 4 --lock ~/{lock} --lock-wait {w}",
             h = cfg.home,
             w = cfg.lock_wait_secs,
             lock = cfg.lock,

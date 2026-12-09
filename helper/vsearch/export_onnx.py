@@ -105,7 +105,7 @@ def main():
     mine = clipcore.Tokenizer(os.path.join(out, "bpe_simple_vocab_16e6.txt.gz"), meta["context_length"])
     probe = [
         "a goalie making a save", "Close-up of a phone!", "  crowd   cheering at the RINK  ",
-        "sunset", "hockey's best goal, 2026", "café menu &amp; prices", "",
+        "sunset", "hockey's best goal, 2026", "caf\N{LATIN SMALL LETTER E WITH ACUTE} menu &amp; prices", "",
     ]
     want = tok(probe).numpy()
     got = mine(probe)

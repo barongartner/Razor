@@ -81,6 +81,36 @@ def send(header, payload=b""):
     out.flush()
 
 
+_LOCK_FD = None
+
+
+def take_lock(path, wait_s, rd):
+    """flock(2) the shared helper lock (same lock `flock ~/razor-helper.lock cmd` takes), but
+    keep watching stdin while waiting: if Razor gives up or the SSH link drops, quit instead of
+    running a job nobody is waiting for."""
+    global _LOCK_FD
+    import fcntl
+
+    _LOCK_FD = os.open(path, os.O_RDWR | os.O_CREAT, 0o664)
+    t0 = time.time()
+    told = False
+    while True:
+        try:
+            fcntl.flock(_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            pass
+        if not told:
+            clipcore.log("waiting for the helper lock")
+            told = True
+        if time.time() - t0 > wait_s:
+            clipcore.log(f"helper lock still busy after {wait_s:.0f}s")
+            sys.exit(75)
+        if rd._fill(2.0) is False:  # EOF: the client is gone
+            clipcore.log("client went away while waiting for the lock")
+            sys.exit(0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=clipcore.DEFAULT_MODEL)
@@ -89,7 +119,13 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--idle", type=float, default=0, help="quit after this many idle seconds (0 = never)")
     ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--lock", default="", help="hold this flock (the shared helper lock) while working")
+    ap.add_argument("--lock-wait", type=float, default=3600)
     a = ap.parse_args()
+
+    rd = Reader()
+    if a.lock:
+        take_lock(os.path.expanduser(a.lock), a.lock_wait, rd)
 
     towers = set(a.towers.split(","))
     need = (500 if "image" in towers else 0) + (350 if "text" in towers else 0)
@@ -105,7 +141,6 @@ def main():
         "load_secs": round(time.time() - t0, 3), "pid": os.getpid(),
     })
 
-    rd = Reader()
     idle = a.idle if a.idle > 0 else None
     while True:
         raw = rd.line(idle)
