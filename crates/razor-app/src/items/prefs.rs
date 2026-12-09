@@ -35,6 +35,9 @@ pub struct Draft {
     pub project: ProjectSettings,
     pub still_secs: f64,
     devices: Vec<String>,
+    /// The cache folder Razor really uses (shown in the field when the dialog opens). The
+    /// project setting only changes when the field is edited away from this.
+    cache_shown: String,
 }
 
 #[derive(Default)]
@@ -47,9 +50,13 @@ pub fn open(app: &mut RazorApp) {
     let mut devices = razor_audio::AudioOutput::devices();
     devices.sort();
     devices.dedup();
-    let project = app.cx.project.settings.clone();
+    let mut project = app.cx.project.settings.clone();
+    // Show the folder Razor really uses: the setting falls back to Razor's own root when its
+    // drive isn't there (F:\Space\Razor\Cache on another machine or with RAZOR_ROOT).
+    let cache_shown = crate::wire::cache_dir(&app.cx.project).display().to_string();
+    project.cache_dir = cache_shown.clone();
     let still_secs = app.cx.project.default_still_duration().secs();
-    app.items.prefs.open = Some(Draft { app: app.settings.clone(), project, still_secs, devices });
+    app.items.prefs.open = Some(Draft { app: app.settings.clone(), project, still_secs, devices, cache_shown });
 }
 
 /// Apply a draft: app settings now (and saved), project settings as one undo step when they
@@ -83,11 +90,18 @@ pub fn apply(app: &mut RazorApp, d: Draft) -> String {
     app.settings_dirty = true;
 
     let mut p = d.project;
+    p.cache_dir = cache_setting(&p.cache_dir, &d.cache_shown, &app.cx.project.settings.cache_dir);
     p.still_duration = Time::from_secs(d.still_secs.clamp(0.04, 3600.0)).round_frame(p.default_sequence.rate);
     if p != app.cx.project.settings && app.cx.edit("Preferences", |pr| pr.set_project_settings(p)).is_none() {
         return "Preferences: the project settings weren't changed (see the status bar)".into();
     }
     if notes.is_empty() { "Preferences saved".into() } else { format!("Preferences saved; {}", notes.join(", ")) }
+}
+
+/// The cache setting to keep: the old one when the field still shows the folder Razor was
+/// already using (so opening and closing Preferences changes nothing), else what was typed.
+fn cache_setting(field: &str, shown: &str, old: &str) -> String {
+    if field.trim() == shown { old.to_string() } else { field.trim().to_string() }
 }
 
 pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
@@ -126,6 +140,17 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
             ui.end_row();
             ui.label("Autosaves kept");
             ui.add(egui::DragValue::new(&mut d.app.autosave_versions).range(1..=200));
+            ui.end_row();
+            ui.label("Razor's files");
+            let root = crate::shell::paths::root();
+            let tip = format!(
+                "Settings: {}\nProjects: {}\nAutosave: {}\nVersions: {}",
+                crate::shell::paths::settings_dir().display(),
+                crate::shell::paths::projects_dir().display(),
+                crate::shell::paths::autosave_dir().display(),
+                crate::shell::paths::versions_dir().display()
+            );
+            ui.add(egui::Label::new(RichText::new(root.display().to_string()).color(theme::TEXT_DIM)).truncate()).on_hover_text(tip);
             ui.end_row();
             ui.label("Still image duration");
             ui.add(egui::DragValue::new(&mut d.still_secs).range(0.04..=3600.0).speed(0.1).suffix(" s"));
@@ -242,5 +267,19 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     }
     if keep {
         app.items.prefs.open = Some(d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_setting;
+
+    #[test]
+    fn cache_setting_changes_only_when_edited() {
+        let old = r"F:\Space\Razor\Cache";
+        // Opened showing the fallback folder and closed untouched: the setting stays.
+        assert_eq!(cache_setting("/tmp/razor/Cache", "/tmp/razor/Cache", old), old);
+        // Typed a new folder: that's the setting now.
+        assert_eq!(cache_setting(" /data/cache ", "/tmp/razor/Cache", old), "/data/cache");
     }
 }

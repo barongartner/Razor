@@ -49,6 +49,54 @@ pub fn apply_events(entries: &mut Vec<Entry>, events: &mut Vec<AiEvent>) {
     }
 }
 
+/// A tool line with internal ids swapped for what you see: a clip id becomes its name, track
+/// and start ("ice1 (V1 at 4.00s)"), a media id the file's name, a track id the track's name.
+/// Unknown ids stay as they are.
+pub fn readable_ids(summary: &str, p: &razor_core::Project, seq: razor_core::SequenceId) -> String {
+    let num = |w: &str, prefix: &str| -> Option<u64> {
+        let rest = w.strip_prefix(prefix)?;
+        (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then(|| rest.parse().ok()).flatten()
+    };
+    // The active sequence first, then the others.
+    let seqs = || p.sequence(seq).into_iter().chain(p.sequences.iter().filter(move |s| s.id != seq));
+    let name = |w: &str| -> Option<String> {
+        if let Some(n) = num(w, "c") {
+            let id = razor_core::ItemId(n);
+            for s in seqs() {
+                if let (Some(it), Some(t)) = (s.item(id), s.track_of(id)) {
+                    let label = if it.name.trim().is_empty() { "clip" } else { it.name.trim() };
+                    return Some(format!("{label} ({} at {:.2}s)", t.name, it.start.secs()));
+                }
+            }
+        } else if let Some(n) = num(w, "m") {
+            return p.media(razor_core::MediaId(n)).map(|m| m.name.clone());
+        } else if let Some(n) = num(w, "t") {
+            let id = razor_core::TrackId(n);
+            return seqs().find_map(|s| s.track(id)).map(|t| t.name.clone());
+        }
+        None
+    };
+    let mut out = String::with_capacity(summary.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        match name(word) {
+            Some(n) => out.push_str(&n),
+            None => out.push_str(word),
+        }
+        word.clear();
+    };
+    for ch in summary.chars() {
+        if ch.is_ascii_alphanumeric() {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
 /// Undo is safe only when the newest undo step is Claude's (nothing of yours sits on top).
 pub fn can_undo_ai(cx: &AppCtx) -> bool {
     !cx.history.in_transaction() && cx.history.undo_label().map(|l| l.starts_with(AI_UNDO_PREFIX)).unwrap_or(false)
@@ -62,6 +110,12 @@ impl Panel for AskAi {
     fn ui(&mut self, ui: &mut Ui, cx: &mut AppCtx) {
         if let Some(ai) = cx.panels.hooks.ai.as_mut() {
             ai.poll(&mut self.events);
+            // Tool lines name clips, media and tracks, not their internal ids ("trim c35").
+            for ev in &mut self.events {
+                if let AiEvent::ToolCall { summary, .. } = ev {
+                    *summary = readable_ids(summary, &cx.project, cx.seq);
+                }
+            }
             if !self.events.is_empty() {
                 apply_events(&mut self.entries, &mut self.events);
             }
@@ -475,6 +529,34 @@ mod tests {
         assert_eq!(entries[1], Entry::Assistant("Looking at the silences.".into()));
         assert!(matches!(&entries[2], Entry::Tool { result: Some((true, r)), .. } if r == "4 silences"));
         assert_eq!(entries[3], Entry::Assistant("Cut 4 gaps.".into()));
+    }
+
+    #[test]
+    fn tool_lines_name_clips_not_ids() {
+        use razor_core::*;
+        let mut p = Project::new("t");
+        let seq = p.active_sequence.unwrap();
+        let info = MediaInfo {
+            kind: MediaKind::Video,
+            duration: Time::from_secs(10.0),
+            video: Some(VideoInfo { width: 1920, height: 1080, ..Default::default() }),
+            audio: Vec::new(),
+            container: "mov".into(),
+            creation_time: None,
+            timecode: None,
+            file_size: 0,
+        };
+        let m = p.import_media("/x/ice1.mov", info, None).unwrap();
+        let v1 = p.sequence(seq).unwrap().video_tracks[0].id;
+        let c = p.add_clip(seq, m, None, Time::from_secs(4.0), Some(v1), None, ops::PlaceMode::Overwrite).unwrap()[0];
+        let it = p.sequence(seq).unwrap().item(c).unwrap().clone();
+        let track = p.sequence(seq).unwrap().track(v1).unwrap().name.clone();
+        let line = readable_ids(&format!("trim {c} tail by +1.00s"), &p, seq);
+        assert_eq!(line, format!("trim {} ({track} at 4.00s) tail by +1.00s", it.name));
+        assert!(!line.contains(&c.to_string()));
+        assert_eq!(readable_ids(&format!("find_silences {m}"), &p, seq), format!("find_silences {}", p.media(m).unwrap().name));
+        // Unknown ids and ordinary words stay put.
+        assert_eq!(readable_ids("speed c999 to 0.5x", &p, seq), "speed c999 to 0.5x");
     }
 
     #[test]

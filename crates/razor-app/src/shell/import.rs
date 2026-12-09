@@ -326,8 +326,14 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
         msg.push_str(&format!(". Skipped {}: {}", failed.len(), failed.join("; ")));
     }
     cx.status(msg);
-    cx.selection.media = ids.clone();
+    cx.selection.media = selection_after_import(&ids);
     ids
+}
+
+/// What the bin selects after an import: only the last item brought in, like Premiere, so the
+/// next drag out of the bin takes one clip, not the whole batch.
+fn selection_after_import(ids: &[MediaId]) -> Vec<MediaId> {
+    ids.last().copied().into_iter().collect()
 }
 
 /// Import and Place (files dropped on the timeline). Pictures (clips and stills) go one after
@@ -379,6 +385,13 @@ fn place_files(p: &mut Project, seq: SequenceId, ids: &[MediaId], pl: Placement,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn import_selects_only_the_last_item() {
+        let ids: Vec<razor_core::MediaId> = (1..=3).map(razor_core::MediaId).collect();
+        assert_eq!(super::selection_after_import(&ids), vec![ids[2]]);
+        assert!(super::selection_after_import(&[]).is_empty());
+    }
+
     use super::*;
 
     const IPHONE: &str = r#"{

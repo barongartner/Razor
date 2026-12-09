@@ -44,7 +44,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 | Nested sequences | Core | missing | No Nest command in menus or clip menu (ops exist in razor-core). | not re-run | not re-run |
 | Adjustment layers | Core | missing | Not in the effects browser (search "adj" finds only Transform). | works: teal and orange look over the whole reel, same in preview and export | not re-run |
 | Speed and duration, reverse, freeze frame | Core | partial | Speed / Duration dialog with Reverse and Ripple opens; inspector has Speed and Reverse. Freeze frame has no UI. | not re-run | Speed / Duration now has speed ramp presets (built here) |
-| Speed ramps | Next | untested | Not looked at. | not re-run | built (fixed): Ctrl+R > Speed ramp: Slow motion in the middle / Ease into / Ease out of, slow speed defaulting to 12.5% for 240 fps. Export frames measured about 13% in the slow part |
+| Speed ramps | Next | untested | Not looked at. | not re-run | built (fixed): Ctrl+R > Speed ramp: Slow motion in the middle / Ease into / Ease out of, slow speed defaulting to 12.5% for 240 fps. Export frames measured about 13% in the slow part. Fixed (cloud/qa-3-fixes): lengthening a ramped clip froze its last frame; the tail now plays on at the ramp's end speed until the media runs out, holds stay held (razor-core test) |
 | Text-based editing, scene edit detection, sync by waveform | Next | untested | Need helper analysis. | not re-run | not re-run |
 | Multicam editing | Next | untested | Multicam panel exists in Window > Panels; no multicam clip made. | not re-run | not re-run |
 
@@ -97,7 +97,7 @@ Status: **works**, **broken**, **missing** (no UI to reach it), **untested** (th
 |---|---|---|---|---|---|
 | Presets | Core | works | YouTube 1080p/4K, Instagram Reel, TikTok, Square, 4:5, ProRes, H.265, AV1, WAV/MP3/AAC, PNG still/sequence, GIF. | works: instagram_reel h264 1080x1920 30 fps AAC, 60.400 s | works: changed CRF to 21, Save Preset as "Mustangs Reel" under My Presets, saved over it with no duplicate (Settings/presets.json) |
 | H.264 / HEVC / ProRes / AV1 in MP4, MOV, MKV | Core | works (H.264 MP4 checked) | instagram_reel export: h264 1080x1920 30 fps, AAC, 20.000 s; frames at 2 s and 9 s match the timeline (rotation kept, talk at its 1 s frame). | works (H.264 MP4) | works: H.264 1080x1920 30 fps AAC, 29.567 s, Verify after export said Done, checked |
-| Export on the helper or here | Core | works (here) | "This PC (full power)" path ran; helper unreachable. | not re-run | This PC works; Render helper fails with a clear message ("10.0.0.9 isn't answering: start it, or pick This PC"). Fixed: the footer warns before queueing on a helper that's down. The Render on row sits below the fold of the settings |
+| Export on the helper or here | Core | works (here) | "This PC (full power)" path ran; helper unreachable. | not re-run | This PC works; Render helper fails with a clear message ("10.0.0.9 isn't answering: start it, or pick This PC"). Fixed: the footer warns before queueing on a helper that's down. The Render on row sat below the fold (fixed: now beside the Queue button in the footer, screenshot checked) |
 | Export queue | Core | works | Job queued and finished ("Done"); queue list on the Export page. | not re-run | works; the "Saved ... under My Presets" note never cleared (fixed: 6 s or the next change) |
 | Export captions SRT, stills PNG, EDL, FCPXML, OTIO | Core | works (cloud/gap-captions) | File > Export > Timeline: EDL, FCPXML, Final Cut XML, OTIO; File > Import > Timeline reads them back as a new sequence. A cut, two-clip project came back with the same cuts and source ins from all four, and a second export of each import matched the first except for the sequence name. Result toast lists what a format couldn't carry (EDL: captions). | not re-run | not re-run |
 | Every export checked against the preview | Core | untested | | works after the monitor fix: frames at 2, 5, 12, 22, 25 s match the timeline (same source frames, title, captions, flare spot, look) | not re-run |
@@ -235,12 +235,15 @@ Built `razor-app` from cloud/app-next (about 35 branches merged) on Linux, `RAZO
 16. Export: "Ready" and Queue on Helper showed with the helper down and the job failed in the queue; the footer now warns "Helper 10.0.0.9 isn't answering: start it or pick This PC" (nothing switches to this PC on its own). Test.
 17. After an overwrite at the end the program monitor showed the new clip's first frame: the seek reached the engine before the edited project and was clamped to the old end. Insert, overwrite and Cut page edits now seek after the engine has the edit.
 
+### Fixed after round 3 (cloud/qa-3-fixes)
+
+18. Lengthening a ramped clip froze its last frame. Past the last remap key the clip now plays on at the speed the ramp ended on (a hold stays held), the source-to-timeline mapping follows, and the tail can extend until the media runs out. razor-core test.
+19. Export: Render on (helper or this PC) moved from below the fold to the footer, beside the Queue button. Screenshot checked.
+20. Preferences shows the cache folder Razor really uses and Razor's root (settings, projects, autosave, versions on hover); closing without editing the field leaves the project setting alone. Screenshot checked (a shot run's /tmp root). Test.
+21. After an import only the last item is selected in the bin, like Premiere. Screenshot checked. Test.
+22. Ask AI tool lines name clips ("trim ice1.mov (V1 at 4.00s) tail"), media and tracks instead of ids. Test (no claude CLI run here).
+
 ### Still rough (ranked)
 
-1. Lengthening a ramped clip freezes its last frame: `Speed::map` holds the last remap key, so Claude replaced the ramp with a constant 0.32x to make the slow-mo longer. Extending past a ramp should keep the last speed. Not changed here (razor-core contract, frame holds may rely on it).
-2. The Export page's "Render on" (helper or this PC) is below the fold of the settings (the footer now warns when the helper is down).
-3. Preferences shows the project's stored cache folder (F:\Space\Razor\Cache) even when Razor uses another root; on Baron's PC they're the same.
-4. After an import every new bin item stays selected, so the first bin drag drags all of them.
-5. Ask AI's tool lines show internal ids ("trim c35 tail by +3.00s").
-6. Caption text here rendered in a fallback font with wide gaps and dark digits; this container has none of SF Pro, Segoe UI or Arial, so likely not on Baron's PC, but not proven.
-7. File > Import and Save As dialogs can't be tried in this container.
+1. Caption text here rendered in a fallback font with wide gaps and dark digits; this container has none of SF Pro, Segoe UI or Arial, so likely not on Baron's PC, but not proven.
+2. File > Import and Save As dialogs can't be tried in this container.

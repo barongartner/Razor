@@ -397,13 +397,52 @@ impl Speed {
     pub fn is_normal(&self) -> bool {
         self.rate == 1.0 && !self.reverse && self.remap.is_empty()
     }
+    /// Speed (source per timeline time, negative running backwards) a time remap ends on: the
+    /// slope of its last segment at the last key. 0 for a hold, or with fewer than two keys.
+    /// Time after the last key plays on at this speed.
+    pub fn remap_end_rate(&self) -> f64 {
+        let k = &self.remap;
+        if k.len() < 2 {
+            return 0.0;
+        }
+        let (a, b) = (&k[k.len() - 2], &k[k.len() - 1]);
+        let dt = (b.t - a.t).0 as f64;
+        if dt <= 0.0 || a.source == b.source {
+            return 0.0;
+        }
+        let avg = (b.source - a.source).0 as f64 / dt;
+        // The ease's slope at its end, relative to the straight line.
+        use crate::value::Interp;
+        let end = |x1: f64, y1: f64, x2: f64, y2: f64| {
+            if (1.0 - x2).abs() > 1e-9 {
+                (1.0 - y2) / (1.0 - x2)
+            } else if (1.0 - x1).abs() > 1e-9 {
+                (1.0 - y1) / (1.0 - x1)
+            } else {
+                1.0
+            }
+        };
+        let f = match a.interp {
+            Interp::Hold => return 0.0,
+            Interp::Linear => 1.0,
+            Interp::EaseIn => end(0.42, 0.0, 1.0, 1.0),
+            Interp::EaseOut => end(0.0, 0.0, 0.58, 1.0),
+            Interp::EaseInOut => end(0.42, 0.0, 0.58, 1.0),
+            Interp::Bezier { x1, y1, x2, y2 } => end(x1, y1, x2, y2),
+        };
+        let r = avg * f;
+        if r.is_finite() { r } else { 0.0 }
+    }
     pub fn map(&self, source_in: Time, local: Time, duration: Time) -> Time {
         if !self.remap.is_empty() {
             let k = &self.remap;
+            let last = &k[k.len() - 1];
             let off = if local <= k[0].t {
                 k[0].source
-            } else if local >= k[k.len() - 1].t {
-                k[k.len() - 1].source
+            } else if local >= last.t {
+                // Past the last key the clip keeps going at the speed it ended on (a clip
+                // lengthened after a ramp plays on instead of freezing). A hold stays held.
+                last.source + (local - last.t).scale(self.remap_end_rate())
             } else {
                 let i = k.partition_point(|r| r.t <= local) - 1;
                 let (a, b) = (&k[i], &k[i + 1]);
