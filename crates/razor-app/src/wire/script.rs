@@ -8,6 +8,12 @@
 //! - `RAZOR_SHOT_SOURCE=<secs>`: open the first bin item in the source monitor at that time.
 //! - `RAZOR_SHOT_SEEK=<secs>`: move the playhead.
 //! - `RAZOR_SHOT_CUT=<secs>`: add an edit (split) at that time on the targeted tracks.
+//! - `RAZOR_SHOT_DO=<action>;<action>`: timeline actions, in order. `fx <registry id> <secs>`
+//!   applies an effect, transition or generator the way a drop from the Effects browser does
+//!   (effects onto the V1 clip under that time, or A1 for audio; transitions onto the V1 or A1
+//!   edit point nearest it; generators onto V1 at it) and selects what it added so the
+//!   Inspector shows it. `select <secs>` selects the V1 clip there, `seek <secs>` moves the
+//!   playhead.
 //! - `RAZOR_SHOT_PLAY=<secs>`: play for that long, then stop (logs the frames the engine drew).
 //! - `RAZOR_SHOT_EXPORT=<out.mp4>`: queue an export through the Export hook
 //!   (`RAZOR_SHOT_PRESET`, default `youtube_1080p`: a preset id, a preset as JSON, or a .json
@@ -40,6 +46,7 @@ enum Step {
     Source(f64),
     WaitFrame,
     Cut(f64),
+    Do(String),
     Play(f64),
     Playing { until: Instant, start: Time, frames: Vec<Time> },
     Export(PathBuf, String),
@@ -82,6 +89,9 @@ impl Script {
         }
         if let Some(t) = secs("RAZOR_SHOT_CUT") {
             steps.push_back(Step::Cut(t));
+        }
+        if let Some(v) = env("RAZOR_SHOT_DO") {
+            steps.extend(v.split(';').map(|a| a.trim()).filter(|a| !a.is_empty()).map(|a| Step::Do(a.to_string())));
         }
         if let Some(t) = secs("RAZOR_SHOT_PLAY") {
             steps.push_back(Step::WaitFrame);
@@ -166,6 +176,7 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 crate::timeline::edit::split_at_playhead(&mut app.cx, false);
                 eprintln!("script: add edit at {:.3} s: {} -> {} items", t.secs(), before, app.cx.sequence().items().count());
             }
+            Step::Do(a) => do_action(app, &a),
             Step::Play(t) => {
                 let start = app.cx.playhead;
                 app.play(1.0);
@@ -317,5 +328,80 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 }
             }
         }
+    }
+}
+
+/// One `RAZOR_SHOT_DO` action (see the module docs).
+fn do_action(app: &mut RazorApp, action: &str) {
+    use crate::panels::DropTarget;
+    use razor_core::TrackKind;
+    use razor_core::registry::{self, EffectKind};
+    let words: Vec<&str> = action.split_whitespace().collect();
+    let at = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok()).map(|t| Time::from_secs(t).round_frame(app.cx.rate()));
+    match words.first().copied() {
+        Some("seek") => {
+            if let Some(t) = at(1) {
+                app.seek(t);
+                eprintln!("script: seek {:.3} s", t.secs());
+            }
+        }
+        Some("select") => {
+            let Some(t) = at(1) else { return };
+            let s = app.cx.sequence();
+            let item = s.video_tracks.first().and_then(|tr| tr.item_at(t).map(|i| tr.items[i].id));
+            app.cx.selection.items = item.into_iter().collect();
+            app.cx.selection.transition = None;
+            app.cx.selection.effect = None;
+            eprintln!("script: select {item:?}");
+        }
+        Some("fx") => {
+            let (Some(id), Some(t)) = (words.get(1).copied(), at(2)) else {
+                eprintln!("script: fx needs an id and a time: {action:?}");
+                return;
+            };
+            let Some(d) = registry::get(id) else {
+                eprintln!("script: no registry entry {id}");
+                return;
+            };
+            let s = app.cx.sequence();
+            let kind = if matches!(d.kind, EffectKind::Audio | EffectKind::AudioTransition) { TrackKind::Audio } else { TrackKind::Video };
+            let Some(track) = s.tracks().find(|tr| tr.kind == kind) else { return };
+            let tid = track.id;
+            let item = track.item_at(t).map(|i| track.items[i].id);
+            let target = match (d.kind, item) {
+                (EffectKind::Video | EffectKind::Audio, Some(i)) => DropTarget::Item(i),
+                _ => DropTarget::Track { track: tid, at: t },
+            };
+            let before: Vec<razor_core::TransitionId> = s.tracks().flat_map(|tr| tr.transitions.iter().map(|x| x.id)).collect();
+            let ok = crate::panels::drop_effect(&mut app.cx, id, target);
+            let s = app.cx.sequence();
+            match d.kind {
+                EffectKind::Video | EffectKind::Audio => {
+                    if let (true, Some(i)) = (ok, item) {
+                        let e = s.item(i).and_then(|it| it.effects.iter().rev().find(|e| e.kind == id)).map(|e| e.id);
+                        app.cx.selection.items = vec![i];
+                        app.cx.selection.transition = None;
+                        app.cx.selection.effect = e.map(|e| (i, e));
+                    }
+                }
+                EffectKind::Transition | EffectKind::AudioTransition => {
+                    let new = s.tracks().flat_map(|tr| tr.transitions.iter()).find(|x| !before.contains(&x.id) || (x.kind == id && ok));
+                    if let Some(x) = new {
+                        eprintln!("script: {} at {:.3} s, {:?}, {} frames", x.kind, x.at.secs(), x.align, x.duration.frame_round(app.cx.rate()));
+                        app.cx.selection.transition = Some(x.id);
+                        app.cx.selection.items.clear();
+                        app.cx.selection.effect = None;
+                    }
+                }
+                EffectKind::Generator => {
+                    let it = s.video_tracks.iter().flat_map(|tr| tr.items.iter()).find(|it| it.start == t && matches!(&it.kind, razor_core::ItemKind::Generator(g) if g.kind == id)).map(|it| it.id);
+                    app.cx.selection.items = it.into_iter().collect();
+                    app.cx.selection.transition = None;
+                    app.cx.selection.effect = None;
+                }
+            }
+            eprintln!("script: fx {id} at {:.3} s: {}; undo top {:?}", t.secs(), if ok { "applied" } else { "refused" }, app.cx.history.undo_label());
+        }
+        _ => eprintln!("script: unknown action {action:?}"),
     }
 }
