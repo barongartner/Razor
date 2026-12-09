@@ -81,7 +81,7 @@ impl Time {
     pub fn clamp(self, lo: Time, hi: Time) -> Time {
         self.max(lo).min(hi)
     }
-    /// Non-drop-frame timecode, HH:MM:SS:FF.
+    /// Non-drop-frame timecode, HH:MM:SS:FF. See `timecode_df` for 29.97 and 59.94.
     pub fn timecode(self, rate: Rate) -> String {
         let neg = self.0 < 0;
         let f = self.abs().frame(rate);
@@ -96,6 +96,99 @@ impl Time {
             ff
         )
     }
+}
+
+impl Time {
+    /// Drop-frame timecode, HH:MM:SS;FF, for 29.97 and 59.94 (and other x/1001 multiples of
+    /// 30): frame numbers 0 and 1 (0 to 3 at 59.94) are skipped at the start of every minute
+    /// except each tenth, so the label tracks the wall clock. Other rates have no drop-frame
+    /// form and get the plain `timecode`.
+    pub fn timecode_df(self, rate: Rate) -> String {
+        let Some(drop) = rate.drop_frames() else { return self.timecode(rate) };
+        let neg = self.0 < 0;
+        let f = self.abs().frame(rate);
+        let fps = rate.nominal_fps() as i64;
+        let label = df_frames_to_label(f, fps, drop as i64);
+        let (ff, s) = (label % fps, label / fps);
+        format!(
+            "{}{:02}:{:02}:{:02};{:02}",
+            if neg { "-" } else { "" },
+            s / 3600,
+            (s / 60) % 60,
+            s % 60,
+            ff
+        )
+    }
+
+    /// Drop-frame timecode when `drop_frame` is true and the rate has a drop-frame form,
+    /// plain timecode otherwise.
+    pub fn timecode_as(self, rate: Rate, drop_frame: bool) -> String {
+        if drop_frame { self.timecode_df(rate) } else { self.timecode(rate) }
+    }
+
+    /// Parse a timecode back to the start of its frame. Accepts `HH:MM:SS:FF` (non-drop) and
+    /// `HH:MM:SS;FF`, `HH;MM;SS;FF` or `HH:MM:SS.FF` (drop-frame), with an optional leading
+    /// `-`. Hours may pass 24. Returns None for anything malformed: fields out of range, a
+    /// drop-frame label at a rate that has no drop-frame form, or a label drop-frame skips
+    /// (00:01:00;00 does not exist at 29.97).
+    pub fn parse_timecode(s: &str, rate: Rate) -> Option<Time> {
+        let f = parse_tc(s, rate)?;
+        Some(Time::from_frames(f, rate))
+    }
+
+    /// Frame number a timecode label stands for (what `parse_timecode` turns into a time).
+    pub fn timecode_frames(s: &str, rate: Rate) -> Option<i64> {
+        parse_tc(s, rate)
+    }
+}
+
+/// True when the timecode string is written drop-frame (a `;` or `.` before the frames).
+pub fn is_drop_frame_label(s: &str) -> bool {
+    let s = s.trim();
+    s.rfind(|c: char| !c.is_ascii_digit()).map(|i| matches!(s.as_bytes()[i], b';' | b'.')).unwrap_or(false)
+}
+
+fn df_frames_to_label(f: i64, fps: i64, drop: i64) -> i64 {
+    let per_min = fps * 60 - drop;
+    let per_10 = per_min * 10 + drop;
+    let (d, m) = (f / per_10, f % per_10);
+    let extra = if m > drop { drop * 9 * d + drop * ((m - drop) / per_min) } else { drop * 9 * d };
+    f + extra
+}
+
+fn parse_tc(s: &str, rate: Rate) -> Option<i64> {
+    let s = s.trim();
+    let (neg, body) = match s.strip_prefix('-') {
+        Some(b) => (true, b),
+        None => (false, s),
+    };
+    let df = is_drop_frame_label(body);
+    let parts: Vec<&str> = body.split([':', ';', '.']).collect();
+    if parts.len() != 4 || parts.iter().any(|p| p.is_empty() || p.len() > 9 || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let n: Vec<i64> = parts.iter().map(|p| p.parse::<i64>().ok()).collect::<Option<_>>()?;
+    let (h, m, sec, ff) = (n[0], n[1], n[2], n[3]);
+    let fps = rate.usable().nominal_fps() as i64;
+    if m > 59 || sec > 59 || ff >= fps {
+        return None;
+    }
+    let total_min = h.checked_mul(60)?.checked_add(m)?;
+    let plain = total_min.checked_mul(60)?.checked_add(sec)?.checked_mul(fps)?.checked_add(ff)?;
+    let frames = if df {
+        let drop = rate.drop_frames()? as i64;
+        if sec == 0 && m % 10 != 0 && ff < drop {
+            return None;
+        }
+        plain - drop * (total_min - total_min / 10)
+    } else {
+        plain
+    };
+    // Keep the result inside the range frame math is safe for.
+    if frames > Time::MAX.frame(rate) {
+        return None;
+    }
+    Some(if neg { -frames } else { frames })
 }
 
 impl fmt::Display for Time {
@@ -164,6 +257,13 @@ impl Rate {
     /// 30 for 29.97, 24 for 23.976: what timecode counts frames in.
     pub fn nominal_fps(self) -> u32 {
         self.fps().round().max(1.0) as u32
+    }
+    /// Frame numbers drop-frame timecode skips each minute: 2 at 29.97, 4 at 59.94, None for
+    /// rates that have no drop-frame form (anything but a multiple of 30000/1001).
+    pub fn drop_frames(self) -> Option<u32> {
+        let r = self.usable();
+        let (num, den) = (r.num as u64 * 1001, r.den as u64 * 30000);
+        (num % den == 0 && r.fps().fract() != 0.0).then(|| 2 * (num / den) as u32)
     }
     pub fn frame_duration(self) -> Time {
         Time::from_frames(1, self)
@@ -252,6 +352,77 @@ mod tests {
     #[test]
     fn timecode() {
         assert_eq!(Time::from_frames(30 * 61 + 5, Rate::FPS_30).timecode(Rate::FPS_30), "00:01:01:05");
+    }
+
+    #[test]
+    fn drop_frame_timecode() {
+        let r = Rate::FPS_29_97;
+        let tc = |f: i64| Time::from_frames(f, r).timecode_df(r);
+        assert_eq!(tc(0), "00:00:00;00");
+        assert_eq!(tc(1799), "00:00:59;29");
+        assert_eq!(tc(1800), "00:01:00;02");
+        assert_eq!(tc(17_981), "00:09:59;29");
+        assert_eq!(tc(17_982), "00:10:00;00");
+        assert_eq!(tc(17_982 + 1800), "00:11:00;02");
+        // One hour of 29.97 is 107,892 frames and reads exactly 01:00:00;00.
+        assert_eq!(tc(107_892), "01:00:00;00");
+        assert_eq!(Time::from_frames(-1800, r).timecode_df(r), "-00:01:00;02");
+        // The testkit's camera clip starts at 00:00:58;00 and crosses the minute at frame 60.
+        let start = Time::timecode_frames("00:00:58;00", r).unwrap();
+        assert_eq!(tc(start + 59), "00:00:59;29");
+        assert_eq!(tc(start + 60), "00:01:00;02");
+
+        let r60 = Rate::FPS_59_94;
+        let tc60 = |f: i64| Time::from_frames(f, r60).timecode_df(r60);
+        assert_eq!(tc60(3599), "00:00:59;59");
+        assert_eq!(tc60(3600), "00:01:00;04");
+        assert_eq!(tc60(215_784), "01:00:00;00");
+        assert_eq!(Rate::new(60000, 2002).drop_frames(), Some(2));
+
+        // Rates without a drop-frame form fall back to plain timecode.
+        assert_eq!(Time::from_frames(1800, Rate::FPS_30).timecode_df(Rate::FPS_30), "00:01:00:00");
+        assert_eq!(Rate::FPS_30.drop_frames(), None);
+        assert_eq!(Rate::FPS_25.drop_frames(), None);
+        assert_eq!(Rate::FPS_23_976.drop_frames(), None);
+        assert_eq!(Rate::new(0, 0).drop_frames(), None);
+    }
+
+    #[test]
+    fn timecode_parses_back() {
+        for r in [Rate::FPS_29_97, Rate::FPS_59_94] {
+            let mut f = 0i64;
+            while f < 400_000 {
+                let t = Time::from_frames(f, r);
+                assert_eq!(Time::parse_timecode(&t.timecode_df(r), r), Some(t), "df {f} at {r:?}");
+                assert_eq!(Time::parse_timecode(&t.timecode(r), r), Some(t), "ndf {f} at {r:?}");
+                f += if f < 40_000 { 1 } else { 997 };
+            }
+        }
+        for r in [Rate::FPS_24, Rate::FPS_25, Rate::FPS_30, Rate::FPS_23_976, Rate::FPS_60] {
+            for f in [0i64, 1, 23, 24, 1439, 86_399, 1_000_001] {
+                let t = Time::from_frames(f, r);
+                assert_eq!(Time::parse_timecode(&t.timecode(r), r), Some(t));
+            }
+        }
+        let r = Rate::FPS_29_97;
+        assert_eq!(Time::timecode_frames("00:01:00;02", r), Some(1800));
+        assert_eq!(Time::timecode_frames("00;01;00;02", r), Some(1800));
+        assert_eq!(Time::timecode_frames("00:01:00.02", r), Some(1800));
+        assert_eq!(Time::timecode_frames("00:01:00:02", r), Some(1802));
+        assert_eq!(Time::timecode_frames("-00:00:01;00", r), Some(-30));
+        // Skipped labels, ranges, junk.
+        assert_eq!(Time::timecode_frames("00:01:00;00", r), None);
+        assert_eq!(Time::timecode_frames("00:01:00;01", r), None);
+        assert_eq!(Time::timecode_frames("00:10:00;00", r), Some(17_982));
+        assert_eq!(Time::timecode_frames("00:00:00:30", r), None);
+        assert_eq!(Time::timecode_frames("00:60:00:00", r), None);
+        assert_eq!(Time::timecode_frames("00:00:00;05", Rate::FPS_25), None);
+        for junk in ["", "1:2:3", "aa:bb:cc:dd", "00:00:00:00:00", "999999999:00:00:00", "00::00:00", "+0:0:0:0", "\u{663}0:00:00:00"] {
+            assert_eq!(Time::timecode_frames(junk, r), None, "{junk:?}");
+        }
+        assert!(is_drop_frame_label("01:00:00;00"));
+        assert!(!is_drop_frame_label("01:00:00:00"));
+        assert!(!is_drop_frame_label(""));
     }
 
     #[test]
