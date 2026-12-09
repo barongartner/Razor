@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! vsearch check
-//! vsearch index --cache DIR [--force] [--interval S] FILE...
+//! vsearch index --cache DIR [--force] [--interval S] [--views 1|3] FILE...
 //! vsearch query --cache DIR [-k N] [--visual|--said] [--debug] [--transcript FILE=JSON]... "TEXT" FILE...
 //! vsearch bench-text [N]
 //! ```
@@ -84,6 +84,7 @@ fn main() -> Result<()> {
     let mut files = Vec::new();
     let mut k = 10;
     let mut force = false;
+    let mut views = 3;
     let mut interval = 2.0;
     let mut opts = SearchOpts::default();
     let mut debug = false;
@@ -106,6 +107,10 @@ fn main() -> Result<()> {
                 interval = args[i].parse()?;
             }
             "--force" => force = true,
+            "--views" => {
+                i += 1;
+                views = args[i].parse()?;
+            }
             "--visual" => opts.said = false,
             "--said" => opts.visual = false,
             "--debug" => debug = true,
@@ -163,7 +168,7 @@ fn main() -> Result<()> {
                 index.add_media(it);
             }
             if cmd == "index" {
-                let mut ix = Indexer { cfg: cfg.clone(), force, ..Indexer::default() };
+                let mut ix = Indexer { cfg: cfg.clone(), force, views, ..Indexer::default() };
                 ix.opts.interval = interval;
                 let refs: Vec<&MediaItem> = items.iter().collect();
                 let t = Instant::now();
@@ -189,9 +194,10 @@ fn main() -> Result<()> {
                     if let Some(emb) = &e.emb {
                         let s = &emb.meta.stats;
                         println!(
-                            "  {:40} {:4} frames {:3} shots  {:15} extract {:.2}s  {:.0} KB",
+                            "  {:40} {:4} frames x{} views {:3} shots  {:15} extract {:.2}s  {:.0} KB",
                             e.name,
                             emb.len(),
+                            emb.views(),
                             emb.meta.shots.len(),
                             s.extract_mode,
                             s.extract_secs,

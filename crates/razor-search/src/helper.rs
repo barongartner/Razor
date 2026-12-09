@@ -21,11 +21,16 @@ pub const SCRIPTS: &[(&str, &str)] = &[
     ("remote_scan.sh", include_str!("../../../helper/vsearch/remote_scan.sh")),
 ];
 
+/// A script as the helper needs it: LF line endings even if git checked it out with CRLF.
+pub fn script_body(s: &str) -> String {
+    s.replace("\r\n", "\n")
+}
+
 pub fn scripts_version() -> String {
     let mut all = Vec::new();
     for (n, s) in SCRIPTS {
         all.extend_from_slice(n.as_bytes());
-        all.extend_from_slice(s.as_bytes());
+        all.extend_from_slice(script_body(s).as_bytes());
     }
     format!("{:016x}", crate::store::fnv1a64(&all))
 }
@@ -152,6 +157,7 @@ impl HelperConfig {
             return Ok(false);
         }
         for (name, body) in SCRIPTS {
+            let body = script_body(body);
             self.run(&format!("mkdir -p ~/{h} && cat > ~/{h}/{name}.tmp && mv ~/{h}/{name}.tmp ~/{h}/{name}", h = self.home), Some(body.as_bytes()))?;
         }
         self.run(&format!("echo {} > ~/{}/scripts.ver", scripts_version(), self.home), None)?;
@@ -182,8 +188,9 @@ pub struct Ready {
 
 #[derive(Clone, Debug, Default)]
 pub struct ImagesReply {
-    /// n * dim, rows unit length (float16 precision).
+    /// n * views * dim, image-major, rows unit length (float16 precision).
     pub vecs: Vec<f32>,
+    pub views: usize,
     pub dim: usize,
     pub secs: f64,
     pub img_per_sec: f64,
@@ -205,6 +212,8 @@ struct Header {
     op: String,
     #[serde(default)]
     n: usize,
+    #[serde(default)]
+    views: usize,
     #[serde(default)]
     dim: usize,
     #[serde(default)]
@@ -317,19 +326,21 @@ impl Worker {
         Ok(buf)
     }
 
-    pub fn embed_images(&mut self, jpegs: &[&[u8]]) -> Result<ImagesReply> {
+    /// Embed JPEG frames; `views` is 1 (whole frame) or 3 (plus the two end squares).
+    pub fn embed_images(&mut self, jpegs: &[&[u8]], views: usize) -> Result<ImagesReply> {
         let sizes: Vec<usize> = jpegs.iter().map(|j| j.len()).collect();
-        self.send(&serde_json::json!({"op": "images", "sizes": sizes}), jpegs)?;
+        self.send(&serde_json::json!({"op": "images", "sizes": sizes, "views": views}), jpegs)?;
         let h = self.recv()?;
         if h.op != "images" || h.n != jpegs.len() {
             bail!("unexpected reply {} for {} images", h.op, jpegs.len());
         }
-        let raw = self.read_bytes(h.n * h.dim * 2)?;
+        let v = h.views.max(1);
+        let raw = self.read_bytes(h.n * v * h.dim * 2)?;
         let mut vecs: Vec<f32> = raw.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect();
         for row in vecs.chunks_mut(h.dim.max(1)) {
             crate::store::normalize(row);
         }
-        Ok(ImagesReply { vecs, dim: h.dim, secs: h.secs, img_per_sec: h.img_per_sec, bad: h.bad })
+        Ok(ImagesReply { vecs, views: v, dim: h.dim, secs: h.secs, img_per_sec: h.img_per_sec, bad: h.bad })
     }
 
     pub fn embed_texts(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {

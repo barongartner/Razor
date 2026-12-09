@@ -1,8 +1,9 @@
 //! Embedding files in the project cache.
 //!
 //! Layout: `<cache_dir>/vsearch/<model key>/<media key>.json` plus `<media key>.f16`.
-//! - The `.f16` file is `samples.len() * dim` little-endian float16 values, one unit-length
-//!   embedding per sampled frame, in sample order.
+//! - The `.f16` file is `samples.len() * views * dim` little-endian float16 values: unit-length
+//!   embeddings, sample-major. View 0 is the whole frame; with 3 views, views 1 and 2 are the
+//!   squares at either end of the frame's long side (small things and split screens).
 //! - The `.json` file is [`EmbedFile`]: model, sample times, shots, tags and indexing stats. It is
 //!   written last, so a crash mid-save leaves no half-indexed media behind.
 //! - The media key hashes the file path and size ([`media_key`]), so the same file shares one
@@ -65,6 +66,9 @@ pub struct EmbedFile {
     pub dim: usize,
     /// How frames were fitted to the model's square input: "pad", "crop" or "squash".
     pub fit: String,
+    /// Embeddings per sample (1, or 3 with the two end squares).
+    #[serde(default = "one")]
+    pub views: usize,
     pub path: String,
     pub file_size: u64,
     /// Seconds.
@@ -75,11 +79,15 @@ pub struct EmbedFile {
     pub stats: IndexStats,
 }
 
+fn one() -> usize {
+    1
+}
+
 /// Embeddings of one media file, loaded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaEmbeddings {
     pub meta: EmbedFile,
-    /// `samples.len() * dim` floats, each row unit length.
+    /// `samples.len() * views * dim` floats, sample-major, each row unit length.
     pub vecs: Vec<f32>,
 }
 
@@ -93,15 +101,24 @@ impl MediaEmbeddings {
     pub fn dim(&self) -> usize {
         self.meta.dim
     }
+    pub fn views(&self) -> usize {
+        self.meta.views.max(1)
+    }
+    /// Whole-frame embedding of sample `i`.
     pub fn vec(&self, i: usize) -> &[f32] {
+        self.view(i, 0)
+    }
+    /// Embedding of sample `i`, view `v`.
+    pub fn view(&self, i: usize, v: usize) -> &[f32] {
         let d = self.meta.dim;
-        &self.vecs[i * d..(i + 1) * d]
+        let r = i * self.views() + v;
+        &self.vecs[r * d..(r + 1) * d]
     }
 
     /// Writes `<key>.f16` then `<key>.json` into `dir`.
     pub fn save(&self, dir: &Path, key: &str) -> Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        if self.vecs.len() != self.meta.samples.len() * self.meta.dim {
+        if self.vecs.len() != self.meta.samples.len() * self.views() * self.meta.dim {
             bail!("embedding count does not match samples");
         }
         let mut bytes = Vec::with_capacity(self.vecs.len() * 2);
@@ -124,7 +141,7 @@ impl MediaEmbeddings {
         }
         let bp = dir.join(format!("{key}.f16"));
         let bytes = std::fs::read(&bp).with_context(|| format!("reading {}", bp.display()))?;
-        let want = meta.samples.len() * meta.dim * 2;
+        let want = meta.samples.len() * meta.views.max(1) * meta.dim * 2;
         if bytes.len() != want {
             bail!("{} has {} bytes, expected {want}", bp.display(), bytes.len());
         }
@@ -262,6 +279,7 @@ mod tests {
                 model_key: "m".into(),
                 dim: 3,
                 fit: "pad".into(),
+                views: 1,
                 path: "a.mp4".into(),
                 file_size: 1,
                 duration: 4.0,

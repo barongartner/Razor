@@ -207,11 +207,13 @@ impl Index {
             if emb.dim() != q.len() {
                 continue;
             }
-            let ps: Vec<f32> = (0..emb.len()).map(|i| scorer.score(emb.vec(i)).1).collect();
+            // A frame matches as well as its best view.
+            let ps: Vec<f32> = (0..emb.len()).map(|i| (0..emb.views()).map(|v| scorer.score(emb.view(i, v)).1).fold(0.0, f32::max)).collect();
             best = ps.iter().copied().fold(best, f32::max);
             per.push((e, ps));
         }
-        let threshold = opts.min_visual.max(best * opts.relative);
+        let floor = if best >= opts.min_visual { opts.min_visual } else { opts.min_weak.min(opts.min_visual) };
+        let threshold = floor.max(best * opts.relative);
         let mut out = Vec::new();
         for (e, ps) in per {
             let emb = e.emb.as_ref().unwrap();
@@ -293,6 +295,7 @@ mod tests {
                 model_key: "toy".into(),
                 dim: 8,
                 fit: "pad".into(),
+                views: 1,
                 path: String::new(),
                 file_size: 0,
                 duration: dur,
@@ -357,6 +360,28 @@ mod tests {
         assert_eq!(ix.query(None, "crowd", &SearchOpts::default()).unwrap()[0].media, MediaId(2));
         // Unknown query and no encoder: no visual results, no error.
         assert!(ix.query(None, "zebra", &SearchOpts::default()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn best_view_counts_and_weak_matches_come_back() {
+        let dir = std::env::temp_dir().join(format!("razor-search-ix3-{}", std::process::id()));
+        let mut ix = toy_index(&dir);
+        // Clip 2 re-indexed with 3 views: the whole frame is crowd, the right-end square shows
+        // a sunset (a split screen).
+        let mut e = emb(&[frame(2, 1.0), frame(2, 1.0), frame(1, 1.0)], &[1.0, 1.0, 1.0], 6.0);
+        e.meta.samples.truncate(1);
+        e.meta.views = 3;
+        ix.set_embeddings(MediaId(2), e);
+        let mut enc = StaticEncoder { key: "toy".into(), table: vec![("sunset".into(), axis(1, 8)), ("faint".into(), vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.25, 0.25])] };
+        let hits = ix.query(Some(&mut enc), "sunset", &SearchOpts::default()).unwrap();
+        assert!(hits.iter().any(|h| h.media == MediaId(2)), "{hits:?}");
+        // "faint" fits nothing well: weak matches come back with low scores, or none at all
+        // when weak matches are off.
+        let weak = ix.query(Some(&mut enc), "faint", &SearchOpts::default()).unwrap();
+        let strict = ix.query(Some(&mut enc), "faint", &SearchOpts { min_weak: 0.5, ..SearchOpts::default() }).unwrap();
+        assert!(strict.is_empty());
+        assert!(weak.iter().all(|h| h.score < 0.5));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

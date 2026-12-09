@@ -3,8 +3,9 @@ over one SSH connection (no files left on the helper, no open ports).
 
 Every message is one JSON line, optionally followed by a binary payload:
 
-  -> {"op":"images","sizes":[n1,n2,...]}   then the JPEG bytes back to back
-  <- {"op":"images","n":N,"dim":D,"secs":s,"img_per_sec":r,"bad":[i,...]}  then N*D float16 LE
+  -> {"op":"images","sizes":[n1,n2,...],"views":1|3}   then the JPEG bytes back to back
+  <- {"op":"images","n":N,"views":V,"dim":D,"secs":s,"img_per_sec":r,"bad":[i,...]}
+     then N*V*D float16 LE, image-major (views: whole frame, then the two end squares)
   -> {"op":"texts","texts":["a goalie save", ...]}
   <- {"op":"texts","n":N,"dim":D,"secs":s}  then N*D float32 LE
   -> {"op":"bye"}  (or EOF) ends the worker
@@ -130,13 +131,16 @@ def main():
             if image is None:
                 send({"op": "error", "message": "image tower not loaded"})
                 continue
+            views = 3 if int(msg.get("views", 1)) >= 3 else 1
             t = time.time()
-            vecs = np.zeros((len(sizes), meta["dim"]), dtype=np.float32)
+            # Rows are image-major: image i, view v is row i * views + v.
+            vecs = np.zeros((len(sizes) * views, meta["dim"]), dtype=np.float32)
             bad, arrays, idx, off = [], [], [], 0
             for i, s in enumerate(sizes):
                 try:
-                    arrays.append(image.prepare(blob[off : off + s]))
-                    idx.append(i)
+                    vs = image.prepare(blob[off : off + s], views)
+                    arrays.extend(vs)
+                    idx.extend(i * views + v for v in range(views))
                 except Exception as e:  # a broken frame must not sink the whole clip
                     clipcore.log(f"frame {i}: {e}")
                     bad.append(i)
@@ -148,7 +152,7 @@ def main():
                 vecs[idx] = image.embed_arrays(arrays)
             secs = time.time() - t
             send(
-                {"op": "images", "n": len(sizes), "dim": meta["dim"], "secs": round(secs, 3),
+                {"op": "images", "n": len(sizes), "views": views, "dim": meta["dim"], "secs": round(secs, 3),
                  "img_per_sec": round(len(sizes) / max(secs, 1e-6), 2), "bad": bad},
                 vecs.astype("<f2").tobytes(),
             )

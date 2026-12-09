@@ -55,11 +55,14 @@ pub struct Indexer {
     /// Let gap filling stream a file to the helper and decode there when that's cheaper than
     /// decoding here (see `extract`).
     pub helper_decode: bool,
+    /// Embeddings per frame: 1 (whole frame) or 3 (plus the squares at either end of the long
+    /// side, which find small things and split screens; three times the helper time).
+    pub views: usize,
 }
 
 impl Default for Indexer {
     fn default() -> Self {
-        Indexer { cfg: HelperConfig::default(), opts: SampleOpts::default(), chunk: 48, shot_cut: 0.75, force: false, helper_decode: true }
+        Indexer { cfg: HelperConfig::default(), opts: SampleOpts::default(), chunk: 48, shot_cut: 0.75, force: false, helper_decode: true, views: 3 }
     }
 }
 
@@ -179,29 +182,32 @@ impl Indexer {
         index.save_prompts()?;
 
         let mut embedded: Vec<(Pending, Vec<f32>, f64, f64)> = Vec::new();
+        let want_views = if self.views >= 3 { 3 } else { 1 };
+        let mut views = want_views;
         for p in pending {
-            let mut vecs = Vec::with_capacity(p.frames.len() * ready.dim);
-            let (mut secs, mut bad) = (0.0, Vec::new());
-            for (ci, chunk) in p.frames.chunks(self.chunk.max(1)).enumerate() {
+            let mut vecs = Vec::with_capacity(p.frames.len() * want_views * ready.dim);
+            let (mut secs, mut bad, mut done) = (0.0, 0usize, 0usize);
+            for chunk in p.frames.chunks(self.chunk.max(1)) {
                 let jpegs: Vec<&[u8]> = chunk.iter().map(|f| f.jpeg.as_slice()).collect();
-                let r = worker.embed_images(&jpegs)?;
+                let r = worker.embed_images(&jpegs, want_views)?;
                 if r.dim != ready.dim {
                     bail!("helper returned {} dims, expected {}", r.dim, ready.dim);
                 }
+                views = r.views;
                 secs += r.secs;
-                bad.extend(r.bad.iter().map(|b| b + ci * self.chunk.max(1)));
+                bad += r.bad.len();
+                done += chunk.len();
                 vecs.extend(r.vecs);
-                progress(Progress::Embedding { media: p.item.id, done: (vecs.len() / ready.dim), total: p.frames.len() });
+                progress(Progress::Embedding { media: p.item.id, done, total: p.frames.len() });
             }
             let ips = p.frames.len() as f64 / secs.max(1e-6);
             report.embed_secs += secs;
             report.bytes_sent += p.stats.bytes;
-            if bad.len() == p.frames.len() {
+            if bad == p.frames.len() {
                 report.failed.push((p.item.id, "the helper could not read any frame".into()));
                 continue;
             }
             embedded.push((p, vecs, secs, ips));
-            let _ = bad;
         }
         worker.close();
         report.helper_secs = t_helper.elapsed().as_secs_f64();
@@ -209,14 +215,18 @@ impl Indexer {
         let tagger = Tagger::new(index.prompts(), ready.logit_scale);
         for (p, vecs, secs, ips) in embedded {
             let dim = ready.dim;
-            // Drop frames the helper couldn't read (zero rows).
+            let stride = views * dim;
+            // Drop frames the helper couldn't read (zero rows). `full` is view 0 of each kept
+            // frame, for shots and tags; `keep` has every view.
             let mut times = Vec::new();
             let mut keep = Vec::new();
+            let mut full = Vec::new();
             for (i, f) in p.frames.iter().enumerate() {
-                let row = &vecs[i * dim..(i + 1) * dim];
-                if row.iter().any(|x| *x != 0.0) {
+                let rows = &vecs[i * stride..(i + 1) * stride];
+                if rows[..dim].iter().any(|x| *x != 0.0) {
                     times.push(f.t);
-                    keep.extend_from_slice(row);
+                    keep.extend_from_slice(rows);
+                    full.extend_from_slice(&rows[..dim]);
                 }
             }
             let still = !p.duration.is_finite();
@@ -226,13 +236,13 @@ impl Indexer {
             } else if !p.scene.is_empty() {
                 p.scene.clone()
             } else {
-                embedding_shots(&times, &keep, dim, dur, self.shot_cut)
+                embedding_shots(&times, &full, dim, dur, self.shot_cut)
             };
             let shot_of = assign_shots(&times, &shots);
             let samples: Vec<Sample> = times
                 .iter()
                 .enumerate()
-                .map(|(i, &t)| Sample { t, shot: shot_of[i], tags: tagger.as_ref().map(|tg| tg.tags(&keep[i * dim..(i + 1) * dim])).unwrap_or_default() })
+                .map(|(i, &t)| Sample { t, shot: shot_of[i], tags: tagger.as_ref().map(|tg| tg.tags(&full[i * dim..(i + 1) * dim])).unwrap_or_default() })
                 .collect();
             let emb = MediaEmbeddings {
                 meta: EmbedFile {
@@ -241,6 +251,7 @@ impl Indexer {
                     model_key: ready.key.clone(),
                     dim,
                     fit: ready.fit.clone(),
+                    views,
                     path: p.item.path.clone(),
                     file_size: p.item.info.file_size,
                     duration: dur,

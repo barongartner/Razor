@@ -71,6 +71,10 @@ pub struct SearchOpts {
     pub k: usize,
     /// Visual probability a frame needs to count.
     pub min_visual: f32,
+    /// When no frame anywhere reaches `min_visual`, the best ones down to this still come back
+    /// as weak matches (their low score says so). Set it to `min_visual` to turn that off.
+    #[serde(default = "default_min_weak")]
+    pub min_weak: f32,
     /// A frame also needs at least this fraction of the best visual probability in the library,
     /// so a strong match elsewhere hides weak ones instead of listing everything.
     pub relative: f32,
@@ -86,11 +90,16 @@ pub struct SearchOpts {
     pub min_len: f64,
 }
 
+fn default_min_weak() -> f32 {
+    0.2
+}
+
 impl Default for SearchOpts {
     fn default() -> Self {
         SearchOpts {
             k: 20,
             min_visual: 0.5,
+            min_weak: default_min_weak(),
             relative: 0.5,
             min_said: 0.5,
             visual: true,

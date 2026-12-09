@@ -211,16 +211,30 @@ class ImageTower:
         self.std = np.array(self.meta["std"], dtype=np.float32).reshape(3, 1, 1)
         self.fit = fit
 
-    def prepare(self, jpeg_bytes):
+    def prepare(self, jpeg_bytes, views=1):
+        """Model inputs for one frame: the whole frame (per `fit`), then for views=3 the two
+        squares at either end of its long side (left/right for landscape, top/bottom for
+        portrait), which see small things and split screens at full model resolution."""
         from PIL import Image
 
         im = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
+        out = [self._fit(im, self.fit)]
+        if views >= 3:
+            w, h = im.size
+            m = min(w, h)
+            ends = [(0, 0, m, m), (w - m, h - m, w, h)]
+            out += [self._fit(im.crop(b), "squash") for b in ends]
+        return out
+
+    def _fit(self, im, fit):
+        from PIL import Image
+
         s = self.size
         resample = Image.BICUBIC if self.meta.get("interpolation", "bicubic") == "bicubic" else Image.BILINEAR
         w, h = im.size
-        if self.fit == "squash":
+        if fit == "squash":
             im = im.resize((s, s), resample)
-        elif self.fit == "crop":
+        elif fit == "crop":
             k = s / min(w, h)
             im = im.resize((max(s, round(w * k)), max(s, round(h * k))), resample)
             w, h = im.size

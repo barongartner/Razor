@@ -200,12 +200,19 @@ pub fn parse_showinfo_times(stderr: &str) -> Vec<f64> {
 
 /// Run ffmpeg producing a stream of JPEGs on stdout with showinfo on stderr.
 fn run_jpeg_pipe(opts: &SampleOpts, pre_input: &[String], input: &Path, vf: &str, post: &[String]) -> Result<(Vec<Vec<u8>>, Vec<f64>)> {
+    let mut args: Vec<String> = pre_input.to_vec();
+    args.push("-i".into());
+    args.push(input.to_string_lossy().into_owned());
+    args.extend(["-an", "-sn", "-dn", "-map", "0:v:0", "-vf", vf].map(String::from));
+    args.extend(post.iter().cloned());
+    run_ffmpeg_jpegs(opts, &args, input)
+}
+
+/// ffmpeg with the given input/filter args, ending in a JPEG stream on stdout.
+fn run_ffmpeg_jpegs(opts: &SampleOpts, args: &[String], input: &Path) -> Result<(Vec<Vec<u8>>, Vec<f64>)> {
     let mut cmd = Command::new(&opts.ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "info", "-threads", &opts.threads.to_string()]);
-    cmd.args(pre_input);
-    cmd.arg("-i").arg(input);
-    cmd.args(["-an", "-sn", "-dn", "-map", "0:v:0", "-vf", vf]);
-    cmd.args(post);
+    cmd.args(args);
     cmd.args(["-f", "image2pipe", "-c:v", "mjpeg", "-q:v", &opts.jpeg_q.to_string(), "-pix_fmt", "yuvj420p", "pipe:1"]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     quiet(&mut cmd);
@@ -240,6 +247,42 @@ pub fn frame_at(path: &Path, t: f64, opts: &SampleOpts) -> Result<Option<Frame>>
     let (jpegs, _) = run_jpeg_pipe(opts, &["-ss".into(), format!("{t:.3}")], path, &vf, &["-frames:v".into(), "1".into()])?;
     // Input seeking restarts timestamps at the seek point, and an accurate seek lands on `t`.
     Ok(jpegs.into_iter().next().map(|jpeg| Frame { t, jpeg }))
+}
+
+/// Accurate frames at many times with one ffmpeg per `SEEK_BATCH` times: each time is its own
+/// seeked input, the first frame of each is concatenated into one JPEG stream. Starting ffmpeg
+/// is the expensive part on a busy PC (about 1 s at normal priority under load, 5 s below
+/// normal), so batching matters more than the decode.
+pub fn frames_at(path: &Path, times: &[f64], opts: &SampleOpts) -> Result<Vec<Frame>> {
+    const SEEK_BATCH: usize = 12;
+    let mut out = Vec::new();
+    for batch in times.chunks(SEEK_BATCH) {
+        let mut args: Vec<String> = Vec::new();
+        for t in batch {
+            args.extend(["-ss".into(), format!("{t:.3}"), "-i".into(), path.to_string_lossy().into_owned()]);
+        }
+        let mut fc = String::new();
+        for i in 0..batch.len() {
+            fc.push_str(&format!("[{i}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,{},setsar=1,format=yuvj420p[v{i}];", scale_filter(opts.frame_px)));
+        }
+        for i in 0..batch.len() {
+            fc.push_str(&format!("[v{i}]"));
+        }
+        fc.push_str(&format!("concat=n={}:v=1:a=0,showinfo[out]", batch.len()));
+        args.extend(["-filter_complex".into(), fc, "-map".into(), "[out]".into(), "-fps_mode".into(), "passthrough".into()]);
+        match run_ffmpeg_jpegs(opts, &args, path) {
+            Ok((jpegs, _)) if jpegs.len() == batch.len() => out.extend(batch.iter().zip(jpegs).map(|(&t, jpeg)| Frame { t, jpeg })),
+            // A seek past the last frame drops one and the order can't be trusted: one by one.
+            _ => {
+                for &t in batch {
+                    if let Some(f) = frame_at(path, t, opts)? {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One sequential pass decoding every frame, keeping one every `spacing` seconds.
@@ -324,12 +367,8 @@ pub fn sample_video(
         let mut done = false;
         if seek_cost <= opts.local_budget {
             mode = "keyframes+seek".into();
-            for t in &want {
-                if let Some(f) = frame_at(path, *t, opts)? {
-                    frames.push(f);
-                }
-                seeks += 1;
-            }
+            frames.extend(frames_at(path, &want, opts)?);
+            seeks = want.len();
             done = true;
         } else if let Some(cfg) = remote {
             match remote_scan(cfg, path, interval, false, opts) {
