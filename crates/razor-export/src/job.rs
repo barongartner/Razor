@@ -246,8 +246,8 @@ pub type Renderers = (Option<Box<dyn FrameRenderer>>, Option<Box<dyn AudioRender
 /// the exit code: 0 only when the export finished and passed verification.
 pub fn cli_main(job_path: &Path, make: impl FnOnce(&ExportJob, &Project, SequenceId) -> Result<Renderers>) -> i32 {
     let started = std::time::Instant::now();
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
+    let console = std::io::stdout();
+    let mut out = console.lock();
     let start = HelperEvent::Start { command: "export".into(), version: env!("CARGO_PKG_VERSION").into(), detail: serde_json::json!({"job": job_path}) };
     let _ = writeln!(out, "{}", event_line(&start));
     let res = (|| -> Result<ExportReport> {

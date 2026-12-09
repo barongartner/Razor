@@ -630,7 +630,7 @@ fn upload(cfg: &HelperConfig, up: &Upload, cancel: &CancelToken, meter: &mut Pro
     );
     let mut child = cfg.ssh().arg(cmd).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     let mut f = std::fs::File::open(&up.local).with_context(|| format!("opening {}", up.local.display()))?;
-    let mut stdin = child.stdin.take().unwrap();
+    let mut pipe_in = child.stdin.take().unwrap();
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if cancel.is_cancelled() {
@@ -641,11 +641,11 @@ fn upload(cfg: &HelperConfig, up: &Upload, cancel: &CancelToken, meter: &mut Pro
         if n == 0 {
             break;
         }
-        stdin.write_all(&buf[..n]).context("sending media to the helper")?;
+        pipe_in.write_all(&buf[..n]).context("sending media to the helper")?;
         *done += n as u64;
         meter.tick(*done, false, progress);
     }
-    drop(stdin);
+    drop(pipe_in);
     let out = child.wait_with_output()?;
     if !out.status.success() {
         bail!("upload of {} failed: {}", up.local.display(), String::from_utf8_lossy(&out.stderr).trim());
@@ -713,9 +713,9 @@ fn download_many(cfg: &HelperConfig, jobdir: &str, names: &[String], out_dir: &P
         script.push_str(&format!("stat -c %s {f} && cat {f}\n", f = sh(n)));
     }
     let mut child = cfg.ssh().arg("bash -s").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut stdin = child.stdin.take().unwrap();
+    let mut pipe_in = child.stdin.take().unwrap();
     std::thread::spawn(move || {
-        let _ = stdin.write_all(script.as_bytes());
+        let _ = pipe_in.write_all(script.as_bytes());
     });
     let mut r = BufReader::new(child.stdout.take().unwrap());
     let mut meter = ProgressMeter::new(Stage::Downloading, names.len() as u64);
@@ -826,10 +826,10 @@ pub fn export_on_helper(cfg: &HelperConfig, project: &Project, spec: &ExportSpec
         j = sh(&jobdir)
     );
     let mut child = cfg.ssh().arg(follow).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let stdout = child.stdout.take().unwrap();
+    let pipe_out = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel::<String>();
     let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        for line in BufReader::new(pipe_out).lines().map_while(Result::ok) {
             if tx.send(line).is_err() {
                 break;
             }
