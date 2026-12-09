@@ -1258,15 +1258,25 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         }
         // Drop work for frames that left the plan (behind the playhead, or before a seek) first,
         // so the queue measured below is only work that's still wanted.
+        // Frames ahead of the playhead stay even when the depth shrinks for a moment.
         let mut stale = std::mem::take(&mut self.drop_list);
         stale.clear();
+        let reach = (MAX_DEPTH as i64) * m;
         for (id, j) in &self.jobs {
-            if j.kind != Kind::Preview
-                && j.state != JobState::Rendering
-                && !(j.key.target == target && j.key.scale == scale && frames.iter().any(|&(_, f)| f == j.key.frame))
-            {
-                stale.push(*id);
+            if j.kind == Kind::Preview || j.state == JobState::Rendering {
+                continue;
             }
+            let ours = j.key.target == target && j.key.scale == scale;
+            if ours && frames.iter().any(|&(_, f)| f == j.key.frame) {
+                continue;
+            }
+            let ahead = (j.key.frame - tf) * dir;
+            let t = Time::from_frames(j.key.frame, info.rate);
+            if ours && ahead > 0 && ahead <= reach && self.transport.map_ahead(t) == Some(t) {
+                self.wanted.push((j.key, j.kind));
+                continue;
+            }
+            stale.push(*id);
         }
         for &id in &stale {
             self.drop_job(id);
@@ -1640,7 +1650,7 @@ impl<D: DecodeService, O: FrameHandle> Core<D, O> {
         let rate = self.info.map(|i| i.rate).unwrap_or_default();
         {
             let s = &mut self.stats.s;
-            s.fps = fps;
+            s.fps = if self.transport.playing() { fps } else { 0.0 };
             s.cache_frames = self.cache.len();
             s.cache_mb = self.cache.bytes() as f32 / (1024.0 * 1024.0);
             s.decodes_in_flight = self.reqs.len();

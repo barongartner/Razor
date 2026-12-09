@@ -183,6 +183,36 @@ pub(crate) fn graph_needs(graph: &FrameGraph, files: &Files, out: &mut Vec<NeedS
     h.0
 }
 
+/// One media frame a sequence frame needs, for code that renders frames outside the engine
+/// (export, the Ask AI `look` tool) and wants exactly what playback draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaNeed {
+    pub media: MediaId,
+    /// The `LayerSource::Media` time: the key for `FrameSet::entry`.
+    pub time: Time,
+    /// None when the media is offline with no finished proxy (draw the slate).
+    pub file: Option<FileChoice>,
+    /// Source time to decode (0 for stills, the next frame for a blend neighbour).
+    pub decode_time: Time,
+    /// The `FrameBlend::Blend` neighbour (goes in `FrameEntry::next`).
+    pub next: bool,
+}
+
+/// Every media frame `graph` draws, with the file playback would read for it.
+pub fn media_needs(project: &Project, graph: &FrameGraph) -> Vec<MediaNeed> {
+    let mut files = Files::default();
+    files.rebuild(project);
+    let mut specs = Vec::new();
+    graph_needs(graph, &files, &mut specs);
+    specs
+        .into_iter()
+        .map(|n| {
+            let media = n.media.expect("graph needs name their media");
+            MediaNeed { media, time: n.time, file: files.get(media).cloned(), decode_time: n.req_time, next: n.next }
+        })
+        .collect()
+}
+
 /// Fingerprint of a source-monitor frame.
 pub(crate) fn source_fingerprint(media: MediaId, file: Option<&FileChoice>, frame: i64) -> u64 {
     let mut h = Fnv::new();
@@ -219,6 +249,16 @@ mod tests {
         assert_eq!(pick(&p).unwrap().1, true);
         p.media_mut(m).unwrap().proxy = None;
         assert_eq!(pick(&p), None);
+    }
+
+    #[test]
+    fn media_needs_match_playback() {
+        let (mut p, media, seq) = test_project(2);
+        p.media_mut(media[1]).unwrap().offline = true;
+        let g = resolve_frame(&p, seq, Time::from_secs(2.5)).unwrap();
+        let n = media_needs(&p, &g);
+        assert_eq!(n.len(), 1);
+        assert_eq!((n[0].media, n[0].time, n[0].decode_time, n[0].file.clone()), (media[1], Time::from_secs(0.5), Time::from_secs(0.5), None));
     }
 
     #[test]

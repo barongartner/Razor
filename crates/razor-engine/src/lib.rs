@@ -60,8 +60,8 @@ mod tests;
 
 pub use clock::{ClockSource, PlaybackClock, SystemTime};
 pub use engine::{Engine, EngineConfig, Presented};
-pub use fingerprint::{FileChoice, choose_file};
-pub use previews::{PreviewSegment, PreviewStatus};
+pub use fingerprint::{FileChoice, MediaNeed, choose_file, media_needs};
+pub use previews::PreviewSegment;
 pub use render::{RenderDone, RenderHandle, RenderJob, RenderQueue, RenderRequest, RenderThread, run_job};
 pub use stats::Stats;
 pub use transport::{Mode, ShuttleKey, Transport};

@@ -715,6 +715,87 @@ fn target_switch_remembers_playheads() {
     assert_eq!(s.pub_state(|p| p.playhead), secs(4.0));
 }
 
+/// `layers` full-length 10 s clips stacked on V1..Vn from 0.
+fn stacked_project(layers: usize) -> (Project, SequenceId) {
+    let mut p = Project::new("Stack");
+    p.settings.cache_dir = test_dir("cache").to_string_lossy().into_owned();
+    let seq = p.active_sequence.unwrap();
+    while p.sequence(seq).unwrap().video_tracks.len() < layers {
+        p.add_track(seq, TrackKind::Video, None).unwrap();
+    }
+    for l in 0..layers {
+        let m = add_test_media(&mut p, &format!("Layer {}", l + 1), 10.0, Rate::FPS_30);
+        let t = p.sequence(seq).unwrap().video_tracks[l].id;
+        p.add_clip(seq, m, None, Time::ZERO, Some(t), None, razor_core::ops::PlaceMode::Overwrite).unwrap();
+    }
+    (p, seq)
+}
+
+#[test]
+fn three_stacked_layers_play_without_drops() {
+    // Plan.md target: three 1080p layers at full rate. 25 ms per decode on 4 workers.
+    let (p, seq) = stacked_project(3);
+    let cfg = SimCfg { workers: 4, accurate: 25 * MS, render: 6 * MS, ..Default::default() };
+    let mut s = Sim::with_project(cfg, &p, seq);
+    s.run(100 * MS);
+    let t0 = s.now();
+    s.cmd(Cmd::Play);
+    s.run(Duration::from_secs(3));
+    let st = s.stats();
+    assert_eq!(st.dropped, 0, "{st:?}");
+    let shown: Vec<&(Duration, Time, bool)> = s.shown.iter().filter(|x| x.0 > t0).collect();
+    assert!(shown.len() >= 88, "{} frames", shown.len());
+    let l = s.latest().unwrap();
+    assert_eq!(l.frame.layers.len(), 3);
+    assert!(l.frame.layers.iter().all(|x| x.exact && x.pts == Some(l.time)), "{:?}", l.frame.layers);
+    // Each frame asked for each layer exactly once.
+    let reqs = s.dec.submitted();
+    let mut keys: Vec<(String, Time)> = reqs.iter().map(|r| (r.path.to_string(), r.time)).collect();
+    let n = keys.len();
+    for (i, r) in reqs.iter().enumerate() {
+        if reqs[..i].iter().any(|q| q.path == r.path && q.time == r.time) {
+            let first = reqs[..i].iter().find(|q| q.path == r.path && q.time == r.time).unwrap();
+            eprintln!("dup {} {:?} first id {} {:?} cancelled {}", r.id, r.time.frame(Rate::FPS_30), first.id, first.priority, s.dec.cancelled().contains(&first.id));
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), n, "duplicate decode requests");
+}
+
+#[test]
+fn transition_frames_carry_both_sides() {
+    let (mut p, media, seq) = test_project(2);
+    let v1 = p.sequence(seq).unwrap().video_tracks[0].id;
+    p.add_transition(seq, v1, secs(2.0), "razor.transition.cross_dissolve", secs(1.0), TransitionAlign::EndAtCut).unwrap();
+    let mut s = Sim::with_project(SimCfg::default(), &p, seq);
+    s.cmd(Cmd::Seek(secs(1.5)));
+    s.run(40 * MS);
+    let l = s.latest().unwrap();
+    assert_eq!(l.time, secs(1.5));
+    let got: Vec<(Option<MediaId>, Option<Time>)> = l.frame.layers.iter().map(|x| (x.media, x.pts)).collect();
+    // Outgoing clip at 1.5 s; incoming clip 0.5 s before its head (clamped to its first frame).
+    assert_eq!(got, vec![(Some(media[0]), Some(secs(1.5))), (Some(media[1]), Some(Time::ZERO))]);
+}
+
+#[test]
+fn frame_blend_layers_get_the_next_source_frame() {
+    let (mut p, _, seq) = test_project(1);
+    let item = p.sequence(seq).unwrap().video_tracks[0].items[0].id;
+    p.update_item(seq, item, |it| {
+        if let ItemKind::Media { speed, .. } = &mut it.kind {
+            speed.frame_blend = FrameBlend::Blend;
+        }
+    })
+    .unwrap();
+    let mut s = Sim::with_project(SimCfg::default(), &p, seq);
+    s.cmd(Cmd::Seek(secs(1.0)));
+    s.run(30 * MS);
+    let times: Vec<Time> = s.dec.submitted().iter().map(|r| r.time).collect();
+    assert!(times.contains(&secs(1.0)) && times.contains(&(secs(1.0) + fd())), "{times:?}");
+    assert!(s.latest().is_some_and(|l| l.time == secs(1.0)));
+}
+
 // --- the real threaded engine ------------------------------------------------------------------
 
 #[test]

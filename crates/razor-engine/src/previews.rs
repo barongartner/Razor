@@ -31,15 +31,6 @@ impl PreviewSegment {
     }
 }
 
-/// Timeline render bar state for a range.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum PreviewStatus {
-    /// Plays from a render-preview file.
-    Rendered,
-    /// Couldn't play in real time last time it played (render it).
-    Heavy,
-}
-
 #[derive(Serialize, Deserialize, Default)]
 struct IndexFile {
     next_id: u64,
