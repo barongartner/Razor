@@ -465,6 +465,148 @@ fn fcpxml_apple_sample() {
     assert_eq!(rep.missing.len(), 3);
 }
 
+/// The structures Final Cut Pro itself writes: `clip` with `video` and its audio anchored
+/// below, a J cut through `audioStart`, a compound clip, a connected storyline with a dissolve,
+/// a synchronized clip, a gap with a marker, an audition, and a 01:00:00:00 sequence start.
+#[test]
+fn fcpxml_final_cut_structures() {
+    let rate = Rate::FPS_23_976;
+    let f = |n: i64| Time::from_frames(n, rate);
+    let r = |n: i64| format!("{}/24000s", n * 1001);
+    let h = |n: i64| format!("{}/24000s", (86400 + n) * 1001); // 01:00:00:00 plus n frames
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.11">
+  <resources>
+    <format id="r1" name="FFVideoFormat1080p2398" frameDuration="1001/24000s" width="1920" height="1080" colorSpace="1-1-1 (Rec. 709)"/>
+    <asset id="r2" name="Interview" uid="A1" start="{h0}" duration="{r600}" hasVideo="1" format="r1" hasAudio="1" videoSources="1" audioSources="1" audioChannels="2" audioRate="48000">
+      <media-rep kind="original-media" sig="X" src="file:///Users/me/Movies/Interview.mov"/>
+    </asset>
+    <asset id="r3" name="Broll" uid="B1" start="0s" duration="{r240}" hasVideo="1" format="r1" hasAudio="0" videoSources="1">
+      <media-rep kind="original-media" src="file:///Users/me/Movies/Broll.mov"/>
+    </asset>
+    <media id="r4" name="Compound Clip 1">
+      <sequence format="r1" duration="{r48}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+        <spine>
+          <asset-clip ref="r3" offset="0s" name="Broll" start="{r24}" duration="{r48}" tcFormat="NDF"/>
+        </spine>
+      </sequence>
+    </media>
+    <effect id="r5" name="Cross Dissolve" uid="FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265"/>
+  </resources>
+  <library location="file:///Users/me/Movies/Test.fcpbundle/">
+    <event name="Test">
+      <project name="FCP Style" uid="P1" modDate="2026-12-08 10:00:00 -0700">
+        <sequence format="r1" duration="{r312}" tcStart="{h0}" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+            <clip name="Interview" offset="{h0}" start="{h48}" duration="{r96}" format="r1" tcFormat="NDF">
+              <video ref="r2" offset="{h0}" start="{h0}" duration="{r600}">
+                <audio lane="-1" ref="r2" offset="{h0}" start="{h0}" duration="{r600}" role="dialogue"/>
+              </video>
+              <spine lane="1" offset="{h72}">
+                <asset-clip ref="r3" offset="0s" name="B1" start="0s" duration="{r24}"/>
+                <transition name="Cross Dissolve" offset="{r20}" duration="{r8}">
+                  <filter-video ref="r5" name="Cross Dissolve"/>
+                </transition>
+                <asset-clip ref="r3" offset="{r24}" name="B2" start="{r120}" duration="{r24}"/>
+              </spine>
+            </clip>
+            <asset-clip ref="r2" offset="{h96}" name="Interview J" start="{h200}" duration="{r72}" audioStart="{h188}" audioDuration="{r84}" tcFormat="NDF" audioRole="dialogue"/>
+            <ref-clip ref="r4" offset="{h168}" name="Compound Clip 1" duration="{r48}"/>
+            <sync-clip offset="{h216}" name="Synced" start="{h0}" duration="{r48}" tcFormat="NDF">
+              <spine>
+                <asset-clip ref="r3" offset="{h0}" name="Broll" start="{r48}" duration="{r48}"/>
+              </spine>
+            </sync-clip>
+            <gap name="Gap" offset="{h264}" start="{h0}" duration="{r24}">
+              <marker start="{h12}" duration="1001/24000s" value="Gap marker" note="check"/>
+            </gap>
+            <audition offset="{h288}">
+              <asset-clip ref="r3" offset="{h288}" name="Pick" start="0s" duration="{r24}"/>
+              <asset-clip ref="r3" offset="{h288}" name="Alt" start="{r100}" duration="{r24}"/>
+            </audition>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>"#,
+        h0 = h(0),
+        h12 = h(12),
+        h48 = h(48),
+        h72 = h(72),
+        h96 = h(96),
+        h168 = h(168),
+        h188 = h(188),
+        h200 = h(200),
+        h216 = h(216),
+        h264 = h(264),
+        h288 = h(288),
+        r8 = r(8),
+        r20 = r(20),
+        r24 = r(24),
+        r48 = r(48),
+        r72 = r(72),
+        r84 = r(84),
+        r96 = r(96),
+        r100 = r(100),
+        r120 = r(120),
+        r240 = r(240),
+        r312 = r(312),
+        r600 = r(600),
+    );
+    let mut q = Project::new("x");
+    let rep = import_timeline(&doc, Format::Fcpxml, &mut q, &ImportOptions::default()).unwrap();
+    let s = q.sequence(rep.sequences[0]).unwrap();
+    assert_eq!(s.settings.rate, rate);
+    let items = |t: &Track| -> Vec<(Time, Time, Option<Time>, String)> { t.items.iter().map(|i| (i.start, i.duration, i.source_in(), i.name.clone())).collect() };
+    assert_eq!(
+        items(&s.video_tracks[0]),
+        vec![
+            (f(0), f(96), Some(f(48)), "Interview".into()),
+            (f(96), f(72), Some(f(200)), "Interview J".into()),
+            (f(168), f(48), Some(f(24)), "Broll".into()),
+            (f(216), f(48), Some(f(48)), "Broll".into()),
+            (f(288), f(24), Some(f(0)), "Pick".into()),
+        ]
+    );
+    assert_eq!(items(&s.video_tracks[1]), vec![(f(24), f(24), Some(f(0)), "B1".into()), (f(48), f(24), Some(f(120)), "B2".into())]);
+    let x = &s.video_tracks[1].transitions[0];
+    assert_eq!((x.at, x.duration, x.align), (f(48), f(8), TransitionAlign::Center));
+    // Interview audio on A1; the J cut's audio starts 12 frames early, under the first clip's
+    // audio, so it moves down to A2 and stays linked to its picture.
+    assert_eq!(items(&s.audio_tracks[0]), vec![(f(0), f(96), Some(f(48)), "Interview".into())]);
+    assert_eq!(items(&s.audio_tracks[1]), vec![(f(84), f(84), Some(f(188)), "Interview J".into())]);
+    assert_eq!(s.audio_tracks[1].items[0].link, s.video_tracks[0].items[1].link);
+    assert!(s.video_tracks[0].items[0].link.is_some());
+    assert_eq!(s.video_tracks[0].items[0].link, s.audio_tracks[0].items[0].link);
+    let m: Vec<(Time, &str, &str)> = s.markers.iter().map(|m| (m.time, m.name.as_str(), m.note.as_str())).collect();
+    assert_eq!(m, vec![(f(276), "Gap marker", "check")]);
+    let iv = q.media.iter().find(|m| m.path.ends_with("Interview.mov")).unwrap();
+    assert_eq!(iv.path, "/Users/me/Movies/Interview.mov");
+    assert_eq!(iv.info.timecode.as_deref(), Some("01:00:00:00"));
+    assert!(rep.warnings.iter().any(|w| w.contains("compound")), "{:?}", rep.warnings);
+}
+
+#[test]
+fn fcpxml_split_edits_round_trip() {
+    let rate = Rate::FPS_30;
+    let mut fx = Fx::new(rate, 1920, 1080);
+    let a = fx.clip(0, 60, 90, 0, Some(0), Some(0));
+    let b = fx.clip(1, 300, 90, 90, Some(0), Some(0));
+    let seq = fx.seq;
+    // L cut: clip A's audio runs 15 frames into clip B.
+    let d = fx.p.trim(seq, a[1], razor_core::ops::Edge::Tail, fx.f(15), razor_core::ops::TrimMode::Roll).unwrap();
+    assert_eq!(d, fx.f(15));
+    let out = fcpxml::export(&fx.p, fx.seq, &Default::default()).unwrap();
+    assert!(out.text.contains("audioStart="), "{}", out.text);
+    let (q, rep) = import(&out.text, Format::Fcpxml, rate);
+    let got = Timeline::from_sequence(&q, rep.sequences[0]).unwrap().0;
+    assert_same(&fx.timeline(), &got, Format::Fcpxml, &out.text);
+    let _ = b;
+}
+
 #[test]
 fn nested_and_multicam_flatten() {
     let mut fx = Fx::new(Rate::FPS_30, 1920, 1080);

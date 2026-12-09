@@ -375,6 +375,10 @@ impl<'a> Writer<'a> {
                 if is_audio || audio_of.is_some() {
                     a.push(("audioRole", if m.has_video { "dialogue" } else { "music" }.into()));
                 }
+                if let Some(ac) = audio_of.filter(|ac| ac.start != c.start || ac.duration != c.duration) {
+                    a.push(("audioStart", rational(local_zero + (ac.start - c.start))));
+                    a.push(("audioDuration", rational(ac.duration)));
+                }
                 let refs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 self.w.open("asset-clip", &refs);
                 if retimed {
@@ -476,12 +480,16 @@ impl<'a> Writer<'a> {
                 if v.link.is_none() {
                     continue;
                 }
+                // Same range, or a split edit (J/L cut) on an unretimed clip whose audio lines
+                // up with its picture: FCP holds that as audioStart/audioDuration.
                 if let Some(a) = a1.clips.iter().find(|a| {
+                    let same = a.start == v.start && a.duration == v.duration;
+                    let split_ok = speed.is_normal() && *source_in + (a.start - v.start) >= Time::ZERO;
                     a.link == v.link
-                        && a.start == v.start
-                        && a.duration == v.duration
+                        && (same || split_ok)
                         && a.enabled == v.enabled
-                        && matches!(&a.content, XContent::Media { media: m2, source_in: s2, speed: sp2, stream: XStream::Audio(0) } if m2 == media && s2 == source_in && sp2 == speed)
+                        && matches!(&a.content, XContent::Media { media: m2, source_in: s2, speed: sp2, stream: XStream::Audio(0) }
+                            if m2 == media && sp2 == speed && (if same { s2 == source_in } else { *s2 == *source_in + (a.start - v.start) }))
                 }) {
                     integrated.insert(*v as *const XClip, a);
                     consumed.push(a as *const XClip);
@@ -694,6 +702,7 @@ struct Reader<'a> {
     warnings: Vec<String>,
     next_link: u32,
     pending_tr: Vec<(i32, bool, XTransition)>,
+    inherit_name: Option<String>,
     opts: &'a ImportOptions<'a>,
 }
 
@@ -947,7 +956,7 @@ impl<'a> Reader<'a> {
         let shift = seq_start - local_start;
         let en = enabled && e.attr("enabled") != Some("0");
         let mut duration = t_attr(e, "duration");
-        let name = e.attr("name").unwrap_or("").to_string();
+        let name = e.attr("name").map(str::to_string).or_else(|| self.inherit_name.clone()).unwrap_or_default();
         let mut made: Vec<(bool, XClip)> = Vec::new();
         match e.name.as_str() {
             "asset-clip" | "video" | "audio" => {
@@ -1013,8 +1022,19 @@ impl<'a> Reader<'a> {
                     }
                     if want_a {
                         let mut a = base.clone();
-                        a.content = XContent::Media { media, source_in, speed, stream: XStream::Audio(0) };
+                        a.content = XContent::Media { media, source_in, speed: speed.clone(), stream: XStream::Audio(0) };
                         a.look = XLook { volume_db: base.look.volume_db, ..XLook::default() };
+                        // J and L cuts: the audio runs over its own range of local time (and
+                        // stays linked to the video, like a split edit in Razor).
+                        if let (Some(a_start), Some(a_dur)) = (t_attr(e, "audioStart"), t_attr(e, "audioDuration")) {
+                            if speed.is_normal() && a_dur > Time::ZERO {
+                                a.start = shift + a_start;
+                                a.duration = a_dur;
+                                a.content = XContent::Media { media, source_in: a_start - astart, speed, stream: XStream::Audio(0) };
+                            } else {
+                                self.warn("split edits on retimed clips use the video's range for audio");
+                            }
+                        }
                         made.push((false, a));
                     }
                 }
@@ -1034,17 +1054,23 @@ impl<'a> Reader<'a> {
                 }
                 let w = TimeRange::at(seq_start, dur);
                 let w = window.and_then(|x| x.intersect(w)).unwrap_or(w);
+                // Unnamed content (a clip's `video` and `audio`) takes the container's name.
+                let here = Some(name.clone()).filter(|n| !n.is_empty()).or(self.inherit_name.clone());
+                let outer = std::mem::replace(&mut self.inherit_name, here);
                 for c in e.elements() {
                     if !CLIP_ITEMS.contains(&c.name.as_str()) || c.attr("lane").map(|l| l != "0").unwrap_or(false) {
                         continue;
                     }
                     if c.name == "spine" {
-                        self.spine(c, shift + t_attr(c, "offset").unwrap_or(Time::ZERO), lane, Some(w), main && lane == 0, en, false);
+                        // The container's own storyline: its items' offsets are the
+                        // container's local time.
+                        self.spine(c, shift, lane, Some(w), main && lane == 0, en, true);
                     } else {
                         let off = t_attr(c, "offset").unwrap_or(Time::ZERO);
                         self.element(c, shift + off, lane, Some(w), main, en);
                     }
                 }
+                self.inherit_name = outer;
             }
             "ref-clip" => {
                 let dur = duration.unwrap_or(Time::ZERO);
@@ -1225,7 +1251,7 @@ pub fn read(text: &str, project: &Project, opts: &ImportOptions) -> Result<(Vec<
         };
         tl.video.push(XTrack::new("V1"));
         tl.audio.push(XTrack::new("A1"));
-        let mut r = Reader { tl, res: res.clone(), assets: HashMap::new(), styles: styles.clone(), warnings: Vec::new(), next_link: 0, pending_tr: Vec::new(), opts };
+        let mut r = Reader { tl, res: res.clone(), assets: HashMap::new(), styles: styles.clone(), warnings: Vec::new(), next_link: 0, pending_tr: Vec::new(), inherit_name: None, opts };
         let tc = t_attr(seq, "tcStart").unwrap_or(Time::ZERO);
         if let Some(sp) = seq.child("spine") {
             r.spine(sp, Time::ZERO, 0, None, true, true, true);
