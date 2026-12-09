@@ -61,6 +61,8 @@ pub struct Wire {
     rev: u64,
     seq: Option<SequenceId>,
     pub cache: PathBuf,
+    /// What the Ask AI editor state was last built from.
+    ai_state_key: Option<(SequenceId, razor_core::Time, u64, Vec<razor_core::ItemId>)>,
 }
 
 /// Connect everything. Without a wgpu render state (no GPU at all) the shell keeps its
@@ -165,6 +167,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         rev: u64::MAX,
         seq: None,
         cache,
+        ai_state_key: None,
     });
 }
 
@@ -219,15 +222,20 @@ pub fn tick(app: &mut RazorApp) {
             }
             app.cx.prune_selection();
         }
-        let s = app.cx.sequence();
-        let state = format!(
-            "sequence: {} ({})\nplayhead: {:.3} s\nselected items: {}",
-            s.name,
-            app.cx.seq,
-            app.cx.playhead.secs(),
-            if app.cx.selection.items.is_empty() { "none".to_string() } else { app.cx.selection.items.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ") }
-        );
-        *ai.editor_state.lock() = state;
+        // Rebuilt only when something in it changed (it runs every frame).
+        let same = w.ai_state_key.as_ref().map(|k| k.0 == app.cx.seq && k.1 == app.cx.playhead && k.2 == app.cx.project.revision && k.3 == app.cx.selection.items).unwrap_or(false);
+        if !same {
+            let s = app.cx.sequence();
+            let state = format!(
+                "sequence: {} ({})\nplayhead: {:.3} s\nselected items: {}",
+                s.name,
+                app.cx.seq,
+                app.cx.playhead.secs(),
+                if app.cx.selection.items.is_empty() { "none".to_string() } else { app.cx.selection.items.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ") }
+            );
+            *ai.editor_state.lock() = state;
+            w.ai_state_key = Some((app.cx.seq, app.cx.playhead, app.cx.project.revision, app.cx.selection.items.clone()));
+        }
     }
 
     // Analysis results land in the project as cache, not as an edit (undo must not lose them).

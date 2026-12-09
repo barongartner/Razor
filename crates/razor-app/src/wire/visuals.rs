@@ -15,7 +15,7 @@ use image::RgbaImage;
 use parking_lot::Mutex;
 use razor_core::{MediaId, MediaKind, Project, Time, TimeRange};
 use razor_media::{ThumbIndex, ThumbSpec, Waveform};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
@@ -41,7 +41,8 @@ struct Inner {
     waves: HashMap<(MediaId, u32), WaveState>,
     tiles: HashMap<(MediaId, usize), egui::TextureHandle>,
     sheet_tex: HashMap<(MediaId, usize), egui::TextureHandle>,
-    known: HashSet<(MediaId, String)>,
+    /// Media already queued, by the path it was queued for.
+    known: HashMap<MediaId, String>,
     /// (egui pass, uploads started in it).
     budget: (u64, u32),
 }
@@ -143,9 +144,11 @@ impl Visuals {
     pub fn sync(&self, p: &Project, cache: &std::path::Path) {
         let mut g = self.inner.lock();
         for m in &p.media {
-            if m.offline || !g.known.insert((m.id, m.path.clone())) {
+            // Runs on every revision: no allocation for media it already knows.
+            if m.offline || g.known.get(&m.id).map(|k| *k == m.path).unwrap_or(false) {
                 continue;
             }
+            g.known.insert(m.id, m.path.clone());
             let path = PathBuf::from(&m.path);
             if m.info.video.is_some() && matches!(m.info.kind, MediaKind::Video | MediaKind::Image) {
                 g.thumbs.insert(m.id, ThumbState::Pending);
