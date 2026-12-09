@@ -73,6 +73,8 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
         super::startup::record("first UI frame (layout)", std::time::Duration::from_secs_f32(app.frame_ms / 1000.0));
     }
     super::startup::ui_frame(ctx);
+    // The playback runtime built during the first frame (wire::install_later).
+    crate::wire::poll_pending(app, app.desktop.frames >= 2);
     // Command line media: after the first frame is on screen.
     if app.desktop.frames == 2 && !app.desktop.startup_imports.is_empty() {
         let files = std::mem::take(&mut app.desktop.startup_imports);

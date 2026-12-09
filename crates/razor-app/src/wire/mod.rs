@@ -82,12 +82,32 @@ pub struct Wire {
     ai_state_key: Option<(SequenceId, razor_core::Time, u64, Vec<razor_core::ItemId>)>,
 }
 
-/// Connect everything. Without a wgpu render state (no GPU at all) the shell keeps its
-/// "not connected" placeholders.
-pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Option<GpuContext>) {
+/// What `install` needs from the window, taken on the UI thread.
+struct Base {
+    rs: eframe::egui_wgpu::RenderState,
+    ctx: eframe::egui::Context,
+    gpu: Gpu,
+}
+
+/// The slow part of `install` (the playback runtime with its decode, render and audio threads,
+/// the compositor's pipelines and the scopes'), which needs no UI thread.
+struct Heavy {
+    rt: Arc<Runtime<GpuFrame>>,
+    scopes: hooks::Scopes,
+    shown: Arc<Mutex<Option<Presented<GpuFrame>>>>,
+    cache: PathBuf,
+}
+
+/// `install_later`'s worker, until its result is connected.
+pub struct Pending {
+    base: Base,
+    rx: std::sync::mpsc::Receiver<Heavy>,
+}
+
+fn base(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Option<GpuContext>) -> Option<Base> {
     let Some(rs) = cc.wgpu_render_state.clone() else {
         eprintln!("Razor: no wgpu render state; preview, scopes and export are off");
-        return;
+        return None;
     };
     let ctx = cc.egui_ctx.clone();
     let gpu = match shared {
@@ -102,11 +122,11 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
             Gpu { device: rs.device.clone(), queue: rs.queue.clone(), adapter_info: Arc::new(rs.adapter.get_info()) }
         }
     };
-    let snapshot: hooks::Snapshot = Arc::new(Mutex::new(Arc::new(app.cx.project.clone())));
-    let cache = cache_dir(&app.cx.project);
-    let _ = std::fs::create_dir_all(&cache);
+    Some(Base { rs, ctx, gpu })
+}
 
-    // Playback: razor-runtime with razor-render as the compositor.
+/// The playback runtime's settings from the environment and Edit > Preferences.
+fn runtime_config(app: &RazorApp) -> RuntimeConfig {
     let mut cfg = RuntimeConfig::default();
     if std::env::var_os("RAZOR_MUTE").is_some() {
         cfg.mute = true;
@@ -121,6 +141,13 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         a.device = (!d.is_empty()).then(|| d.to_string());
     }
     cfg.engine.playback_scale = app.settings.playback_scale();
+    cfg
+}
+
+/// Playback: razor-runtime with razor-render as the compositor, and the scopes. Any thread.
+fn heavy(base_gpu: &Gpu, rs: &eframe::egui_wgpu::RenderState, ctx: &eframe::egui::Context, cfg: RuntimeConfig, cache: PathBuf) -> Heavy {
+    let gpu = base_gpu.clone();
+    let _ = std::fs::create_dir_all(&cache);
     // Render previews (Sequence > Render Previews) encode through razor-export on this GPU.
     let encoders: Arc<dyn razor_engine::PreviewEncoderFactory<GpuFrame>> = Arc::new(preview_enc::PreviewEncoders { gpu: gpu.clone() });
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::with_previews(cfg, Some(encoders)));
@@ -130,16 +157,87 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         a.provider().set_ai_audio_cache(&cache);
     }
     let shown = Arc::new(Mutex::new(None));
+    let scopes = hooks::Scopes::new(&gpu, rs.clone(), shown.clone(), ctx.clone());
+    Heavy { rt, scopes, shown, cache }
+}
+
+/// Connect everything now (screenshot runs, which script the first frames). Without a wgpu
+/// render state (no GPU at all) the shell keeps its "not connected" placeholders.
+pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Option<GpuContext>) {
+    let Some(b) = base(app, cc, shared) else { return };
+    let h = heavy(&b.gpu, &b.rs, &b.ctx, runtime_config(app), cache_dir(&app.cx.project));
+    finish(app, b, h);
+}
+
+/// Connect everything once the window is up: the runtime, compositor and scopes are built on a
+/// worker while the first frame draws (monitors show "not connected" for that moment), and
+/// `poll_pending` connects them on the first frame after.
+pub fn install_later(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Option<GpuContext>) {
+    let Some(b) = base(app, cc, shared) else { return };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (gpu, rs, ctx, cfg, cache) = (b.gpu.clone(), b.rs.clone(), b.ctx.clone(), runtime_config(app), cache_dir(&app.cx.project));
+    let spawned = std::thread::Builder::new().name("razor-wire".into()).spawn(move || {
+        let t = std::time::Instant::now();
+        let h = heavy(&gpu, &rs, &ctx, cfg, cache);
+        crate::desktop::startup::record("wire worker: runtime, compositor, scopes", t.elapsed());
+        let _ = tx.send(h);
+        ctx.request_repaint();
+    });
+    match spawned {
+        Ok(_) => app.wire_pending = Some(Pending { base: b, rx }),
+        Err(_) => {
+            let h = heavy(&b.gpu, &b.rs, &b.ctx, runtime_config(app), cache_dir(&app.cx.project));
+            finish(app, b, h);
+        }
+    }
+}
+
+/// Connect what `install_later`'s worker built, once it's done and the first frame is shown.
+pub fn poll_pending(app: &mut RazorApp, first_frame_shown: bool) {
+    let Some(p) = app.wire_pending.as_ref() else { return };
+    if !first_frame_shown {
+        return;
+    }
+    match p.rx.try_recv() {
+        Ok(h) => {
+            let p = app.wire_pending.take().expect("checked above");
+            let t = std::time::Instant::now();
+            finish(app, p.base, h);
+            if crate::profile::enabled() {
+                let line = format!(
+                    "startup: playback connected {:.0} ms after process start (connecting took {:.1} ms on the UI thread)",
+                    crate::desktop::startup::since_start().as_secs_f64() * 1000.0,
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+                eprintln!("Razor: {line}");
+                crate::profile::note(&line);
+            }
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            eprintln!("Razor: the playback runtime didn't start; preview, scopes and export are off");
+            app.wire_pending = None;
+        }
+    }
+}
+
+fn finish(app: &mut RazorApp, b: Base, h: Heavy) {
+    let Base { rs, ctx, gpu } = b;
+    let Heavy { rt, scopes, shown, cache } = h;
+    let mut laps = crate::desktop::startup::laps();
+    let snapshot: hooks::Snapshot = Arc::new(Mutex::new(Arc::new(app.cx.project.clone())));
     let mut mon = monitor::EngineMonitor::new(rt.clone(), rs.clone(), ctx.clone(), gpu.describe());
     mon.shown_out = Some(shown.clone());
     app.engine = Some(Box::new(mon));
     app.prober = Some(Arc::new(Prober));
 
+    laps.lap("wire: monitor");
     // Thumbnails and waveforms.
     let vis = visuals::Visuals::new(ctx.clone());
     vis.sync(&app.cx.project, &cache);
     app.visuals = Box::new(vis.clone());
 
+    laps.lap("wire: thumbnails and waveforms");
     // Analysis: the project's queue opens on a worker (`tick` installs it); local jobs run here,
     // helper jobs only when the helper answers.
     let analysis_dir = crate::dialogs::jobs::analysis_dir(&app.cx.project);
@@ -147,6 +245,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     app.cx.media.helper.check(Some(&ctx), true);
     let (analysis, analysis_events): (Option<Arc<hooks::Analysis>>, _) = (None, None);
 
+    laps.lap("wire: analysis queue and helper check");
     // Ask AI.
     let ai_shared = ai::AiShared::new(snapshot.clone(), ctx.clone(), gpu.clone());
     let chat = match ai::Chat::start(ai_shared.clone(), ctx.clone()) {
@@ -160,6 +259,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         }
     };
 
+    laps.lap("wire: Ask AI tool server");
     // Fonts load off the UI thread.
     let (ftx, frx) = std::sync::mpsc::channel();
     let c2 = ctx.clone();
@@ -171,15 +271,20 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     let tools = chat.as_ref().map(|c| c.server());
     let h = &mut app.cx.panels.hooks;
     h.frames = Some(Box::new(vis.clone()));
-    h.scopes = Some(Box::new(hooks::Scopes::new(&gpu, rs.clone(), shown.clone(), ctx.clone())));
+    laps.lap("wire: fonts thread");
+    h.scopes = Some(Box::new(scopes));
     h.meters = Some(Box::new(hooks::Meters::new(rt.clone())));
+    laps.lap("wire: meters");
     let mut export = hooks::Export::new(&gpu, ctx.clone());
     export.set_ai_audio_cache(cache.clone());
     h.export = Some(Box::new(export));
     h.ai = chat.map(|c| Box::new(c) as Box<dyn crate::panels::hooks::AiChat>);
+    laps.lap("wire: export");
     h.previews = Some(Box::new(previews::Previews::new(&gpu, ctx.clone(), cache.clone())));
+    laps.lap("wire: previews");
     h.grader = Some(Box::new(grade::Grader::new(&gpu, ctx.clone())));
 
+    laps.lap("wire: grader");
     app.wire = Some(Wire {
         rt,
         gpu: gpu.clone(),

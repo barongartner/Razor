@@ -87,6 +87,8 @@ pub struct RazorApp {
     pub(crate) last_cpu: f32,
     /// The real crates behind the shell (engine, GPU, hooks). None without a GPU.
     pub wire: Option<crate::wire::Wire>,
+    /// The wire being built on a worker during the first frame (`wire::install_later`).
+    pub wire_pending: Option<crate::wire::Pending>,
     /// Scripted steps for the screenshot mode.
     pub script: Option<crate::wire::script::Script>,
     /// Files dropped on the window this frame.
@@ -212,6 +214,7 @@ impl RazorApp {
             bench_queue: Vec::new(),
             last_cpu: 0.0,
             wire: None,
+            wire_pending: None,
             script: None,
             dropped: Vec::new(),
             dialogs: Default::default(),
@@ -232,14 +235,20 @@ impl RazorApp {
         crate::wire::recover::set_context(&cc.egui_ctx);
         app.panels.extend(crate::dialogs::panels());
         laps.lap("dialog panels");
-        crate::wire::install(&mut app, cc, gpu_ctx);
+        // Screenshot runs script their first frames, so they connect everything up front; a
+        // normal start draws its first frame while the playback runtime is built.
+        if shot.is_some() {
+            crate::wire::install(&mut app, cc, gpu_ctx);
+        } else {
+            crate::wire::install_later(&mut app, cc, gpu_ctx);
+        }
         laps.lap("wire (engine, AI, hooks)");
         std::mem::swap(&mut app.timeline, &mut timeline);
         if let Some(p) = path {
             app.settings.add_recent(&p);
             app.settings_dirty = true;
         }
-        if app.prober.is_none() {
+        if app.prober.is_none() && app.wire_pending.is_none() {
             app.status.set("Import isn't wired: ffprobe.exe not found and razor-media's prober isn't connected yet".into());
         }
         if let Some(plan) = shot {
