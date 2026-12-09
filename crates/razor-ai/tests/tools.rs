@@ -101,7 +101,10 @@ fn reads_project_media_and_items() {
     assert_eq!(blur["params"][0]["name"], "radius");
     assert_eq!(blur["params"][0]["range"], json!([0.0, 500.0]));
     let search = call(&c, "list_effects", json!({"search": "dissolve"}));
-    assert_eq!(search["effects"].as_array().unwrap().len(), 1);
+    // Cross, additive and film dissolves.
+    let found = search["effects"].as_array().unwrap();
+    assert!(found.iter().any(|e| e["id"] == "razor.transition.cross_dissolve"));
+    assert!(found.iter().all(|e| e["name"].as_str().unwrap_or("").to_lowercase().contains("dissolve") || e["description"].as_str().unwrap_or("").to_lowercase().contains("dissolve")), "{found:?}");
 
     assert!(fails(&c, "get_item", json!({"item": "c999"})).contains("no item"));
     assert!(fails(&c, "get_project", json!({"sequnce": "s1"})).contains("unknown field"));

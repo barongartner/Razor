@@ -121,6 +121,9 @@ fn offline_media_and_unknown_files_read_silence() {
     let mut p = Project::new("t");
     let m = razor_testkit::add_media(&mut p, id::CAM_A);
     p.media_mut(m).unwrap().path = r"F:\nowhere\gone.mp4".into();
+    // Not marked offline (testkit marks media offline on a machine without the test files), so
+    // the provider really tries to open it.
+    p.media_mut(m).unwrap().offline = false;
     let prov = MediaAudio::new();
     prov.set_project(Arc::new(p));
     let mut buf = vec![1.0f32; 2048];

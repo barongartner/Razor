@@ -201,6 +201,8 @@ pub struct MixRenderer {
 impl MixRenderer {
     pub fn new(project: Project, sequence: SequenceId) -> Result<MixRenderer> {
         let graph = resolve_audio(&project, sequence, TimeRange::new(Time::ZERO, Time::MAX)).ok_or_else(|| anyhow!("sequence {sequence} isn't in the project"))?;
+        // Extra audio effects (pitch, multiband, sidechain ducking, ...) for every mixer.
+        razor_audio_extra::install();
         let mut mixer = Mixer::new(graph.sample_rate, graph.channels as usize);
         mixer.set_graph(&graph);
         let channels = mixer.channels() as u16;
