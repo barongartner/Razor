@@ -128,6 +128,45 @@ that is the per-revision Project clone below.
   the Ask AI editor state no longer allocate every frame; meters take one snapshot a frame.
 - **Status bar** no longer shows live UI and timeline milliseconds.
 
+## Startup
+
+Target: the window's first frame under 1 s after the process starts, on a slow PC.
+
+`RAZOR_PROFILE=1` logs it once (stderr and a `# startup:` line in Profile.log): the time from
+process start (the OS's process creation time, so DLL loading before `main` counts) to the
+first painted frame, and every startup step over 5 ms. "Painted" is the start of the second UI
+frame, which eframe only runs after presenting the first. A second line says when the playback
+runtime got connected. Steps: `desktop::startup::step` (a closure) or `laps().lap("name")`.
+
+What made it faster (`src/desktop/startup.rs`, `wire::install_later`):
+
+- **The playback runtime** (decode hub, render and audio threads, opening the sound device),
+  **the compositor's pipelines** and **the scopes'** are built on a worker while the first
+  frame draws; the first frame after it connects them (about 2 ms on the UI thread, with the
+  rest of `wire`: monitors, thumbnails and waveforms sync, the analysis queue (already on a
+  worker), the helper probe (already a thread), the Ask AI tool server, the export, previews
+  and grade hooks). The monitors say "not connected" for that moment. Screenshot runs
+  (`RAZOR_SHOT`) still connect everything up front because their scripts drive the first
+  frames.
+- **The GPU device** opens on a thread while the project file loads.
+- Command line media imports after the first frame.
+
+Measured under xvfb with llvmpipe (`RAZOR_GPU=llvmpipe`), median of 5 runs, process start to
+first painted frame (`taskset -c 0` for one core):
+
+| Run | Before | After |
+|---|---|---|
+| Empty project, 4 cores | 350 ms | 226 ms |
+| Empty project, 1 core | 420 ms | 293 ms |
+| 1847-item project (5.7 MB), 4 cores | 390 ms | 240 ms |
+| 1847-item project, 1 core | 710 ms | 348 ms |
+
+The playback runtime is connected about 100 ms (4 cores) to 600 ms (1 core) after the first
+frame. What's left before the first frame: about 40 ms before `main` (loading the FFmpeg
+libraries), 60 to 110 ms opening the GPU device, about 35 ms making the window, 10 to 30 ms
+laying out the first frame. On Windows the FFmpeg DLLs load before `main` too; an MSVC build
+could delay-load them (`/DELAYLOAD`), the GNU build Baron uses can't.
+
 ## Left to do
 
 - **A whole Project clone per revision** in `wire::tick` (for the engine, Ask AI and export
