@@ -291,3 +291,38 @@ fn transitions_are_exactly_a_at_zero_and_b_at_one() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[test]
+fn gradients_to_transparent_have_no_dark_fringe() {
+    let mut env = Env::new();
+    for (kind, from, to) in [
+        (ids::LINEAR_GRADIENT, "start_color", "end_color"),
+        (ids::RADIAL_GRADIENT, "inner_color", "outer_color"),
+    ] {
+        for linear in [false, true] {
+            let e = fx(
+                kind,
+                &[
+                    (from, Value::Color(Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 })),
+                    (to, Value::Color(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })),
+                    ("dither", on(false)),
+                    ("linear_blend", on(linear)),
+                ],
+            );
+            let img = env.generate(&e, 101, 57, Time::ZERO);
+            for c in &img.px {
+                if c[3] > 0.02 {
+                    let r = c[0] / c[3];
+                    assert!((r - 1.0).abs() < 0.01, "{kind} linear={linear}: straight red {r} at alpha {}", c[3]);
+                }
+            }
+        }
+    }
+}
+
+fn centroid_and_sigma(row: &[f32]) -> (f32, f32, f32) {
+    let sum: f32 = row.iter().sum();
+    let mean = row.iter().enumerate().map(|(i, v)| (i as f32 + 0.5) * v).sum::<f32>() / sum;
+    let var = row.iter().enumerate().map(|(i, v)| (i as f32 + 0.5 - mean).powi(2) * v).sum::<f32>() / sum;
+    (sum, mean, var.sqrt())
+}
