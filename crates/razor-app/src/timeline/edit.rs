@@ -120,6 +120,8 @@ pub fn delete_selection(cx: &mut AppCtx, ripple: bool) {
         if cx.edit(label, |p| p.remove_items(seq, &ids, ripple)).is_some() {
             cx.selection.items.clear();
         }
+    } else if let Some((t, q)) = cx.selection.cue.take() {
+        cx.edit("Delete Caption", |p| crate::panels::captions::remove_cue(p.seq_mut(seq)?.captions.iter_mut().find(|c| c.id == t).ok_or_else(|| EditError::NotFound(t.to_string()))?, q));
     } else if let Some(x) = cx.selection.transition.take() {
         cx.edit("Delete Transition", |p| p.remove_transition(seq, x));
     } else if let Some(m) = cx.selection.marker.take() {

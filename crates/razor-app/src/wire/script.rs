@@ -33,7 +33,8 @@
 //!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
 //!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
 //!   or a timeline, as File > Import after its dialog) and `export:<srt|vtt|edl|fcpxml|xmeml|
-//!   otio>:<file>` (File > Export).
+//!   otio>:<file>` (File > Export). Caption lanes: `cue:C1@<secs>`, `cueedit:C1@<secs>[:<text>]`,
+//!   `cuecommit`, `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` and `cuedrop`.
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -437,6 +438,17 @@ pub fn dump_state(app: &RazorApp, label: &str) {
             out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
         }
     }
+    for (n, c) in seq.captions.iter().enumerate() {
+        let cues: Vec<String> = c
+            .cues
+            .iter()
+            .map(|q| {
+                let sel = if app.cx.selection.cue.map(|x| x.1) == Some(q.id) { "*" } else { "" };
+                format!("{sel}[{:?} {}..{}]", q.text, f(q.start), f(q.end))
+            })
+            .collect();
+        out += &format!("\n  C{}{} {:?}: {}", n + 1, if c.enabled { "" } else { " hidden" }, c.name, cues.join(" "));
+    }
     out += &format!("\n  sequence {:?} ({} in project), {} caption tracks", seq.name, app.cx.project.sequences.len(), seq.captions.len());
     if !seq.markers.is_empty() {
         out += &format!("\n  markers: {}", seq.markers.iter().map(|m| f(m.time)).collect::<Vec<_>>().join(" "));
@@ -531,6 +543,43 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
         }
         // `render:<out.mp4>`: RAZOR_SHOT_EXPORT at this point of the walk (after edits made
         // by the steps before it). Preset from RAZOR_SHOT_PRESET.
+        // Caption lanes: `cue:C1@<secs>` selects the cue there, `cueedit:C1@<secs>[:<text>]`
+        // opens its inline editor (and types), `cuecommit` presses Enter,
+        // `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` drags it, `cuedrop` lets go.
+        "cue" | "cueedit" | "cuedrag" => {
+            let mut parts = arg.splitn(2, ':');
+            let spec = parts.next().unwrap_or("");
+            let rest = parts.next().unwrap_or("");
+            let (lane, t) = spec.split_once('@').unwrap_or((spec, "0"));
+            let n: usize = lane.trim_start_matches('C').parse().unwrap_or(1);
+            let t = Time::from_secs(t.parse().unwrap_or(0.0));
+            let Some((track, cue)) = app.timeline.script_cue_at(&app.cx, n, t) else {
+                eprintln!("script: no cue on {lane} at {:.3}", t.secs());
+                return Some(Step::Wait(2));
+            };
+            match verb {
+                "cue" => app.timeline.select_cue(&mut app.cx, track, Some(cue)),
+                "cueedit" => {
+                    app.timeline.start_cue_edit(&mut app.cx, track, cue);
+                    if !rest.is_empty() {
+                        app.timeline.set_cue_edit_text(rest);
+                    }
+                }
+                _ => {
+                    let f: Vec<&str> = rest.split(':').collect();
+                    let dt = Time::from_secs(f.first().and_then(|v| v.parse().ok()).unwrap_or(0.0));
+                    let zone = match f.get(1).copied() {
+                        Some("head") => crate::timeline::captions::CueZone::Head,
+                        Some("tail") => crate::timeline::captions::CueZone::Tail,
+                        _ => crate::timeline::captions::CueZone::Body,
+                    };
+                    let hold = f.get(2) == Some(&"hold");
+                    app.timeline.script_cue_drag(&mut app.cx, track, cue, zone, dt, !hold);
+                }
+            }
+        }
+        "cuecommit" => app.timeline.commit_cue_edit(&mut app.cx),
+        "cuedrop" => app.timeline.script_cue_drop(&mut app.cx),
         "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),
         "render" => return Some(Step::Export(PathBuf::from(arg), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into()))),
         // `fx:<id>`: what dropping an effects browser entry on V1 at the playhead does

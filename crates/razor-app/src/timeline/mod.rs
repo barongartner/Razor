@@ -8,6 +8,7 @@
 //! the sequence taken when the drag starts, so what you see is exactly what the op does, and the
 //! whole drag is one undo step.
 
+pub mod captions;
 pub mod chrome;
 pub mod edit;
 pub mod geom;
@@ -214,6 +215,11 @@ pub struct TimelineView {
     hover: Option<(Hit, Pos2)>,
     last_pointer: Option<Pos2>,
     seq_seen: Option<SequenceId>,
+    /// Caption lanes (`captions.rs`): a cue being dragged, the cue whose text is being typed,
+    /// and what the lane context menu was opened on (track, cue, time).
+    cue_drag: Option<captions::CueDrag>,
+    cue_edit: Option<captions::CueEdit>,
+    cue_ctx: Option<(CaptionTrackId, Option<CueId>, Time)>,
 }
 
 impl Default for TimelineView {
@@ -249,6 +255,9 @@ impl Default for TimelineView {
             hover: None,
             last_pointer: None,
             seq_seen: None,
+            cue_drag: None,
+            cue_edit: None,
+            cue_ctx: None,
         }
     }
 }
@@ -347,6 +356,8 @@ impl TimelineView {
             self.seq_seen = Some(cx.seq);
             self.fit_pending = true;
             self.drag = None;
+            self.cue_drag = None;
+            self.cue_edit = None;
         }
         let rate = cx.rate();
         self.rows.build(cx.sequence(), &self.heights);
@@ -405,10 +416,12 @@ impl TimelineView {
             ui.painter().rect_filled(reg.corner, 0.0, theme::BG2);
             self.corner_ui(ui, cx, &reg, id, rate);
             self.headers_ui(ui, cx, &reg, id);
+            self.caption_headers_ui(ui, cx, &reg, id);
         }
         self.ruler_ui(ui, cx, &reg, map, id, rate);
         let tracks_resp = ui.interact(reg.tracks, id.with("tracks"), Sense::click_and_drag());
         self.tracks_ui(ui, cx, &reg, map, &tracks_resp, rate);
+        self.captions_ui(ui, cx, &reg, map, id, rate);
         if self.chrome.nav {
             self.nav_ui(ui, cx, &reg, id);
             self.zoom_ui(ui, &reg, id);
@@ -422,6 +435,7 @@ impl TimelineView {
         let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
         self.last = Some(Geometry { tracks: reg.tracks, map });
         self.paint(ui, cx, &reg, map, rate, vis);
+        self.cue_editor_ui(ui, cx, &reg, &map);
         self.popups(ui, cx);
         self.last_ms = started.elapsed().as_secs_f32() * 1000.0;
     }
@@ -767,6 +781,12 @@ impl TimelineView {
         for m in &s.markers {
             self.snaps.push(m.time);
         }
+        for c in &s.captions {
+            for q in &c.cues {
+                self.snaps.push(q.start);
+                self.snaps.push(q.end);
+            }
+        }
         if let Some(t) = s.mark_in {
             self.snaps.push(t);
         }
@@ -829,6 +849,7 @@ impl TimelineView {
         let group = if self.linked_selection && !modifiers.alt { cx.project.expand_linked(cx.seq, &[item]) } else { vec![item] };
         cx.selection.transition = None;
         cx.selection.marker = None;
+        cx.selection.cue = None;
         if modifiers.shift || modifiers.ctrl || modifiers.command {
             if cx.selection.items.contains(&item) {
                 cx.selection.items.retain(|i| !group.contains(i));
@@ -1287,6 +1308,7 @@ impl TimelineView {
                         cx.selection.items.clear();
                         cx.selection.transition = None;
                         cx.selection.marker = None;
+                        cx.selection.cue = None;
                     }
                 }
                 Hit::Transition { .. } => {}

@@ -178,6 +178,8 @@ pub struct Captions {
     track: Option<CaptionTrackId>,
     acts: Vec<Act>,
     confirm_replace: bool,
+    /// The caption track last picked on the timeline; a new pick brings it up here.
+    seen_pick: Option<CaptionTrackId>,
 }
 
 impl Panel for Captions {
@@ -194,6 +196,12 @@ impl Panel for Captions {
 impl Captions {
     fn draw(&mut self, ui: &mut Ui, cx: &AppCtx) {
         let s = cx.sequence();
+        if cx.selection.caption_track != self.seen_pick {
+            self.seen_pick = cx.selection.caption_track;
+            if self.seen_pick.is_some() {
+                self.track = self.seen_pick;
+            }
+        }
         if self.track.map(|id| !s.captions.iter().any(|c| c.id == id)).unwrap_or(true) {
             self.track = s.captions.first().map(|c| c.id);
         }
