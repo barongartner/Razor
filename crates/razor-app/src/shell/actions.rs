@@ -305,11 +305,17 @@ impl RazorApp {
                 let mut st = self.cx.sequence().settings.clone();
                 st.width = w;
                 st.height = h;
-                self.cx.edit("Sequence Settings", |p| p.set_sequence_settings(seq, st));
+                // Templates lay themselves out again for the new canvas, in the same undo step.
+                self.cx.edit("Sequence Settings", |p| p.set_sequence_settings(seq, st).and_then(|_| crate::creative::templates::relayout(p, seq)));
             }
             MenuCmd::AddTrack(kind) => {
                 let seq = self.cx.seq;
                 self.cx.edit("Add Track", |p| p.add_track(seq, kind, None).map(|_| ()));
+            }
+            MenuCmd::Creative(a) => {
+                if let Some(panel) = crate::creative::on_menu(&mut self.cx, a) {
+                    self.show_panel(panel);
+                }
             }
             MenuCmd::About => self.about = true,
             MenuCmd::Quit => self.request(AfterConfirm::Quit, ctx),

@@ -66,6 +66,9 @@ pub struct Wire {
     rev: u64,
     seq: Option<SequenceId>,
     pub cache: PathBuf,
+    /// Media count at the last analysis sync: a re-import of an analysed file reuses its
+    /// finished jobs without an event, so new media also triggers a sync.
+    synced_media: usize,
 }
 
 /// Connect everything. Without a wgpu render state (no GPU at all) the shell keeps its
@@ -92,6 +95,10 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     }
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
     rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
+    // Enhance Speech / Isolate Voice audio rendered by razor-enhance plays from here.
+    if let Some(a) = rt.program_audio() {
+        a.provider().set_ai_audio_cache(&cache);
+    }
     let shown = Arc::new(Mutex::new(None));
     let mut mon = monitor::EngineMonitor::new(rt.clone(), rs.clone(), ctx.clone(), gpu.describe());
     mon.shown_out = Some(shown.clone());
@@ -156,6 +163,7 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         rev: u64::MAX,
         seq: None,
         cache,
+        synced_media: 0,
     });
 }
 
@@ -262,7 +270,8 @@ pub fn tick(app: &mut RazorApp) {
     // after new results, and after load, undo and redo (any new revision).
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
         a.helper.store(app.cx.media.helper.up() == Some(true), Ordering::Relaxed);
-        if ev.try_iter().count() > 0 || app.cx.project.revision != w.rev {
+        if ev.try_iter().count() > 0 || app.cx.project.revision != w.rev || app.cx.project.media.len() != w.synced_media {
+            w.synced_media = app.cx.project.media.len();
             a.queue.sync_project(&mut app.cx.project);
         }
     }
@@ -275,6 +284,11 @@ pub fn tick(app: &mut RazorApp) {
     }
     if let Some(e) = app.cx.panels.hooks.export.as_mut() {
         e.poll();
+    }
+    if std::mem::take(&mut app.cx.panels.creative.enhance.reset_audio) {
+        if let Some(a) = w.rt.program_audio() {
+            a.provider().reset_ai_audio();
+        }
     }
 
     // The engine, the AI tools and export see every new revision.

@@ -23,6 +23,8 @@ pub struct Inspector {
     style_name: String,
     /// Which curve each multi-curve effect shows (per-channel tabs).
     curve_tab: std::collections::HashMap<EffectId, &'static str>,
+    /// Template fields, AI masks and AI audio state (crate::creative).
+    creative: crate::creative::InspectorExtras,
 }
 
 /// Effect being dragged to a new place in the stack.
@@ -61,6 +63,7 @@ impl Panel for Inspector {
             self.draw(ui, cx);
         });
         self.apply(ui.ctx(), cx);
+        self.creative.apply(cx);
     }
 }
 
@@ -144,6 +147,7 @@ impl Inspector {
             });
         }
         style::rule(ui);
+        self.creative.item_ui(ui, cx, item);
 
         match &item.kind {
             ItemKind::Title(t) => self.title_ui(ui, cx, s, item.id, t),
@@ -167,7 +171,7 @@ impl Inspector {
         // Effect stack.
         let n_intrinsic = item.effects.iter().take_while(|e| registry::get(&e.kind).map(|d| d.category == Category::Intrinsic).unwrap_or(false)).count();
         for (i, e) in item.effects.iter().enumerate() {
-            self.effect_ui(ui, s, item, e, i, n_intrinsic, local);
+            self.effect_ui(ui, cx, s, item, e, i, n_intrinsic, local);
         }
 
         ui.add_space(4.0);
@@ -197,7 +201,7 @@ impl Inspector {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn effect_ui(&mut self, ui: &mut Ui, s: &Sequence, item: &Item, e: &EffectInstance, index: usize, n_intrinsic: usize, local: Time) {
+    fn effect_ui(&mut self, ui: &mut Ui, cx: &AppCtx, s: &Sequence, item: &Item, e: &EffectInstance, index: usize, n_intrinsic: usize, local: Time) {
         let id = Id::unique(("fx", item.id, e.id));
         let d = registry::get(&e.kind);
         let intrinsic = d.map(|d| d.category == Category::Intrinsic).unwrap_or(false);
@@ -238,6 +242,7 @@ impl Inspector {
         if !open {
             return;
         }
+        self.creative.effect_ui(ui, cx, item, e);
         let Some(d) = d else {
             ui.label(egui::RichText::new(format!("{} isn't in this build of Razor; it's kept but not drawn.", e.kind)).font(style::small()).color(style::WARN));
             return;

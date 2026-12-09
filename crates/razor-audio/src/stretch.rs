@@ -4,7 +4,7 @@
 
 use crate::AudioProvider;
 use crate::dsp::Planar;
-use razor_core::{AudioSource, FLICKS_PER_SECOND, Speed, Time};
+use razor_core::{AudioSegment, AudioSource, FLICKS_PER_SECOND, Speed, Time};
 use std::sync::OnceLock;
 
 /// Above this speed audio is muted (it's noise anyway and would cost a fortune to read).
@@ -17,6 +17,9 @@ pub struct SourceReader<'a> {
     pub source: &'a AudioSource,
     pub rate: u32,
     pub channels: usize,
+    /// The timeline segment being read, when there is one (the provider gets it through
+    /// `AudioProvider::read_segment`).
+    pub segment: Option<&'a AudioSegment>,
 }
 
 impl SourceReader<'_> {
@@ -31,10 +34,12 @@ impl SourceReader<'_> {
         }
         let start = pos + skip as i64;
         let want = frames - skip;
-        let got = self
-            .provider
-            .read(self.source, Time::from_samples(start, self.rate), want, self.rate, ch as u16, &mut out[skip * ch..])
-            .min(want);
+        let at = Time::from_samples(start, self.rate);
+        let got = match self.segment {
+            Some(seg) => self.provider.read_segment(seg, at, want, self.rate, ch as u16, &mut out[skip * ch..]),
+            None => self.provider.read(self.source, at, want, self.rate, ch as u16, &mut out[skip * ch..]),
+        }
+        .min(want);
         out[(skip + got) * ch..].fill(0.0);
         crate::dsp::sanitize(&mut out[skip * ch..(skip + got) * ch]);
     }
@@ -585,7 +590,7 @@ pub(crate) mod tests {
         let rate = 48000;
         let prov = VecProvider { data: sine(freq, src_secs, rate), channels: 1 };
         let source = AudioSource::Media { media: MediaId(1), stream: 0 };
-        let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1 };
+        let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1, segment: None };
         let span = Time::from_secs(src_secs);
         let duration = if speed.rate == 0.0 { span } else { span.scale(1.0 / speed.rate.abs()) };
         let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration, rate, offset: 0.0 };
@@ -647,7 +652,7 @@ pub(crate) mod tests {
         let data: Vec<f32> = (0..48000).map(|i| i as f32 / 48000.0).collect();
         let prov = VecProvider { data, channels: 1 };
         let source = AudioSource::Media { media: MediaId(1), stream: 0 };
-        let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1 };
+        let reader = SourceReader { provider: &prov, source: &source, rate, channels: 1, segment: None };
         let speed = Speed { reverse: true, ..Speed::default() };
         let map = SourceMap { speed: &speed, source_in: Time::ZERO, duration: Time::from_secs(1.0), rate, offset: 0.0 };
         let mut seg = SegmentReader::new(&speed, rate, 1, 1024);

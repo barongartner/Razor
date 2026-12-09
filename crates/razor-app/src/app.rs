@@ -594,6 +594,7 @@ impl RazorApp {
             if let Some(w) = &self.wire {
                 w.on_import(&self.cx.project, &ids);
             }
+            crate::creative::on_import(&mut self.cx, &ids);
             if !placed {
                 if let Some(first) = ids.first() {
                     if self.cx.source.is_none() {
@@ -658,6 +659,13 @@ impl RazorApp {
                 self.cx.selection.items = ids;
                 self.cx.commands.push(Command::Status(format!("{label} at {}", at.timecode(self.cx.rate()))));
             }
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(drag) = egui::DragAndDrop::payload::<crate::creative::TemplateDrag>(ctx) {
+            let Some((video, _, at)) = self.timeline.drop_target(&self.cx, pos) else { return };
+            egui::DragAndDrop::clear_payload(ctx);
+            crate::creative::templates::drop_on_timeline(&mut self.cx, &drag, video, at);
             ctx.request_repaint();
             return;
         }
@@ -1096,6 +1104,7 @@ impl eframe::App for RazorApp {
             self.cx.prune_selection();
         }
         crate::wire::tick(self);
+        crate::creative::tick(&mut self.cx, &ctx);
 
         // Quit with unsaved work asks first.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed && self.cx.dirty() && self.shooter.is_none() {

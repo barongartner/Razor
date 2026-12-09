@@ -16,6 +16,8 @@ razor-audio = { path = "../razor-audio" }
 razor-audio-extra = { path = "../razor-audio-extra" }
 razor-interchange = { path = "../razor-interchange" }
 razor-import = { path = "../razor-import" }
+# Enhance Speech / Isolate Voice: cached AI audio swapped in for a clip's source (audio.rs).
+razor-enhance = { path = "../razor-enhance" }
 razor-gpu = { path = "../razor-gpu", optional = true }
 razor-render = { path = "../razor-render", optional = true }
 razor-fx = { path = "../razor-fx", optional = true }

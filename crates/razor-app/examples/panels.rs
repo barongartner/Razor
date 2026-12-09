@@ -20,6 +20,27 @@ mod dialogs;
 mod panel;
 #[path = "../src/panels/mod.rs"]
 mod panels;
+// The creative tools the Inspector and the panel list pull in, with stand-ins for the shell
+// pieces they use.
+#[path = "../src/creative/mod.rs"]
+mod creative;
+#[path = "../src/theme.rs"]
+mod theme;
+#[path = "../src/monitors"]
+mod monitors {
+    #[path = "overlay.rs"]
+    pub mod overlay;
+}
+mod shell {
+    pub mod pages {
+        pub const INSPECTOR: &str = "Inspector";
+    }
+}
+mod wire {
+    pub fn cache_dir(_: &razor_core::Project) -> std::path::PathBuf {
+        std::env::temp_dir().join("razor-panels-example")
+    }
+}
 
 use ctx::AppCtx;
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};

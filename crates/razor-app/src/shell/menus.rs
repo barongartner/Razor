@@ -42,6 +42,8 @@ pub enum MenuCmd {
     UserGuide,
     About,
     Quit,
+    /// Creative tools (templates, voiceover, smart edits, reframe, AI masks).
+    Creative(crate::creative::MenuAction),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -218,6 +220,15 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.act(Action::SelectAll, true);
             b.act(Action::DeselectAll, has_sel);
             b.sep();
+            b.sub("Smart", |b| {
+                for (label, a, sep_after) in crate::creative::menu_edit() {
+                    b.cmd(label, MenuCmd::Creative(a), true);
+                    if sep_after {
+                        b.sep();
+                    }
+                }
+            });
+            b.sep();
             b.act(Action::ShortcutEditor, true);
             b.todo("Preferences...");
         }
@@ -252,6 +263,10 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.act(Action::NudgeLeft, has_sel);
             b.act(Action::NudgeRight, has_sel);
+            b.sep();
+            for (label, a, on) in crate::creative::menu_clip(cx) {
+                b.cmd(label, MenuCmd::Creative(a), on);
+            }
         }
         "Sequence" => {
             b.sub("Sequence Settings", |b| {
@@ -281,6 +296,9 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sep();
             b.cmd("Add Video Track", MenuCmd::AddTrack(TrackKind::Video), !busy);
             b.cmd("Add Audio Track", MenuCmd::AddTrack(TrackKind::Audio), !busy);
+            for (label, a, on) in crate::creative::menu_sequence(cx) {
+                b.cmd(label, MenuCmd::Creative(a), on);
+            }
             b.sub("Delete Track", |b| {
                 for t in seq.tracks() {
                     let n = t.items.len();

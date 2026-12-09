@@ -19,6 +19,8 @@
 //! - Media dialogs: `RAZOR_SHOT_PHONE`, `RAZOR_SHOT_OFFLOAD`, `RAZOR_SHOT_PRPROJ`,
 //!   `RAZOR_SHOT_MANAGER`, `RAZOR_SHOT_SEARCH`, `RAZOR_SHOT_JOBS`, `RAZOR_SHOT_DIALOG` (see
 //!   `dialogs/shot.rs`).
+//! - The creative tools' steps (`RAZOR_SHOT_TEMPLATE`, `_SMART`, `_VOICE`, `_MASK`, `_REFRAME`,
+//!   `_ENHANCE`, `_PANEL`, ...): see `creative/shot.rs`.
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 
 use crate::app::RazorApp;
@@ -48,6 +50,8 @@ enum Step {
     AiWait(std::sync::mpsc::Receiver<String>),
     /// Media dialogs (dialogs/shot.rs).
     Media(crate::dialogs::shot::Step),
+    /// Creative tools (templates, smart edits, voiceover, masks, reframe): `creative/shot.rs`.
+    Creative(crate::creative_shot::Step),
 }
 
 pub struct Script {
@@ -90,6 +94,7 @@ impl Script {
             steps.push_back(Step::Export(PathBuf::from(out), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into())));
         }
         steps.extend(crate::dialogs::shot::from_env().into_iter().map(Step::Media));
+        steps.extend(crate::creative_shot::steps_from_env().into_iter().map(Step::Creative));
         if let Some(t) = secs("RAZOR_SHOT_HOLD") {
             steps.push_back(Step::Hold(t));
         }
@@ -292,6 +297,12 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
             Step::Media(mut st) => {
                 if !crate::dialogs::shot::run(app, ctx, &mut st) {
                     s.steps.push_front(Step::Media(st));
+                    return false;
+                }
+            }
+            Step::Creative(c) => {
+                if let Some(again) = crate::creative_shot::run(app, c, ctx) {
+                    s.steps.push_front(Step::Creative(again));
                     return false;
                 }
             }
