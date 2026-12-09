@@ -2,7 +2,12 @@
 //!
 //! ```text
 //! cargo run -p razor-cli --example helper_reel -- [OUT_DIR]
+//! cargo run -p razor-cli --example helper_reel -- --job DIR
 //! ```
+//!
+//! `--job DIR` only writes the project (`Helper Reel.razor`, media paths of this machine's
+//! library) and a `razor-cli export` job (`job.json`, output `DIR/Helper Reel.mp4`) into DIR,
+//! for running razor-cli by hand on the helper against its own library copy.
 //!
 //! Builds a 15 s cuts-only 9:16 reel from razor-testkit library clips (the iPhone HEVC 10-bit
 //! HLG clip stored landscape with rotation, the iPhone H.264 60p clip with its SYNC flash and
@@ -25,21 +30,35 @@
 use razor_core::ops::PlaceMode;
 use razor_core::{Project, Rate, Time, TimeRange, Value};
 use razor_export::helper::{HelperConfig, export_on_helper};
+use razor_export::job::ExportJob;
 use razor_export::{CancelToken, ExportSpec, Stage, VerifyOptions, preset};
 use razor_testkit::{add_media, id};
 use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
-    let out_dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| r"F:\Space\Razor\TestMedia\helper-export".into()));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let job_only = args.first().map(|a| a == "--job").unwrap_or(false);
+    let dir = if job_only { args.get(1).cloned() } else { args.first().cloned() };
+    let out_dir = PathBuf::from(dir.unwrap_or_else(|| r"F:\Space\Razor\TestMedia\helper-export".into()));
     std::fs::create_dir_all(&out_dir)?;
     let project = reel()?;
-    project.save(&out_dir.join("Helper Reel.razor"))?;
+    let project_path = out_dir.join("Helper Reel.razor");
+    project.save(&project_path)?;
 
     let preset = preset::find(&preset::builtin(), "instagram_reel").expect("instagram_reel preset").clone();
-    let mut spec = ExportSpec::new(preset, out_dir.join("Helper Reel.mp4"));
+    let mut spec = ExportSpec::new(preset.clone(), out_dir.join("Helper Reel.mp4"));
     // One check per clip and on both sides of two cuts.
-    spec.verify = Some(VerifyOptions { frames: 9, min_psnr: 30.0 });
+    let verify = VerifyOptions { frames: 9, min_psnr: 30.0 };
+    spec.verify = Some(verify.clone());
+
+    if job_only {
+        let mut job = ExportJob::new("Helper Reel", project_path.to_string_lossy(), &preset, out_dir.join("Helper Reel.mp4").to_string_lossy());
+        job.verify = Some(verify);
+        job.save(&out_dir.join("job.json"))?;
+        println!("{}", out_dir.join("job.json").display());
+        return Ok(());
+    }
 
     let cfg = HelperConfig::default();
     let started = Instant::now();
