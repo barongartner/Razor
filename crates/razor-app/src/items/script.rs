@@ -6,6 +6,8 @@
 //!   dialog and press OK
 //! - `normalize:peak|lufs:<target>[:together]`: set the open Normalize dialog and run it
 //!   (waits until the clip gain is set)
+//! - `still:png|jpg[:<folder>][:import]`: set the open Export Frame dialog and export (waits
+//!   until the file is written)
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -60,6 +62,27 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
                 return Some("item:normalize-wait".into());
             }
             eprintln!("script: normalize: {}", app.items.normalize.last.clone().unwrap_or_default());
+        }
+        "still" => {
+            let mut it = arg.split(':');
+            let st = &mut app.items.still;
+            st.format = if it.next() == Some("jpg") { still::Format::Jpeg } else { still::Format::Png };
+            for x in it {
+                if x == "import" {
+                    st.import = true;
+                } else if !x.is_empty() {
+                    st.folder = x.to_string();
+                }
+            }
+            still::start(app, ctx);
+            return Some("item:still-wait".into());
+        }
+        "still-wait" => {
+            if app.items.still.running.is_some() {
+                still::frame(app, ctx);
+                return Some("item:still-wait".into());
+            }
+            eprintln!("script: still: {}", app.items.still.last.clone().unwrap_or_default());
         }
         "rename-target" => {
             let s = app.cx.sequence();

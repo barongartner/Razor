@@ -222,7 +222,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                         b.cmd(format!("{}...", format_name(f)), MenuCmd::Xfer(Xfer::ExportTimeline(f)), true);
                     }
                 });
-                b.todo("Frame as Image...");
+                b.cmd("Frame as Image...", MenuCmd::Item(crate::items::Cmd::FrameAsImage), true);
             });
             b.cmd("Offload Card...", MenuCmd::Dialog(crate::dialogs::Open::OffloadCard), true);
             b.cmd("Project Manager...", MenuCmd::Dialog(crate::dialogs::Open::ProjectManager), true);
