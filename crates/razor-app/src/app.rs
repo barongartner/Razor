@@ -370,7 +370,8 @@ impl RazorApp {
                     self.source.playing = false;
                     self.source_clock = None;
                 }
-                self.cx.source_time = t;
+                // The clock stops on whole source frames, so marks set while playing land on one.
+                self.cx.source_time = t.floor_frame(self.source_rate()).max(Time::ZERO);
             }
             ctx.request_repaint();
         }
@@ -425,9 +426,17 @@ impl RazorApp {
         self.source_play(next);
     }
 
+    /// Frame rate of the source monitor's clip (the sequence's for stills and sound).
+    pub fn source_rate(&self) -> Rate {
+        self.cx.source.and_then(|(m, _, _)| self.cx.project.media(m)).and_then(|m| m.info.video.as_ref().map(|v| v.rate)).filter(|r| r.num > 0 && r.den > 0).unwrap_or_else(|| self.cx.rate())
+    }
+
     pub fn source_seek(&mut self, t: Time) {
         let len = self.source_len();
-        self.cx.source_time = t.clamp(Time::ZERO, len);
+        let rate = self.source_rate();
+        // Whole frames only (the last one at most), so marks always land on a frame.
+        let last = (len - rate.frame_duration()).max(Time::ZERO).floor_frame(rate);
+        self.cx.source_time = t.round_frame(rate).clamp(Time::ZERO, last.max(Time::ZERO));
         if let Some(c) = &mut self.source_clock {
             (c.0, c.1) = (Instant::now(), self.cx.source_time);
         }
@@ -486,6 +495,9 @@ impl RazorApp {
                         self.set_page(p);
                     }
                 }
+                Command::ShowSequence { seq, at } => self.show_sequence(seq, at),
+                Command::CloseSequence(seq) => self.close_sequence(seq),
+                Command::DeleteSequence(seq) => self.delete_sequence(seq),
             }
         }
     }
@@ -496,6 +508,7 @@ impl RazorApp {
         }
         let label = self.cx.history.undo_label().map(|s| s.to_string());
         if self.cx.history.undo(&mut self.cx.project) {
+            self.ensure_sequence();
             self.cx.prune_selection();
             self.sync_source_marks();
             self.status.set(format!("Undo {}", label.unwrap_or_default()));
@@ -508,6 +521,7 @@ impl RazorApp {
         }
         let label = self.cx.history.redo_label().map(|s| s.to_string());
         if self.cx.history.redo(&mut self.cx.project) {
+            self.ensure_sequence();
             self.cx.prune_selection();
             self.sync_source_marks();
             self.status.set(format!("Redo {}", label.unwrap_or_default()));
@@ -557,6 +571,7 @@ impl RazorApp {
                 self.pause();
                 self.cx.replace_project(Project::new("Untitled"), None);
                 self.io.reset_autosave(self.cx.project.revision);
+                self.timeline.tabs = Default::default();
                 self.timeline.fit();
                 self.status.set("New project".into());
             }
@@ -593,6 +608,7 @@ impl RazorApp {
                     self.pause();
                     self.cx.replace_project(*project, Some(path.clone()));
                     self.io.reset_autosave(self.cx.project.revision);
+                    self.timeline.tabs = Default::default();
                     self.timeline.fit();
                     self.settings.add_recent(&path);
                     self.settings_dirty = true;
@@ -699,6 +715,32 @@ impl RazorApp {
             if let Some(ids) = placed {
                 self.cx.selection.items = ids;
                 self.cx.commands.push(Command::Status(format!("{label} at {}", at.timecode(self.cx.rate()))));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(drag) = egui::DragAndDrop::payload::<crate::panels::BinThingDrag>(ctx) {
+            let Some((video, audio, at)) = self.drop_target(pos) else { return };
+            egui::DragAndDrop::clear_payload(ctx);
+            let seq = self.cx.seq;
+            let mode = if ctrl { ops::PlaceMode::Insert } else { ops::PlaceMode::Overwrite };
+            let rate = self.cx.rate();
+            match *drag {
+                crate::panels::BinThingDrag::Sequence(inner) => {
+                    if let Some(ids) = self.cx.edit("Add Nested Sequence", |p| p.place_sequence(seq, inner, video, audio, at, mode)) {
+                        self.cx.selection.items = ids;
+                        self.status.set(format!("Nested sequence at {}", at.timecode(rate)));
+                    }
+                }
+                crate::panels::BinThingDrag::Adjustment(def) => match video {
+                    Some(track) => {
+                        if let Some(id) = self.cx.edit("Add Adjustment Layer", |p| p.place_adjustment_layer(seq, def, track, at)) {
+                            self.cx.selection.items = vec![id];
+                            self.status.set("Adjustment layer: effects on it change every track below".into());
+                        }
+                    }
+                    None => self.status.set("Drop adjustment layers on a video track".into()),
+                },
             }
             ctx.request_repaint();
             return;
@@ -1029,6 +1071,7 @@ impl eframe::App for RazorApp {
         let ctx = ui.ctx().clone();
         self.last_cpu = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
         let rev_before = self.cx.project.revision;
+        self.ensure_sequence();
 
         self.poll_background(&ctx);
         self.handle_dropped_files(&ctx);

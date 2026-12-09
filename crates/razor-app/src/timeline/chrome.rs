@@ -24,6 +24,8 @@ pub struct Chrome {
     pub ripple_trims: bool,
     /// Dropping a dragged clip on another clip of the same track swaps the two.
     pub swap_moves: bool,
+    /// Sequence tabs over the ruler (`seq_tabs.rs`).
+    pub seq_tabs: bool,
 }
 
 impl Default for Chrome {
@@ -38,6 +40,7 @@ impl Default for Chrome {
             follow: false,
             ripple_trims: false,
             swap_moves: false,
+            seq_tabs: true,
         }
     }
 }
@@ -45,6 +48,6 @@ impl Default for Chrome {
 impl Chrome {
     /// Bare lanes and a ruler: no tools, headers, navigator or scrollbar.
     pub fn bare() -> Chrome {
-        Chrome { tools: false, headers: false, nav: false, vscroll: false, ..Chrome::default() }
+        Chrome { tools: false, headers: false, nav: false, vscroll: false, seq_tabs: false, ..Chrome::default() }
     }
 }

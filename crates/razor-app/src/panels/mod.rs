@@ -14,6 +14,7 @@
 //! - `EffectDrag` leaves the effects browser. The timeline takes it the same way and calls
 //!   `drop_effect` with what's under the pointer (an item, or a track and time).
 
+pub mod bin_project;
 pub mod hooks;
 
 mod ask_ai;
@@ -37,7 +38,7 @@ mod widgets;
 
 use crate::panel::Panel;
 use razor_core::registry::EffectKind;
-use razor_core::{EffectId, ItemId, MediaId, Time};
+use razor_core::{BinItemId, EffectId, ItemId, MediaId, SequenceId, Time};
 
 #[allow(unused_imports)]
 pub use effects_browser::{DropTarget, drop_effect};
@@ -66,6 +67,14 @@ pub struct ParamRef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaDrag {
     pub media: Vec<MediaId>,
+}
+
+/// Payload of a drag of a project item out of the media bin: a sequence (dropped as a nested
+/// clip) or an adjustment layer (`bin_project.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BinThingDrag {
+    Sequence(SequenceId),
+    Adjustment(BinItemId),
 }
 
 /// Payload of a drag out of the effects browser.
