@@ -1,6 +1,10 @@
 // Uploaded planes (integer textures) to an upright, premultiplied FRAME_FORMAT frame.
 // Handles NV12/P010, planar 4:2:0/4:2:2/4:4:4 at 8 and 10 bits, RGBA/BGRA, gray, BT.601/709/2020,
-// limited/full range and rotation. HLG/PQ go through hdr_to_sdr (tonemap.wgsl, appended).
+// limited/full range and rotation. razor-colorspace's snippet (RazorColor, razor_to_display) is
+// concatenated ahead of this file: every pixel goes through razor_to_display straight after
+// Y'CbCr to R'G'B' (and before premultiplying, for RGBA), which brings HLG, PQ, BT.2020 and P3
+// sources into Razor's Rec.709 gamma 2.4 working space. `fs_plain` is the same decode without
+// the conversion, for clips whose conversion is the identity (plain Rec.709, sRGB stills).
 
 struct ConvU {
     // out_w, out_h, src_w, src_h
@@ -9,8 +13,10 @@ struct ConvU {
     chroma: vec4<f32>,
     // rotation (quarter turns), lay (0 planar, 1 semi-planar, 2 rgba, 3 gray), bits, shift
     mode: vec4<u32>,
-    // full_range, transfer (0 sdr, 1 hlg, 2 pq), swap_rb, unused
+    // full_range, unused, swap_rb, unused
     mode2: vec4<u32>,
+    // The clip's conversion (razor_colorspace::ConversionParams), at byte offset 64.
+    color: RazorColor,
 };
 
 @group(0) @binding(0) var<uniform> u: ConvU;
@@ -39,9 +45,9 @@ fn chroma_at(c: vec2<i32>) -> vec2<f32> {
     return vec2<f32>(f32(textureLoad(p1, q, 0).r), f32(textureLoad(p2, q, 0).r));
 }
 
-@fragment
-fn fs(i: VOut) -> @location(0) vec4<f32> {
-    let d = i.pos.xy;
+// The source pixel at output position `d`: non-linear R'G'B' in the source's own color space
+// (straight, not premultiplied) and alpha.
+fn decode(d: vec2<f32>) -> vec4<f32> {
     let sw = u.size.z;
     let sh = u.size.w;
     var s: vec2<f32>;
@@ -55,16 +61,15 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let lay = u.mode.y;
     if (lay == 2u) {
         let t = vec4<f32>(textureLoad(p0, ip, 0)) / 255.0;
-        var c = t;
         if (u.mode2.z == 1u) {
-            c = vec4<f32>(t.b, t.g, t.r, t.a);
+            return vec4<f32>(t.b, t.g, t.r, t.a);
         }
-        return vec4<f32>(c.rgb * c.a, c.a);
+        return t;
     }
     let bits = u.mode.z;
     let maxv = f32((1u << bits) - 1u);
     let k = f32(1u << (bits - 8u));
-    var y = f32(textureLoad(p0, ip, 0).r >> u.mode.w);
+    let y = f32(textureLoad(p0, ip, 0).r >> u.mode.w);
     if (lay == 3u) {
         var g = y / maxv;
         if (u.mode2.x == 0u) {
@@ -105,10 +110,19 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
     let r = yn + 2.0 * (1.0 - kr) * cr;
     let bl = yn + 2.0 * (1.0 - kb) * cb;
     let g = (yn - kr * r - kb * bl) / kg;
-    var rgb = vec3<f32>(r, g, bl);
-    if (u.mode2.y != 0u) {
-        // HDR hook: hdr_to_sdr comes from tonemap.wgsl or razor-colorspace (Uploader::with_tone_map).
-        rgb = hdr_to_sdr(rgb, u.mode2.y);
-    }
-    return vec4<f32>(rgb, 1.0);
+    return vec4<f32>(r, g, bl, 1.0);
+}
+
+@fragment
+fn fs(i: VOut) -> @location(0) vec4<f32> {
+    let px = decode(i.pos.xy);
+    var rgb = px.rgb;
+    rgb = razor_to_display(rgb, u.color);
+    return vec4<f32>(rgb * px.a, px.a);
+}
+
+@fragment
+fn fs_plain(i: VOut) -> @location(0) vec4<f32> {
+    let px = decode(i.pos.xy);
+    return vec4<f32>(px.rgb * px.a, px.a);
 }

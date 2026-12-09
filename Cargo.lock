@@ -2881,6 +2881,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "razor-colorspace",
  "razor-core",
  "rustfft",
  "serde",
@@ -3039,6 +3040,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-fonts"
+version = "0.1.0"
+
+[[package]]
 name = "razor-fx"
 version = "0.1.0"
 dependencies = [
@@ -3119,8 +3124,10 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "ffmpeg-next",
+ "ffmpeg-sys-next",
  "image",
  "parking_lot 0.13.0",
+ "razor-colorspace",
  "razor-core",
  "serde",
  "serde_json",
@@ -3156,8 +3163,12 @@ dependencies = [
  "cosmic-text",
  "glyphon",
  "image",
+ "razor-colorspace",
  "razor-core",
+ "razor-fonts",
  "razor-gpu",
+ "razor-media",
+ "razor-templates",
  "wgpu",
 ]
 
@@ -3222,6 +3233,7 @@ dependencies = [
  "cosmic-text",
  "png",
  "razor-core",
+ "razor-fonts",
  "serde",
  "serde_json",
 ]

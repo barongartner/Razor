@@ -2,41 +2,27 @@
 //! font px = size x unit, line height = px x 1.2 x line height, glyph advances across, line
 //! boxes down), so templates placed with these sizes land where the renderer draws them.
 //!
-//! Fonts loaded, in order: the system fonts, SF Pro from `F:\Space\SF Pro Fonts` when that
-//! folder exists (Apple's license: local use only, never bundled), the folders in
-//! `RAZOR_FONT_DIRS` (`;` separated), and the open-licensed fonts bundled from `assets/fonts`
-//! (Anton and Barlow Condensed, SIL OFL), which the McKnight Mustangs templates use.
+//! Fonts loaded, in order (razor-fonts' list, which razor-render loads too): the system fonts,
+//! SF Pro from `F:\Space\SF Pro Fonts` when that folder exists (Apple's license: local use
+//! only, never bundled), the folders in `RAZOR_FONT_DIRS` (`;` separated), and the
+//! open-licensed fonts bundled from `assets/fonts` (Anton and Barlow Condensed, SIL OFL),
+//! which the McKnight Mustangs templates use.
 
 use cosmic_text::{Align as CAlign, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, Weight};
 use razor_core::template::{TextBox, TextMeasure};
 use razor_core::{Align, TextStyle};
 use std::sync::{Mutex, OnceLock};
 
-/// Folders searched for extra fonts (the renderer's list).
-pub const FONT_DIRS: &[&str] = &[r"F:\Space\SF Pro Fonts"];
+/// Folders searched for extra fonts (the renderer's list) and the fonts shipped with Razor.
+pub use razor_fonts::{BUNDLED, FONT_DIRS};
 
-/// Fonts shipped with Razor (SIL Open Font License, see `assets/fonts/OFL.txt`).
-pub const BUNDLED: &[(&str, &[u8])] = &[
-    ("Anton-Regular.ttf", include_bytes!("../../../assets/fonts/Anton-Regular.ttf")),
-    ("BarlowCondensed-Medium.ttf", include_bytes!("../../../assets/fonts/BarlowCondensed-Medium.ttf")),
-    ("BarlowCondensed-SemiBold.ttf", include_bytes!("../../../assets/fonts/BarlowCondensed-SemiBold.ttf")),
-    ("BarlowCondensed-Bold.ttf", include_bytes!("../../../assets/fonts/BarlowCondensed-Bold.ttf")),
-    ("BarlowCondensed-ExtraBold.ttf", include_bytes!("../../../assets/fonts/BarlowCondensed-ExtraBold.ttf")),
-];
-
-/// A font system with every font Razor's templates use.
+/// A font system with every font Razor's templates use, loaded the way razor-render loads
+/// them.
 pub fn font_system() -> FontSystem {
     let mut fs = FontSystem::new();
     let db = fs.db_mut();
-    for d in FONT_DIRS {
-        if std::path::Path::new(d).is_dir() {
-            db.load_fonts_dir(d);
-        }
-    }
-    if let Ok(extra) = std::env::var("RAZOR_FONT_DIRS") {
-        for d in extra.split(';').filter(|s| !s.is_empty()) {
-            db.load_fonts_dir(d);
-        }
+    for d in razor_fonts::extra_dirs() {
+        db.load_fonts_dir(d);
     }
     for (_, data) in BUNDLED {
         db.load_font_data(data.to_vec());

@@ -692,7 +692,7 @@ impl AudioOut {
             let inp: [*const u8; 1] = [samples.map(|s| s.as_ptr() as *const u8).unwrap_or(ptr::null())];
             let in_ptr = if samples.is_some() { inp.as_ptr() } else { ptr::null() };
             check(
-                swr_convert(self.swr.0, (*self.conv.0).extended_data, self.conv_cap as c_int, in_ptr, n as c_int),
+                swr_convert(self.swr.0, (*self.conv.0).extended_data, self.conv_cap as c_int, in_ptr as _, n as c_int),
                 "resampling audio",
             )?
         };

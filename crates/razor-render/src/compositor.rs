@@ -889,6 +889,12 @@ impl Renderer {
         self.text.font_system();
     }
 
+    /// Size in output pixels of a title's text block as this renderer lays it out on a
+    /// `width` x `height` frame (see `TextEngine::block_size`).
+    pub fn text_block_size(&mut self, title: &Title, width: u32, height: u32) -> Option<[f64; 2]> {
+        self.text.block_size(&title.text, &title.style, title.max_width, [width, height])
+    }
+
     /// Bind groups held in the cache (should stay flat during playback).
     pub fn cached_bind_groups(&self) -> usize {
         self.core.binds.len()

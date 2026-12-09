@@ -15,8 +15,9 @@ use razor_core::{Align, Rgba, TextAnim, TextStyle, Time, Title};
 use razor_gpu::{wgpu, FRAME_FORMAT};
 use std::hash::{Hash, Hasher};
 
-/// Extra font folders loaded next to the system fonts.
-pub const FONT_DIRS: &[&str] = &[r"F:\Space\SF Pro Fonts"];
+/// Extra font folders loaded next to the system fonts (razor-fonts' list, which
+/// razor-templates' measurer loads too).
+pub use razor_fonts::FONT_DIRS;
 
 /// How much of the text is showing (typewriter and word-by-word animations).
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -185,6 +186,19 @@ fn color(c: Rgba, alpha: f32) -> Color {
     Color::rgba(q(c.r), q(c.g), q(c.b), q(c.a * alpha))
 }
 
+/// Adds Razor's fonts to a font system that already has the system fonts: the extra folders
+/// (SF Pro, `RAZOR_FONT_DIRS`), then the bundled Anton and Barlow Condensed. Same faces, same
+/// order as razor-templates' measurer (both go through razor-fonts).
+pub fn load_razor_fonts(fs: &mut FontSystem) {
+    let db = fs.db_mut();
+    for d in razor_fonts::extra_dirs() {
+        db.load_fonts_dir(d);
+    }
+    for (_, data) in razor_fonts::BUNDLED {
+        db.load_font_data(data.to_vec());
+    }
+}
+
 struct FontLoader {
     fs: Option<FontSystem>,
     pending: Option<std::thread::JoinHandle<FontSystem>>,
@@ -196,16 +210,7 @@ impl FontLoader {
             .name("razor fonts".into())
             .spawn(|| {
                 let mut fs = FontSystem::new();
-                for d in FONT_DIRS {
-                    if std::path::Path::new(d).is_dir() {
-                        fs.db_mut().load_fonts_dir(d);
-                    }
-                }
-                if let Ok(extra) = std::env::var("RAZOR_FONT_DIRS") {
-                    for d in extra.split(';').filter(|s| !s.is_empty()) {
-                        fs.db_mut().load_fonts_dir(d);
-                    }
-                }
+                load_razor_fonts(&mut fs);
                 fs
             })
             .ok();
@@ -468,6 +473,17 @@ impl TextEngine {
             }
         }
         (any && b[2] > b[0]).then_some(b)
+    }
+
+    /// Width and height in output pixels of `text` laid out the way `render` lays it out on a
+    /// `canvas`-sized frame (the glyph block, without stroke, shadow or box). Template layout
+    /// (razor-templates' measurer) has to agree with this.
+    pub fn block_size(&mut self, text: &str, style: &TextStyle, max_width: f64, canvas: [u32; 2]) -> Option<[f64; 2]> {
+        let cw = [canvas[0] as f64, canvas[1] as f64];
+        let unit = cw[0].min(cw[1]) / 1080.0;
+        let req = TextReq { text, style, position: [0.5, 0.5], max_width, reveal: Reveal::All, highlight: None };
+        let b = self.layout(&req, unit, cw)?;
+        Some([(b[2] - b[0]) as f64, (b[3] - b[1]) as f64])
     }
 
     /// Draw (or fetch from the cache) one text layer for a `canvas`-sized frame.

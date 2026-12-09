@@ -1,0 +1,7 @@
+[package]
+name = "razor-fonts"
+edition.workspace = true
+version.workspace = true
+description = "The fonts Razor draws text with: the open-licensed fonts bundled in the exe (Anton, Barlow Condensed) and the extra font folders. Shared by razor-render (drawing) and razor-templates (measuring), so both load the same faces in the same order."
+
+[dependencies]
