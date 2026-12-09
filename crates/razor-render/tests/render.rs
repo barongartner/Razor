@@ -1,8 +1,12 @@
 //! Headless GPU tests. Each writes PNGs to F:\Space\Razor\TestMedia\render\ (look at them) and
-//! checks pixels numerically where the answer is known.
+//! checks pixels numerically where the answer is known. Without the F: drive they go to
+//! `RAZOR_TEST_OUT` or cargo's test scratch folder (see `common`).
 //!
-//! Raw source frames come from ffmpeg (see the commands in the report): testsrc2 at 640x360 in
-//! every upload format, with ffmpeg's own RGBA conversion next to each as the reference.
+//! Raw source frames come from ffmpeg (`common::raw_dir` makes them when they're missing):
+//! testsrc2 at 640x360 in every upload format, with ffmpeg's own RGBA conversion next to each as
+//! the reference.
+
+mod common;
 
 use razor_core::*;
 use razor_gpu::{wgpu, Frame, Gpu, PassCtx, VideoPass};
@@ -10,8 +14,6 @@ use razor_render::*;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-const OUT: &str = r"F:\Space\Razor\TestMedia\render";
-const RAW: &str = r"F:\Space\Razor\TestMedia\render\raw";
 
 struct Env {
     gpu: Gpu,
@@ -198,7 +200,7 @@ fn shoot(e: &mut Env, g: &FrameGraph, src: &dyn FrameSources, w: u32, h: u32, na
     let px = e.r.read_rgba8(&f).expect("read");
     e.r.recycle(f);
     if !name.is_empty() {
-        save_png(format!(r"{OUT}\{name}.png"), w, h, &px).unwrap();
+        save_png(common::out(&format!("{name}.png")), w, h, &px).unwrap();
     }
     Shot { w, h, px }
 }
@@ -217,11 +219,11 @@ fn sheet(name: &str, shots: &[Shot]) {
         }
         x0 += s.w + 4;
     }
-    save_png(format!(r"{OUT}\{name}.png"), w, h, &out).unwrap();
+    save_png(common::out(&format!("{name}.png")), w, h, &out).unwrap();
 }
 
 fn read(name: &str) -> Vec<u8> {
-    std::fs::read(format!(r"{RAW}\{name}")).unwrap_or_else(|e| panic!("{name}: {e} (generate the raw frames first)"))
+    std::fs::read(common::raw_dir().join(name)).unwrap_or_else(|e| panic!("{name}: {e} (generate the raw frames first)"))
 }
 
 fn cpu_frame<'a>(data: &'a [u8], format: PixelFormat, w: u32, h: u32) -> CpuFrame<'a> {
@@ -326,7 +328,7 @@ fn upload_formats_match_ffmpeg() {
 #[test]
 fn nv12_readback_round_trips() {
     let mut guard = env();
-    let mut e: &mut Env = &mut guard;
+    let e: &mut Env = &mut guard;
     let raw = read("nv12.raw");
     let fr = e.up.upload(&e.gpu, &cpu_frame(&raw, PixelFormat::Nv12, 640, 360)).unwrap();
     let back = e.r.read_nv12(&fr, ColorMatrix::Bt709, false).unwrap();
@@ -342,7 +344,7 @@ fn nv12_readback_round_trips() {
 #[test]
 fn upload_rotation_matches_transpose() {
     let mut guard = env();
-    let mut e: &mut Env = &mut guard;
+    let e: &mut Env = &mut guard;
     let raw = read("nv12.raw");
     let mut f = cpu_frame(&raw, PixelFormat::Nv12, 640, 360);
     f.rotation = Rotation::R90;
@@ -352,12 +354,12 @@ fn upload_rotation_matches_transpose() {
     let d = mean_abs_diff(&px, &read("nv12_rot90.rgba"));
     eprintln!("rot90: {d:.3}");
     assert!(d < 2.0, "rotation: {d}");
-    save_png(format!(r"{OUT}\upload_rot90.png"), 360, 640, &px).unwrap();
+    save_png(common::out("upload_rot90.png"), 360, 640, &px).unwrap();
     for (rot, name) in [(Rotation::R180, "upload_rot180"), (Rotation::R270, "upload_rot270")] {
         f.rotation = rot;
         let fr = e.up.upload(&e.gpu, &f).unwrap();
         let px = e.r.read_rgba8(&fr).unwrap();
-        save_png(format!(r"{OUT}\{name}.png"), fr.width, fr.height, &px).unwrap();
+        save_png(common::out(&format!("{name}.png")), fr.width, fr.height, &px).unwrap();
     }
 }
 
@@ -370,7 +372,7 @@ fn upload_hlg_tone_maps_to_sdr() {
     f.matrix = ColorMatrix::Bt2020;
     f.transfer = Transfer::Hlg;
     let px = upload_read(&mut e, &f);
-    save_png(format!(r"{OUT}\upload_hlg.png"), 640, 360, &px).unwrap();
+    save_png(common::out("upload_hlg.png"), 640, 360, &px).unwrap();
     // CPU reference: razor-colorspace's to_display (HLG inverse OETF, OOTF for 1000 nits,
     // BT.2020 to 709 with gamut compression, BT.2390 roll-off, gamma 2.4) on the same Y'CbCr at
     // the middle of each bar. zscale puts SDR white near 100 nits when it made this HLG file,
@@ -940,7 +942,7 @@ fn perf_three_layers_and_a_title() {
         );
         if format == wgpu::TextureFormat::Rgba8Unorm {
             let px = e.r.read_rgba8(&target).unwrap();
-            save_png(format!(r"{OUT}\perf_frame.png"), 1080, 1920, &px).unwrap();
+            save_png(common::out("perf_frame.png"), 1080, 1920, &px).unwrap();
         }
         e.r.recycle(target);
         for (_, f) in s.frames.drain() {
