@@ -8,6 +8,7 @@ matte refinement (temporal smoothing, edge smoothing, levels, grow/shrink, feath
   segment.py run <job dir> [out]   run job.json in that folder (the model is skipped when raw/ is
                                    already done), refine into <out>/ using <out>.json
   segment.py overlay <job dir> <out> <dest> <frame>...   check pictures of a finished matte
+  segment.py score <job dir> <out> <mask video>          IoU against a ground-truth mask
   segment.py bench <video> [secs]  seconds per frame for every model at 540p and 1080p
   segment.py fetch-models          download the ONNX models into ~/razor/segment/models
 
@@ -37,6 +38,8 @@ MODEL_URLS = {
     "sam_mask_decoder_multi.onnx": "https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_multi.onnx",
 }
 THREADS = int(os.environ.get("RAZOR_SEG_THREADS", "4"))
+# Negative clicks SAM gets around the tracked object on every frame (0 turns them off).
+RING_POINTS = int(os.environ.get("RAZOR_SEG_RING", "4"))
 cv2.setNumThreads(THREADS)
 
 
@@ -210,13 +213,114 @@ def rvm_ratio(w, h, spec):
     return min(1.0, 512.0 / max(w, h))
 
 
+class RvmOnnx:
+    """RVM MobileNetV3 on the CPU through onnxruntime (the official ONNX export)."""
+
+    name = "rvm_mobilenetv3_fp32.onnx (onnxruntime cpu)"
+
+    def __init__(self, spec, model="rvm_mobilenetv3_fp32.onnx"):
+        self.sess = session(model)
+        self.spec = spec
+        self.rec = [np.zeros((1, 1, 1, 1), np.float32)] * 4
+        self.ratio = None
+
+    def __call__(self, img):
+        h, w = img.shape[:2]
+        if self.ratio is None:
+            self.ratio = rvm_ratio(w, h, self.spec)
+        src = img.transpose(2, 0, 1)[None].astype(np.float32) * (1.0 / 255.0)
+        out = self.sess.run(["pha", "r1o", "r2o", "r3o", "r4o"], {
+            "src": src, "r1i": self.rec[0], "r2i": self.rec[1], "r3i": self.rec[2], "r4i": self.rec[3],
+            "downsample_ratio": np.array([self.ratio], np.float32),
+        })
+        self.rec = out[1:]
+        return out[0][0, 0]
+
+
+class RvmNcnn:
+    """RVM MobileNetV3 through ncnn, on the helper's HD 8570 over Vulkan (or the CPU). Model and
+    pre/post-processing follow ncnn's examples/rvm.cpp (pnnx export from nihui/ncnn-android-rvm,
+    refiner fp16 overflow fixed in the .param). Backbone at 512 px on the long side, deep
+    guided-filter refiner at full size, recurrent state carried frame to frame."""
+
+    def __init__(self, gpu=True, fp16=True):
+        import ncnn
+        self.ncnn = ncnn
+        self.gpu = gpu and ncnn.get_gpu_count() > 0
+        self.name = "rvm_mobilenetv3.ncnn (" + (ncnn.get_gpu_info(0).device_name() if self.gpu else "cpu") + ")"
+        self.net = ncnn.Net()
+        # Options only take effect before the model loads.
+        self.net.opt.use_vulkan_compute = self.gpu
+        self.net.opt.num_threads = THREADS
+        if not fp16:
+            self.net.opt.use_fp16_storage = False
+            self.net.opt.use_fp16_packed = False
+            self.net.opt.use_fp16_arithmetic = False
+        d = os.path.join(MODELS, "ncnn")
+        self.net.load_param(os.path.join(d, "rvm_mobilenetv3.ncnn.param"))
+        self.net.load_model(os.path.join(d, "rvm_mobilenetv3.ncnn.bin"))
+        self.rec = None
+        self.ratio = None
+
+    @staticmethod
+    def chw(a):
+        return np.ascontiguousarray(a.transpose(2, 0, 1), dtype=np.float32) * np.float32(1.0 / 255.0)
+
+    def __call__(self, img):
+        S, T = 16, 512
+        h, w = img.shape[:2]
+        down = max(w, h) > T
+        pad = (114, 114, 114)
+        if down:
+            if w > h:
+                scale = T / w
+                w2, h2 = T, int(h * scale)
+            else:
+                scale = T / h
+                w2, h2 = int(w * scale), T
+            small = cv2.resize(img, (w2, h2), interpolation=cv2.INTER_LINEAR)
+            wp, hp = (w2 + S - 1) // S * S - w2, (h2 + S - 1) // S * S - h2
+            small = cv2.copyMakeBorder(small, hp // 2, hp - hp // 2, wp // 2, wp - wp // 2, cv2.BORDER_CONSTANT, value=pad)
+            if w > h:
+                wpad, hpad = 0, int(small.shape[0] / scale) - h
+            else:
+                wpad, hpad = int(small.shape[1] / scale) - w, 0
+            full = cv2.copyMakeBorder(img, hpad // 2, hpad - hpad // 2, wpad // 2, wpad - wpad // 2, cv2.BORDER_CONSTANT, value=pad)
+        else:
+            wpad, hpad = (w + S - 1) // S * S - w, (h + S - 1) // S * S - h
+            full = cv2.copyMakeBorder(img, hpad // 2, hpad - hpad // 2, wpad // 2, wpad - wpad // 2, cv2.BORDER_CONSTANT, value=pad)
+            small = full
+        self.ratio = small.shape[1] / full.shape[1]
+        sh, sw = small.shape[:2]
+        if self.rec is None or self.rec[0].shape[1:] != (sh // 2, sw // 2):
+            self.rec = [np.zeros((c, sh // s, sw // s), np.float32) for c, s in ((16, 2), (20, 4), (40, 8), (64, 16))]
+        # ncnn.Mat(numpy) borrows the array's memory: every array and Mat has to outlive the
+        # extractor, or ncnn reads freed memory (that segfaulted).
+        arrays = [self.chw(full), self.chw(small)] + [np.ascontiguousarray(r) for r in self.rec]
+        mats = [self.ncnn.Mat(a) for a in arrays]
+        ex = self.net.create_extractor()
+        for i, m in enumerate(mats):
+            ex.input(f"in{i}", m)
+        _, pha = ex.extract("out3" if down else "out1")
+        a = np.array(pha).reshape(full.shape[0], full.shape[1]).copy()
+        self.rec = [np.array(ex.extract(f"out{7 + i}")[1]).reshape(r.shape).copy() for i, r in enumerate(self.rec)]
+        del ex, mats, arrays
+        return a[hpad // 2:hpad // 2 + h, wpad // 2:wpad // 2 + w]
+
+
+def rvm_backend(spec):
+    b = (spec.get("person") or {}).get("backend", os.environ.get("RAZOR_SEG_RVM", "onnx"))
+    if b == "ncnn-vulkan":
+        return RvmNcnn(gpu=True)
+    if b == "ncnn-cpu":
+        return RvmNcnn(gpu=False)
+    return RvmOnnx(spec)
+
+
 def run_person(job):
     spec = job.spec
-    model = (spec.get("person") or {}).get("model", "rvm_mobilenetv3_fp32.onnx")
-    sess = session(model)
+    rvm = rvm_backend(spec)
     total = count_frames(spec, job.dir)
-    rec = [np.zeros((1, 1, 1, 1), np.float32)] * 4
-    ratio = None
     times = []
     size = None
     t_model = 0.0
@@ -224,31 +328,24 @@ def run_person(job):
     os.makedirs(job.raw_dir, exist_ok=True)
     for idx, t, img in decode(spec, job.dir, preroll=float(spec.get("preroll", 1.0))):
         job.check_cancel()
-        h, w = img.shape[:2]
-        if ratio is None:
-            ratio = rvm_ratio(w, h, spec)
-            size = (w, h)
-        src = img.transpose(2, 0, 1)[None].astype(np.float32) * (1.0 / 255.0)
+        if size is None:
+            size = (img.shape[1], img.shape[0])
         t1 = time.time()
-        out = sess.run(["pha", "r1o", "r2o", "r3o", "r4o"], {
-            "src": src, "r1i": rec[0], "r2i": rec[1], "r3i": rec[2], "r4i": rec[3],
-            "downsample_ratio": np.array([ratio], np.float32),
-        })
+        pha = rvm(img)
         t_model += time.time() - t1
         n_model += 1
-        rec = out[1:]
         if idx is None:
             continue
-        a = np.clip(out[0][0, 0] * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        a = np.clip(pha * 255.0 + 0.5, 0, 255).astype(np.uint8)
         write_png(os.path.join(job.raw_dir, f"{idx + 1}.png"), a)
         times.append(t)
         job.step("model", idx + 1, max(total, idx + 1), "Matting", t_model / n_model)
     return {
         "times": times,
         "size": size,
-        "model": model,
+        "model": rvm.name,
         "model_sec_per_frame": t_model / max(1, n_model),
-        "downsample_ratio": ratio,
+        "downsample_ratio": rvm.ratio,
     }
 
 
@@ -257,8 +354,9 @@ def run_person(job):
 
 
 class Sam:
-    def __init__(self):
-        self.enc = session("mobile_sam_image_encoder.onnx")
+    def __init__(self, encoder="mobile_sam_image_encoder.onnx"):
+        self.encoder = encoder
+        self.enc = session(encoder)
         self.dec = session("sam_mask_decoder_multi.onnx")
         self.t_enc = 0.0
         self.t_dec = 0.0
@@ -322,6 +420,31 @@ def iou(a, b):
     return inter / union if union else 0.0
 
 
+def ring_points(mask, n=6):
+    """Up to n points just outside a binary mask, spread around it: negative clicks that stop
+    SAM from spilling into whatever touches the object (the next bar, the wall behind)."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return []
+    size = max(xs.max() - xs.min(), ys.max() - ys.min()) + 1
+    d1, d2 = max(3.0, 0.10 * size), max(6.0, 0.20 * size)
+    dist = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)
+    ring = (dist > d1) & (dist < d2)
+    ry, rx = np.nonzero(ring)
+    if len(rx) == 0:
+        return []
+    cx, cy = xs.mean(), ys.mean()
+    ang = np.arctan2(ry - cy, rx - cx)
+    pts = []
+    for k in range(n):
+        lo, hi = -np.pi + 2 * np.pi * k / n, -np.pi + 2 * np.pi * (k + 1) / n
+        sel = np.nonzero((ang >= lo) & (ang < hi))[0]
+        if len(sel):
+            j = sel[len(sel) // 2]
+            pts.append((float(rx[j]), float(ry[j])))
+    return pts
+
+
 def interior_points(mask, n=3):
     """Up to n points well inside a binary mask (distance transform peaks, spread apart)."""
     dt = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
@@ -363,36 +486,61 @@ class Tracker:
             sel = 1 + int(np.argmax(ious[1:]))  # one click is ambiguous: best of the multimask outputs
         else:
             sel = 0
-        return sigmoid_u8(masks[sel])
+        # Drop specks that aren't under a click or inside the box.
+        hint = np.zeros((self.h, self.w), bool)
+        for x, y in pos:
+            hint[int(np.clip(y, 0, self.h - 1)), int(np.clip(x, 0, self.w - 1))] = True
+        if box is not None:
+            x0, y0, x1, y1 = (int(round(v)) for v in box)
+            hint[max(0, y0):y1, max(0, x0):x1] = True
+        keep = self.clean(masks[sel] > 0, hint)
+        return sigmoid_u8(masks[sel]) * cv2.dilate(keep.astype(np.uint8), np.ones((9, 9), np.uint8))
 
-    def next(self, img, prev_img_gray, prev_alpha, negs):
+    def move_clicks(self, clicks, flow):
+        """Carry the user's clicks (x, y, include) along with the picture."""
+        out = []
+        for (x, y, inc) in clicks:
+            sx, sy = int(np.clip(x * self.k, 0, self.sw - 1)), int(np.clip(y * self.k, 0, self.sh - 1))
+            fx, fy = flow[sy, sx]
+            out.append((x - fx / self.k, y - fy / self.k, inc))
+        return out
+
+    def next(self, img, prev_img_gray, prev_alpha, clicks, use_sam=True):
         cur = self.small_gray(img)
         t1 = time.time()
         flow = self.dis.calc(cur, prev_img_gray, None)  # cur pixel -> where it was in prev
         self.t_flow += time.time() - t1
         gx, gy = self.grid
+        new_clicks = self.move_clicks(clicks, flow)
+        if not use_sam:
+            # Between SAM frames (stride > 1): move the full-size matte with the flow.
+            fx = cv2.resize(flow[..., 0], (self.w, self.h), interpolation=cv2.INTER_LINEAR) / self.k
+            fy = cv2.resize(flow[..., 1], (self.w, self.h), interpolation=cv2.INTER_LINEAR) / self.k
+            if not hasattr(self, "full_grid"):
+                X, Y = np.meshgrid(np.arange(self.w, dtype=np.float32), np.arange(self.h, dtype=np.float32))
+                self.full_grid = (X, Y)
+            X, Y = self.full_grid
+            a = cv2.remap(prev_alpha, X + fx, Y + fy, cv2.INTER_LINEAR, borderValue=0)
+            return a, cur, new_clicks, "flow"
         prev_small = self.small(prev_alpha).astype(np.float32)
         warp = cv2.remap(prev_small, gx + flow[..., 0], gy + flow[..., 1], cv2.INTER_LINEAR, borderValue=0)
         wb = warp > 127
-        # Carry the negative clicks along with the picture.
-        new_negs = []
-        for (x, y) in negs:
-            sx, sy = int(np.clip(x * self.k, 0, self.sw - 1)), int(np.clip(y * self.k, 0, self.sh - 1))
-            fx, fy = flow[sy, sx]
-            new_negs.append((x - fx / self.k, y - fy / self.k))
         area = np.count_nonzero(wb)
         if area < 0.0002 * self.sw * self.sh:
-            return np.zeros((self.h, self.w), np.uint8), cur, new_negs, "lost"
+            return np.zeros((self.h, self.w), np.uint8), cur, new_clicks, "lost"
         ys, xs = np.nonzero(wb)
         bx0, bx1, by0, by1 = xs.min(), xs.max(), ys.min(), ys.max()
         mx, my = 0.08 * (bx1 - bx0) + 3, 0.08 * (by1 - by0) + 3
         box = [max(0, bx0 - mx) / self.k, max(0, by0 - my) / self.k, min(self.sw - 1, bx1 + mx) / self.k, min(self.sh - 1, by1 + my) / self.k]
         pos = [(x / self.k, y / self.k) for x, y in interior_points(wb, 3)]
-        neg = []
-        for (x, y) in new_negs:
+        neg = [(x / self.k, y / self.k) for x, y in ring_points(wb, RING_POINTS)]
+        # The user's own clicks, carried by the flow: includes that are still on the object
+        # keep thin parts (a guitar neck) that interior points miss; excludes that are still
+        # off it keep out what the user took away.
+        for (x, y, inc) in new_clicks:
             sx, sy = int(x * self.k), int(y * self.k)
-            if 0 <= sx < self.sw and 0 <= sy < self.sh and not wb[sy, sx]:
-                neg.append((x, y))
+            if 0 <= sx < self.sw and 0 <= sy < self.sh and bool(wb[sy, sx]) == inc:
+                (pos if inc else neg).append((x, y))
         # Crop to the object when it is small: the encoder sees it at up to 1024 px.
         roi = None
         bw, bh = box[2] - box[0], box[3] - box[1]
@@ -404,17 +552,37 @@ class Tracker:
             y0 = int(np.clip(cy - side / 2, 0, max(0, self.h - side)))
             roi = (x0, y0, int(min(self.w, x0 + side)), int(min(self.h, y0 + side)))
         masks, ious = self.sam.segment(img, pos, neg, box, roi)
-        best, best_score, best_iou = None, -1.0, 0.0
+        # Mask 0 is SAM's answer for a box plus several points; 1 to 3 are its guesses for a
+        # single ambiguous click. Take 0 unless it disagrees with where the object went.
+        best, best_score, best_iou, best_clean = None, -1e9, 0.0, None
         for i in range(masks.shape[0]):
-            mb = self.small((masks[i] > 0).astype(np.uint8) * 255) > 127
+            mb = self.clean(self.small((masks[i] > 0).astype(np.uint8) * 255) > 127, wb)
             j = iou(mb, wb)
-            score = j + 0.05 * float(ious[i])
+            # Objects don't change size much between frames: punish masks that suddenly grow
+            # or shrink (a leak into the background, or half the object).
+            ratio = (np.count_nonzero(mb) + 1) / (area + 1)
+            score = j + 0.05 * float(ious[i]) - 0.5 * abs(math.log(ratio)) + (0.15 if i == 0 else 0.0)
             if score > best_score:
-                best, best_score, best_iou = i, score, j
-        if best_iou < 0.35:
-            alpha = cv2.resize(warp, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
-            return np.clip(alpha, 0, 255).astype(np.uint8), cur, new_negs, "coast"
-        return sigmoid_u8(masks[best]), cur, new_negs, "sam"
+                best, best_score, best_iou, best_clean = i, score, j, mb
+        if best_iou < 0.6:
+            keep = cv2.resize(wb.astype(np.uint8) * 255, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+            return keep, cur, new_clicks, "coast"
+        # Soft SAM edge, but only around the parts kept (no specks elsewhere in the frame).
+        support = cv2.dilate(best_clean.astype(np.uint8), np.ones((5, 5), np.uint8))
+        support = cv2.resize(support, (self.w, self.h), interpolation=cv2.INTER_NEAREST)
+        return sigmoid_u8(masks[best]) * support, cur, new_clicks, "sam"
+
+    @staticmethod
+    def clean(mask, ref):
+        """Keep only the connected parts of `mask` that touch `ref` (the warped last mask)."""
+        n, lab = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+        if n <= 2:
+            return mask
+        keep = np.unique(lab[ref & mask])
+        keep = keep[keep > 0]
+        if keep.size == 0:
+            return mask
+        return np.isin(lab, keep)
 
 
 def run_object(job):
@@ -448,10 +616,11 @@ def run_object(job):
         box = [box[0] * w, box[1] * h, (box[0] + box[2]) * w, (box[1] + box[3]) * h]
     if not pos and not box:
         raise RuntimeError("object job needs at least one include click or a box")
-    sam = Sam()
+    sam = Sam(obj.get("encoder") or "mobile_sam_image_encoder.onnx")
+    stride = max(1, int(obj.get("stride") or 1))
     tr = Tracker(sam, w, h)
     done = 0
-    modes = {"sam": 0, "coast": 0, "lost": 0}
+    modes = {"sam": 0, "flow": 0, "coast": 0, "lost": 0}
     t_start = time.time()
 
     img = load(p)
@@ -462,14 +631,16 @@ def run_object(job):
     done += 1
     job.step("model", done, n, "Masking", (time.time() - t_start) / done)
     for direction in (1, -1):
-        prev_a, prev_g, negs = a0, g0, list(neg)
+        prev_a, prev_g = a0, g0
+        clicks = [(x, y, True) for x, y in pos] + [(x, y, False) for x, y in neg]
         i = p + direction
         while 0 <= i < n:
             img = load(i)
             if prev_a is None:
                 a, cur, mode = np.zeros((h, w), np.uint8), tr.small_gray(img), "lost"
             else:
-                a, cur, negs, mode = tr.next(img, prev_g, prev_a, negs)
+                use_sam = abs(i - p) % stride == 0 or i in (0, n - 1)
+                a, cur, clicks, mode = tr.next(img, prev_g, prev_a, clicks, use_sam)
             modes[mode] += 1
             write_png(os.path.join(job.raw_dir, f"{i + 1}.png"), a)
             prev_a = None if mode == "lost" else a
@@ -487,6 +658,8 @@ def run_object(job):
         "flow_sec_per_frame": tr.t_flow / max(1, n - 1),
         "prompt_frame": p,
         "modes": modes,
+        "encoder": sam.encoder,
+        "stride": stride,
     }
 
 
@@ -727,42 +900,46 @@ def cmd_bench(video, secs=3.0):
             break
     c.close()
     res = {}
-    for name in ("rvm_mobilenetv3_fp32.onnx", "rvm_mobilenetv3_fp16.onnx"):
-        if not os.path.exists(os.path.join(MODELS, name)):
+    which = os.environ.get("RAZOR_SEG_BENCH", "onnx,ncnn-vulkan,ncnn-cpu,sam").split(",")
+    for backend in ("onnx", "ncnn-vulkan", "ncnn-cpu"):
+        if backend not in which:
             continue
-        sess = session(name)
-        fp16 = "fp16" in name
         for label, long in (("540p", 960), ("1080p", 1920)):
-            rec = [np.zeros((1, 1, 1, 1), np.float16 if fp16 else np.float32)] * 4
+            rvm = rvm_backend({"person": {"backend": backend}})
             ts = []
+            a = None
             for img in frames[:24]:
                 w, h = proc_size(img.shape[1], img.shape[0], long)
                 im = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
-                src = im.transpose(2, 0, 1)[None].astype(np.float16 if fp16 else np.float32) / 255
                 t1 = time.time()
-                out = sess.run(["pha", "r1o", "r2o", "r3o", "r4o"], {"src": src, "r1i": rec[0], "r2i": rec[1], "r3i": rec[2], "r4i": rec[3],
-                                                                    "downsample_ratio": np.array([min(1.0, 512 / max(w, h))], np.float32)})
+                a = rvm(im)
                 ts.append(time.time() - t1)
-                rec = out[1:]
-            res[f"{name} {label}"] = round(float(np.median(ts[2:])), 4)
-            print(name, label, res[f"{name} {label}"], "s/frame", flush=True)
-    sam = Sam()
-    for label, long in (("540p", 960), ("1080p", 1920)):
-        img = frames[0]
-        w, h = proc_size(img.shape[1], img.shape[0], long)
-        im = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
-        sam.t_enc = sam.t_dec = 0.0
-        sam.n = 0
-        tr = Tracker(sam, w, h)
-        for _ in range(4):
-            sam.segment(im, [(w / 2, h / 2)], [])
-        g = tr.small_gray(im)
-        t1 = time.time()
-        for _ in range(5):
-            tr.dis.calc(g, g, None)
-        flow = (time.time() - t1) / 5
-        res[f"mobilesam {label}"] = {"encoder": round(sam.t_enc / 4, 4), "decoder": round(sam.t_dec / 4, 4), "flow": round(flow, 4)}
-        print("mobilesam", label, res[f"mobilesam {label}"], flush=True)
+            res[f"{backend} {label}"] = round(float(np.median(ts[4:])), 4)
+            cv2.imwrite(f"/tmp/rvm-bench-{backend}-{label}.png", np.clip(a * 255, 0, 255).astype(np.uint8))
+            print(rvm.name, label, res[f"{backend} {label}"], "s/frame", flush=True)
+    if "sam" not in which:
+        print(json.dumps(res), flush=True)
+        return
+    for enc in ("mobile_sam_image_encoder.onnx", "q/mobile_sam.encoder.quant.onnx"):
+        if not os.path.exists(os.path.join(MODELS, enc)):
+            continue
+        sam = Sam(enc)
+        for label, long in (("540p", 960), ("1080p", 1920)):
+            img = frames[0]
+            w, h = proc_size(img.shape[1], img.shape[0], long)
+            im = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            sam.t_enc = sam.t_dec = 0.0
+            sam.n = 0
+            tr = Tracker(sam, w, h)
+            for _ in range(4):
+                sam.segment(im, [(w / 2, h / 2)], [])
+            g = tr.small_gray(im)
+            t1 = time.time()
+            for _ in range(5):
+                tr.dis.calc(g, g, None)
+            flow = (time.time() - t1) / 5
+            res[f"{enc} {label}"] = {"encoder": round(sam.t_enc / 4, 4), "decoder": round(sam.t_dec / 4, 4), "flow": round(flow, 4)}
+            print(enc, label, res[f"{enc} {label}"], flush=True)
     print(json.dumps(res), flush=True)
     print(f"peak rss {peak_rss_mb():.0f} MB", flush=True)
 
@@ -798,6 +975,31 @@ def cmd_overlay(folder, out_name, picks, dest):
     print("overlays in", dest, "frames", len(m["frame_times"]), flush=True)
 
 
+def cmd_score(folder, out_name, gt_video):
+    """IoU of a finished matte against a ground-truth mask video with the same frames (the
+    make_test_clip.sh mask). Prints mean, worst, and the share of frames under 0.9."""
+    mdir = os.path.join(folder, out_name)
+    with open(os.path.join(mdir, "manifest.json")) as f:
+        m = json.load(f)
+    n = len(m["frame_times"])
+    c = av.open(gt_video)
+    ious = []
+    for i, fr in enumerate(c.decode(c.streams.video[0])):
+        if i >= n:
+            break
+        gt = fr.to_ndarray(format="gray") > 127
+        a = cv2.imread(os.path.join(mdir, f"{i + 1}.png"), cv2.IMREAD_GRAYSCALE)
+        if a.shape != gt.shape:
+            a = cv2.resize(a, (gt.shape[1], gt.shape[0]), interpolation=cv2.INTER_LINEAR)
+        ious.append(iou(a > 127, gt))
+    c.close()
+    ious = np.array(ious)
+    worst = int(np.argmin(ious))
+    r = {"frames": len(ious), "mean_iou": round(float(ious.mean()), 4), "min_iou": round(float(ious.min()), 4),
+         "worst_frame": worst + 1, "under_0.9": round(float((ious < 0.9).mean()), 4)}
+    print(json.dumps(r), flush=True)
+
+
 def cmd_fetch_models():
     import urllib.request
     os.makedirs(MODELS, exist_ok=True)
@@ -819,6 +1021,9 @@ def main(argv):
         return 0
     if len(argv) >= 5 and argv[0] == "overlay":
         cmd_overlay(argv[1], argv[2], [int(x) for x in argv[4:]], argv[3])
+        return 0
+    if len(argv) >= 4 and argv[0] == "score":
+        cmd_score(argv[1], argv[2], argv[3])
         return 0
     if argv and argv[0] == "fetch-models":
         cmd_fetch_models()

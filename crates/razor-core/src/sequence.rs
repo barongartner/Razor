@@ -425,6 +425,34 @@ pub struct MaskShape {
     /// AI object mask: path to the per-frame matte sequence in the cache.
     #[serde(default)]
     pub matte: Option<String>,
+    /// AI masks: what the matte was made from (kind, clicks, frame, source range), so it can
+    /// be re-run. Set together with `matte` by `Project::add_matte_mask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte_prompt: Option<crate::matte::MattePrompt>,
+    /// AI masks: clean-up already baked into the `matte` files.
+    #[serde(default, skip_serializing_if = "crate::matte::MatteRefine::is_identity")]
+    pub matte_refine: crate::matte::MatteRefine,
+}
+
+impl MaskShape {
+    /// A shape that uses an AI matte folder. Live feather and expansion start at 0, opacity at
+    /// 100 (the matte carries its own refinement).
+    pub fn matte(path: impl Into<String>, prompt: crate::matte::MattePrompt, refine: crate::matte::MatteRefine) -> MaskShape {
+        MaskShape {
+            kind: MaskKind::Matte,
+            rect: Param::new(Value::Points(Vec::new())),
+            points: Param::new(Value::Points(Vec::new())),
+            feather: Param::new(Value::Float(0.0)),
+            expansion: Param::new(Value::Float(0.0)),
+            opacity: Param::new(Value::Float(100.0)),
+            invert: false,
+            mode: MaskMode::Add,
+            track: Vec::new(),
+            matte: Some(path.into()),
+            matte_prompt: Some(prompt),
+            matte_refine: refine,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

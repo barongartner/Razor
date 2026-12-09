@@ -9,10 +9,12 @@
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //!   rate stretch, speed, gaps, add clip
 //! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
+//! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
 //!   `lib.rs` docs as they arrive
 
 mod effects;
+mod segment;
 mod timeline;
 
 pub use timeline::*;

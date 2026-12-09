@@ -12,6 +12,7 @@
 pub mod graph;
 pub mod history;
 pub mod ids;
+pub mod matte;
 pub mod media;
 pub mod ops;
 pub mod project;
@@ -23,6 +24,7 @@ pub mod value;
 pub use graph::*;
 pub use history::History;
 pub use ids::*;
+pub use matte::*;
 pub use media::*;
 pub use project::*;
 pub use sequence::*;
