@@ -3039,12 +3039,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ffmpeg-next",
- "razor-audio",
  "razor-core",
- "razor-engine",
- "razor-gpu",
- "razor-media",
- "razor-render",
  "serde",
  "serde_json",
 ]
