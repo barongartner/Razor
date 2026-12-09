@@ -4,7 +4,7 @@ use crate::input::{Input, stream_rotation};
 use crate::util::{cstr, ts_to_time};
 use anyhow::{Result, anyhow};
 use ffmpeg_next::ffi;
-use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Time, VideoInfo};
+use razor_core::{AudioInfo, MediaInfo, MediaKind, Rate, Sar, Time, VideoInfo};
 use std::path::Path;
 
 /// Extensions treated as still images (they last as long as the clip on the timeline).
@@ -149,10 +149,12 @@ fn video_info(input: &Input, i: usize) -> VideoInfo {
         )
     };
     let full_range = p.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || pix_fmt.starts_with("yuvj");
+    let rate = stream_rate(input, i);
+    let timing = frame_timing(input, i);
     VideoInfo {
         width: p.width.max(0) as u32,
         height: p.height.max(0) as u32,
-        rate: stream_rate(input, i),
+        rate,
         rotation: stream_rotation(p),
         codec: codec_name(p.codec_id),
         pix_fmt,
@@ -163,7 +165,104 @@ fn video_info(input: &Input, i: usize) -> VideoInfo {
         color_matrix: spc,
         full_range,
         stream_index: i as u32,
+        sar: stream_sar(input, i),
+        vfr: timing.is_vfr(rate),
+        avg_fps: timing.avg_fps,
+        max_fps: timing.max_fps,
     }
+}
+
+/// Pixel shape: the stream's, else the codec's (FFmpeg writes 0:1 for "not set").
+fn stream_sar(input: &Input, i: usize) -> Sar {
+    let st = unsafe { &*input.stream(i) };
+    let p = input.par(i);
+    let r = if st.sample_aspect_ratio.num > 0 && st.sample_aspect_ratio.den > 0 { st.sample_aspect_ratio } else { p.sample_aspect_ratio };
+    if r.num > 0 && r.den > 0 { Sar::new(r.num as u32, r.den as u32) } else { Sar::SQUARE }
+}
+
+/// Frame timing measured from the container's sample index (MP4 and MOV list every frame), or
+/// from FFmpeg's average and base rates when there is no index. Reads no packets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FrameTiming {
+    /// Frames over their span. 0 when unknown.
+    pub avg_fps: f64,
+    /// One over the shortest gap between frames. 0 when unknown.
+    pub max_fps: f64,
+    /// The gaps between frames differ by more than timestamp rounding.
+    pub uneven: bool,
+}
+
+impl FrameTiming {
+    /// From frame timestamps in seconds, in decode order. Gaps are sorted into presentation
+    /// order first so B-frame reordering doesn't count as variable rate.
+    pub(crate) fn from_times(times: &[f64]) -> FrameTiming {
+        let mut t: Vec<f64> = times.iter().copied().filter(|x| x.is_finite()).collect();
+        t.sort_by(f64::total_cmp);
+        t.dedup();
+        if t.len() < 3 {
+            return FrameTiming::default();
+        }
+        let span = t[t.len() - 1] - t[0];
+        if span <= 0.0 {
+            return FrameTiming::default();
+        }
+        let gaps: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
+        let avg_gap = span / gaps.len() as f64;
+        let min_gap = gaps.iter().copied().fold(f64::MAX, f64::min);
+        let max_gap = gaps.iter().copied().fold(0.0, f64::max);
+        // A 1/90000 or 1/600 timebase rounds each gap a little; 1 ms plus 2% covers that.
+        let tol = 0.001 + avg_gap * 0.02;
+        FrameTiming { avg_fps: 1.0 / avg_gap, max_fps: if min_gap > 0.0 { 1.0 / min_gap } else { 0.0 }, uneven: max_gap - min_gap > tol }
+    }
+
+    /// Variable rate: the gaps are uneven, or the measured average is off the nominal rate.
+    pub(crate) fn is_vfr(&self, nominal: Rate) -> bool {
+        if self.uneven {
+            return true;
+        }
+        let n = nominal.fps();
+        self.avg_fps > 0.0 && n > 0.0 && (self.avg_fps - n).abs() / n > 0.01
+    }
+}
+
+/// Most index entries to look at. A 10 minute 60 fps clip has 36000; past this the timing of
+/// the head of the file stands in for the whole.
+const MAX_INDEX_ENTRIES: i32 = 100_000;
+
+fn frame_timing(input: &Input, i: usize) -> FrameTiming {
+    let st = input.stream(i);
+    let tb = input.time_base(i);
+    if tb.num <= 0 || tb.den <= 0 {
+        return FrameTiming::default();
+    }
+    let n = unsafe { ffi::avformat_index_get_entries_count(st) }.min(MAX_INDEX_ENTRIES);
+    let mut times = Vec::with_capacity(n.max(0) as usize);
+    let mut all_key = true;
+    for k in 0..n {
+        let e = unsafe { ffi::avformat_index_get_entry(st, k) };
+        if e.is_null() {
+            break;
+        }
+        let e = unsafe { &*e };
+        if e.timestamp == ffi::AV_NOPTS_VALUE {
+            continue;
+        }
+        all_key &= e.flags() & ffi::AVINDEX_KEYFRAME as i32 != 0;
+        times.push(e.timestamp as f64 * tb.num as f64 / tb.den as f64);
+    }
+    // An index of keyframes only (Matroska cues) says nothing about frame gaps, unless every
+    // frame is a keyframe (intra codecs: ProRes, DNxHR, MJPEG).
+    let desc = unsafe { ffi::avcodec_descriptor_get(input.par(i).codec_id) };
+    let intra = !desc.is_null() && unsafe { (*desc).props } & ffi::AV_CODEC_PROP_INTRA_ONLY as i32 != 0;
+    if times.len() >= 3 && (!all_key || intra) {
+        return FrameTiming::from_times(&times);
+    }
+    // No usable index: FFmpeg's average rate against its base rate.
+    let s = unsafe { &*st };
+    let q = |r: ffi::AVRational| if r.num > 0 && r.den > 0 { r.num as f64 / r.den as f64 } else { 0.0 };
+    let (avg, base) = (q(s.avg_frame_rate), q(s.r_frame_rate));
+    let uneven = avg > 0.0 && base > 0.0 && (avg - base).abs() / base > 0.01;
+    FrameTiming { avg_fps: avg, max_fps: if uneven { base.max(avg) } else { 0.0 }, uneven }
 }
 
 /// Canvas size of a HEIF/AVIF tile grid (iPhone photos are 512x512 tiles).
@@ -194,5 +293,34 @@ mod tests {
         assert_eq!(container_name("png_pipe", "png"), "png");
         assert_eq!(container_name("matroska,webm", "mkv"), "matroska");
         assert_eq!(container_name("wav", "wav"), "wav");
+    }
+
+    #[test]
+    fn timing_constant_and_variable() {
+        let cfr: Vec<f64> = (0..300).map(|k| k as f64 * 1001.0 / 30000.0).collect();
+        let t = FrameTiming::from_times(&cfr);
+        assert!(!t.uneven);
+        assert!((t.avg_fps - 29.97).abs() < 0.01, "{t:?}");
+        assert!(!t.is_vfr(Rate::FPS_29_97));
+        // B-frame order (decode order differs from display order) is still constant rate.
+        let mut reordered = cfr.clone();
+        reordered.swap(10, 11);
+        assert!(!FrameTiming::from_times(&reordered).uneven);
+        // A phone clip that drops to 15 fps for a second, timestamps on a 1/600 timebase.
+        let mut vfr = Vec::new();
+        let mut x = 0.0;
+        for k in 0..120 {
+            vfr.push((x * 600.0f64).round() / 600.0);
+            x += if (30..45).contains(&k) { 1.0 / 15.0 } else { 1.0 / 30.0 };
+        }
+        let t = FrameTiming::from_times(&vfr);
+        assert!(t.uneven);
+        assert!(t.is_vfr(Rate::FPS_30));
+        assert!(t.avg_fps < 30.0 && t.avg_fps > 25.0, "{t:?}");
+        assert!((t.max_fps - 30.0).abs() < 1.0, "{t:?}");
+        // Constant but off the nominal rate counts as variable.
+        let slow: Vec<f64> = (0..100).map(|k| k as f64 / 25.0).collect();
+        assert!(FrameTiming::from_times(&slow).is_vfr(Rate::FPS_30));
+        assert_eq!(FrameTiming::from_times(&[0.0, 1.0]), FrameTiming::default());
     }
 }
