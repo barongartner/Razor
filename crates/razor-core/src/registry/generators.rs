@@ -32,7 +32,7 @@ pub fn descriptors() -> Vec<EffectDescriptor> {
         generator("razor.gen.bars", "Bars", "Color bars test pattern: SMPTE 75% bars with PLUGE, or full 100% bars.")
             .param(ParamDescriptor::choice("pattern", "Pattern", &["smpte", "full"], "smpte")),
         generator("razor.gen.noise", "Noise", "Animated noise: TV static at scale 1, cloudy texture at bigger scales. Use as a texture overlay (blend mode) or a glitch background.")
-            .param(ParamDescriptor::float("scale", "Scale", 1.0, 0.0, 2000.0).soft(1.0, 200.0).unit("px").help("Size of the noise features; 1 or less is per-pixel static."))
+            .param(ParamDescriptor::float("scale", "Scale", 1.0, 0.0, 2000.0).soft(1.0, 200.0).unit("px").step(0.5).help("Size of the noise features; 1 or less is per-pixel static."))
             .param(int("detail", "Detail", 3, 1.0, 6.0).fixed().help("Layers of finer noise on top (only above scale 1)."))
             .param(ParamDescriptor::toggle("color", "Color Noise", false))
             .param(ParamDescriptor::percent("contrast", "Contrast", 100.0, 0.0, 400.0))
@@ -40,7 +40,7 @@ pub fn descriptors() -> Vec<EffectDescriptor> {
             .param(ParamDescriptor::toggle("animate", "Animate", true))
             .param(int("seed", "Seed", 0, 0.0, 100000.0).fixed()),
         generator("razor.gen.checkerboard", "Checkerboard", "Two-color checkerboard. Use as a pattern background or to check transparency and scaling.")
-            .param(ParamDescriptor::float("size", "Square Size", 60.0, 1.0, 2000.0).soft(4.0, 400.0).unit("px"))
+            .param(ParamDescriptor::float("size", "Square Size", 60.0, 1.0, 2000.0).soft(4.0, 400.0).unit("px").step(1.0))
             .param(ParamDescriptor::color("color_a", "Color A", Rgba::WHITE))
             .param(ParamDescriptor::color("color_b", "Color B", Rgba::BLACK))
             .param(ParamDescriptor::position("center", "Anchor", [0.5, 0.5]).help("A square corner sits here.")),

@@ -171,7 +171,8 @@ pub fn unit_suffix(unit: &str) -> &str {
 pub fn format_value(v: f64, dec: usize, unit: &str) -> String {
     let v = if v.abs() < 0.5 * 10f64.powi(-(dec as i32)) { 0.0 } else { v };
     let u = unit_suffix(unit);
-    if u.is_empty() || u == "%" || u == "\u{b0}" { format!("{v:.dec$}{u}") } else { format!("{v:.dec$} {u}") }
+    // Ratios ("2.39:1", "4:1") sit on the number like % and degrees.
+    if u.is_empty() || u == "%" || u == "\u{b0}" || u.starts_with(':') { format!("{v:.dec$}{u}") } else { format!("{v:.dec$} {u}") }
 }
 
 /// Parse what someone typed into a number field: "12.5", "12.5 %", "-3dB", "90deg".
@@ -211,6 +212,7 @@ mod tests {
         assert_eq!(format_value(12.345, 1, "%"), "12.3%");
         assert_eq!(format_value(-0.001, 1, "dB"), "0.0 dB");
         assert_eq!(format_value(45.0, 0, "deg"), "45\u{b0}");
+        assert_eq!(format_value(2.39, 2, ":1"), "2.39:1");
         assert!((snap(0.123, 0.05) - 0.1).abs() < 1e-12);
     }
 }

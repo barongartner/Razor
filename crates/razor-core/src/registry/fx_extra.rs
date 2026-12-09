@@ -106,7 +106,7 @@ fn effects() -> Vec<EffectDescriptor> {
             "Quick scale pulse on each beat: the picture jumps bigger with a zoom blur and eases back. List the beat times (seconds from the start of the clip), or set BPM for a steady pulse. The go-to effect for cutting a reel to music.",
         )
         .param(ParamDescriptor::text("beats", "Beat Times", "0").help("Seconds from the clip start, separated by commas, e.g. \"0, 0.48, 0.96\". With BPM set, the first time is where the pulse starts."))
-        .param(ParamDescriptor::float("bpm", "BPM", 0.0, 0.0, 400.0).soft(0.0, 200.0).fixed().help("0 uses only the Beat Times list; above 0 pulses on every beat at this tempo."))
+        .param(ParamDescriptor::float("bpm", "BPM", 0.0, 0.0, 400.0).soft(0.0, 200.0).unit("BPM").step(0.1).fixed().help("0 uses only the Beat Times list; above 0 pulses on every beat at this tempo."))
         .param(ParamDescriptor::percent("amount", "Amount", 12.0, 0.0, 100.0).soft(0.0, 40.0).help("How much bigger the picture gets on the hit."))
         .param(secs("decay", "Decay", 0.25, 5.0).help("Seconds to ease back to normal size."))
         .param(ParamDescriptor::percent("blur", "Zoom Blur", 50.0, 0.0, 200.0))
@@ -141,7 +141,7 @@ fn effects() -> Vec<EffectDescriptor> {
             Category::Stylize,
             "Cinematic bars: covers the picture outside a target aspect ratio. Bars go top and bottom when the aspect is wider than the frame, left and right when narrower. 2.39 is the classic widescreen look for a dramatic moment.",
         )
-        .param(ParamDescriptor::float("aspect", "Aspect Ratio", 2.39, 0.2, 5.0).soft(0.5, 3.0).help("Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625."))
+        .param(ParamDescriptor::float("aspect", "Aspect Ratio", 2.39, 0.2, 5.0).soft(0.5, 3.0).unit(":1").help("Width divided by height of the visible picture, e.g. 2.39, 1.85, 1, 0.5625."))
         .param(ParamDescriptor::color("color", "Bar Color", Rgba::BLACK))
         .param(ParamDescriptor::percent("opacity", "Opacity", 100.0, 0.0, 100.0))
         .param(px("softness", "Edge Softness", 0.0, 200.0, 40.0))
@@ -188,7 +188,7 @@ fn effects() -> Vec<EffectDescriptor> {
         .param(ParamDescriptor::choice("mode", "Mode", &["radial", "linear"], "radial"))
         .param(ParamDescriptor::position("center", "Center", [0.5, 0.5]).help("Radial: the clear focus point."))
         .param(ParamDescriptor::percent("clear", "Clear Center", 35.0, 0.0, 100.0).help("Radial: size of the line-free middle, percent of the half diagonal."))
-        .param(ParamDescriptor::float("density", "Density", 70.0, 1.0, 400.0).soft(10.0, 200.0).help("Number of lines (radial) or lanes (linear)."))
+        .param(ParamDescriptor::float("density", "Density", 70.0, 1.0, 400.0).soft(10.0, 200.0).step(1.0).help("Number of lines (radial) or lanes (linear)."))
         .param(px("thickness", "Thickness", 8.0, 100.0, 30.0))
         .param(ParamDescriptor::color("color", "Color", Rgba::WHITE))
         .param(ParamDescriptor::percent("opacity", "Opacity", 85.0, 0.0, 100.0))
@@ -275,7 +275,7 @@ fn transitions() -> Vec<EffectDescriptor> {
             "The outgoing shot spins away with rotational blur and the next spins in to land straight. 8 to 15 frames; mirrored edges fill the corners.",
         )
         .param(ParamDescriptor::choice("rotation", "Rotation", &["clockwise", "counterclockwise"], "clockwise"))
-        .param(ParamDescriptor::float("turns", "Turns", 0.5, 0.1, 3.0).help("Total turns across the transition."))
+        .param(ParamDescriptor::float("turns", "Turns", 0.5, 0.1, 3.0).unit("turns").step(0.05).help("Total turns across the transition."))
         .param(ParamDescriptor::position("center", "Center", [0.5, 0.5]))
         .param(ParamDescriptor::percent("blur", "Blur", 100.0, 0.0, 200.0)),
         transition(
@@ -361,7 +361,7 @@ fn generators() -> Vec<EffectDescriptor> {
         )
         .param(ParamDescriptor::choice("background", "Background", &["gray", "transparent"], "gray"))
         .param(ParamDescriptor::percent("amount", "Grain", 50.0, 0.0, 100.0))
-        .param(px("size", "Grain Size", 1.5, 50.0, 6.0))
+        .param(px("size", "Grain Size", 1.5, 50.0, 6.0).step(0.1))
         .param(ParamDescriptor::percent("dust", "Dust and Scratches", 30.0, 0.0, 100.0))
         .param(ParamDescriptor::percent("flicker", "Flicker", 20.0, 0.0, 100.0))
         .param(seed()),
