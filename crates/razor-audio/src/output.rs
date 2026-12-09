@@ -13,6 +13,12 @@
 //! The clock is the timeline instant leaving the speakers now: the callback knows which block
 //! frame it is writing, cpal's timestamps give the output latency, and readers extrapolate
 //! between callbacks with the monotonic clock.
+//!
+//! Underruns never stop the clock. When the ring runs dry while playing, the speakers get
+//! silence but the clock keeps running at the play speed (the picture keeps moving); the mixer
+//! jumps ahead to where the speakers are, and the callback skips whatever audio arrives for an
+//! instant already gone, so sound comes back in sync instead of everything stalling until the
+//! mixer catches up. Both audio threads ask Windows for audio priority (see [`crate::prio`]).
 
 use crate::meters::{MeterBank, MeterSnapshot, MeterState};
 use crate::mixer::Mixer;
@@ -38,7 +44,8 @@ pub struct OutputConfig {
     /// the first device whose name contains this text (case-insensitive).
     pub device: Option<String>,
     /// How far ahead the mixer renders. Lower is snappier for live edits, higher survives
-    /// heavier CPU load. 80 ms is safe on a busy i7.
+    /// heavier CPU load. 150 ms rides out software HEVC decoding on every core of the i7-4790
+    /// (80 ms underran there).
     pub render_ahead: Duration,
     /// Rate to run the stream (and the mixer) at. Windows converts to the device's own rate,
     /// so a 192 kHz Realtek doesn't make the mixer do four times the work. None uses the
@@ -48,7 +55,7 @@ pub struct OutputConfig {
 
 impl Default for OutputConfig {
     fn default() -> Self {
-        OutputConfig { device: None, render_ahead: Duration::from_millis(80), sample_rate: Some(48000) }
+        OutputConfig { device: None, render_ahead: Duration::from_millis(150), sample_rate: Some(48000) }
     }
 }
 
@@ -61,6 +68,8 @@ pub struct OutputStatus {
     /// Output latency the device reports (time from the callback to the speakers).
     pub device_latency: Duration,
     pub underruns: u64,
+    /// Times the mixer jumped ahead to where the speakers already were (after an underrun).
+    pub skips: u64,
     pub stream_errors: u64,
     pub last_error: Option<String>,
 }
@@ -135,6 +144,11 @@ struct Shared {
     device_channels: AtomicU32,
     latency_ns: AtomicU64,
     underruns: AtomicU64,
+    skips: AtomicU64,
+    /// Timeline time of the next frame the callback writes, for `head_epoch` (0: none yet).
+    /// The mixer jumps here when it fell behind the speakers.
+    head_time: AtomicI64,
+    head_epoch: AtomicU64,
     stream_errors: AtomicU64,
     stream_broken: AtomicBool,
     quit: AtomicBool,
@@ -183,6 +197,9 @@ impl AudioOutput {
             device_channels: AtomicU32::new(2),
             latency_ns: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            skips: AtomicU64::new(0),
+            head_time: AtomicI64::new(0),
+            head_epoch: AtomicU64::new(0),
             stream_errors: AtomicU64::new(0),
             stream_broken: AtomicBool::new(false),
             quit: AtomicBool::new(false),
@@ -289,6 +306,7 @@ impl AudioOutput {
     pub fn status(&self) -> OutputStatus {
         let mut s = self.shared.status.lock().clone();
         s.underruns = self.shared.underruns.load(Ordering::Relaxed);
+        s.skips = self.shared.skips.load(Ordering::Relaxed);
         s.stream_errors = self.shared.stream_errors.load(Ordering::Relaxed);
         s.device_latency = Duration::from_nanos(self.shared.latency_ns.load(Ordering::Relaxed));
         s
@@ -346,6 +364,7 @@ struct Transport {
 }
 
 fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<Cmd>, ahead: Duration) {
+    crate::prio::boost_audio_thread(false);
     let mut rate = sh.device_rate.load(Ordering::Relaxed);
     let mut graph: Option<Box<AudioGraph>> = None;
     let mut channels = 2usize;
@@ -418,6 +437,7 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
         if !want_render {
             continue;
         }
+        catch_up(&sh, &mut tr, rate);
         let header = transport_block(&mut tr, &mut mixer, &*provider, rate, channels, &mut shuttle, &mut block, seq);
         let n = header.frames as usize;
         meters.on_block(&mut mixer, &block[..n * channels]);
@@ -430,6 +450,29 @@ fn mixer_thread(sh: Arc<Shared>, provider: Arc<dyn AudioProvider>, rx: Receiver<
         }
         seq += 1;
     }
+}
+
+/// After an underrun the speakers (and the clock) moved on without this run's audio: when the
+/// ring is empty and the callback's write position for this run is ahead of the transport,
+/// jump there plus two blocks, instead of rendering audio for instants already gone.
+fn catch_up(sh: &Shared, tr: &mut Transport, rate: u32) -> bool {
+    if !tr.active || tr.until.is_some() || tr.rate == 0.0 || !sh.ring.is_empty() || !sh.playing.load(Ordering::Acquire) {
+        return false;
+    }
+    if sh.head_epoch.load(Ordering::Acquire) != tr.epoch {
+        return false;
+    }
+    let head = sh.head_time.load(Ordering::Relaxed) as f64 * rate as f64 / FLICKS_PER_SECOND as f64;
+    let dir = tr.rate.signum();
+    // Only when the speakers really got ahead (silence went out): an empty ring with the
+    // transport exactly at the write position is just a ring that was drained on time.
+    if (head - tr.pos) * dir <= 1.0 {
+        return false;
+    }
+    let target = head + dir * (2 * BLOCK_FRAMES) as f64 * tr.rate.abs();
+    tr.pos = if dir < 0.0 { target.max(0.0) } else { target };
+    sh.skips.fetch_add(1, Ordering::Relaxed);
+    true
 }
 
 /// Render the transport's next block into `block` (interleaved, `channels`), move the
@@ -532,6 +575,17 @@ impl Anchors {
     fn find(&self, frame: i64) -> Option<Anchor> {
         (0..self.len).rev().map(|k| self.list[(self.head + k) % ANCHORS]).find(|a| a.frame as i64 <= frame)
     }
+    fn newest(&self) -> Option<Anchor> {
+        (self.len > 0).then(|| self.list[(self.head + self.len - 1) % ANCHORS])
+    }
+}
+
+impl Anchor {
+    /// Timeline time at device frame `frame`, running on past the block's end at the same step
+    /// (an underrun: silence went out, but the timeline kept moving).
+    fn time_at(&self, frame: i64) -> i64 {
+        self.time + ((frame - self.frame as i64) as f64 * self.step) as i64
+    }
 }
 
 /// Everything the callback owns. Preallocated; `fill` never allocates.
@@ -544,6 +598,8 @@ pub(crate) struct Callback {
     /// Epoch whose audio has started coming out (underruns only count after that).
     started: u64,
     starving: bool,
+    /// Silence went out mid-run: the next block may be for an instant already gone.
+    realign: bool,
 }
 
 impl Callback {
@@ -556,6 +612,7 @@ impl Callback {
             anchors: Anchors { list: [Anchor::default(); ANCHORS], head: 0, len: 0 },
             started: 0,
             starving: false,
+            realign: false,
         }
     }
 
@@ -580,10 +637,32 @@ impl Callback {
                 unsafe { ring.pop() };
                 continue;
             }
-            let cur = ring.cursor();
-            if cur == 0 {
+            let mut cur = ring.cursor();
+            let mut skipped = false;
+            if self.realign && h.step != 0.0 {
+                // After an underrun: drop the part of this block the speakers already passed.
+                if let Some(a) = self.anchors.newest().filter(|a| a.epoch == epoch) {
+                    let expected = a.time_at((self.written + i as u64) as i64) as f64;
+                    let at = h.time as f64 + cur as f64 * h.step;
+                    let behind = ((expected - at) / h.step).floor();
+                    if behind >= 1.0 {
+                        let skip = behind as usize;
+                        if cur + skip >= h.frames as usize {
+                            unsafe { ring.pop() };
+                            continue;
+                        }
+                        cur += skip;
+                        ring.set_cursor(cur);
+                        skipped = true;
+                    }
+                }
+                self.realign = false;
+            }
+            if cur == 0 || skipped {
                 self.started = epoch;
-                self.anchors.push(Anchor { frame: self.written + i as u64, epoch: h.epoch, time: h.time, step: h.step, frames: h.frames, seq: h.seq });
+                let time = h.time + (cur as f64 * h.step) as i64;
+                let left = h.frames - cur as u32;
+                self.anchors.push(Anchor { frame: self.written + i as u64, epoch: h.epoch, time, step: h.step, frames: left, seq: h.seq });
             }
             let take = (h.frames as usize - cur).min(frames - i);
             let bch = h.channels as usize;
@@ -602,9 +681,13 @@ impl Callback {
         if i < frames {
             out[i * dev_ch..].fill(0.0);
         }
-        let starving = starved && self.started == epoch && self.sh.playing.load(Ordering::Relaxed);
+        let playing = self.sh.playing.load(Ordering::Relaxed);
+        let starving = starved && self.started == epoch && playing;
         if starving && !self.starving {
             self.sh.underruns.fetch_add(1, Ordering::Relaxed);
+        }
+        if starving {
+            self.realign = true;
         }
         self.starving = starving;
         // The frame leaving the speakers now was written `latency` ago (negative: nothing
@@ -613,17 +696,26 @@ impl Callback {
         let audible = self.written as i64 - lat_frames;
         self.written += frames as u64;
         self.sh.latency_ns.store(latency.as_nanos() as u64, Ordering::Relaxed);
+        // Where this run's timeline is at the write position (the mixer catches up to it).
+        if let Some(a) = self.anchors.newest().filter(|a| a.epoch == epoch && self.started == epoch) {
+            self.sh.head_time.store(a.time_at(self.written as i64), Ordering::Relaxed);
+            self.sh.head_epoch.store(epoch, Ordering::Release);
+        }
         let found = if audible >= 0 { self.anchors.find(audible) } else { None };
         let current = self.sh.epoch.load(Ordering::Relaxed);
         match found {
             Some(a) if a.epoch == current => {
                 let end = a.frame as i64 + a.frames as i64;
                 if audible < end {
-                    let t = a.time + ((audible - a.frame as i64) as f64 * a.step) as i64;
-                    self.sh.clock.publish(t, a.step * self.rate as f64, now_ns, true);
+                    self.sh.clock.publish(a.time_at(audible), a.step * self.rate as f64, now_ns, true);
                     self.sh.meters.audible.store(a.seq, Ordering::Release);
+                } else if playing {
+                    // A gap after the block (underrun): silence is coming out, but the
+                    // timeline keeps moving so the picture doesn't stall with it.
+                    self.sh.clock.publish(a.time_at(audible), a.step * self.rate as f64, now_ns, true);
+                    self.sh.meters.audible.store(u64::MAX, Ordering::Release);
                 } else {
-                    // A gap after the block (starved): hold at its end until sound resumes.
+                    // The end of a scrub snippet: hold at the block's end.
                     let t = a.time + (a.frames as f64 * a.step) as i64;
                     self.sh.clock.publish(t, 0.0, now_ns, true);
                     self.sh.meters.audible.store(u64::MAX, Ordering::Release);
@@ -707,9 +799,15 @@ fn build_typed<T: SizedSample + FromSample<f32> + Send + 'static>(sh: &Arc<Share
     let mut conv: Vec<f32> = vec![0.0; 1 << 16];
     let err_sh = sh.clone();
     let origin = sh.origin;
+    let mut boosted = false;
     device.build_output_stream(
         config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            if !boosted {
+                // cpal's own boost is behind its `realtime` feature; do it here, once.
+                crate::prio::boost_audio_thread(true);
+                boosted = true;
+            }
             let ts = info.timestamp();
             let latency = ts.playback.duration_since(ts.callback);
             let now_ns = origin.elapsed().as_nanos() as u64;
@@ -841,6 +939,9 @@ mod tests {
             device_channels: AtomicU32::new(2),
             latency_ns: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            skips: AtomicU64::new(0),
+            head_time: AtomicI64::new(0),
+            head_epoch: AtomicU64::new(0),
             stream_errors: AtomicU64::new(0),
             stream_broken: AtomicBool::new(false),
             quit: AtomicBool::new(false),
@@ -918,6 +1019,71 @@ mod tests {
         // Still dry next time: the same episode, not a new underrun.
         cb.fill(&mut out, Duration::ZERO, 0);
         assert_eq!(sh.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn underrun_keeps_the_clock_running_and_sound_comes_back_in_sync() {
+        let sh = shared();
+        let mut cb = Callback::new(sh.clone(), 48000, 2);
+        let blk = |k: i64| Time::from_samples(k * 256, 48000);
+        for k in 0..2 {
+            push_block(&sh, 1, k as u64, blk(k), k as f32 + 1.0);
+        }
+        let mut out = vec![0.0f32; 256 * 2];
+        cb.fill(&mut out, Duration::ZERO, 0);
+        cb.fill(&mut out, Duration::ZERO, 0);
+        assert_eq!(sh.clock.read().0, blk(1).0);
+        // The ring runs dry for two callbacks: silence comes out, the clock keeps moving.
+        for k in 2..4 {
+            cb.fill(&mut out, Duration::ZERO, 0);
+            assert!(out.iter().all(|v| *v == 0.0));
+            let (t, fps, _, valid) = sh.clock.read();
+            assert!(valid && (fps - FLICKS_PER_SECOND as f64).abs() < 1.0, "clock stopped: {fps}");
+            assert_eq!(t, blk(k).0);
+        }
+        assert_eq!(sh.underruns.load(Ordering::Relaxed), 1);
+        // The mixer knows where the speakers are now.
+        assert_eq!(sh.head_time.load(Ordering::Relaxed), blk(4).0);
+        assert_eq!(sh.head_epoch.load(Ordering::Relaxed), 1);
+        // Late blocks arrive from where the mixer was (2 on): the instants already gone are
+        // skipped and sound resumes at block 4, in step with the clock.
+        for k in 2..7 {
+            push_block(&sh, 1, k as u64, blk(k), k as f32 + 1.0);
+        }
+        cb.fill(&mut out, Duration::ZERO, 0);
+        assert!(out.iter().all(|v| *v == 5.0), "{:?}", &out[..4]);
+        assert_eq!(sh.clock.read().0, blk(4).0);
+        cb.fill(&mut out, Duration::ZERO, 0);
+        assert!(out.iter().all(|v| *v == 6.0));
+        assert_eq!(sh.clock.read().0, blk(5).0);
+        assert_eq!(sh.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn mixer_catches_up_only_after_an_underrun() {
+        let sh = shared();
+        let rate = 48000u32;
+        let mut tr = Transport { active: true, pos: 48000.0, rate: 1.0, epoch: 3, until: None };
+        sh.head_epoch.store(3, Ordering::Relaxed);
+        // The speakers are exactly where the transport is: an empty ring drained on time.
+        sh.head_time.store(Time::from_secs(1.0).0, Ordering::Relaxed);
+        assert!(!catch_up(&sh, &mut tr, rate));
+        assert_eq!(tr.pos, 48000.0);
+        // Silence went out for half a second: jump to the speakers plus two blocks.
+        sh.head_time.store(Time::from_secs(1.5).0, Ordering::Relaxed);
+        assert!(catch_up(&sh, &mut tr, rate));
+        assert_eq!(tr.pos, 72000.0 + 512.0);
+        assert_eq!(sh.skips.load(Ordering::Relaxed), 1);
+        // Another run's position, a scrub snippet, or a ring with audio left: no jump.
+        tr.epoch = 4;
+        tr.pos = 0.0;
+        assert!(!catch_up(&sh, &mut tr, rate));
+        tr.epoch = 3;
+        tr.until = Some(1e9);
+        assert!(!catch_up(&sh, &mut tr, rate));
+        tr.until = None;
+        push_block(&sh, 3, 0, Time::ZERO, 0.0);
+        assert!(!catch_up(&sh, &mut tr, rate));
     }
 
     #[test]
