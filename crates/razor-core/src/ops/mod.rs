@@ -41,6 +41,8 @@
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
+//! - `smart_mark.rs`: plan steps that add sequence markers (auto chapters) and clip effects
+//!   with preset values (shot matching); types re-exported from `smart`
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
 //! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
@@ -79,6 +81,7 @@ mod speed;
 mod sync;
 mod textedit;
 pub mod smart;
+mod smart_mark;
 mod segment;
 mod reframe;
 mod ingest;
