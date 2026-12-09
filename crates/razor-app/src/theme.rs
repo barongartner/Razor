@@ -65,6 +65,8 @@ pub const NESTED_CLIP: Color32 = hex(0xAE4F6E);
 pub const GEN_CLIP: Color32 = hex(0x75695A);
 pub const ADJUST_CLIP: Color32 = hex(0x676C7A);
 pub const OFFLINE_CLIP: Color32 = hex(0x5A1F22);
+pub const CAPTION_CLIP: Color32 = hex(0x2F7682);
+pub const CAPTION_CLIP_STRIP: Color32 = hex(0x3A8A97);
 
 pub const MONO: &str = "mono";
 pub const MEDIUM: &str = "medium";
@@ -108,6 +110,7 @@ pub fn strip_color(body: Color32) -> Color32 {
         (NESTED_CLIP, hex(0xC26383)),
         (GEN_CLIP, hex(0x877B6B)),
         (OFFLINE_CLIP, hex(0x7A2A2E)),
+        (CAPTION_CLIP, CAPTION_CLIP_STRIP),
     ];
     known.iter().find(|(b, _)| *b == body).map(|(_, s)| *s).unwrap_or_else(|| lighten(body, 0.12))
 }

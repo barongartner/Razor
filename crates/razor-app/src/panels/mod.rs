@@ -18,7 +18,7 @@ pub mod bin_project;
 pub mod hooks;
 
 mod ask_ai;
-mod captions;
+pub(crate) mod captions;
 mod color;
 pub(crate) mod dialogs;
 mod edit;

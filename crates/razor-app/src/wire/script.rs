@@ -56,7 +56,10 @@
 //!   stroke=#rrggbb:<px>,radius=<px>,rect=x:y:w:h` (the selected shape's Inspector controls)
 //!   and `render:<out.mp4>` (export now, with RAZOR_SHOT_PRESET), `import:<file>` (captions
 //!   or a timeline, as File > Import after its dialog) and `export:<srt|vtt|edl|fcpxml|xmeml|
-//!   otio>:<file>` (File > Export).
+//!   otio>:<file>` (File > Export). Caption lanes: `cue:C1@<secs>`, `cueedit:C1@<secs>[:<text>]`,
+//!   `cuecommit`, `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` and `cuedrop`. Clip
+//!   keyframes: `key:V1@<secs>:<effect>:<param>:<local secs>:<value>`, `kfshow:V1@<secs>:
+//!   <effect>:<param>`, `kfdrag:V1@<secs>:<effect>:<param>:<key secs>:<+secs>[:hold]`, `kfdrop`.
 //! - `RAZOR_SHOT_HOLD=<secs>`: stay open that long before the screenshot (for xdotool).
 //! - `RAZOR_SHOT_TRACE=1`: print the state (as `state:` does) whenever the project changes, so
 //!   mouse edits made with xdotool during a hold show up in the log.
@@ -687,7 +690,26 @@ pub fn dump_state(app: &RazorApp, label: &str) {
                 .collect();
             let tx = if tr.transitions.is_empty() { String::new() } else { format!(" +{} transitions", tr.transitions.len()) };
             out += &format!("\n  {k}{}{}: {}{tx}", n + 1, if tr.muted { " muted" } else { "" }, items.join(" "));
+            for it in &tr.items {
+                for e in &it.effects {
+                    for (name, p) in e.params.iter().filter(|(_, p)| p.animated()) {
+                        let keys: Vec<String> = p.keys.iter().map(|k| format!("{}={:?}", f(k.t), k.v)).collect();
+                        out += &format!("\n    keys {} {}.{name}: {}", it.name, e.kind, keys.join(" "));
+                    }
+                }
+            }
         }
+    }
+    for (n, c) in seq.captions.iter().enumerate() {
+        let cues: Vec<String> = c
+            .cues
+            .iter()
+            .map(|q| {
+                let sel = if app.cx.selection.cue.map(|x| x.1) == Some(q.id) { "*" } else { "" };
+                format!("{sel}[{:?} {}..{}]", q.text, f(q.start), f(q.end))
+            })
+            .collect();
+        out += &format!("\n  C{}{} {:?}: {}", n + 1, if c.enabled { "" } else { " hidden" }, c.name, cues.join(" "));
     }
     out += &format!("\n  sequence {:?} ({} in project), {} caption tracks", seq.name, app.cx.project.sequences.len(), seq.captions.len());
     if !seq.markers.is_empty() {
@@ -877,6 +899,77 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
         }
         // `render:<out.mp4>`: RAZOR_SHOT_EXPORT at this point of the walk (after edits made
         // by the steps before it). Preset from RAZOR_SHOT_PRESET.
+        // Caption lanes: `cue:C1@<secs>` selects the cue there, `cueedit:C1@<secs>[:<text>]`
+        // opens its inline editor (and types), `cuecommit` presses Enter,
+        // `cuedrag:C1@<secs>:<+secs>:body|head|tail[:hold]` drags it, `cuedrop` lets go.
+        "cue" | "cueedit" | "cuedrag" => {
+            let mut parts = arg.splitn(2, ':');
+            let spec = parts.next().unwrap_or("");
+            let rest = parts.next().unwrap_or("");
+            let (lane, t) = spec.split_once('@').unwrap_or((spec, "0"));
+            let n: usize = lane.trim_start_matches('C').parse().unwrap_or(1);
+            let t = Time::from_secs(t.parse().unwrap_or(0.0));
+            let Some((track, cue)) = app.timeline.script_cue_at(&app.cx, n, t) else {
+                eprintln!("script: no cue on {lane} at {:.3}", t.secs());
+                return Some(Step::Wait(2));
+            };
+            match verb {
+                "cue" => app.timeline.select_cue(&mut app.cx, track, Some(cue)),
+                "cueedit" => {
+                    app.timeline.start_cue_edit(&mut app.cx, track, cue);
+                    if !rest.is_empty() {
+                        app.timeline.set_cue_edit_text(rest);
+                    }
+                }
+                _ => {
+                    let f: Vec<&str> = rest.split(':').collect();
+                    let dt = Time::from_secs(f.first().and_then(|v| v.parse().ok()).unwrap_or(0.0));
+                    let zone = match f.get(1).copied() {
+                        Some("head") => crate::timeline::captions::CueZone::Head,
+                        Some("tail") => crate::timeline::captions::CueZone::Tail,
+                        _ => crate::timeline::captions::CueZone::Body,
+                    };
+                    let hold = f.get(2) == Some(&"hold");
+                    app.timeline.script_cue_drag(&mut app.cx, track, cue, zone, dt, !hold);
+                }
+            }
+        }
+        // Keyframes on clips: `key:V1@<secs>:<effect kind>:<param>:<local secs>:<value>` sets a
+        // float keyframe (what the Inspector's diamond button does), `kfshow:V1@<secs>:<effect
+        // kind>:<param>` picks the parameter the clip shows (its menu's Show Keyframes),
+        // `kfdrag:V1@<secs>:<effect kind>:<param>:<key local secs>:<+secs>[:hold]` drags a
+        // diamond and `kfdrop` lets go.
+        "key" | "kfshow" | "kfdrag" => {
+            let f: Vec<&str> = arg.split(':').collect();
+            let (Some(spec), Some(kind), Some(param)) = (f.first(), f.get(1), f.get(2)) else {
+                eprintln!("script: bad {verb} {arg}");
+                return Some(Step::Wait(2));
+            };
+            let Some(item) = item_at(app, spec) else {
+                eprintln!("script: nothing at {spec}");
+                return Some(Step::Wait(2));
+            };
+            let Some(effect) = app.cx.sequence().item(item).and_then(|i| i.effects.iter().find(|e| e.kind == *kind).map(|e| e.id)) else {
+                eprintln!("script: no {kind} on {spec}");
+                return Some(Step::Wait(2));
+            };
+            let num = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let seq = app.cx.seq;
+            match verb {
+                "key" => {
+                    let (t, v) = (Time::from_secs(num(3)), num(4));
+                    app.cx.edit("Add Keyframe", |p| p.set_keyframe(seq, item, effect, param, t, razor_core::Value::Float(v), razor_core::Interp::Linear));
+                }
+                "kfshow" => app.timeline.show_keys(item, effect, param),
+                _ => {
+                    let k = crate::timeline::keys::KeyRef { item, effect, param: param.to_string(), t: Time::from_secs(num(3)).round_frame(rate) };
+                    app.timeline.script_key_drag(&mut app.cx, k, Time::from_secs(num(4)), f.get(5) != Some(&"hold"));
+                }
+            }
+        }
+        "kfdrop" => app.timeline.finish_key_drag(&mut app.cx),
+        "cuecommit" => app.timeline.commit_cue_edit(&mut app.cx),
+        "cuedrop" => app.timeline.script_cue_drop(&mut app.cx),
         "fxsearch" => app.cx.panels.effects_search = Some(arg.to_string()),
         "render" => return Some(Step::Export(PathBuf::from(arg), env("RAZOR_SHOT_PRESET").unwrap_or_else(|| "youtube_1080p".into()))),
         // `fx:<id>`: what dropping an effects browser entry on V1 at the playhead does

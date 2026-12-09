@@ -27,6 +27,7 @@ impl TimelineView {
         self.paint_rows_bg(&tp, cx, reg);
         self.paint_inout_tracks(&tp, cx, reg, map);
         self.paint_items(&tp, cx, reg, map, vis);
+        self.paint_captions(&tp, cx, reg, map);
         self.paint_drag_overlays(&tp, cx, reg, map, rate);
         if cx.sequence().items().next().is_none() && self.drag.is_none() {
             tp.text(reg.tracks.center(), Align2::CENTER_CENTER, "Drop footage here, or Ctrl+I to import", theme::body(13.0), theme::TEXT_FAINT);
@@ -47,6 +48,7 @@ impl TimelineView {
         let c = self.chrome;
         if c.headers {
             self.paint_headers(&painter.with_clip_rect(reg.headers), cx, reg);
+            self.paint_caption_headers(&painter.with_clip_rect(reg.headers), cx, reg);
         }
         self.paint_ruler(&painter.with_clip_rect(reg.ruler), cx, reg, map, rate);
         if c.headers {
@@ -356,6 +358,8 @@ impl TimelineView {
             p.rect_stroke(r.expand(1.0), CornerRadius::same(4), Stroke::new(3.0, theme::alpha(theme::AI, 0.35)), StrokeKind::Outside);
             p.rect_stroke(r, radius, Stroke::new(1.0, theme::AI), StrokeKind::Inside);
         }
+        // Keyframes go over the selection border so a key on the first frame shows.
+        self.paint_keys(p, cx, map, it, r, reg);
     }
 
     /// Thumbnails across the clip, cropped to `inner` through their UVs rather than a clip
@@ -878,7 +882,7 @@ fn snap_line(painter: &Painter, reg: &Regions, x: f32) {
     sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x, y - 6.0), pos2(x + 5.0, y)], theme::SNAP, Stroke::NONE));
 }
 
-fn drag_label(p: &Painter, at: Pos2, text: &str) {
+pub(super) fn drag_label(p: &Painter, at: Pos2, text: &str) {
     let g = p.layout_no_wrap(text.to_string(), theme::mono(11.0), theme::TEXT);
     let pos = at + vec2(14.0, 16.0);
     let r = Rect::from_min_size(pos, g.size() + vec2(12.0, 6.0));

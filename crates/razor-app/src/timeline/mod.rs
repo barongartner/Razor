@@ -8,10 +8,12 @@
 //! the sequence taken when the drag starts, so what you see is exactly what the op does, and the
 //! whole drag is one undo step.
 
+pub mod captions;
 pub mod chrome;
 pub mod edit;
 pub mod geom;
 pub mod icons;
+pub mod keys;
 pub mod layout;
 pub mod script;
 pub mod seq_tabs;
@@ -276,6 +278,16 @@ pub struct TimelineView {
     /// page's timeline), so a fitted sequence stays whole on every page. Any zoom or scroll
     /// by hand ends it, and that zoom is then kept as is on every page.
     fitted: Option<(f64, f64, f32)>,
+    /// Caption lanes (`captions.rs`): a cue being dragged, the cue whose text is being typed,
+    /// and what the lane context menu was opened on (track, cue, time).
+    cue_drag: Option<captions::CueDrag>,
+    cue_edit: Option<captions::CueEdit>,
+    cue_ctx: Option<(CaptionTrackId, Option<CueId>, Time)>,
+    /// Keyframes on clips (`keys.rs`): the parameter each clip shows when picked in its menu,
+    /// the selected key and a key being dragged.
+    key_show: HashMap<ItemId, keys::KeyShow>,
+    key_sel: Option<keys::KeyRef>,
+    key_drag: Option<keys::KeyDrag>,
 }
 
 impl Default for TimelineView {
@@ -326,6 +338,12 @@ impl Default for TimelineView {
             trace_at: None,
             tabs: Default::default(),
             fitted: None,
+            cue_drag: None,
+            cue_edit: None,
+            cue_ctx: None,
+            key_show: HashMap::new(),
+            key_sel: None,
+            key_drag: None,
         }
     }
 }
@@ -646,6 +664,10 @@ impl TimelineView {
             }
             self.drag = None;
             self.zoom_anim = None;
+            self.cue_drag = None;
+            self.cue_edit = None;
+            self.key_drag = None;
+            self.key_sel = None;
         }
         if self.drag.is_none() {
             self.pointer_drag = false;
@@ -725,6 +747,7 @@ impl TimelineView {
             ui.painter().rect_filled(reg.corner, 0.0, theme::BG2);
             self.corner_ui(ui, cx, &reg, id, rate);
             self.headers_ui(ui, cx, &reg, id);
+            self.caption_headers_ui(ui, cx, &reg, id);
         }
         self.ruler_ui(ui, cx, &reg, map, id, rate);
         let tracks_resp = ui.interact(reg.tracks, id.with("tracks"), Sense::click_and_drag());
@@ -734,6 +757,7 @@ impl TimelineView {
             crate::gaps::audio_clip::handles(ui, cx, &clips, |t| map.x(t), |x| map.time(x));
         }
         self.tracks_ui(ui, cx, &reg, map, &tracks_resp, rate);
+        self.captions_ui(ui, cx, &reg, map, id, rate);
         if self.chrome.nav {
             self.nav_ui(ui, cx, &reg, id);
             self.zoom_ui(ui, cx, &reg, id);
@@ -751,6 +775,7 @@ impl TimelineView {
         let map = self.map(&reg);
         self.last = Some(Geometry { tracks: reg.tracks, map });
         self.paint(ui, cx, &reg, map, rate, vis);
+        self.cue_editor_ui(ui, cx, &reg, &map);
         self.popups(ui, cx);
         self.last_ms = started.elapsed().as_secs_f32() * 1000.0;
         if self.trace {
@@ -1131,6 +1156,12 @@ impl TimelineView {
         for m in &s.markers {
             self.snaps.push(m.time);
         }
+        for c in &s.captions {
+            for q in &c.cues {
+                self.snaps.push(q.start);
+                self.snaps.push(q.end);
+            }
+        }
         if let Some(t) = s.mark_in {
             self.snaps.push(t);
         }
@@ -1200,6 +1231,8 @@ impl TimelineView {
         };
         cx.selection.transition = None;
         cx.selection.marker = None;
+        cx.selection.cue = None;
+        self.key_sel = None;
         if modifiers.shift || modifiers.ctrl || modifiers.command {
             if cx.selection.items.contains(&item) {
                 cx.selection.items.retain(|i| !group.contains(i));
@@ -1251,7 +1284,8 @@ impl TimelineView {
         if resp.hovered() && self.drag.is_none() {
             if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
                 let h = self.hit(cx, &map, reg.tracks, p);
-                ui.ctx().set_cursor_icon(self.cursor_for(h, mods));
+                let on_key = self.tool == Tool::Selection && self.key_hit(cx, &map, reg.tracks, p).is_some();
+                ui.ctx().set_cursor_icon(if on_key { CursorIcon::Grab } else { self.cursor_for(h, mods) });
                 self.hover = Some((h, p));
             }
         }
@@ -1261,7 +1295,22 @@ impl TimelineView {
             Some(Drag::Live { .. }) => ui.ctx().set_cursor_icon(CursorIcon::ResizeColumn),
             _ => {}
         }
-        if pressed && resp.hovered() {
+        // A press on a keyframe diamond picks the key, not the clip under it.
+        let mut on_key = None;
+        if pressed && resp.hovered() && self.tool == Tool::Selection {
+            if let Some(p) = press_origin.or(ptr) {
+                on_key = self.key_hit(cx, &map, reg.tracks, p);
+            }
+        }
+        if let Some(k) = &on_key {
+            self.pending_click = None;
+            self.select_key(cx, k);
+            // Remember the press so travel past `DRAG_PX` drags the key.
+            if self.drag.is_none() {
+                self.press = press_origin.or(ptr);
+            }
+            self.press_dragged = false;
+        } else if pressed && resp.hovered() {
             if let Some(p) = press_origin.or(ptr) {
                 if self.drag.is_none() {
                     self.press = Some(p);
@@ -1319,17 +1368,33 @@ impl TimelineView {
 
         // Drags: a press becomes a drag after `DRAG_PX` of travel (egui's own threshold is 6 px),
         // then follows the pointer every frame until the button comes up. Middle-button and
-        // Hand tool pans are `pan`'s.
-        if self.drag.is_none() {
+        // Hand tool pans are `pan`'s. A press on a keyframe diamond drags the key.
+        if self.drag.is_none() && self.key_drag.is_none() {
             if let (Some(origin), Some(p)) = (self.press, ptr) {
                 if down && (p - origin).length() >= DRAG_PX {
                     self.press = None;
-                    self.start_drag(cx, &map, reg, origin, mods, rate);
-                    if self.drag.is_some() {
-                        self.pointer_drag = true;
-                        self.press_dragged = true;
+                    match (self.tool == Tool::Selection).then(|| self.key_hit(cx, &map, reg.tracks, origin)).flatten() {
+                        Some(k) => {
+                            self.start_key_drag(cx, k, origin.x);
+                            self.press_dragged = true;
+                        }
+                        None => {
+                            self.start_drag(cx, &map, reg, origin, mods, rate);
+                            if self.drag.is_some() {
+                                self.pointer_drag = true;
+                                self.press_dragged = true;
+                            }
+                        }
                     }
                 }
+            }
+        }
+        if self.key_drag.is_some() {
+            if let Some(p) = ptr {
+                self.update_key_drag(cx, &map, p.x, mods);
+            }
+            if !down {
+                self.finish_key_drag(cx);
             }
         }
         if !down {
@@ -1706,6 +1771,7 @@ impl TimelineView {
                         cx.selection.items.clear();
                         cx.selection.transition = None;
                         cx.selection.marker = None;
+                        cx.selection.cue = None;
                     }
                 }
                 Hit::Transition { .. } => {}
@@ -1800,6 +1866,10 @@ impl TimelineView {
             }
         };
         let mut acts = Vec::new();
+        let menu_item = match self.ctx_hit {
+            Some(Hit::Item { item, .. }) => Some(item),
+            _ => cx.selection.items.first().copied(),
+        };
         if cx.selection.transition.is_some() && !has_sel {
             act(ui, Action::Delete, true, &mut acts);
             self.actions.extend(acts);
@@ -1852,6 +1922,9 @@ impl TimelineView {
         let on_media = cx.selection.items.iter().any(|i| cx.sequence().item(*i).and_then(|x| x.speed()).is_some());
         act(ui, Action::AddFrameHold, on_media, &mut acts);
         act(ui, Action::InsertFrameHold, on_media, &mut acts);
+        if let Some(item) = menu_item {
+            self.key_menu(ui, cx, item);
+        }
         if let Some(Hit::Item { item, .. }) = self.ctx_hit {
             let it = cx.sequence().item(item);
             let nested = match it.map(|i| &i.kind) {
