@@ -2978,11 +2978,17 @@ dependencies = [
 name = "razor-cli"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bytemuck",
  "ffmpeg-next",
+ "image",
  "png",
  "pollster",
+ "razor-audio",
  "razor-core",
+ "razor-export",
+ "razor-media",
+ "razor-testkit",
  "serde",
  "serde_json",
  "wgpu",
