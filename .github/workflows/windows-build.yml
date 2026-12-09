@@ -7,7 +7,7 @@ name: Windows build
 
 on:
   push:
-    branches: [main, cloud/app, cloud/windows-build, "wip/**"]
+    branches: [main, cloud/app, cloud/main-next, cloud/app-next, cloud/windows-build, "wip/**"]
     paths-ignore:
       - "**.md"
       - "helper/**"
