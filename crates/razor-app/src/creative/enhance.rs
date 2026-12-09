@@ -180,11 +180,31 @@ pub fn tick(cx: &mut AppCtx, ctx: &egui::Context) {
     }
 
     if !roles.is_empty() {
-        let n = roles.iter().filter(|r| r.1.is_some()).count();
+        let msg = tag_message(&roles);
         if cx.edit("Tag Audio Roles", |p| p.set_audio_roles(&roles)).is_some() {
-            cx.status(format!("Tagged {n} audio clip{} (dialogue, music, effects, ambience)", if n == 1 { "" } else { "s" }));
+            cx.status(msg);
         }
     }
+}
+
+/// "Tagged 3 audio clips: 2 Ambience, 1 Music", naming only the roles found (it used to list
+/// all four whatever the result, which read as if every clip had every role).
+fn tag_message(roles: &[(MediaId, Option<AudioRole>)]) -> String {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for r in roles.iter().filter_map(|r| r.1.as_ref()) {
+        let l = r.label();
+        match counts.iter_mut().find(|c| c.0 == l) {
+            Some(c) => c.1 += 1,
+            None => counts.push((l, 1)),
+        }
+    }
+    let n: usize = counts.iter().map(|c| c.1).sum();
+    if n == 0 {
+        return format!("Imported audio left untagged ({} clip{}: no clear dialogue, music, effects or ambience)", roles.len(), if roles.len() == 1 { "" } else { "s" });
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let list: Vec<String> = counts.iter().map(|(l, c)| format!("{c} {l}")).collect();
+    format!("Tagged {n} audio clip{}: {}", if n == 1 { "" } else { "s" }, list.join(", "))
 }
 
 /// After an import: tag the new audio in one helper run (the heuristic here when the helper is
@@ -237,4 +257,19 @@ pub fn effect_status(ui: &mut Ui, cx: &AppCtx, item: &Item, e: &EffectInstance) 
         ui.label(faint(txt));
     });
     retry
+}
+
+#[cfg(test)]
+mod tag_message_tests {
+    use super::*;
+
+    #[test]
+    fn names_only_the_roles_found() {
+        let mut p = Project::new("t");
+        let (a, b, c): (MediaId, MediaId, MediaId) = (p.alloc(), p.alloc(), p.alloc());
+        let roles = vec![(a, Some(AudioRole::ambience())), (b, Some(AudioRole::music())), (c, Some(AudioRole::ambience()))];
+        assert_eq!(tag_message(&roles), "Tagged 3 audio clips: 2 Ambience, 1 Music");
+        assert_eq!(tag_message(&[(a, Some(AudioRole::music()))]), "Tagged 1 audio clip: 1 Music");
+        assert!(tag_message(&[(a, None)]).starts_with("Imported audio left untagged (1 clip"));
+    }
 }

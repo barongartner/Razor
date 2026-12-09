@@ -73,6 +73,17 @@ pub fn projects_dir() -> PathBuf {
     root().join("Projects")
 }
 
+/// Where exports of a project that was never saved go: `<root>/Exports` when Razor has its own
+/// root (F:\Space\Razor, or `RAZOR_ROOT`), so nothing lands on C: (full on Baron's PC). On a
+/// machine with neither, None: the caller falls back to the user's Videos folder.
+pub fn exports_dir() -> Option<PathBuf> {
+    pick_exports(env("RAZOR_ROOT").is_some() || env("RAZOR_SHOT").is_some() || Path::new(r"F:\Space\Razor").is_dir(), root())
+}
+
+fn pick_exports(own_root: bool, root: PathBuf) -> Option<PathBuf> {
+    own_root.then(|| root.join("Exports"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +96,12 @@ mod tests {
         assert_eq!(pick_root(None, true, tmp, real), PathBuf::from("tmp"));
         assert_eq!(pick_root(Some("mine".into()), true, tmp, real), PathBuf::from("mine"));
         assert_eq!(pick_root(Some("mine".into()), false, tmp, real), PathBuf::from("mine"));
+    }
+
+    #[test]
+    fn exports_of_unsaved_projects_stay_under_razors_root() {
+        assert_eq!(pick_exports(true, PathBuf::from("F:/Space/Razor")), Some(PathBuf::from("F:/Space/Razor").join("Exports")));
+        assert_eq!(pick_exports(false, PathBuf::from("appdata")), None);
     }
 
     #[test]

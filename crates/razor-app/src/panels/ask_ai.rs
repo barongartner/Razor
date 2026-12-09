@@ -1,4 +1,5 @@
-//! Ask AI: Razor's built-in assistant (Claude underneath; the panel speaks as Razor). Streams
+//! Ask AI: Claude, built into Razor (named "Claude" with a capital C wherever the panel speaks of
+//! it, never the lowercase CLI name). Streams
 //! the reply as it arrives, lists each tool call on one line (click to see the arguments and
 //! result), Enter sends and Shift+Enter makes a new line, Stop kills the run (its edits roll
 //! back), and "Undo AI Edit" takes back the last reply's edits as one step. The runner itself is razor-ai behind the `AiChat` hook.
@@ -107,7 +108,7 @@ impl Panel for AskAi {
             });
             let ok = can_undo_ai(cx) && !running;
             ui.add_enabled_ui(ok, |ui| {
-                let tip = if ok { "Take back every edit from the assistant's last reply" } else { "The newest undo step isn't from Ask AI" };
+                let tip = if ok { "Take back every edit from Claude's last reply" } else { "The newest undo step isn't from Ask AI" };
                 if style::button(ui, "Undo AI Edit").on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                     undo = true;
                 }
@@ -118,11 +119,12 @@ impl Panel for AskAi {
             paint_spark(ui, r, theme::AI);
             ui.label(egui::RichText::new("Ask AI").font(theme::semibold(12.5)).color(theme::TEXT));
             ui.add_space(4.0);
-            let (dot, text) = match &state {
-                State::Ready => (theme::alpha(theme::OK, 0.85), "Ready".to_string()),
-                State::Thinking => (theme::AI, "Thinking...".to_string()),
-                State::Offline(why) => (theme::DANGER, format!("Can't reach the assistant: {why}")),
+            let dot = match &state {
+                State::Ready => theme::alpha(theme::OK, 0.85),
+                State::Thinking => theme::AI,
+                State::Offline(_) => theme::DANGER,
             };
+            let text = status_text(&state);
             let (r, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 3.0, dot);
             // Room for the buttons on the right (Undo AI Edit, New Chat, the gear): the status
@@ -151,9 +153,9 @@ impl Panel for AskAi {
             ui.spacing_mut().item_spacing.y = 6.0;
             if self.entries.is_empty() {
                 let msg = if connected {
-                    "Describe an edit and Ask AI makes it on your timeline: \"cut the dead air\", \"make a 30 second vertical reel from the best bits\", \"add captions\", \"duck the music when I'm talking\"."
+                    "Describe an edit and Claude makes it on your timeline: \"cut the dead air\", \"make a 30 second vertical reel from the best bits\", \"add captions\", \"duck the music when I'm talking\"."
                 } else {
-                    "Ask AI isn't available right now. Your edits and project are unaffected."
+                    "Claude isn't available right now. Your edits and project are unaffected."
                 };
                 ui.label(egui::RichText::new(msg).font(style::small()).color(style::dim(ui)));
             }
@@ -212,7 +214,7 @@ impl Panel for AskAi {
             if running {
                 let t = ui.input(|i| i.time);
                 let dots = ".".repeat(1 + (t * 3.0) as usize % 3);
-                ui.label(egui::RichText::new(format!("Thinking{dots}")).font(style::small()).color(theme::AI));
+                ui.label(egui::RichText::new(format!("Claude is thinking{dots}")).font(style::small()).color(theme::AI));
             }
         });
 
@@ -224,7 +226,7 @@ impl Panel for AskAi {
             let enter = has_focus && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             let te = egui::TextEdit::multiline(&mut self.input)
                 .id(id)
-                .hint_text(if connected { "Describe an edit (Enter sends, Shift+Enter for a new line)" } else { "Ask AI isn't available" })
+                .hint_text(if connected { "Ask Claude for an edit (Enter sends, Shift+Enter for a new line)" } else { "Claude isn't available" })
                 .font(style::body())
                 .desired_rows(2)
                 .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
@@ -281,6 +283,15 @@ enum State {
     Ready,
     Thinking,
     Offline(String),
+}
+
+/// The header's status line. Names Claude (capitalized) so Ask AI reads as Claude built in.
+fn status_text(state: &State) -> String {
+    match state {
+        State::Ready => "Claude is ready".to_string(),
+        State::Thinking => "Claude is thinking...".to_string(),
+        State::Offline(why) => format!("Can't reach Claude: {why}"),
+    }
 }
 
 /// What the header says: Thinking while a reply runs; Offline when there's no assistant or the
@@ -401,6 +412,10 @@ mod tests {
     #[test]
     fn header_states() {
         assert!(matches!(assistant_state(false, false, &[]), State::Offline(_)));
+        for st in [State::Ready, State::Thinking, State::Offline("not logged in".into())] {
+            let t = status_text(&st);
+            assert!(t.contains("Claude") && !t.contains("claude"), "{t}");
+        }
         assert!(matches!(assistant_state(true, true, &[]), State::Thinking));
         assert!(matches!(assistant_state(true, false, &[Entry::Error("claude: not logged in".into())]), State::Offline(w) if w.contains("not logged in")));
         assert!(matches!(assistant_state(true, false, &[Entry::Error("Stopped. The edits were undone.".into())]), State::Ready));

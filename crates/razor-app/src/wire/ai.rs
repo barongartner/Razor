@@ -411,7 +411,7 @@ pub fn export_request(project: &razor_core::Project, project_path: Option<&std::
     let stem: String = s.name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
     let out = match &spec.output {
         Some(o) => o.clone(),
-        None => crate::panels::export::default_folder(project_path, directories::UserDirs::new().and_then(|u| u.video_dir().map(std::path::Path::to_path_buf)), directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())).join(stem.trim()),
+        None => crate::panels::export::default_folder(project_path, crate::shell::paths::exports_dir().or_else(|| directories::UserDirs::new().and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))), directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())).join(stem.trim()),
     };
     let output = razor_export::export::with_extension(&out, &p);
     let summary = custom::summary(&p, &src);
