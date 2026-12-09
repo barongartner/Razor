@@ -16,7 +16,7 @@ razor-core = { path = "../razor-core" }
 # in: razor-gpu, razor-render and razor-engine (MonitorSource), razor-media (MediaProber,
 # ClipVisuals), razor-audio, razor-analysis, razor-export, razor-interchange, razor-ai
 # (`Razor mcp`).
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence", "x11", "wayland"] }
 egui_dock = { version = "0.23", features = ["serde"] }
 rfd = "0.18"
 directories = "6"
