@@ -29,11 +29,43 @@ use crate::sequence::*;
 use crate::time::Time;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
+use std::hash::{BuildHasherDefault, Hasher};
 
 pub(crate) struct Check<'a> {
     errs: &'a mut Vec<String>,
-    seen: HashSet<(&'static str, u64)>,
+    seen: HashSet<(&'static str, u64), BuildHasherDefault<IdHasher>>,
     high: u64,
+}
+
+/// "sequence S track T item c12 (Name)", for messages.
+struct ItemName<'a>(&'a str, &'a Item);
+
+impl Display for ItemName<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} item {} ({})", self.0, self.1.id, self.1.name)
+    }
+}
+
+/// A multiply-rotate hasher for the id set: ids are small trusted integers, and the default
+/// SipHash was most of `validate`'s time on a long timeline.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
 }
 
 impl Check<'_> {
@@ -54,7 +86,7 @@ impl Project {
     /// Check every invariant. Returns all problems found, not just the first.
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errs = Vec::new();
-        let mut c = Check { errs: &mut errs, seen: HashSet::new(), high: self.ids().peek() };
+        let mut c = Check { errs: &mut errs, seen: HashSet::default(), high: self.ids().peek() };
 
         // Bins (normal and smart share one id space).
         for b in &self.bins {
@@ -195,7 +227,8 @@ impl Project {
                 c.id("effect", e.id.0, &tn);
             }
             for (i, it) in t.items.iter().enumerate() {
-                let iname = format!("{tn} item {} ({})", it.id, it.name);
+                // Formatted only when a message needs it.
+                let iname = ItemName(&tn, it);
                 c.id("item", it.id.0, &iname);
                 if it.duration <= Time::ZERO {
                     c.err(format!("{iname}: no length"));
@@ -275,7 +308,7 @@ impl Project {
         }
     }
 
-    pub(crate) fn validate_item_refs(&self, s: &Sequence, it: &Item, track: TrackKind, iname: &str, c: &mut Check) {
+    pub(crate) fn validate_item_refs(&self, s: &Sequence, it: &Item, track: TrackKind, iname: &dyn Display, c: &mut Check) {
         if let Some(sp) = it.speed() {
             if !sp.rate.is_finite() || sp.rate < 0.0 {
                 c.err(format!("{iname}: bad speed {}", sp.rate));
