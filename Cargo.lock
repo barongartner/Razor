@@ -2975,6 +2975,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-cli"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ffmpeg-next",
+ "png",
+ "pollster",
+ "razor-core",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "razor-color"
 version = "0.1.0"
 dependencies = [
