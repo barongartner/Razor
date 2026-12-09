@@ -40,6 +40,8 @@ pub(crate) mod common;
 mod captions;
 mod edit3pt;
 mod audio;
+//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
+mod ai_audio;
 mod effects;
 mod items;
 mod manage;
