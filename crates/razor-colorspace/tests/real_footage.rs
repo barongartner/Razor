@@ -158,6 +158,9 @@ fn iphone_hlg_frames() {
     std::fs::create_dir_all(&out_dir).unwrap();
     let mappers = [("Razor", ToneMapper::Razor), ("BT2390", ToneMapper::Bt2390), ("Hable", ToneMapper::Hable), ("ACES", ToneMapper::Aces), ("Clip", ToneMapper::Clip)];
     let source = ColorSpace::BT2100_HLG;
+    // The default conversion as a .cube, for checking ffmpeg's lut3d against the shader math.
+    let cube = lut::cube(&conversion_for(&source, &ColorSpace::REC709), lut::DEFAULT_SIZE, "Razor HLG to Rec.709");
+    std::fs::write(out_dir.join("Razor HLG To Rec709.cube"), cube).unwrap();
     for name in &names {
         // "Frame At 1s 1920x1080.yuv"
         let stem = name.trim_end_matches(".yuv");
@@ -181,6 +184,23 @@ fn iphone_hlg_frames() {
             results.push((m, out, s));
         }
         eprintln!("{label}: {} conversions of {}x{} in {:.2?} (CPU, debug build)", mappers.len(), w, h, t0.elapsed());
+        // The .cube (what helper proxies use) against the exact math, on every pixel.
+        let lat = lut::lattice(&conversion_for(&source, &ColorSpace::REC709), lut::DEFAULT_SIZE);
+        let (mut worst, mut sum, mut over) = (0.0f32, 0.0f64, 0usize);
+        for (c, exact) in src.rgb.iter().zip(results[0].1.rgb.iter()) {
+            let got = lut::sample(&lat, lut::DEFAULT_SIZE, *c);
+            for k in 0..3 {
+                let e = (got[k] - exact[k]).abs();
+                worst = worst.max(e);
+                sum += e as f64;
+                if e > 0.5 / 255.0 {
+                    over += 1;
+                }
+            }
+        }
+        let n3 = (src.rgb.len() * 3) as f64;
+        eprintln!("{label}: 65^3 LUT vs exact: mean {:.2e}, max {:.2e}, {:.3}% of samples off by more than half an 8-bit step", sum / n3, worst, over as f64 / n3 * 100.0);
+        assert!(sum / n3 < 5e-4 && (over as f64) < n3 * 0.01, "{label}: LUT drifts from the shader math");
         for refname in ["FFmpeg Hable", "Libplacebo BT2390", "FFmpeg Mobius"] {
             if tiles.len() >= 8 {
                 break;

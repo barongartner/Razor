@@ -12,7 +12,7 @@ const ALL: [ToneMapper; 5] = [ToneMapper::Razor, ToneMapper::Bt2390, ToneMapper:
 
 #[test]
 fn uniform_layout() {
-    assert_eq!(std::mem::size_of::<ConversionParams>(), 160);
+    assert_eq!(std::mem::size_of::<ConversionParams>(), 288);
     let p = ConversionParams::identity();
     let base = &p as *const _ as usize;
     let off = |f: *const u8| f as usize - base;
@@ -21,8 +21,9 @@ fn uniform_layout() {
     assert_eq!(off(p.src_luma.as_ptr() as *const u8), 80);
     assert_eq!(off(p.curve.as_ptr() as *const u8), 112);
     assert_eq!(off(p.gamut.as_ptr() as *const u8), 128);
-    assert_eq!(off(p.extra.as_ptr() as *const u8), 144);
-    assert_eq!(p.as_bytes().len(), 160);
+    assert_eq!(off(p.hue_lim.as_ptr() as *const u8), 144);
+    assert_eq!(off(p.extra.as_ptr() as *const u8), 272);
+    assert_eq!(p.as_bytes().len(), 288);
 }
 
 #[test]

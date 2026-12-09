@@ -155,4 +155,43 @@ fn gpu_matches_cpu() {
         worst_all = worst_all.max(worst.0);
     }
     eprintln!("worst over all cases: {worst_all:.2e}");
+
+    // Cost: one 1080p frame's worth of pixels through the HLG default, averaged over 20 runs
+    // (compute pass with storage buffers; the upload shader pays about the same per pixel).
+    let px = 1920 * 1080;
+    let big: Vec<[f32; 4]> = (0..px).map(|i| [(i % 1021) as f32 / 1020.0, (i % 997) as f32 / 996.0, (i % 991) as f32 / 990.0, 1.0]).collect();
+    let src = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&big), usage: wgpu::BufferUsages::STORAGE });
+    let dst = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (px * 16) as u64, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+    let timing_cases = [
+        ("identity (memory only)", ConversionParams::identity()),
+        ("hlg clip", cases()[7].1),
+        ("hlg razor", conversion_for(&ColorSpace::BT2100_HLG, &ColorSpace::REC709)),
+    ];
+    for (name, params) in timing_cases {
+        let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: params.as_bytes(), usage: wgpu::BufferUsages::UNIFORM });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: dst.as_entire_binding() },
+            ],
+        });
+        let run = |n: u32| {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            for _ in 0..n {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups((px as u32).div_ceil(64), 1, 1);
+            }
+            queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        };
+        run(2);
+        let t = std::time::Instant::now();
+        run(20);
+        eprintln!("{name:>24}, 1920x1080: {:.3} ms per frame", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    }
 }

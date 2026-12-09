@@ -33,10 +33,12 @@
 //!
 //! Modules: `transfer` (curves), `primaries` (gamuts and matrices), `ycbcr` (matrix
 //! coefficients and a reference decode), `gamut` (compression), `tonemap` (curves),
-//! `colorspace` (`ColorSpace` from ffmpeg tags), `params` (`ConversionParams`, `to_display`).
+//! `colorspace` (`ColorSpace` from ffmpeg tags), `params` (`ConversionParams`, `to_display`),
+//! `lut` (the same conversion as a .cube for ffmpeg jobs: proxies, helper exports).
 
 pub mod colorspace;
 pub mod gamut;
+pub mod lut;
 pub mod params;
 pub mod primaries;
 pub mod tonemap;

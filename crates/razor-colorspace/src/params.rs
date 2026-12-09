@@ -42,7 +42,7 @@ pub mod flags {
     pub const CLAMP: u32 = 4;
 }
 
-/// The `RazorColor` uniform block: 10 vec4s, 160 bytes; std140 and std430 lay it out
+/// The `RazorColor` uniform block: 18 vec4s, 288 bytes; std140 and std430 lay it out
 /// identically. Upload with `params.as_bytes()`.
 ///
 /// | offset | field    | WGSL        | meaning |
@@ -55,8 +55,9 @@ pub mod flags {
 /// | 80  | src_luma | vec4<f32> | xyz source luminance weights (HLG OOTF), w HLG system gamma |
 /// | 96  | dst_luma | vec4<f32> | xyz target luminance weights, w unused |
 /// | 112 | curve    | vec4<f32> | BT.2390: x PQ(source peak), y maxLum, z KS, w reference white nits. Hable: x bias, y 1/hable(bias peak). ACES: x gain, y 1/aces(gain peak) |
-/// | 128 | gamut    | vec4<f32> | xyz compression limit per hue side (R short, G short, B short; 1 = none), w threshold |
-/// | 144 | extra    | vec4<f32> | reserved, zero |
+/// | 128 | gamut    | vec4<f32> | x compression threshold (saturation where it starts), yzw reserved |
+/// | 144 | hue_lim  | array<vec4<f32>, 8> | the 32-bin gamut limit table by hue (`gamut::hue_limits`), 4 per vec4 |
+/// | 272 | extra    | vec4<f32> | reserved, zero |
 ///
 /// `mode.x == 0` means "leave the pixel alone": plain Rec.709 and every other SDR clip whose
 /// gamut fits. The shader returns its input untouched, so those clips look exactly as before.
@@ -72,6 +73,7 @@ pub struct ConversionParams {
     pub dst_luma: [f32; 4],
     pub curve: [f32; 4],
     pub gamut: [f32; 4],
+    pub hue_lim: [[f32; 4]; 8],
     pub extra: [f32; 4],
 }
 
@@ -81,7 +83,8 @@ impl ConversionParams {
         let mut p = ConversionParams::zeroed();
         p.set_matrix(IDENTITY);
         p.levels = [1.0, 1.0, 1.0, 1000.0];
-        p.gamut = [1.0, 1.0, 1.0, 0.8];
+        p.gamut = [0.8, 0.0, 0.0, 0.0];
+        p.hue_lim = [[1.0; 4]; 8];
         p
     }
     /// True when the shader returns pixels unchanged (callers can skip the work).
@@ -96,6 +99,14 @@ impl ConversionParams {
     }
     fn matrix(&self) -> Mat3 {
         [self.m_r, self.m_g, self.m_b].map(|r| [r[0], r[1], r[2]])
+    }
+    /// The hue limit table as a flat array.
+    pub fn hue_table(&self) -> [f32; gamut::HUE_BINS] {
+        let mut t = [0.0; gamut::HUE_BINS];
+        for (i, v) in t.iter_mut().enumerate() {
+            *v = self.hue_lim[i / 4][i % 4];
+        }
+        t
     }
 }
 
@@ -179,7 +190,10 @@ pub fn conversion_with(source: &ColorSpace, target: &ColorSpace, o: &ConversionO
     if g.compresses() {
         fl |= flags::GAMUT_COMPRESS;
     }
-    p.gamut = [g.limits[0], g.limits[1], g.limits[2], g.threshold];
+    p.gamut = [g.threshold, 0.0, 0.0, 0.0];
+    for (i, v) in g.table.iter().enumerate() {
+        p.hue_lim[i / 4][i % 4] = *v;
+    }
     let src_luma = source.primaries.luma();
     let dst_luma = dst_prim.luma();
     p.src_luma = [src_luma[0], src_luma[1], src_luma[2], transfer::hlg_system_gamma(o.hlg_peak)];
@@ -250,7 +264,7 @@ pub fn to_display(rgb: [f32; 3], p: &ConversionParams) -> [f32; 3] {
     }
     let luma = [p.dst_luma[0], p.dst_luma[1], p.dst_luma[2]];
     if fl & flags::GAMUT_COMPRESS != 0 {
-        lin = gamut::compress(lin, luma, [p.gamut[0], p.gamut[1], p.gamut[2]], p.gamut[3]);
+        lin = gamut::compress(lin, luma, &p.hue_table(), p.gamut[0]);
     }
     if crv != curve::NONE {
         lin = apply_curve(lin, crv, p);

@@ -5,7 +5,7 @@
 // The Rust side (`ConversionParams`) documents every field and fills them;
 // razor_colorspace::to_display is the same math on the CPU.
 //
-// Layout (std140 and std430 identical, 160 bytes, every member 16-byte aligned):
+// Layout (std140 and std430 identical, 288 bytes, every member 16-byte aligned):
 //   0 m_r      vec4<f32>  row 0 of the linear source-to-target gamut matrix (w unused)
 //  16 m_g      vec4<f32>  row 1
 //  32 m_b      vec4<f32>  row 2
@@ -19,8 +19,9 @@
 //  96 dst_luma vec4<f32>  xyz target luminance weights, w unused
 // 112 curve    vec4<f32>  BT.2390: x PQ(peak), y maxLum, z KS, w reference white nits
 //                         Hable: x bias, y 1/hable(bias * peak); ACES: x gain, y 1/aces(gain * peak)
-// 128 gamut    vec4<f32>  xyz compression limit per hue side (1 = none), w threshold
-// 144 extra    vec4<f32>  reserved
+// 128 gamut    vec4<f32>  x compression threshold, yzw reserved
+// 144 hue_lim  array<vec4<f32>, 8>  gamut limit by hue, 32 bins, 4 per vec4
+// 272 extra    vec4<f32>  reserved
 
 struct RazorColor {
     m_r: vec4<f32>,
@@ -32,6 +33,7 @@ struct RazorColor {
     dst_luma: vec4<f32>,
     curve: vec4<f32>,
     gamut: vec4<f32>,
+    hue_lim: array<vec4<f32>, 8>,
     extra: vec4<f32>,
 };
 
@@ -114,9 +116,22 @@ fn razor_rolloff(d: f32, thr: f32, lim: f32) -> f32 {
     return thr + scale * nd / pow(1.0 + pow(nd, 1.2), 1.0 / 1.2);
 }
 
-fn razor_side_weight(sat: f32, d: f32) -> f32 {
-    let t = clamp(1.0 - (sat - d) / 0.15, 0.0, 1.0);
-    return t * t;
+fn razor_hue_lim4(p: RazorColor, j: u32) -> vec4<f32> {
+    switch (j) {
+        case 0u: { return p.hue_lim[0]; }
+        case 1u: { return p.hue_lim[1]; }
+        case 2u: { return p.hue_lim[2]; }
+        case 3u: { return p.hue_lim[3]; }
+        case 4u: { return p.hue_lim[4]; }
+        case 5u: { return p.hue_lim[5]; }
+        case 6u: { return p.hue_lim[6]; }
+        default: { return p.hue_lim[7]; }
+    }
+}
+
+fn razor_hue_lim(p: RazorColor, i: u32) -> f32 {
+    let v = razor_hue_lim4(p, i / 4u);
+    return v[i % 4u];
 }
 
 // Luminance-preserving gamut compression into the target (see razor_colorspace::gamut).
@@ -128,11 +143,18 @@ fn razor_gamut_compress(c: vec3<f32>, p: RazorColor) -> vec3<f32> {
     }
     let d = (vec3<f32>(y) - c) / y;
     let sat = razor_max3(d);
-    let thr = p.gamut.w;
+    let thr = p.gamut.x;
     if (sat <= thr) {
         return c;
     }
-    let lim = max(p.gamut.x * razor_side_weight(sat, d.x), max(p.gamut.y * razor_side_weight(sat, d.y), p.gamut.z * razor_side_weight(sat, d.z)));
+    // Hue position in the 32-bin limit table, linear between bin centers.
+    let a = atan2(0.8660254 * (d.y - d.z), d.x - 0.5 * d.y - 0.5 * d.z);
+    let t = (a / 6.2831853 + 0.5) * 32.0 - 0.5;
+    let tf = floor(t);
+    let i0 = u32(i32(tf) + 32) % 32u;
+    let i1 = (i0 + 1u) % 32u;
+    let l0 = razor_hue_lim(p, i0);
+    let lim = l0 + (razor_hue_lim(p, i1) - l0) * (t - tf);
     if (lim <= 1.0) {
         return c;
     }
