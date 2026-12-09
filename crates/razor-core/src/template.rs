@@ -371,7 +371,8 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<Area>,
     /// Use another layer's box as the reference instead (a title's cap-height box, or its
-    /// background box when it has one). The layer is left out when that one is.
+    /// background box when it has one), or several (`"name,role"`: the box around all of
+    /// them). The layer is left out when any of them is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rel: Option<String>,
     /// Point of the reference box to measure from (default center).
@@ -389,7 +390,7 @@ pub struct Layout {
     /// Title size, design units (overrides `style.size`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f64>,
-    /// Title wrap width (default: the reference box width).
+    /// Title wrap width (default: the width of its area, safe or frame; percentages too).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_width: Option<Len>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,6 +401,9 @@ pub struct Layout {
     /// Leave the layer out on this canvas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
+    /// Pivot for this canvas (overrides the layer's `pivot`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 2]>,
 }
 
 impl Layout {
@@ -420,6 +424,7 @@ impl Layout {
             align: over.align.or(self.align),
             radius: over.radius.or(self.radius),
             hidden: over.hidden.or(self.hidden),
+            pivot: over.pivot.or(self.pivot),
         }
     }
 }
@@ -1014,10 +1019,10 @@ pub fn check(t: &Template) -> Result<(), Vec<String>> {
             if !a.is_empty() && !ASPECTS.contains(&a) {
                 le(format!("aspect {a} isn't one of {ASPECTS:?}"));
             }
-            if let Some(r) = &lay.rel {
-                if !ids.contains_key(r.as_str()) {
+            for r in lay.rel.iter().flat_map(|r| rel_ids(r)) {
+                if !ids.contains_key(r) {
                     le(format!("rel {r} isn't a layer"));
-                } else if r == &l.id {
+                } else if r == l.id {
                     le("rel points at itself".into());
                 }
             }
@@ -1073,23 +1078,25 @@ pub fn check(t: &Template) -> Result<(), Vec<String>> {
             }
         }
     }
-    // rel never loops.
+    // rel never loops (on any canvas).
+    let deps = |x: &LayerSpec| -> Vec<String> {
+        std::iter::once(&x.layout).chain(x.aspect.values()).filter_map(|y| y.rel.as_deref()).flat_map(|r| rel_ids(r).map(str::to_string).collect::<Vec<_>>()).collect()
+    };
     for l in &t.layers {
-        let mut cur = l;
-        let mut steps = 0;
-        let rel_of = |x: &LayerSpec| {
-            std::iter::once(&x.layout).chain(x.aspect.values()).filter_map(|y| y.rel.as_deref()).next().map(str::to_string)
-        };
-        while let Some(r) = rel_of(cur) {
-            steps += 1;
-            if steps > t.layers.len() {
+        let mut stack = deps(l);
+        let mut seen: Vec<String> = Vec::new();
+        while let Some(r) = stack.pop() {
+            if r == l.id {
                 errs.push(format!("{}: layer {} is placed relative to itself through other layers", t.id, l.id));
                 break;
             }
-            match t.layers.iter().find(|x| x.id == r) {
-                Some(n) => cur = n,
-                None => break,
+            if seen.contains(&r) {
+                continue;
             }
+            if let Some(n) = t.layers.iter().find(|x| x.id == r) {
+                stack.extend(deps(n));
+            }
+            seen.push(r);
         }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
@@ -1250,7 +1257,21 @@ impl<'a> Resolver<'a> {
     /// Reference box, whether the safe-area offset applies, and the anchor point.
     fn reference(&self, lay: &Layout, placed: &HashMap<String, Placed>) -> Option<(R, bool)> {
         match &lay.rel {
-            Some(r) => placed.get(r).map(|p| (p.visual.norm(), false)),
+            Some(r) => {
+                let mut u: Option<R> = None;
+                for id in rel_ids(r) {
+                    let v = placed.get(id)?.visual.norm();
+                    u = Some(match u {
+                        None => v,
+                        Some(a) => {
+                            let (x0, y0) = (a.x.min(v.x), a.y.min(v.y));
+                            let (x1, y1) = ((a.x + a.w).max(v.x + v.w), (a.y + a.h).max(v.y + v.h));
+                            R { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+                        }
+                    });
+                }
+                u.map(|u| (u, false))
+            }
             None => match lay.area.unwrap_or_default() {
                 Area::Safe => Some((self.safe, true)),
                 Area::Frame => Some((R { x: 0.0, y: 0.0, w: self.fw, h: self.fh }, false)),
@@ -1274,7 +1295,15 @@ impl<'a> Resolver<'a> {
         let lay = self.layout(l);
         let k = self.k;
         if matches!(l.kind, LayerKind::Generator | LayerKind::Adjustment) {
-            let full = R { x: 0.0, y: 0.0, w: self.fw, h: self.fh };
+            let mut full = R { x: 0.0, y: 0.0, w: self.fw, h: self.fh };
+            // With a size or a reference they're cropped to a box (frosted panels, blocks).
+            if lay.size.is_some() || lay.rel.is_some() {
+                let (rf, shift) = self.reference(&lay, placed)?;
+                let (p, origin) = self.point(&lay, rf, shift);
+                let size = lay.size.unwrap_or([Len::pct(100.0), Len::pct(100.0)]);
+                let (w, h) = (size[0].of(rf.w, k).abs(), size[1].of(rf.h, k).abs());
+                full = R { x: p[0] - origin[0] * w, y: p[1] - origin[1] * h, w, h };
+            }
             let content = if l.kind == LayerKind::Adjustment {
                 Content::Adjustment
             } else {
@@ -1293,7 +1322,8 @@ impl<'a> Resolver<'a> {
                 }
                 Content::Generator { kind, params }
             };
-            return Some(Placed { bx: full, visual: full, crop: full, pivot: [self.fw / 2.0, self.fh / 2.0], content, base_scale: 100.0, block: None });
+            let pivot = full.at(lay.pivot.or(l.pivot).unwrap_or([0.5, 0.5]));
+            return Some(Placed { bx: full, visual: full, crop: full, pivot, content, base_scale: 100.0, block: None });
         }
         let (rf, shift) = self.reference(&lay, placed)?;
         let (p, origin) = self.point(&lay, rf, shift);
@@ -1344,7 +1374,7 @@ impl<'a> Resolver<'a> {
                     + pad
                     + 0.25 * style.size;
                 let crop = R { x: block.x - grow, y: block.y - grow, w: block.w + 2.0 * grow, h: block.h + 2.0 * grow };
-                let pivot = visual.at(l.pivot.unwrap_or(origin));
+                let pivot = visual.at(lay.pivot.or(l.pivot).unwrap_or(origin));
                 let title = Title {
                     text,
                     style,
@@ -1376,7 +1406,7 @@ impl<'a> Resolver<'a> {
                 let grow = stroke.map(|s| s.1).unwrap_or(0.0) + if sh.kind == ShapeKindSpec::Line { 6.0 * k } else { 2.0 };
                 let n = bx.norm();
                 let crop = R { x: n.x - grow, y: n.y - grow, w: n.w + 2.0 * grow, h: n.h + 2.0 * grow };
-                let pivot = bx.at(l.pivot.unwrap_or(origin));
+                let pivot = bx.at(lay.pivot.or(l.pivot).unwrap_or(origin));
                 Some(Placed { bx, visual: bx, crop, pivot, content: Content::Shape(shape), base_scale: 100.0, block: None })
             }
             LayerKind::Image => {
@@ -1396,7 +1426,7 @@ impl<'a> Resolver<'a> {
                 // The renderer first fits the picture to the frame, then scales it.
                 let frame_fit = (self.fw / iw).min(self.fh / ih);
                 let base_scale = 100.0 * fit / frame_fit;
-                let pivot = bx.at(l.pivot.unwrap_or([0.5, 0.5]));
+                let pivot = bx.at(lay.pivot.or(l.pivot).unwrap_or([0.5, 0.5]));
                 Some(Placed { bx, visual: bx, crop: bx, pivot, content: Content::Image { media }, base_scale, block: None })
             }
             LayerKind::Generator | LayerKind::Adjustment => unreachable!(),
@@ -1431,9 +1461,11 @@ impl<'a> Resolver<'a> {
             let before = todo.len();
             let mut next = Vec::new();
             for l in todo {
-                match self.layout(l).rel {
-                    Some(r) if gone.contains(&r.as_str()) => gone.push(&l.id),
-                    Some(r) if !placed.contains_key(&r) => next.push(l),
+                let rel = self.layout(l).rel.unwrap_or_default();
+                let ids: Vec<&str> = rel_ids(&rel).collect();
+                match () {
+                    _ if ids.iter().any(|r| gone.contains(r)) => gone.push(&l.id),
+                    _ if ids.iter().any(|r| !placed.contains_key(*r)) => next.push(l),
                     _ => match self.place(l, &placed) {
                         Some(p) => {
                             placed.insert(l.id.clone(), p);
@@ -1461,7 +1493,11 @@ impl<'a> Resolver<'a> {
         let (fw, fh) = (self.fw, self.fh);
         let pivot = [p.pivot[0] / fw, p.pivot[1] / fh];
         let image = matches!(p.content, Content::Image { .. });
-        let full = matches!(p.content, Content::Generator { .. } | Content::Adjustment);
+        let fills = matches!(p.content, Content::Generator { .. } | Content::Adjustment);
+        let frame = R { x: 0.0, y: 0.0, w: fw, h: fh };
+        // Generators and adjustment layers fill the frame unless their layout gave them a box.
+        let full = fills && p.bx == frame;
+        let boxed = fills && !full;
         // Animated params in the layer's own units, then converted.
         let mut tracks: BTreeMap<String, Vec<(f64, KeyValue, Interp)>> = BTreeMap::new();
         for (m, exit) in [(&l.enter, false), (&l.exit, true)] {
@@ -1514,8 +1550,7 @@ impl<'a> Resolver<'a> {
         if !full {
             let anchor = if image {
                 // Item frame is the picture itself: its pivot as a fraction of it.
-                let f = l.pivot.unwrap_or([0.5, 0.5]);
-                [f[0], f[1]]
+                self.layout(l).pivot.or(l.pivot).unwrap_or([0.5, 0.5])
             } else {
                 pivot
             };
@@ -1548,23 +1583,30 @@ impl<'a> Resolver<'a> {
             transform.insert("rotation".into(), mk(&rkeys, &|v| Value::Float(rot + num(v)), Value::Float(rot)));
         }
         // Crops are in the layer's own box; the item frame is the whole canvas (except images).
+        // 0 and 100 sit on the box grown to cover strokes and shadows, values between on the
+        // box the eye sees (so 50 cuts a title through the middle of its capitals).
         let c = p.crop.norm();
-        for (name, lo, span, total) in [
-            ("crop_left", c.x, c.w, fw),
-            ("crop_right", fw - (c.x + c.w), c.w, fw),
-            ("crop_top", c.y, c.h, fh),
-            ("crop_bottom", fh - (c.y + c.h), c.h, fh),
+        let v = p.visual.norm();
+        for (name, lo, span, vlo, vspan, total) in [
+            ("crop_left", c.x, c.w, v.x, v.w, fw),
+            ("crop_right", fw - (c.x + c.w), c.w, fw - (v.x + v.w), v.w, fw),
+            ("crop_top", c.y, c.h, v.y, v.h, fh),
+            ("crop_bottom", fh - (c.y + c.h), c.h, fh - (v.y + v.h), v.h, fh),
         ] {
-            let Some(keys) = tracks.get(name) else { continue };
+            let keys = tracks.get(name);
+            if keys.is_none() && !boxed {
+                continue;
+            }
             let conv = |v: &KeyValue| {
                 let pct = num(v).clamp(0.0, 100.0);
                 if image || full {
-                    Value::Float(pct)
-                } else {
-                    Value::Float(((lo.max(0.0) + span * pct / 100.0) / total * 100.0).clamp(0.0, 100.0))
+                    return Value::Float(pct);
                 }
+                let edge = if pct <= 0.0 || pct >= 100.0 { lo.max(0.0) + span * pct / 100.0 } else { vlo + vspan * pct / 100.0 };
+                Value::Float((edge / total * 100.0).clamp(0.0, 100.0))
             };
-            transform.insert(name.into(), mk(keys, &conv, Value::Float(0.0)));
+            let rest = conv(&KeyValue::Num(0.0));
+            transform.insert(name.into(), mk(keys.map(|k| k.as_slice()).unwrap_or(&[]), &conv, rest));
         }
         let base_op = l.opacity.clamp(0.0, 100.0);
         let okeys = tracks.get("opacity").cloned().unwrap_or_default();
@@ -1588,6 +1630,11 @@ impl<'a> Resolver<'a> {
             bounds: [n.x / fw, n.y / fh, (n.x + n.w) / fw, (n.y + n.h) / fh],
         }
     }
+}
+
+/// Layer ids in a `rel` ("name" or "name,role").
+fn rel_ids(r: &str) -> impl Iterator<Item = &str> {
+    r.split(',').map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn subst_json(v: &serde_json::Value, vals: &BTreeMap<String, String>) -> serde_json::Value {

@@ -33,6 +33,7 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 | razor-export | Render and encode, presets, queue, helper exports. |
 | razor-interchange | EDL, FCPXML, OTIO, SRT, VTT. |
 | razor-ai | MCP tools for Claude and the claude runner. |
+| razor-templates | Motion graphics template library (`assets/templates`, format in `assets/templates/Format.md`), font-backed text measuring, thumbnails. |
 | razor-app | The `Razor.exe` UI. |
 
 ## Shared contracts

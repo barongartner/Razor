@@ -3133,6 +3133,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-templates"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "png",
+ "razor-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

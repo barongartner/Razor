@@ -1,0 +1,58 @@
+{
+  "id": "callout-telestrator",
+  "name": "Callout: Telestrator",
+  "category": "callout",
+  "description": "A broadcast analyst's telestrator mark: a ring snaps around a player, a leader line draws out and a label slides along it. Move it onto the subject with the Offset field (\"dx,dy\").",
+  "tags": ["callout", "arrow", "ring", "highlight", "sports", "analysis", "pointer"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 4,
+  "min_duration": 1.6,
+  "preview_at": 2.4,
+  "fields": [
+    {"id": "label", "label": "Label", "type": "text", "default": "Watch #9"},
+    {"id": "color", "label": "Ink", "type": "color", "default": "#FFE14D"}
+  ],
+  "layers": [
+    {
+      "id": "ring", "type": "shape",
+      "shape": {"kind": "ellipse", "stroke": {"color": "{color}", "width": 9}},
+      "layout": {"anchor": "center", "at": [-300, 150], "size": [230, 142]},
+      "aspect": {"9:16": {"at": [-140, 260]}, "1:1": {"at": [-200, 170]}, "4:5": {"at": [-200, 220]}},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "grow", "dur": 0.42, "ease": "out_back"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "leader", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 7}},
+      "layout": {"rel": "ring", "anchor": "top_right", "origin": [0, 0], "at": [-34, 21], "size": [160, -160]},
+      "aspect": {"9:16": {"size": [110, -160]}},
+      "enter": {"preset": "wipe_right", "dur": 0.28, "delay": 0.34, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "shelf", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 7}},
+      "layout": {"rel": "leader", "anchor": "top_right", "origin": [0, 0.5], "size": [380, 0]},
+      "aspect": {"9:16": {"size": [300, 0]}},
+      "enter": {"preset": "wipe_right", "dur": 0.34, "delay": 0.58, "ease": "out_cubic"},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "cap", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "{color}"},
+      "layout": {"rel": "shelf", "anchor": "right", "size": [22, 22]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.3, "delay": 0.86},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "label", "type": "title", "text": "{label}",
+      "style": {"font": "Barlow Condensed", "size": 66, "weight": 700, "color": "#FFFFFF", "uppercase": true, "tracking": 20, "shadow": {"color": "#000000@0.7", "offset": [0, 3], "blur": 10}},
+      "shrink": {"max_lines": 1, "min_size": 40},
+      "layout": {"rel": "shelf", "anchor": "left", "origin": [0, 1], "at": [8, -18], "max_width": 620},
+      "enter": {"preset": "wipe_right", "dur": 0.4, "delay": 0.7},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

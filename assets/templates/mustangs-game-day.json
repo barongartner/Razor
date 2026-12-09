@@ -1,0 +1,98 @@
+{
+  "id": "mustangs-game-day",
+  "name": "Mustangs: Game Day",
+  "category": "mustangs",
+  "description": "McKnight Mustangs game day opener: GAME DAY slammed onto a tilted orange band, the crest on top, and the opponent, date and arena stacked underneath. Team colors and type from the post template.",
+  "tags": ["mustangs", "mcknight", "hockey", "game day", "story", "reel", "schedule"],
+  "best_for": ["9:16", "4:5"],
+  "duration": 5,
+  "min_duration": 2.5,
+  "preview_at": 3,
+  "fields": [
+    {"id": "t1", "label": "First Word", "type": "text", "default": "Game"},
+    {"id": "t2", "label": "Second Word", "type": "text", "default": "Day"},
+    {"id": "opponent", "label": "Opponent", "type": "text", "default": "Springbank Rockies Green", "help": "Full club name plus the colour when the club has several teams."},
+    {"id": "when", "label": "Date and Time", "type": "text", "default": "Sunday, November 8  |  4:30 PM"},
+    {"id": "arena", "label": "Arena", "type": "text", "default": "Thorncliffe"},
+    {"id": "logo", "label": "Logo", "type": "image", "default": ""}
+  ],
+  "layers": [
+    {
+      "id": "shade", "type": "generator", "color": "#0A0A0C", "opacity": 58,
+      "enter": {"preset": "fade", "dur": 0.4},
+      "exit": {"preset": "fade", "dur": 0.35}
+    },
+    {
+      "id": "band_deep", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#CA4B1F"},
+      "layout": {"area": "frame", "anchor": "center", "at": [0, -70], "size": ["100%", 470]},
+      "aspect": {"16:9": {"at": [0, -40], "size": ["100%", 330]}, "1:1": {"size": ["100%", 400]}},
+      "rotate": -8, "pivot": [0.5, 0.5],
+      "keys": {"scale_x": [[0, 140]]},
+      "enter": {"preset": "slide_right", "dist": 600, "dur": 0.6},
+      "exit": {"preset": "slide_left", "dist": 400, "dur": 0.35}
+    },
+    {
+      "id": "band", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#E25A28"},
+      "layout": {"area": "frame", "anchor": "center", "at": [0, -70], "size": ["100%", 420]},
+      "aspect": {"16:9": {"at": [0, -40], "size": ["100%", 290]}, "1:1": {"size": ["100%", 356]}},
+      "rotate": -8, "pivot": [0.5, 0.5],
+      "keys": {"scale_x": [[0, 140]]},
+      "enter": {"preset": "slide_right", "dist": 600, "dur": 0.6, "delay": 0.05},
+      "exit": {"preset": "slide_left", "dist": 400, "dur": 0.35}
+    },
+    {
+      "id": "logo", "type": "image", "image": "{logo}", "when": "logo",
+      "layout": {"anchor": "top", "origin": [0.5, 0], "at": [0, -10], "size": [230, 230]},
+      "aspect": {"16:9": {"anchor": "top_left", "origin": [0, 0], "at": [0, 0], "size": [170, 170]}, "1:1": {"size": [170, 170], "at": [0, 0]}, "4:5": {"size": [190, 190], "at": [0, 0]}},
+      "enter": {"preset": "pop", "dur": 0.45, "delay": 0.1},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "word1", "type": "title", "text": "{t1}",
+      "style": {"font": "Anton", "size": 230, "weight": 400, "color": "#F7F5F0", "uppercase": true},
+      "shrink": {"max_lines": 1, "min_size": 120},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 1], "at": [-110, -82], "max_width": "88%"},
+      "aspect": {"16:9": {"font_size": 210, "origin": [1, 0.5], "at": [-14, -40], "max_width": "46%"}, "1:1": {"font_size": 190, "at": [-90, -78]}, "4:5": {"font_size": 210, "at": [-100, -80]}},
+      "rotate": -8, "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.34, "delay": 0.32},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "word2", "type": "title", "text": "{t2}",
+      "style": {"font": "Anton", "size": 230, "weight": 400, "color": "#0A0A0C", "uppercase": true},
+      "shrink": {"max_lines": 1, "min_size": 120},
+      "layout": {"area": "frame", "anchor": "center", "origin": [0.5, 0], "at": [130, -48], "max_width": "88%"},
+      "aspect": {"16:9": {"font_size": 210, "origin": [0, 0.5], "at": [14, -40], "max_width": "46%"}, "1:1": {"font_size": 190, "at": [110, -52]}, "4:5": {"font_size": 210, "at": [120, -50]}},
+      "rotate": -8, "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.34, "delay": 0.46},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "opponent", "type": "title", "text": "vs {opponent}",
+      "style": {"font": "Barlow Condensed ExtraBold", "size": 62, "weight": 800, "color": "#F7F5F0", "uppercase": true, "tracking": 10, "align": "center"},
+      "shrink": {"max_lines": 2, "min_size": 40},
+      "layout": {"anchor": "bottom", "origin": [0.5, 1], "at": [0, -126], "max_width": "100%"},
+      "aspect": {"16:9": {"at": [0, -110]}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.6},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "when", "type": "title", "text": "{when}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 38, "weight": 600, "color": "#ABABAB", "uppercase": true, "tracking": 60, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 26},
+      "layout": {"rel": "opponent", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 26], "max_width": "100%"},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.7},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "arena", "type": "title", "text": "{arena}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 38, "weight": 600, "color": "#E25A28", "uppercase": true, "tracking": 60, "align": "center"},
+      "shrink": {"max_lines": 1, "min_size": 26},
+      "layout": {"rel": "when", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 18], "max_width": "100%"},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.8},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

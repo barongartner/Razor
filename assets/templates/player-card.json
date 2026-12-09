@@ -1,0 +1,104 @@
+{
+  "id": "player-card",
+  "name": "Player Card: Name and Number",
+  "category": "sports",
+  "description": "A jersey number with a two-color twill outline, the player's name, position and a stat line on a slanted dark slab with a team-color edge. For player intros, spotlights and highlight reels.",
+  "tags": ["hockey", "player", "number", "jersey", "spotlight", "stats"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 6,
+  "min_duration": 2.5,
+  "preview_at": 3,
+  "fields": [
+    {"id": "number", "label": "Number", "type": "text", "default": "9"},
+    {"id": "name", "label": "Name", "type": "text", "default": "Baron Gartner"},
+    {"id": "position", "label": "Position", "type": "text", "default": "Forward"},
+    {"id": "stats", "label": "Stat Line", "type": "text", "default": "6 GP   4 G   3 A   7 PTS"},
+    {"id": "accent", "label": "Team Color", "type": "color", "default": "#E25A28"},
+    {"id": "jersey", "label": "Number Color", "type": "color", "default": "#F7F5F0"}
+  ],
+  "layers": [
+    {
+      "id": "edge", "type": "shape",
+      "shape": {"kind": "rect", "fill": "{accent}"},
+      "layout": {"area": "frame", "anchor": "left", "origin": [0, 0.5], "size": ["58%+22", "100%"]},
+      "aspect": {
+        "9:16": {"anchor": "bottom", "origin": [0.5, 1], "size": ["100%", "64%+22"], "pivot": [0.5, 0]},
+        "4:5": {"size": ["74%+22", "100%"]},
+        "1:1": {"size": ["74%+22", "100%"]}
+      },
+      "rotate": 9, "pivot": [1, 0.5],
+      "keys": {"scale": [[0, 165]]},
+      "enter": {"preset": "slide_right", "dist": 420, "dur": 0.65},
+      "exit": {"preset": "slide_left", "dist": 300, "dur": 0.4}
+    },
+    {
+      "id": "slab", "type": "shape",
+      "shape": {"kind": "rect", "fill": "#0D0D10"},
+      "layout": {"area": "frame", "anchor": "left", "origin": [0, 0.5], "size": ["58%", "100%"]},
+      "aspect": {
+        "9:16": {"anchor": "bottom", "origin": [0.5, 1], "size": ["100%", "64%"], "pivot": [0.5, 0]},
+        "4:5": {"size": ["74%", "100%"]},
+        "1:1": {"size": ["74%", "100%"]}
+      },
+      "rotate": 9, "pivot": [1, 0.5],
+      "keys": {"scale": [[0, 165]]},
+      "enter": {"preset": "slide_right", "dist": 420, "dur": 0.65, "delay": 0.04},
+      "exit": {"preset": "slide_left", "dist": 300, "dur": 0.4}
+    },
+    {
+      "id": "number_outer", "type": "title", "text": "{number}",
+      "style": {"font": "Anton", "size": 400, "weight": 400, "color": "{jersey}", "stroke": {"color": "#0A0A0C", "width": 26}},
+      "layout": {"anchor": "left", "origin": [0, 0.5], "at": [36, 0]},
+      "aspect": {
+        "9:16": {"anchor": "bottom_left", "origin": [0, 1], "at": [24, -470], "font_size": 360},
+        "4:5": {"font_size": 300, "anchor": "left", "at": [20, -90]},
+        "1:1": {"font_size": 280, "anchor": "left", "at": [20, -90]}
+      },
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.38, "delay": 0.2},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "number", "type": "title", "text": "{number}",
+      "style": {"font": "Anton", "size": 400, "weight": 400, "color": "{jersey}", "stroke": {"color": "{accent}", "width": 11}},
+      "layout": {"anchor": "left", "origin": [0, 0.5], "at": [36, 0]},
+      "aspect": {
+        "9:16": {"anchor": "bottom_left", "origin": [0, 1], "at": [24, -470], "font_size": 360},
+        "4:5": {"font_size": 300, "anchor": "left", "at": [20, -90]},
+        "1:1": {"font_size": 280, "anchor": "left", "at": [20, -90]}
+      },
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.38, "delay": 0.2},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "name", "type": "title", "text": "{name}",
+      "style": {"font": "Anton", "size": 104, "weight": 400, "color": "#F7F5F0", "uppercase": true, "line_height": 0.92},
+      "shrink": {"max_lines": 2, "min_size": 60},
+      "layout": {"rel": "number", "anchor": "top_right", "origin": [0, 0], "at": [56, 22], "max_width": 560},
+      "aspect": {
+        "9:16": {"rel": "number", "anchor": "bottom_left", "origin": [0, 0], "at": [0, 56], "font_size": 112, "max_width": "100%"},
+        "4:5": {"rel": "number", "anchor": "bottom_left", "origin": [0, 0], "at": [0, 48], "font_size": 96, "max_width": 620},
+        "1:1": {"rel": "number", "anchor": "top_right", "origin": [0, 0], "at": [44, 12], "font_size": 84, "max_width": 380}
+      },
+      "enter": {"preset": "wipe_right", "dur": 0.55, "delay": 0.34},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "position", "type": "title", "text": "{position}",
+      "style": {"font": "Barlow Condensed SemiBold", "size": 36, "weight": 600, "color": "{accent}", "uppercase": true, "tracking": 160},
+      "layout": {"rel": "name", "anchor": "bottom_left", "origin": [0, 0], "at": [3, 26], "max_width": 560},
+      "aspect": {"9:16": {"max_width": "100%"}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.48},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "stats", "type": "title", "text": "{stats}",
+      "style": {"font": "Barlow Condensed Medium", "size": 34, "weight": 500, "color": "#C9C9CC", "uppercase": true, "tracking": 60},
+      "layout": {"rel": "position", "anchor": "bottom_left", "origin": [0, 0], "at": [0, 20], "max_width": 560},
+      "aspect": {"9:16": {"max_width": "100%"}},
+      "enter": {"preset": "rise", "dur": 0.5, "delay": 0.58},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}
