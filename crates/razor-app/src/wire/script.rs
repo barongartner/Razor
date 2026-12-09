@@ -216,7 +216,16 @@ fn source_shown(app: &RazorApp) -> Option<Time> {
 
 /// Run the next steps. True once everything is done and the picture is settled.
 pub fn tick(app: &mut RazorApp, ctx: &egui::Context) -> bool {
-    let Some(mut s) = app.script.take() else { return true };
+    let Some(mut s) = app.script.take() else {
+        // A plain RAZOR_SHOT (no steps): wait for the program monitor's first frame, at most
+        // ~10 s, so a big project isn't shot before it has a picture.
+        app.shot_wait += 1;
+        if !frame_ready(app) && app.shot_wait < 600 {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return false;
+        }
+        return true;
+    };
     let done = run(app, &mut s, ctx);
     app.script = Some(s);
     done

@@ -357,6 +357,7 @@ impl CutPage {
                 pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
                 let (a, b) = match (self.mode, media) {
                     (ViewMode::Timeline, _) if app.cx.sequence().items().next().is_none() => ("Empty sequence", "Pick a clip and press Append, or drag it to the timeline"),
+                    (ViewMode::Timeline, _) | (_, Some(_)) if app.engine.is_some() => ("Loading the frame...", ""),
                     (ViewMode::Timeline, _) | (_, Some(_)) => ("No preview engine connected", ""),
                     (_, None) => ("No clip in the viewer", "Click a clip in the media strip"),
                 };

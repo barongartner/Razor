@@ -104,6 +104,8 @@ pub struct RazorApp {
     pub gaps: crate::gaps::Gaps,
     /// File > Import / Export of captions and timelines, and their result toast.
     pub interchange: crate::shell::interchange::Interchange,
+    /// Frames a plain screenshot run has waited for the program's first frame.
+    pub shot_wait: u32,
     /// GPU hiccups (wire/recover.rs): the UI device's lost flag, surface reconfigure retries,
     /// UI frames drawn (for `RAZOR_FAULT`), faults asked for by the script, device recreations
     /// in a row, and when this app (device) started.
@@ -226,6 +228,7 @@ impl RazorApp {
             dialogs: Default::default(),
             gaps: Default::default(),
             interchange: Default::default(),
+            shot_wait: 0,
             gpu_watch: None,
             reconfig: Default::default(),
             ui_frames: 0,

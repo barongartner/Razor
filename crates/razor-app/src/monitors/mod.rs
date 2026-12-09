@@ -225,6 +225,7 @@ impl MonitorView {
         if let Some((m, stream)) = sound_only {
             self.waveform(ui, &pp, area, id, m, stream, time, duration, marks, vis, &mut out);
         }
+        let connected = engine.is_some();
         let image = engine.filter(|_| !empty_source && sound_only.is_none()).and_then(|e| {
             let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
             e.frame(&req)
@@ -242,6 +243,8 @@ impl MonitorView {
                 pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
                 let msg = match (self.kind, media) {
                     (MonitorKind::Source, None) => "No clip loaded\nDouble-click media in the bin",
+                    // Attached, but the first frame of this spot isn't decoded yet.
+                    _ if connected => "Loading the frame...",
                     _ => "No preview engine connected",
                 };
                 let fps = rate.fps();
