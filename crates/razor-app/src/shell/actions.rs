@@ -244,8 +244,17 @@ impl RazorApp {
             _ if busy => {
                 // A drag is open; edits wait until it lands.
             }
-            Action::Insert => edit::edit_source(&mut self.cx, false),
-            Action::Overwrite => edit::edit_source(&mut self.cx, true),
+            // The edit moves the playhead to the end of the new clip: tell the engine (or the
+            // program monitor keeps the frame from before the edit) and scroll the timeline to it.
+            Action::Insert | Action::Overwrite => {
+                let before = (self.cx.playhead, self.cx.project.revision);
+                edit::edit_source(&mut self.cx, a == Action::Overwrite);
+                if (self.cx.playhead, self.cx.project.revision) != before {
+                    let t = self.cx.playhead;
+                    self.seek(t);
+                    self.timeline.reveal(t);
+                }
+            }
             Action::Lift => edit::lift_extract(&mut self.cx, false),
             Action::Extract => edit::lift_extract(&mut self.cx, true),
             Action::Delete => edit::delete_selection(&mut self.cx, false),
@@ -266,7 +275,12 @@ impl RazorApp {
                 let items = self.cx.selection.items.clone();
                 let first = items.iter().filter_map(|i| self.cx.sequence().item(*i)).find_map(|it| it.speed().cloned());
                 match first {
-                    Some(sp) => self.speed_dialog = Some(SpeedDialog { items, percent: sp.rate * 100.0, reverse: sp.reverse, ripple: true }),
+                    Some(sp) => {
+                        // Slow motion that plays every frame of high frame rate footage.
+                        let media_fps = items.iter().filter_map(|i| self.cx.sequence().item(*i)).filter_map(|it| it.media()).filter_map(|m| self.cx.project.media(m)).find_map(|m| m.info.video.as_ref().map(|v| v.edit_rate().fps()));
+                        let slow = edit::natural_slow(media_fps, self.cx.rate().fps());
+                        self.speed_dialog = Some(SpeedDialog { items, percent: sp.rate * 100.0, reverse: sp.reverse, ripple: true, ramp: Default::default(), slow })
+                    }
                     None => self.status.set("Select a clip that has speed (video, audio or nested)".into()),
                 }
             }

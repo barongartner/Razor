@@ -38,6 +38,9 @@ pub struct SpeedDialog {
     pub percent: f64,
     pub reverse: bool,
     pub ripple: bool,
+    pub ramp: crate::timeline::edit::Ramp,
+    /// Slow motion speed for a ramp, percent.
+    pub slow: f64,
 }
 
 pub struct RazorApp {
@@ -796,6 +799,11 @@ impl RazorApp {
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let (files, pos) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), i.pointer.latest_pos()));
         self.dropped = files.clone();
+        self.drop_files(files, pos, ctx);
+    }
+
+    /// Files dropped on the window at `pos` (None: not over the timeline, so into the bin).
+    pub fn drop_files(&mut self, files: Vec<PathBuf>, pos: Option<egui::Pos2>, ctx: &egui::Context) {
         if files.is_empty() {
             return;
         }
@@ -1083,16 +1091,36 @@ impl RazorApp {
             let mut close = false;
             let mut apply = false;
             egui::Window::new("Speed / Duration").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                use crate::timeline::edit::Ramp;
                 egui::Grid::new("speed").num_columns(2).show(ui, |ui| {
+                    ui.label("Speed ramp");
+                    egui::ComboBox::from_id_salt("speed_ramp").selected_text(d.ramp.label()).width(200.0).show_ui(ui, |ui| {
+                        for r in Ramp::ALL {
+                            ui.selectable_value(&mut d.ramp, r, r.label());
+                        }
+                    });
+                    ui.end_row();
+                    let ramped = d.ramp != Ramp::None;
                     ui.label("Speed");
-                    ui.add(egui::DragValue::new(&mut d.percent).range(1.0..=10000.0).suffix(" %").speed(1.0));
+                    ui.add_enabled(!ramped, egui::DragValue::new(&mut d.percent).range(1.0..=10000.0).suffix(" %").speed(1.0));
                     ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut d.reverse, "Reverse Speed");
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut d.ripple, "Ripple Edit, Shifting Trailing Clips");
-                    ui.end_row();
+                    if ramped {
+                        ui.label("Slow motion");
+                        ui.add(egui::DragValue::new(&mut d.slow).range(1.0..=100.0).suffix(" %").speed(0.5)).on_hover_text("12.5% plays every frame of 240 fps footage in a 30 fps sequence");
+                        ui.end_row();
+                    }
+                    if !ramped {
+                        ui.label("");
+                        ui.checkbox(&mut d.reverse, "Reverse Speed");
+                        ui.end_row();
+                        ui.label("");
+                        ui.checkbox(&mut d.ripple, "Ripple Edit, Shifting Trailing Clips");
+                        ui.end_row();
+                    } else {
+                        ui.label("");
+                        ui.label(egui::RichText::new("The clip keeps its length; the ramp plays less of the source.").color(theme::TEXT_FAINT));
+                        ui.end_row();
+                    }
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1106,7 +1134,12 @@ impl RazorApp {
             });
             if apply {
                 let (items, pct, rev, rip) = (d.items.clone(), d.percent, d.reverse, d.ripple);
-                crate::timeline::edit::set_speed(&mut self.cx, &items, pct, rev, rip);
+                if d.ramp == crate::timeline::edit::Ramp::None {
+                    crate::timeline::edit::set_speed(&mut self.cx, &items, pct, rev, rip);
+                } else {
+                    let (ramp, slow) = (d.ramp, d.slow);
+                    crate::timeline::edit::set_ramp(&mut self.cx, &items, ramp, slow);
+                }
                 close = true;
             }
             if close {
