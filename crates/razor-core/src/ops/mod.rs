@@ -33,6 +33,8 @@
 //! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
 //! - `ingest.rs`: files copied off a phone, camera or card (razor-import) into date bins with
 //!   an "Original" marker holding the device path; says which need proxies and transcripts
+//! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
+//!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
 
 pub(crate) mod common;
 mod captions;
@@ -40,6 +42,7 @@ mod edit3pt;
 mod audio;
 mod effects;
 mod items;
+mod manage;
 mod media;
 mod multicam;
 mod nest;
@@ -58,6 +61,7 @@ pub use captions::*;
 pub use edit3pt::*;
 pub use ingest::*;
 pub use items::*;
+pub use manage::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;
