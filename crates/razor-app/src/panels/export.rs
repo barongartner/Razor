@@ -610,6 +610,19 @@ impl Panel for Export {
                     });
                 }
                 ui.add_space(8.0);
+                // Where it renders, right by the button that queues it (right to left here, so
+                // the choices are listed last first).
+                seg(
+                    ui,
+                    &mut self.location,
+                    &[
+                        (ExportWhere::Local, "This PC (full power)", "Renders here. Uses this PC's CPU and GPU"),
+                        (ExportWhere::Helper, "Render helper", "The OptiPlex in the laundry room renders it; this PC stays free"),
+                    ],
+                );
+                ui.add_space(6.0);
+                ui.label(RichText::new("Render on").color(style::dim(ui)));
+                ui.add_space(12.0);
                 // Problems, worst first; the rest on hover.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some((sev, text)) = problems.first() {
@@ -1210,16 +1223,8 @@ impl Export {
             let fname = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             ui.add(egui::Label::new(RichText::new(format!("Saves as  {fname}")).color(style::dim(ui))).truncate()).on_hover_text(out.to_string_lossy());
         });
-        line(ui, "Render on", |ui| {
-            seg(
-                ui,
-                &mut self.location,
-                &[
-                    (ExportWhere::Helper, "Render helper", "The OptiPlex in the laundry room renders it; this PC stays free"),
-                    (ExportWhere::Local, "This PC (full power)", "Renders here. Uses this PC's CPU and GPU"),
-                ],
-            );
-            ui.add_space(14.0);
+        // Render on (helper or this PC) sits in the footer next to the Queue button.
+        line(ui, "", |ui| {
             check(ui, &mut self.verify, "Verify after export");
         });
     }
