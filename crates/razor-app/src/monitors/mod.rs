@@ -8,6 +8,7 @@ use crate::ctx::AppCtx;
 use crate::shell::widgets::{icon_button, timecode_field};
 use crate::theme;
 use crate::timeline::icons::Icon;
+use crate::timeline::visuals::ClipVisuals;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureId};
 use overlay::Xform;
 use razor_core::*;
@@ -127,11 +128,13 @@ pub struct MonitorView {
     drag: Option<(ItemId, EffectId, HandleDrag)>,
     /// Source monitor: the marks last mirrored from the project into `AppCtx::source`.
     seen_marks: Option<(MediaId, Option<Time>, Option<Time>)>,
+    /// Waveform peaks for a sound-only source, reused every frame.
+    peaks: Vec<(f32, f32)>,
 }
 
 impl MonitorView {
     pub fn new(kind: MonitorKind) -> MonitorView {
-        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None }
+        MonitorView { kind, zoom: 0.0, safe_margins: false, playing: false, drag: None, seen_marks: None, peaks: Vec::new() }
     }
 
     /// Source monitor: keep `AppCtx::source`'s in and out equal to the project's source marks
@@ -161,7 +164,7 @@ impl MonitorView {
         self.seen_marks = cx.source;
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>) -> MonitorOut {
+    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut AppCtx, engine: Option<&mut (dyn MonitorSource + 'static)>, vis: &mut dyn ClipVisuals) -> MonitorOut {
         let mut out = MonitorOut::default();
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
@@ -214,7 +217,13 @@ impl MonitorView {
         let max_size = [(canvas.width() * ppp).round().max(1.0) as u32, (canvas.height() * ppp).round().max(1.0) as u32];
         // An empty source monitor has nothing to ask for (media None means the program).
         let empty_source = self.kind == MonitorKind::Source && media.is_none();
-        let image = engine.filter(|_| !empty_source).and_then(|e| {
+        // A song (or any file without picture) shows its waveform, so it can be marked by ear
+        // and by eye; there's no frame to ask the engine for.
+        let sound_only = media.and_then(|m| cx.project.media(m)).filter(|m| m.info.video.is_none() && !m.info.audio.is_empty()).map(|m| (m.id, m.info.audio[0].stream_index));
+        if let Some((m, stream)) = sound_only {
+            self.waveform(ui, &pp, area, id, m, stream, time, duration, marks, vis, &mut out);
+        }
+        let image = engine.filter(|_| !empty_source && sound_only.is_none()).and_then(|e| {
             let req = FrameRequest { project: &cx.project, seq: cx.seq, time, media, max_size };
             e.frame(&req)
         });
@@ -225,6 +234,7 @@ impl MonitorView {
                     pp.image(img.texture, canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 }
             }
+            None if sound_only.is_some() => {}
             None => {
                 pp.rect_filled(canvas, CornerRadius::ZERO, Color32::BLACK);
                 pp.rect_stroke(canvas, CornerRadius::ZERO, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
@@ -241,7 +251,7 @@ impl MonitorView {
                 pp.text(canvas.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, info, theme::mono(10.5), theme::alpha(theme::TEXT_FAINT, 0.7));
             }
         }
-        if self.safe_margins {
+        if self.safe_margins && sound_only.is_none() {
             let st = Stroke::new(1.0, Color32::from_white_alpha(70));
             for k in [0.9, 0.8] {
                 let r = Rect::from_center_size(canvas.center(), canvas.size() * k);
@@ -319,6 +329,76 @@ impl MonitorView {
                 None => ([s.settings.width, s.settings.height], "Source: (no clip)".into(), Time::ZERO, Time::ZERO, (None, None), None),
             },
         }
+    }
+
+    /// A sound-only source: the whole file's waveform across the picture area, the in to out
+    /// range lit, everything outside it dimmed, in and out brackets and the playhead. Click or
+    /// drag to move the playhead, as on the scrub bar.
+    #[allow(clippy::too_many_arguments)]
+    fn waveform(&mut self, ui: &mut egui::Ui, p: &egui::Painter, area: Rect, id: Id, media: MediaId, stream: u32, time: Time, duration: Time, marks: (Option<Time>, Option<Time>), vis: &mut dyn ClipVisuals, out: &mut MonitorOut) {
+        let r = area.shrink2(vec2(12.0, 16.0));
+        if r.width() < 8.0 || r.height() < 8.0 {
+            return;
+        }
+        let total = duration.max(Time::from_frames(1, Rate::FPS_30));
+        let x = |t: Time| r.left() + (t.secs() / total.secs()).clamp(0.0, 1.0) as f32 * r.width();
+        let resp = ui.interact(r, id.with("wave"), Sense::click_and_drag());
+        let mut time = time;
+        if resp.is_pointer_button_down_on()
+            && let Some(pt) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let t = Time::from_secs(total.secs() * ((pt.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64);
+            if t != time {
+                time = t;
+                out.actions.push(MonitorAction::Seek(t));
+                ui.ctx().request_repaint();
+            }
+        }
+        p.rect_filled(r, CornerRadius::same(2), theme::BG1);
+        let mid = r.center().y;
+        p.hline(r.x_range(), mid, Stroke::new(1.0, theme::LINE));
+        let cols = (r.width().floor() as usize).clamp(1, 4096);
+        if vis.peaks(media, stream, TimeRange::new(Time::ZERO, total), cols, &mut self.peaks) {
+            let amp = r.height() * 0.46;
+            let step = r.width() / cols as f32;
+            let mut mesh = egui::Mesh::default();
+            for (i, (lo, hi)) in self.peaks.iter().take(cols).enumerate() {
+                let x0 = r.left() + i as f32 * step;
+                let top = mid - hi.clamp(-1.0, 1.0) * amp - 0.5;
+                let bot = mid - lo.clamp(-1.0, 1.0) * amp + 0.5;
+                mesh.add_colored_rect(Rect::from_min_max(pos2(x0, top), pos2((x0 + step.max(1.0)).min(r.right()), bot)), theme::WAVEFORM);
+            }
+            p.add(Shape::mesh(mesh));
+        } else {
+            p.text(r.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "Reading the waveform...", theme::body(12.0), theme::TEXT_FAINT);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Outside in to out goes dark; the range gets the ruler's in/out band along the top.
+        if marks.0.is_some() || marks.1.is_some() {
+            let a = x(marks.0.unwrap_or(Time::ZERO));
+            let b = x(marks.1.unwrap_or(total));
+            let shade = Color32::from_black_alpha(150);
+            p.rect_filled(Rect::from_min_max(r.min, pos2(a, r.bottom())), CornerRadius::ZERO, shade);
+            p.rect_filled(Rect::from_min_max(pos2(b, r.top()), r.max), CornerRadius::ZERO, shade);
+            p.rect_filled(Rect::from_min_max(pos2(a, r.top()), pos2(b, r.top() + 4.0)), CornerRadius::ZERO, theme::alpha(theme::ACCENT, 0.3));
+            let bracket = |t: Time, inward: f32| {
+                let px = x(t);
+                let st = Stroke::new(2.0, theme::ACCENT);
+                p.vline(px, r.y_range(), st);
+                p.line_segment([pos2(px, r.top() + 1.0), pos2(px + 6.0 * inward, r.top() + 1.0)], st);
+                p.line_segment([pos2(px, r.bottom() - 1.0), pos2(px + 6.0 * inward, r.bottom() - 1.0)], st);
+            };
+            if let Some(t) = marks.0 {
+                bracket(t, 1.0);
+            }
+            if let Some(t) = marks.1 {
+                bracket(t, -1.0);
+            }
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        let px = (x(time) * ppp).round() / ppp;
+        p.vline(px, r.y_range(), Stroke::new(2.0, theme::ACCENT));
+        p.add(Shape::convex_polygon(vec![pos2(px - 6.0, r.top() - 8.0), pos2(px + 6.0, r.top() - 8.0), pos2(px, r.top())], theme::ACCENT, Stroke::NONE));
     }
 
     #[allow(clippy::too_many_arguments)]
