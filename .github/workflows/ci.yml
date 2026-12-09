@@ -1,0 +1,86 @@
+name: CI
+
+# Build and test the workspace on Linux so Baron's PC doesn't have to.
+# One job, no matrix: the repo is private and Actions minutes are limited.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "assets/**"
+      - "packaging/**"
+      - "helper/**"
+      - "LICENSE*"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  # GPU tests run on Mesa lavapipe: the runner has no GPU, so wgpu's Vulkan
+  # backend finds llvmpipe from mesa-vulkan-drivers.
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    # razor-media uses FFmpeg 7 APIs (stream groups, const swr_convert). Ubuntu 24.04
+    # ships FFmpeg 6.1, so the job runs in Debian 13, whose apt has FFmpeg 7.1 (the
+    # render helper's version).
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: System packages (FFmpeg 7.1 dev libs, clang for bindgen, lavapipe, ALSA)
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git zstd build-essential pkg-config clang libclang-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+            libswresample-dev libavfilter-dev libavdevice-dev ffmpeg \
+            mesa-vulkan-drivers libvulkan1 libasound2-dev
+          pkg-config --modversion libavcodec libavformat libavutil
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      # razor-app is left out: eframe is built without its winit platform
+      # features, so winit refuses to compile on Linux. That crate is Windows-only for now.
+      - name: Build
+        run: cargo build --workspace --exclude razor-app --all-targets --locked
+
+      # Skipped here, and why (they still run on Windows):
+      #  - razor-color tests/gpu.rs and razor-fx tests/visual.rs: they load PNG fixtures
+      #    from F:\Space\Razor\TestMedia, which isn't in the repo.
+      #  - razor-import clone/import tests: Windows-only paths (backslash joins, F: roots).
+      # razor-cli's GPU tests are opt-in; RAZOR_TEST_ADAPTER=cpu lets them use lavapipe.
+      - name: Test
+        env:
+          RAZOR_GPU_TESTS: "1"
+          RAZOR_TEST_ADAPTER: cpu
+        run: |
+          skip=(
+            basic_and_wheels_sheets lut_matches_cpu_and_looks identity_grades_are_identity
+            curves_sheets match_and_auto_do_their_job qualifier_vignette_bw_tint_sheets
+            split_view stats_gpu_matches_cpu pass_timings scopes_render_and_are_fast
+            effects_look_right identity_settings_leave_the_picture_alone transitions_look_right
+            stabilize_applies_the_smoothed_path generators_look_right
+            clone::tests::clones_to_two_drives_and_resumes
+            import::tests::a_corrupted_copy_is_caught import::tests::cancel_then_resume
+            import::tests::names_and_destinations
+            import::tests::imports_verifies_dates_and_skips_next_time
+            import::tests::same_bytes_twice_is_kept_once
+            import::tests::date_range_by_listing_then_by_the_files_own_date
+            import::tests::scans_an_iphone_tree
+          )
+          args=(--exact)
+          for t in "${skip[@]}"; do args+=(--skip "$t"); done
+          cargo test --workspace --exclude razor-app --locked --no-fail-fast -- "${args[@]}"

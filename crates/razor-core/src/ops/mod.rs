@@ -25,6 +25,8 @@
 //!   markers, subclips
 //! - `sequences.rs`: canvas presets, settings, duplicate, remove, active sequence, marks
 //! - `common.rs`: shared helpers (not public)
+//! - `voiceover.rs`: place a voice clip (Speech Generator output or a recording) on a free audio
+//!   track with its words as the transcript, plus optional captions
 //! - `smart.rs`: smart edit plans (remix, beat cuts, silence and filler cuts, multicam
 //!   switching, cleanup, highlights) built by razor-smart, and the ops that apply them. Its
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
@@ -33,13 +35,21 @@
 //! - `audio.rs`: volume keyframes from auto-duck, master volume, track mix, bus effects
 //! - `ingest.rs`: files copied off a phone, camera or card (razor-import) into date bins with
 //!   an "Original" marker holding the device path; says which need proxies and transcripts
+//! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
+//!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
+//! - `ai_audio.rs`: audio roles from tagging (owned by razor-enhance)
+//! - `templates.rs`: motion graphics templates: add an instance, edit its fields, lay instances
+//!   out again for a new canvas
+//! - `hdr.rs`: per-clip HDR mode and the sequence's tone mapping settings (`color_mgmt`)
 
 pub(crate) mod common;
 mod captions;
 mod edit3pt;
 mod audio;
+mod ai_audio;
 mod effects;
 mod items;
+mod manage;
 mod media;
 mod multicam;
 mod nest;
@@ -52,16 +62,22 @@ pub mod smart;
 mod segment;
 mod reframe;
 mod ingest;
+mod templates;
+mod hdr;
 mod timeline;
+mod voiceover;
 
 pub use captions::*;
 pub use edit3pt::*;
 pub use ingest::*;
 pub use items::*;
+pub use manage::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;
 pub use speed::*;
+pub use templates::*;
 pub use textedit::*;
 pub use audio::Bus;
 pub use timeline::*;
+pub use voiceover::*;

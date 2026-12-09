@@ -1,0 +1,60 @@
+{
+  "id": "comment-reply",
+  "name": "Social Caption: Comment Reply",
+  "category": "social",
+  "description": "The reply-to-a-comment sticker from TikTok and Reels: a white card with who asked and what they asked, popping out of its corner. Use it when a video answers a viewer's question.",
+  "tags": ["comment", "reply", "question", "caption", "social", "tiktok", "reels"],
+  "best_for": ["9:16", "4:5"],
+  "duration": 4,
+  "min_duration": 1.5,
+  "preview_at": 2,
+  "fields": [
+    {"id": "user", "label": "Who Asked", "type": "text", "default": "rinkrat_44"},
+    {"id": "comment", "label": "Comment", "type": "text", "multiline": true, "default": "how do you make the captions pop like that"},
+    {"id": "card", "label": "Card", "type": "color", "default": "#FFFFFF"},
+    {"id": "ink", "label": "Text", "type": "color", "default": "#161616"},
+    {"id": "accent", "label": "Avatar", "type": "color", "default": "#F2A93B"}
+  ],
+  "layers": [
+    {
+      "id": "card", "type": "shape",
+      "shape": {"kind": "rect", "radius": 30, "fill": "{card}"},
+      "layout": {"rel": "avatar,reply,comment", "size": ["100%+60", "100%+56"]},
+      "pivot": [0, 1],
+      "enter": {"preset": "pop", "dur": 0.45},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "tail", "type": "shape",
+      "shape": {"kind": "rect", "radius": 3, "fill": "{card}"},
+      "layout": {"rel": "card", "anchor": "bottom_left", "at": [66, -2], "size": [34, 34]},
+      "rotate": 45, "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.45},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "avatar", "type": "shape",
+      "shape": {"kind": "ellipse", "fill": "{accent}"},
+      "layout": {"anchor": "center", "origin": [0, 1], "at": [-330, -40], "size": [52, 52]},
+      "aspect": {"16:9": {"at": [-640, -20]}},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.15},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "reply", "type": "title", "text": "Reply to {user}'s comment",
+      "style": {"font": "SF Pro Text", "size": 28, "weight": 500, "color": "#7A7F88"},
+      "shrink": {"max_lines": 1, "min_size": 22},
+      "layout": {"rel": "avatar", "anchor": "right", "origin": [0, 0.5], "at": [16, 0], "max_width": 600},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.15},
+      "exit": {"preset": "fade", "dur": 0.25}
+    },
+    {
+      "id": "comment", "type": "title", "text": "{comment}",
+      "style": {"font": "SF Pro Text", "size": 46, "weight": 600, "color": "{ink}", "line_height": 1.05},
+      "layout": {"rel": "avatar", "anchor": "bottom_left", "origin": [0, 0], "at": [0, 28], "max_width": 640},
+      "aspect": {"16:9": {"max_width": 760}},
+      "enter": {"preset": "fade", "dur": 0.25, "delay": 0.2},
+      "exit": {"preset": "fade", "dur": 0.25}
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "id": "countdown-faceoff",
+  "name": "Countdown: Faceoff",
+  "category": "sports",
+  "description": "3, 2, 1 inside a faceoff circle with its hash marks; the circle kicks on every number, then the last word drops with the faceoff dot. Use before puck drop, a reveal or a launch.",
+  "tags": ["countdown", "timer", "hockey", "intro", "reveal", "321"],
+  "best_for": ["16:9", "9:16"],
+  "duration": 4.2,
+  "min_duration": 4.2,
+  "preview_at": 1.5,
+  "fields": [
+    {"id": "n3", "label": "First", "type": "text", "default": "3"},
+    {"id": "n2", "label": "Second", "type": "text", "default": "2"},
+    {"id": "n1", "label": "Third", "type": "text", "default": "1"},
+    {"id": "final", "label": "Last Word", "type": "text", "default": "Puck Drop"},
+    {"id": "color", "label": "Circle", "type": "color", "default": "#D21F3C"}
+  ],
+  "layers": [
+    {
+      "id": "dim", "type": "generator", "color": "#05070A", "opacity": 45,
+      "enter": {"preset": "fade", "dur": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "ring", "type": "shape",
+      "shape": {"kind": "ellipse", "stroke": {"color": "{color}", "width": 14}},
+      "layout": {"area": "frame", "anchor": "center", "size": [460, 460]},
+      "pivot": [0.5, 0.5],
+      "keys": {
+        "scale": [[0, 0, "out_back"], [0.42, 100], [1.0, 109, "out_cubic"], [1.28, 100], [2.0, 109, "out_cubic"], [2.28, 100], [3.0, 116, "out_cubic"], [3.35, 100]],
+        "opacity": [[0, 100], ["end-0.3", 100], ["end", 0]]
+      }
+    },
+    {
+      "id": "hash_left_top", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 12}},
+      "layout": {"rel": "ring", "anchor": "left", "origin": [1, 0.5], "at": [6, -58], "size": [64, 0]},
+      "enter": {"preset": "wipe_left", "dur": 0.3, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "hash_left_bottom", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 12}},
+      "layout": {"rel": "ring", "anchor": "left", "origin": [1, 0.5], "at": [6, 58], "size": [64, 0]},
+      "enter": {"preset": "wipe_left", "dur": 0.3, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "hash_right_top", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 12}},
+      "layout": {"rel": "ring", "anchor": "right", "origin": [0, 0.5], "at": [-6, -58], "size": [64, 0]},
+      "enter": {"preset": "wipe_right", "dur": 0.3, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "hash_right_bottom", "type": "shape",
+      "shape": {"kind": "line", "stroke": {"color": "{color}", "width": 12}},
+      "layout": {"rel": "ring", "anchor": "right", "origin": [0, 0.5], "at": [-6, 58], "size": [64, 0]},
+      "enter": {"preset": "wipe_right", "dur": 0.3, "delay": 0.3},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "n3", "type": "title", "text": "{n3}", "in": 0, "out": 1.0,
+      "style": {"font": "Anton", "size": 300, "weight": 400, "color": "#FFFFFF", "align": "center", "shadow": {"color": "#000000@0.5", "offset": [0, 8], "blur": 18}},
+      "layout": {"area": "frame", "anchor": "center", "max_width": 420},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.3},
+      "exit": {"preset": "fade", "dur": 0.12}
+    },
+    {
+      "id": "n2", "type": "title", "text": "{n2}", "in": 1.0, "out": 2.0,
+      "style": {"font": "Anton", "size": 300, "weight": 400, "color": "#FFFFFF", "align": "center", "shadow": {"color": "#000000@0.5", "offset": [0, 8], "blur": 18}},
+      "layout": {"area": "frame", "anchor": "center", "max_width": 420},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.3},
+      "exit": {"preset": "fade", "dur": 0.12}
+    },
+    {
+      "id": "n1", "type": "title", "text": "{n1}", "in": 2.0, "out": 3.0,
+      "style": {"font": "Anton", "size": 300, "weight": 400, "color": "#FFFFFF", "align": "center", "shadow": {"color": "#000000@0.5", "offset": [0, 8], "blur": 18}},
+      "layout": {"area": "frame", "anchor": "center", "max_width": 420},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.3},
+      "exit": {"preset": "fade", "dur": 0.12}
+    },
+    {
+      "id": "final", "type": "title", "text": "{final}", "in": 3.0,
+      "style": {"font": "Anton", "size": 150, "weight": 400, "color": "#FFFFFF", "uppercase": true, "align": "center", "shadow": {"color": "#000000@0.55", "offset": [0, 8], "blur": 18}},
+      "shrink": {"max_lines": 1, "min_size": 80},
+      "layout": {"area": "frame", "anchor": "center", "at": [0, -20], "max_width": "88%"},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "punch", "dur": 0.34},
+      "exit": {"preset": "fade", "dur": 0.3}
+    },
+    {
+      "id": "dot", "type": "shape", "in": 3.05,
+      "shape": {"kind": "ellipse", "fill": "{color}"},
+      "layout": {"rel": "final", "anchor": "bottom", "origin": [0.5, 0], "at": [0, 44], "size": [56, 56]},
+      "pivot": [0.5, 0.5],
+      "enter": {"preset": "pop", "dur": 0.35, "delay": 0.1},
+      "exit": {"preset": "fade", "dur": 0.3}
+    }
+  ]
+}

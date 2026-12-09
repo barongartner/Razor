@@ -1,7 +1,7 @@
-//! Embeds the app icon, the .razor project icon and the version info into Razor.exe.
+//! Embeds the app icon, the .razorproj project icon and the version info into Razor.exe.
 //!
 //! Icon group 1 is the app icon (Explorer, taskbar, Start menu, Alt+Tab).
-//! Icon group 2 is the .razor document icon; the installer points the file
+//! Icon group 2 is the .razorproj document icon; the installer points the file
 //! association at it as `Razor.exe,-2`.
 //!
 //! On the GNU toolchain winresource runs `windres` and `ar` from PATH. The

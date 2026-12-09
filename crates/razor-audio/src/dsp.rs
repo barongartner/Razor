@@ -21,6 +21,17 @@ pub fn db_to_gain_f32(db: f32) -> f32 {
     if db <= -150.0 { 0.0 } else { (db * (std::f32::consts::LN_10 / 20.0)).exp() }
 }
 
+/// Anything quieter than this (-400 dB) is flushed to zero in feedback state.
+pub const FLUSH: f32 = 1e-20;
+
+/// Zero for values too small to hear, so decaying feedback state (reverb tanks, filter
+/// memories, envelopes) reaches exact zero instead of crawling through the subnormal range,
+/// where x86 floating point runs up to 100x slower.
+#[inline]
+pub fn flush(x: f32) -> f32 {
+    if x.abs() < FLUSH { 0.0 } else { x }
+}
+
 /// One-pole smoothing coefficient for a time constant in milliseconds.
 #[inline]
 pub fn time_coef(ms: f64, rate: f64) -> f64 {
@@ -178,6 +189,14 @@ impl Planar {
     }
     pub fn store_interleaved(&self, dst: &mut [f32]) {
         let ch = self.channels;
+        if ch == 2 {
+            let (l, r) = (self.ch(0), self.ch(1));
+            for ((d, a), b) in dst[..2 * self.frames].chunks_exact_mut(2).zip(l).zip(r) {
+                d[0] = *a;
+                d[1] = *b;
+            }
+            return;
+        }
         for c in 0..ch {
             for (i, s) in self.ch(c).iter().enumerate() {
                 dst[i * ch + c] = *s;
@@ -291,11 +310,37 @@ impl BiquadState {
         self.z1 = 0.0;
         self.z2 = 0.0;
     }
-    pub fn process(&mut self, c: &Coefs, buf: &mut [f32]) {
-        for s in buf {
-            *s = self.tick(c, *s as f64) as f32;
+    /// Zero a state that has decayed below hearing (call once per block after `tick`ing).
+    #[inline]
+    pub fn flush(&mut self) {
+        if self.z1.abs() < FLUSH as f64 {
+            self.z1 = 0.0;
+        }
+        if self.z2.abs() < FLUSH as f64 {
+            self.z2 = 0.0;
         }
     }
+    pub fn process(&mut self, c: &Coefs, buf: &mut [f32]) {
+        for s in buf.iter_mut() {
+            let y = self.tick(c, *s as f64);
+            // Tiny f64 values would land in f32's subnormal range.
+            *s = if y.abs() < FLUSH as f64 { 0.0 } else { y as f32 };
+        }
+        self.flush();
+    }
+}
+
+/// Run the same biquad over two channels at once (two independent recursions interleave,
+/// which keeps the FPU busy where one chain would wait on its own result).
+pub fn process_pair(c: &Coefs, sa: &mut BiquadState, sb: &mut BiquadState, a: &mut [f32], b: &mut [f32]) {
+    for (x, y) in a.iter_mut().zip(b.iter_mut()) {
+        let ya = sa.tick(c, *x as f64);
+        let yb = sb.tick(c, *y as f64);
+        *x = if ya.abs() < FLUSH as f64 { 0.0 } else { ya as f32 };
+        *y = if yb.abs() < FLUSH as f64 { 0.0 } else { yb as f32 };
+    }
+    sa.flush();
+    sb.flush();
 }
 
 /// Butterworth Q values for cascades of 2nd order sections giving 12/24/48 dB per octave.
@@ -307,11 +352,12 @@ pub fn butterworth_qs(order: usize) -> &'static [f64] {
     }
 }
 
-/// Clamp NaN and infinities out of a buffer (a broken decoder must never blow up the mix).
+/// Clamp NaN and infinities out of a buffer (a broken decoder must never blow up the mix),
+/// and flush subnormals so they never reach the effects.
 #[inline]
 pub fn sanitize(buf: &mut [f32]) {
     for s in buf {
-        if !s.is_finite() {
+        if !s.is_finite() || s.abs() < FLUSH {
             *s = 0.0;
         }
     }

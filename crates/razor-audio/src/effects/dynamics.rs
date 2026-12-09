@@ -2,7 +2,7 @@
 //! master safety limiter.
 
 use super::{Ctx, Processor};
-use crate::dsp::{BiquadState, Coefs, FilterKind, MAX_CHANNELS, Planar, db_to_gain, gain_to_db, pf, time_coef};
+use crate::dsp::{BiquadState, Coefs, FilterKind, MAX_CHANNELS, Planar, db_to_gain, flush, gain_to_db, pf, time_coef};
 use razor_core::EffectInstance;
 
 /// Static gain computer with a soft knee (Giannoulis, Massberg and Reiss). Returns the gain
@@ -27,11 +27,13 @@ pub struct Compressor {
     /// Smoothed gain change in dB (<= 0).
     gr: f64,
     dry: Planar,
+    /// Per-frame detector level, then gain, for the block being processed.
+    gains: Vec<f32>,
 }
 
 impl Compressor {
     pub fn new(rate: f64, channels: usize) -> Compressor {
-        Compressor { rate, gr: 0.0, dry: Planar::new(channels.max(1), crate::mixer::MAX_BLOCK) }
+        Compressor { rate, gr: 0.0, dry: Planar::new(channels.max(1), crate::mixer::MAX_BLOCK), gains: vec![0.0; crate::mixer::MAX_BLOCK] }
     }
 }
 
@@ -57,22 +59,37 @@ impl Processor for Compressor {
         let knee_lo = db_to_gain(thr - knee.max(0.0) / 2.0) as f32;
         let makeup_lin = db_to_gain(makeup) as f32;
         const DB_TO_LN: f32 = std::f32::consts::LN_10 / 20.0;
-        for i in 0..n {
-            let mut peak = 0.0f32;
-            for c in 0..ch {
-                peak = peak.max(buf.ch(c)[i].abs());
+        if self.gains.len() < n {
+            // Only when a caller exceeds the block size it promised; never on the normal path.
+            self.gains.resize(n, 0.0);
+        }
+        let gains = &mut self.gains[..n];
+        // Linked detector: the loudest channel per frame (channel by channel, vectorized).
+        gains.fill(0.0);
+        for c in 0..ch {
+            for (p, x) in gains.iter_mut().zip(buf.ch(c)) {
+                let a = x.abs();
+                *p = if a > *p { a } else { *p };
             }
-            let target = if peak <= knee_lo { 0.0 } else { compressor_curve(gain_to_db(peak as f64), thr, ratio, knee) };
+        }
+        // Gain computer and smoothing (serial), turning each level into a gain.
+        let mut unity = true;
+        for v in gains.iter_mut() {
+            let peak = *v;
+            let target = if peak <= knee_lo { 0.0 } else { compressor_curve(20.0 * peak.log10() as f64, thr, ratio, knee) };
             gr = if target < gr { aa * gr + (1.0 - aa) * target } else { ar * gr + (1.0 - ar) * target };
-            let g = if gr > -1e-5 {
+            *v = if gr > -1e-5 {
                 gr = if target == 0.0 { 0.0 } else { gr };
                 makeup_lin
             } else {
                 ((gr + makeup) as f32 * DB_TO_LN).exp()
             };
-            if g != 1.0 {
-                for c in 0..ch {
-                    buf.ch_mut(c)[i] *= g;
+            unity &= *v == 1.0;
+        }
+        if !unity {
+            for c in 0..ch {
+                for (x, g) in buf.ch_mut(c).iter_mut().zip(gains.iter()) {
+                    *x *= *g;
                 }
             }
         }
@@ -91,43 +108,77 @@ impl Processor for Compressor {
     }
 }
 
-/// 4x oversampled peak estimate between samples (8-tap Hann-windowed sinc per phase).
+/// Taps per phase of the inter-sample peak interpolator (Kaiser-windowed sinc).
+const TP_TAPS: usize = 16;
+/// Interpolated points between two samples (8x oversampling).
+const TP_PHASES: usize = 7;
+/// How many frames late the estimate is: it covers the interval between the samples
+/// `TP_DELAY` and `TP_DELAY - 1` frames ago.
+const TP_DELAY: usize = TP_TAPS / 2;
+
+/// 8x oversampled peak estimate between samples.
 #[derive(Clone)]
 struct TruePeak {
-    hist: [[f32; 8]; MAX_CHANNELS],
+    hist: [[f32; TP_TAPS]; MAX_CHANNELS],
     pos: usize,
-    taps: [[f32; 8]; 3],
+    taps: [[f32; TP_TAPS]; TP_PHASES],
+    /// Largest sum of |taps| over the phases: no interpolated point can exceed the loudest
+    /// sample in the window times this.
+    gain_bound: f32,
 }
 
 impl TruePeak {
     fn new() -> TruePeak {
-        let mut taps = [[0.0f32; 8]; 3];
-        for (p, frac) in [0.25f64, 0.5, 0.75].iter().enumerate() {
-            for k in 0..8 {
-                // Interpolating between x[m] and x[m+1] from x[m-3..=m+4].
-                let u = frac - (k as f64 - 3.0);
+        let mut taps = [[0.0f32; TP_TAPS]; TP_PHASES];
+        let half = (TP_TAPS / 2) as f64;
+        let beta = 6.0;
+        let bessel_i0 = |x: f64| {
+            let (mut sum, mut term) = (1.0f64, 1.0f64);
+            for k in 1..30 {
+                term *= (x / (2.0 * k as f64)).powi(2);
+                sum += term;
+            }
+            sum
+        };
+        for (p, row) in taps.iter_mut().enumerate() {
+            let frac = (p + 1) as f64 / (TP_PHASES + 1) as f64;
+            for (k, tap) in row.iter_mut().enumerate() {
+                // Interpolating between x[m] and x[m+1] from x[m-7..=m+8].
+                let u = frac - (k as f64 - (half - 1.0));
                 let sinc = if u.abs() < 1e-12 { 1.0 } else { (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u) };
-                let w = if u.abs() <= 4.0 { 0.5 * (1.0 + (std::f64::consts::PI * u / 4.0).cos()) } else { 0.0 };
-                taps[p][k] = (sinc * w) as f32;
+                let r = u / half;
+                let w = if r.abs() < 1.0 { bessel_i0(beta * (1.0 - r * r).sqrt()) / bessel_i0(beta) } else { 0.0 };
+                *tap = (sinc * w) as f32;
             }
         }
-        TruePeak { hist: [[0.0; 8]; MAX_CHANNELS], pos: 0, taps }
+        let gain_bound = taps.iter().map(|r| r.iter().map(|t| t.abs()).sum::<f32>()).fold(0.0, f32::max) * 1.001;
+        TruePeak { hist: [[0.0; TP_TAPS]; MAX_CHANNELS], pos: 0, taps, gain_bound }
     }
     fn reset(&mut self) {
-        self.hist = [[0.0; 8]; MAX_CHANNELS];
+        self.hist = [[0.0; TP_TAPS]; MAX_CHANNELS];
     }
     /// Push one sample on channel `c` (call `advance` after all channels); returns the largest
-    /// interpolated magnitude between the samples 4 and 3 frames ago.
+    /// interpolated magnitude between the samples `TP_DELAY` and `TP_DELAY - 1` frames ago,
+    /// or something no larger than `below` when that can't reach `below`.
     #[inline]
-    fn push(&mut self, c: usize, x: f32) -> f32 {
+    fn push(&mut self, c: usize, x: f32, below: f32) -> f32 {
         let h = &mut self.hist[c];
         h[self.pos] = x;
+        // Oldest sample first: window[0] is TP_TAPS - 1 frames ago.
+        let mut window = [0.0f32; TP_TAPS];
+        let mut loudest = 0.0f32;
+        for (k, w) in window.iter_mut().enumerate() {
+            *w = h[(self.pos + 1 + k) % TP_TAPS];
+            loudest = loudest.max(w.abs());
+        }
+        if loudest * self.gain_bound <= below {
+            return 0.0;
+        }
         let mut m = 0.0f32;
         for taps in &self.taps {
             let mut acc = 0.0f32;
-            for (k, tap) in taps.iter().enumerate() {
-                // Oldest sample first: k = 0 is 7 frames ago.
-                acc += h[(self.pos + 1 + k) & 7] * tap;
+            for (w, tap) in window.iter().zip(taps) {
+                acc += w * tap;
             }
             m = m.max(acc.abs());
         }
@@ -135,7 +186,7 @@ impl TruePeak {
     }
     #[inline]
     fn advance(&mut self) {
-        self.pos = (self.pos + 1) & 7;
+        self.pos = (self.pos + 1) % TP_TAPS;
     }
 }
 
@@ -195,8 +246,8 @@ impl Processor for Limiter {
         let tp = e.params.get("true_peak").map(|p| p.value.as_bool()).unwrap_or(true);
         let mut l = (la * 0.001 * self.rate).round() as usize;
         if tp {
-            // The true-peak estimate is 4 samples late; the lookahead has to cover it.
-            l = l.max(4);
+            // The true-peak estimate is a few samples late; the lookahead has to cover it.
+            l = l.max(TP_DELAY);
         }
         l = l.min(self.cap - 4);
         if l != self.lookahead || tp != self.true_peak {
@@ -236,7 +287,7 @@ impl Processor for Limiter {
                 let x = buf.ch(c)[i] * input;
                 peak = peak.max(x.abs());
                 if self.true_peak {
-                    peak = peak.max(self.tp.push(c, x));
+                    peak = peak.max(self.tp.push(c, x, ceil));
                 }
                 self.delay[c * cap + self.wpos] = x;
             }
@@ -316,7 +367,7 @@ impl Processor for Gate {
             for c in 0..ch {
                 peak = peak.max(buf.ch(c)[i].abs());
             }
-            self.env = if peak > self.env { peak } else { self.env * env_rel };
+            self.env = if peak > self.env { peak } else { flush(self.env * env_rel) };
             if self.env >= open_at {
                 self.open = true;
                 self.hold_left = hold;
@@ -398,7 +449,7 @@ impl Processor for DeEsser {
                     peak = peak.max(h.abs());
                 }
                 let a = if peak > self.env { att } else { rel };
-                self.env = peak + (self.env - peak) * a;
+                self.env = flush(peak + (self.env - peak) * a);
             }
             let lvl = gain_to_db(self.env as f64);
             let red = if lvl > thr { ((lvl - thr) * 0.75).min(max_red) } else { 0.0 };
@@ -412,10 +463,13 @@ impl Processor for DeEsser {
                 let st = &mut self.shelf[c];
                 let co = &self.shelf_coefs;
                 for s in &mut buf.ch_mut(c)[i..j] {
-                    *s = st.tick(co, *s as f64) as f32;
+                    *s = flush(st.tick(co, *s as f64) as f32);
                 }
             }
             i = j;
+        }
+        for h in self.side.iter_mut().chain(self.shelf.iter_mut()) {
+            h.flush();
         }
     }
     fn reset(&mut self) {
@@ -594,5 +648,37 @@ mod tests {
         s.process(&mut buf);
         assert!(buf.peak() <= db_to_gain(-0.3) as f32 + 1e-6);
         assert!(s.max_reduction_db < -9.0);
+    }
+
+    #[test]
+    fn limiter_true_peak_holds_up_to_20_khz() {
+        // Inter-sample peaks are worst near Nyquist; the output's true peak (ebur128, the
+        // meter export targets are checked with) stays within 0.1 dB of the ceiling across
+        // the band and at any phase.
+        let d = registry::get("razor.audio.limiter").unwrap();
+        let mut e = d.instantiate(EffectId(1));
+        e.params.get_mut("ceiling").unwrap().value = Value::Float(-1.0);
+        for freq in [997.0, 6000.0, 11025.0, 14000.0, 16000.0, 18000.0, 19000.0, 20000.0] {
+            for phase in [0.0, 0.3, 0.785, 1.2] {
+                let mut p = Limiter::new(48000.0, 1);
+                p.configure(&e);
+                let mut buf = Planar::new(1, 512);
+                let mut all = Vec::new();
+                for b in 0..100 {
+                    buf.set_len(1, 512);
+                    for (i, s) in buf.ch_mut(0).iter_mut().enumerate() {
+                        let t = (b * 512 + i) as f64 / 48000.0;
+                        // Fade in over 50 ms so the meter's own upsampler doesn't ring on a step.
+                        *s = (2.0 * (t / 0.05).min(1.0) * (2.0 * std::f64::consts::PI * freq * t + phase).sin()) as f32;
+                    }
+                    p.process(&e, &Ctx { rate: 48000.0, t: Time::ZERO }, &mut buf);
+                    all.extend_from_slice(buf.ch(0));
+                }
+                let mut m = ebur128::EbuR128::new(1, 48000, ebur128::Mode::TRUE_PEAK).unwrap();
+                m.add_frames_f32(&all).unwrap();
+                let tp = gain_to_db(m.true_peak(0).unwrap());
+                assert!(tp < -1.0 + 0.1, "{freq} Hz, phase {phase}: true peak {tp:.2} dBTP over a -1 dB ceiling");
+            }
+        }
     }
 }

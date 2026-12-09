@@ -8,7 +8,7 @@
 //! and sequences default to 48 kHz, so that's the path that matters.
 
 use super::{Ctx, Processor};
-use crate::dsp::{MAX_CHANNELS, Planar, pf};
+use crate::dsp::{MAX_CHANNELS, Planar, flush, pf};
 use nnnoiseless::DenoiseState;
 use razor_core::EffectInstance;
 
@@ -16,6 +16,13 @@ const FRAME: usize = DenoiseState::FRAME_SIZE;
 
 pub struct Denoise {
     states: Vec<Box<DenoiseState<'static>>>,
+    /// Fresh model states built ahead of time by `maintain`, so `reset` can swap one in
+    /// without allocating (building one copies the model and plans FFTs)...
+    spares: Vec<Option<Box<DenoiseState<'static>>>>,
+    /// ...and the states a reset retired, freed by the next `maintain`.
+    retired: Vec<Option<Box<DenoiseState<'static>>>>,
+    /// The model has seen audio since it was last fresh.
+    dirty: bool,
     /// Per channel: the frame being filled, the previous input frame, and the frame now being
     /// played out (dry and denoised, both two frames behind the input).
     input: Vec<[f32; FRAME]>,
@@ -30,6 +37,9 @@ impl Denoise {
         let ch = channels.clamp(1, MAX_CHANNELS);
         Denoise {
             states: (0..ch).map(|_| DenoiseState::new()).collect(),
+            spares: (0..ch).map(|_| Some(DenoiseState::new())).collect(),
+            retired: (0..ch).map(|_| None).collect(),
+            dirty: false,
             input: vec![[0.0; FRAME]; ch],
             prev: vec![[0.0; FRAME]; ch],
             dry: vec![[0.0; FRAME]; ch],
@@ -44,13 +54,32 @@ impl Processor for Denoise {
         2 * FRAME
     }
     fn reset(&mut self) {
-        for s in self.states.iter_mut() {
-            *s = DenoiseState::new();
+        if self.dirty {
+            // Swap in the fresh states. With none ready (several seeks before the mixer thread
+            // got a moment to `maintain`), keep the model's memory: its buffers are cleared
+            // below and it settles within a few frames, which beats allocating here.
+            if self.spares.iter().all(|s| s.is_some()) && self.retired.iter().all(|r| r.is_none()) {
+                for c in 0..self.states.len() {
+                    let fresh = self.spares[c].take().unwrap();
+                    self.retired[c] = Some(std::mem::replace(&mut self.states[c], fresh));
+                }
+                self.dirty = false;
+            }
         }
         for f in self.input.iter_mut().chain(self.prev.iter_mut()).chain(self.dry.iter_mut()).chain(self.wet.iter_mut()) {
             f.fill(0.0);
         }
         self.pos = 0;
+    }
+    fn maintain(&mut self) {
+        for r in self.retired.iter_mut() {
+            *r = None;
+        }
+        for s in self.spares.iter_mut() {
+            if s.is_none() {
+                *s = Some(DenoiseState::new());
+            }
+        }
     }
     fn process(&mut self, e: &EffectInstance, ctx: &Ctx, buf: &mut Planar) {
         let amount = (pf(e, "amount", ctx.t, 100.0) / 100.0).clamp(0.0, 1.0) as f32;
@@ -59,13 +88,14 @@ impl Processor for Denoise {
             for c in 0..ch {
                 let x = buf.ch(c)[i];
                 let d = self.dry[c][self.pos];
-                let w = self.wet[c][self.pos] * (1.0 / 32768.0);
+                let w = flush(self.wet[c][self.pos] * (1.0 / 32768.0));
                 self.input[c][self.pos] = x * 32768.0;
                 buf.ch_mut(c)[i] = d + (w - d) * amount;
             }
             self.pos += 1;
             if self.pos == FRAME {
                 self.pos = 0;
+                self.dirty = true;
                 for c in 0..ch {
                     self.states[c].process_frame(&mut self.wet[c], &self.input[c]);
                     for ((d, p), s) in self.dry[c].iter_mut().zip(self.prev[c].iter_mut()).zip(self.input[c].iter()) {

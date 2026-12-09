@@ -31,11 +31,11 @@ Files:
 | `assets/brand/logo-lockup.svg` / `.png` / `@2x.png` | Icon plus wordmark, for dark backgrounds |
 | `assets/brand/logo-lockup-light.svg` / `.png` / `@2x.png` | The same with dark letters, for light backgrounds (a README in light mode) |
 | `assets/brand/directions/*.svg`, `directions.png` | The three directions the mark was picked from, next to the final |
-| `assets/brand/doc-icon.svg`, `-32`, `-24`, `-16` | The .razor project file icon, same four masters |
+| `assets/brand/doc-icon.svg`, `-32`, `-24`, `-16` | The .razorproj project file icon, same four masters |
 | `assets/brand/about.svg` / `.png` / `@2x.png` | About dialog art, 640x360. The app draws version and credits in the empty block at x 48 to 280, y 240 to 330 |
 | `assets/brand/ui-reference.svg` / `.png` | Every token below drawn as an editor window, for checking colors together |
 | `assets/app/razor.ico` | App icon: 16, 20, 24, 32, 40, 48, 64, 256 |
-| `assets/app/razor-project.ico` | .razor document icon, same sizes |
+| `assets/app/razor-project.ico` | .razorproj document icon, same sizes |
 | `assets/app/razor-<n>.png` | App icon PNGs, 16 to 512 (window icon: `razor-256.png`) |
 
 There's no splash screen on purpose: Razor has to open in under a second, and a splash that flashes for 300 ms is worse than none.
@@ -383,6 +383,6 @@ pub const METER_OFF: Color32 = Color32::from_rgb(0x1F, 0x21, 0x25);
 - `crates/razor-app/build.rs` embeds `assets/app/razor.ico` as icon group 1 and `assets/app/razor-project.ico` as group 2, plus version info (ProductName and FileDescription "Razor", so Task Manager says Razor and not razor-app). Uses the `winresource` build-dependency; on the GNU toolchain it runs WinLibs' `windres`, which `env.sh` puts on PATH.
 - The window icon (title bar, Alt+Tab while running) is separate from the exe icon: the shell sets it with `egui::ViewportBuilder::with_icon`, decoding `assets/app/razor-256.png` (embedding a PNG with `include_bytes!` is fine; it's our own art).
 - `packaging/build-release.sh` builds release `Razor.exe` and makes the portable folder `F:\Space\Razor\Release\Razor`: the exe, only the DLLs it imports (walked from the import tables), and the install scripts.
-- `packaging/install.ps1` installs per user with no admin to `F:\Space\Razor\App`: Start menu shortcut, `.razor` association with the project icon (`Razor.exe,-2`), App Paths (Win+R `razor`), and an Apps & features entry. It records everything it made in `install.json`; `packaging/uninstall.ps1` removes exactly that.
-- `.razor` is also Blazor's component file extension, and PowerToys already has a preview handler registered under it on Baron's PC. The installer only sets the default app and its own values, and the uninstaller only removes those, so the preview handler survives both. If the extension ever changes, change `razor_core::PROJECT_EXT` and `$Ext` in `install.ps1` together.
+- `packaging/install.ps1` installs per user with no admin to `F:\Space\Razor\App`: Start menu shortcut, `.razorproj` association with the project icon (`Razor.exe,-2`), App Paths (Win+R `razor`), and an Apps & features entry. It records everything it made in `install.json`; `packaging/uninstall.ps1` removes exactly that.
+- Project files use `.razorproj`. `.razor` is Blazor's component extension (and PowerToys has a preview handler for it on Baron's PC), and `.rzr` was the old Speed Razor editor's project file, so both were avoided. The installer only sets its own values and the uninstaller only removes those. If the extension ever changes, change `razor_core::PROJECT_EXT` and `$Ext` in `install.ps1` together.
 - The DLL walk only sees DLLs in the import tables. Anything loaded at runtime with `LoadLibrary` (for example `dxcompiler.dll` if wgpu is ever switched to the DXC shader compiler) has to be added to `build-release.sh` by hand.

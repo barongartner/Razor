@@ -1244,6 +1244,7 @@ impl Timeline {
                 analysis: Default::default(),
                 offline: !exists,
                 markers: Vec::new(),
+                audio_role: None,
             });
             ids.push(id);
             rep.media_added.push(id);
@@ -1295,7 +1296,7 @@ fn build_sequence(part: &Timeline, root: &Timeline, project: &mut Project, ctx: 
     }
 
     // Sequence and tracks.
-    let settings = SequenceSettings { width: tl.width, height: tl.height, rate: tl.rate, sample_rate: tl.sample_rate, channels: tl.channels, background: Rgba::BLACK };
+    let settings = SequenceSettings { width: tl.width, height: tl.height, rate: tl.rate, sample_rate: tl.sample_rate, channels: tl.channels, background: Rgba::BLACK, color: Default::default() };
     let name = unique_sequence_name(project, &tl.name);
     let seq = project.add_sequence(name, settings);
     let (nv, na) = (tl.video.len().max(1), tl.audio.len().max(1));
