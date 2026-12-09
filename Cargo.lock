@@ -3071,6 +3071,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "razor-prproj"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "quick-xml 0.42.0",
+ "razor-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "razor-render"
 version = "0.1.0"
 dependencies = [
