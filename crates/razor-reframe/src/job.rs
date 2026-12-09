@@ -339,6 +339,8 @@ fn run_detect(cfg: &HelperConfig, req: &DetectRequest, cache_dir: &Path, s: &Sha
     let have = cfg.output(&format!("mkdir -p {d}/media {d}/cache {d}/models && cat {d}/.scripts 2>/dev/null || true"), None)?;
     if have.trim() != want {
         for (file, body) in [("detect.py", DETECT_PY), ("run.sh", RUN_SH), ("setup.sh", SETUP_SH)] {
+            // A Windows checkout may have turned LF into CRLF, which bash on the helper chokes on.
+            let body = body.replace("\r\n", "\n");
             cfg.output(&format!("cat > {d}/{file}.part && mv {d}/{file}.part {d}/{file}"), Some(body.as_bytes()))?;
         }
         cfg.output(&format!("echo {want} > {d}/.scripts"), None)?;

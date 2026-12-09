@@ -77,7 +77,15 @@ fn main() {
         rects.push(serde_json::json!([src, c[0], c[1], c[2], c[3]]));
     }
     let rep = &r.reframed[0];
+    let keys: Vec<serde_json::Value> = tr
+        .param("position")
+        .unwrap()
+        .keys
+        .iter()
+        .map(|k| serde_json::json!([k.t.secs(), k.v.as_vec2(), format!("{:?}", k.interp)]))
+        .collect();
     let out = serde_json::json!({
+        "keys": keys,
         "start": it.source_in().unwrap().secs(),
         "fps": rate.fps(),
         "canvas": [s.settings.width, s.settings.height],

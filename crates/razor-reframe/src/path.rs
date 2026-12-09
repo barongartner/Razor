@@ -226,8 +226,9 @@ pub fn tripod(t: &[f64], want: &[f64], half: &[f64], valid: &[(f64, f64)], speed
         return Vec::new();
     }
     let at = |i: usize| want[i].clamp(valid[i].0, valid[i].1.max(valid[i].0));
-    let (t0, t1) = (t[0], t[n - 1]);
-    // Moves: (start, end, from, to), in time order and never overlapping.
+    let t0 = t[0];
+    // Moves: (start, end, from, to), in time order and never overlapping. Starts and ends land
+    // on samples (the clip's frames), so a move is exactly one eased keyframe pair.
     let mut moves: Vec<(f64, f64, f64, f64)> = Vec::new();
     let mut hold = at(0);
     let mut busy_until = t0;
@@ -242,11 +243,17 @@ pub fn tripod(t: &[f64], want: &[f64], half: &[f64], valid: &[(f64, f64)], speed
         let to = at(j.max(i));
         // EaseInOut peaks at about 1.72x its average speed.
         let d = ease.max(1.72 * (to - hold).abs() / speed.max(1e-9));
-        let s = (t[i] - d / 2.0).max(busy_until).max(t0);
-        let e = (s + d).min(t1).max(s + 1e-6);
-        moves.push((s, e, hold, to));
+        let want_s = (t[i] - d / 2.0).max(busy_until).max(t0);
+        let si = t.partition_point(|&x| x < want_s - 1e-9).min(n - 1);
+        let ei = t.partition_point(|&x| x < t[si] + d - 1e-9).min(n - 1);
+        if ei <= si {
+            // No room left in the shot: cut straight to the new spot.
+            moves.push((t[si], t[si], hold, to));
+        } else {
+            moves.push((t[si], t[ei], hold, to));
+        }
         hold = to;
-        busy_until = e;
+        busy_until = t[ei.max(si)];
     }
     let mut out = Vec::with_capacity(n);
     let mut m = 0;
@@ -317,15 +324,37 @@ pub fn shot_bounds(a: &SubjectAnalysis, opts: &ReframeOptions, range: (f64, f64)
 /// sampled at `hz` per second.
 pub fn solve(a: &SubjectAnalysis, opts: &ReframeOptions, crop: [f64; 2], range: (f64, f64), hz: f64) -> CameraPath {
     let hz = hz.clamp(1.0, 120.0);
+    let n = (((range.1 - range.0) * hz).ceil() as usize + 1).max(2);
+    let dt = (range.1 - range.0) / (n - 1) as f64;
+    let times: Vec<f64> = (0..n).map(|i| range.0 + i as f64 * dt).collect();
+    solve_at(a, opts, crop, &times)
+}
+
+/// Solve the camera at exactly these source times (seconds, any order): a clip's frames, so
+/// every hold and move starts and ends on a frame and the keyframes can match it exactly.
+pub fn solve_at(a: &SubjectAnalysis, opts: &ReframeOptions, crop: [f64; 2], times: &[f64]) -> CameraPath {
+    let mut times: Vec<f64> = times.iter().copied().filter(|t| t.is_finite()).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+    if times.is_empty() {
+        return CameraPath { crop, shots: Vec::new() };
+    }
+    let range = (times[0], times[times.len() - 1] + 1e-6);
     let bounds = shot_bounds(a, opts, range);
     let cut_times: Vec<Time> = bounds[1..bounds.len() - 1].iter().map(|&s| Time::from_secs(s)).collect();
     let tracks = build_tracks(a, &cut_times);
     let mut shots = Vec::new();
     for w in bounds.windows(2) {
         let (s0, s1) = (w[0], w[1]);
-        if s1 - s0 <= 1e-6 {
+        let ta = times.partition_point(|&x| x < s0);
+        let tb = times.partition_point(|&x| x < s1);
+        if tb <= ta {
             continue;
         }
+        let t: Vec<f64> = times[ta..tb].to_vec();
+        let n = t.len();
+        // Samples per second, for the smoothing widths.
+        let hz = if n > 1 { ((n - 1) as f64 / (t[n - 1] - t[0]).max(1e-9)).clamp(1.0, 240.0) } else { 30.0 };
         // Sampled frames in this shot; a shot too short to hold one borrows the nearest frame.
         let fa = a.frames.partition_point(|f| f.t.secs() < s0);
         let fb = a.frames.partition_point(|f| f.t.secs() < s1);
@@ -339,9 +368,6 @@ pub fn solve(a: &SubjectAnalysis, opts: &ReframeOptions, crop: [f64; 2], range: 
             j..j + 1
         };
         let ShotTargets { targets, pick, coverage } = shot_targets(a, &tracks, frames, opts.subject, (crop[0], crop[1]));
-        let n = (((s1 - s0) * hz).ceil() as usize + 1).max(2);
-        let dt = (s1 - s0) / (n - 1) as f64;
-        let t: Vec<f64> = (0..n).map(|i| s0 + i as f64 * dt).collect();
         // Wanted centers on the grid (linear between sampled frames, held past the ends).
         let interp = |f: &dyn Fn(&crate::subject::Target) -> f64| -> Vec<f64> {
             t.iter()

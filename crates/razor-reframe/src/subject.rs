@@ -50,50 +50,76 @@ fn weight(b: &PersonBox) -> f64 {
     b.conf * b.area().sqrt()
 }
 
-/// The densest cluster of people that fits the crop: mean shift from the weighted median with
-/// a kernel about the crop's size. Returns (x, y, extent w, extent h, people in it).
-pub fn group_center(boxes: &[&PersonBox], crop: (f64, f64)) -> Option<(f64, f64, f64, f64, u32)> {
+/// Share of the span `[b0, b0 + bw)` inside the window of `size` centered at `c`.
+fn inside_1d(c: f64, size: f64, b0: f64, bw: f64) -> f64 {
+    let (a0, a1) = (c - size / 2.0, c + size / 2.0);
+    ((a1.min(b0 + bw) - a0.max(b0)).max(0.0) / bw.max(1e-9)).min(1.0)
+}
+
+/// Where to put a crop of `crop` size to show the most people whole. Each person counts by how
+/// much of them is in it, and a person cut in half counts against it, so the window frames a
+/// whole cluster (or one whole player) instead of splitting two. The previous window `prev`
+/// gets a small bonus so the camera doesn't flip between two equally good groups. Returns the
+/// window center, the extent of the people in it and how many there are.
+pub fn group_window(boxes: &[&PersonBox], crop: (f64, f64), prev: Option<(f64, f64)>) -> Option<(f64, f64, f64, f64, u32)> {
     if boxes.is_empty() {
         return None;
     }
-    let wmed = |key: &dyn Fn(&PersonBox) -> f64| {
-        let mut v: Vec<(f64, f64)> = boxes.iter().map(|b| (key(b), weight(b))).collect();
-        v.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let total: f64 = v.iter().map(|p| p.1).sum();
-        let mut acc = 0.0;
-        for (x, w) in &v {
-            acc += w;
-            if acc >= total / 2.0 {
-                return *x;
+    let (cw, ch) = (crop.0.clamp(0.0, 1.0), crop.1.clamp(0.0, 1.0));
+    let total: f64 = boxes.iter().map(|b| weight(b)).sum();
+    let score = |cx: f64, cy: f64| {
+        let s: f64 = boxes
+            .iter()
+            .map(|b| {
+                let o = inside_1d(cx, cw, b.x, b.w) * inside_1d(cy, ch, b.y, b.h);
+                weight(b) * (o - 2.4 * o * (1.0 - o))
+            })
+            .sum();
+        let stick = prev.map(|(px, py)| (-(((cx - px) / (0.5 * cw).max(1e-3)).powi(2) + ((cy - py) / (0.5 * ch).max(1e-3)).powi(2))).exp()).unwrap_or(0.0);
+        s + 0.15 * total * stick
+    };
+    let axis = |size: f64, lo: f64, hi: f64, steps: usize| -> Vec<f64> {
+        if size >= 0.999 {
+            return vec![0.5];
+        }
+        let (lo, hi) = (lo.max(size / 2.0), hi.min(1.0 - size / 2.0));
+        (0..=steps).map(|i| lo + (hi - lo).max(0.0) * i as f64 / steps as f64).collect()
+    };
+    let mut best = (f64::MIN, 0.5, 0.5);
+    for &x in &axis(cw, 0.0, 1.0, 48) {
+        for &y in &axis(ch, 0.0, 1.0, 48) {
+            let s = score(x, y);
+            if s > best.0 {
+                best = (s, x, y);
             }
         }
-        v.last().map(|p| p.0).unwrap_or(0.5)
-    };
-    let (mut x, mut y) = (wmed(&|b| b.cx()), wmed(&|b| b.cy()));
-    let (sx, sy) = ((0.4 * crop.0).max(0.02), (0.4 * crop.1).max(0.02));
-    for _ in 0..12 {
-        let (mut ax, mut ay, mut aw) = (0.0, 0.0, 0.0);
-        for b in boxes {
-            let k = (-0.5 * (((b.cx() - x) / sx).powi(2) + ((b.cy() - y) / sy).powi(2))).exp() * weight(b);
-            ax += k * b.cx();
-            ay += k * b.cy();
-            aw += k;
-        }
-        if aw <= 1e-12 {
-            break;
-        }
-        let (nx, ny) = (ax / aw, ay / aw);
-        let moved = (nx - x).abs() + (ny - y).abs();
-        x = nx;
-        y = ny;
-        if moved < 1e-5 {
-            break;
+    }
+    // Refine around the best coarse spot.
+    let (sx, sy) = ((1.0 - cw) / 48.0, (1.0 - ch) / 48.0);
+    for &x in &axis(cw, best.1 - sx, best.1 + sx, 12) {
+        for &y in &axis(ch, best.2 - sy, best.2 + sy, 12) {
+            let s = score(x, y);
+            if s > best.0 {
+                best = (s, x, y);
+            }
         }
     }
-    let inside: Vec<&&PersonBox> = boxes.iter().filter(|b| (b.cx() - x).abs() < 2.0 * sx && (b.cy() - y).abs() < 2.0 * sy).collect();
-    let (x0, x1) = inside.iter().fold((x, x), |a, b| (a.0.min(b.x), a.1.max(b.x + b.w)));
-    let (y0, y1) = inside.iter().fold((y, y), |a, b| (a.0.min(b.y), a.1.max(b.y + b.h)));
-    Some((x, y, x1 - x0, y1 - y0, inside.len().max(1) as u32))
+    let (_, mut x, mut y) = best;
+    // Center the window on the people it holds whole (any spot that holds them all scores
+    // the same).
+    let whole: Vec<&&PersonBox> = boxes.iter().filter(|b| inside_1d(x, cw, b.x, b.w) * inside_1d(y, ch, b.y, b.h) > 0.98).collect();
+    if whole.is_empty() {
+        return Some((x, y, 0.0, 0.0, 0));
+    }
+    let (x0, x1) = whole.iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.x), a.1.max(b.x + b.w)));
+    let (y0, y1) = whole.iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.y), a.1.max(b.y + b.h)));
+    if cw < 0.999 && x1 - x0 <= cw {
+        x = (x0 + x1) / 2.0;
+    }
+    if ch < 0.999 && y1 - y0 <= ch {
+        y = (y0 + y1) / 2.0;
+    }
+    Some((x, y, x1 - x0, y1 - y0, whole.len() as u32))
 }
 
 /// Targets for one shot, one per analysis frame in `frames`, every gap filled.
@@ -136,9 +162,11 @@ pub fn shot_targets(a: &SubjectAnalysis, tracks: &[Track], frames: Range<usize>,
     let mut found: Vec<Option<Target>> = vec![None; n];
     match pick {
         SubjectPick::Group | SubjectPick::Auto => {
+            let mut prev = None;
             for (i, f) in fr.iter().enumerate() {
                 let boxes: Vec<&PersonBox> = f.boxes.iter().filter(good).collect();
-                if let Some((x, y, w, h, people)) = group_center(&boxes, crop) {
+                if let Some((x, y, w, h, people)) = group_window(&boxes, crop, prev) {
+                    prev = Some((x, y));
                     found[i] = Some(Target { t: f.t.secs(), x, y, w, h, conf: 1.0, source: TargetSource::Group { people } });
                 }
             }
@@ -313,6 +341,19 @@ mod tests {
             assert!((t.x - 0.7).abs() < 0.04, "group center {}", t.x);
             assert!(matches!(t.source, TargetSource::Group { people } if people >= 5));
         }
+    }
+
+    #[test]
+    fn group_never_splits_two_big_players() {
+        // Two close-up players, each almost as wide as the 9:16 crop: frame one of them whole.
+        let a = person(0.3, 0.6, 0.28, 0.8);
+        let b = person(0.77, 0.6, 0.3, 0.8);
+        let (x, _, _, _, n) = group_window(&[&a, &b], CROP, None).unwrap();
+        assert!((x - 0.3).abs() < 0.03 || (x - 0.77).abs() < 0.03, "window at {x} splits them");
+        assert_eq!(n, 1);
+        // With the window already on the right-hand player, it stays there.
+        let (x2, ..) = group_window(&[&a, &b], CROP, Some((0.77, 0.5))).unwrap();
+        assert!((x2 - 0.77).abs() < 0.03);
     }
 
     #[test]

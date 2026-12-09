@@ -4,7 +4,7 @@
 
 use crate::analysis::SubjectAnalysis;
 use crate::keys;
-use crate::path::{CameraPath, fill_crop, solve};
+use crate::path::{CameraPath, fill_crop, solve_at};
 use crate::{Aspect, ReframeOptions, SubjectPick};
 use razor_core::*;
 use std::collections::HashMap;
@@ -92,7 +92,7 @@ pub fn plan_item(p: &Project, seq: SequenceId, item: ItemId, a: &SubjectAnalysis
     let source_secs: Vec<f64> = frames.iter().map(|&t| it.source_time(t).unwrap_or(t).secs()).collect();
     let lo = source_secs.iter().cloned().fold(f64::MAX, f64::min);
     let hi = source_secs.iter().cloned().fold(f64::MIN, f64::max) + fd.secs();
-    let path = solve(a, opts, crop, (lo, hi), rate.fps().min(30.0));
+    let path = solve_at(a, opts, crop, &source_secs);
     let analysed = {
         let (a0, a1) = (a.start.secs(), a.end.secs() + 1.0 / a.sample_fps.max(1.0));
         ((hi.min(a1) - lo.max(a0)).max(0.0) / (hi - lo).max(1e-9)).min(1.0)
