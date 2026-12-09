@@ -32,7 +32,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 
 | Feature | Tier | Done |
 |---|---|---|
-| Source monitor and program monitor, mark in and out | Core | |
+| Source monitor and program monitor, mark in and out | Core | Yes |
 | Timeline with any number of video and audio tracks | Core | |
 | Track targeting, lock, mute, solo, hide | Core | |
 | Insert, overwrite, append, replace, three-point editing | Core | |

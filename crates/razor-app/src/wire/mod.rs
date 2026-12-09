@@ -84,6 +84,10 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
     if std::env::var_os("RAZOR_MUTE").is_some() {
         cfg.mute = true;
     }
+    // How far ahead the mixer renders (A/B measurements; the default rides out a busy CPU).
+    if let (Some(a), Some(ms)) = (cfg.audio.as_mut(), std::env::var("RAZOR_AUDIO_AHEAD_MS").ok().and_then(|v| v.parse::<u64>().ok())) {
+        a.render_ahead = std::time::Duration::from_millis(ms);
+    }
     let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
     rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
     let shown = Arc::new(Mutex::new(None));
@@ -230,9 +234,18 @@ pub fn tick(app: &mut RazorApp) {
     }
 
     // Analysis results land in the project as cache, not as an edit (undo must not lose them).
+    // The revision doesn't move for them, so the engines are told below: a proxy that just
+    // finished on the helper is what playback should read from now on.
+    let mut cache_changed = false;
+    let proxies = |p: &Project| p.media.iter().filter(|m| m.proxy.as_ref().is_some_and(|x| x.status == razor_core::JobStatus::Done)).map(|m| m.name.clone()).collect::<Vec<_>>();
     if let (Some(a), Some(ev)) = (&w.analysis, &w.analysis_events) {
         if ev.try_iter().count() > 0 {
-            a.queue.sync_project(&mut app.cx.project);
+            let before = proxies(&app.cx.project);
+            cache_changed = a.queue.sync_project(&mut app.cx.project);
+            let after = proxies(&app.cx.project);
+            if after != before && !after.is_empty() {
+                eprintln!("Razor: proxies ready for {}; playback reads them now", after.join(", "));
+            }
         }
     }
 
@@ -246,8 +259,8 @@ pub fn tick(app: &mut RazorApp) {
         e.poll();
     }
 
-    // The engine, the AI tools and export see every new revision.
-    if app.cx.project.revision != w.rev {
+    // The engine, the AI tools and export see every new revision (and finished analysis).
+    if app.cx.project.revision != w.rev || cache_changed {
         w.rev = app.cx.project.revision;
         let p = Arc::new(app.cx.project.clone());
         w.rt.set_project(p.clone());

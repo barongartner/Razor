@@ -244,6 +244,19 @@ impl RazorApp {
     // ---- playback ----------------------------------------------------------------------
 
     pub fn play(&mut self, speed: f64) {
+        // One monitor plays at a time.
+        if self.source.playing {
+            self.source_stop();
+        }
+        // Play at the end starts over from the beginning (like Premiere).
+        if speed > 0.0 && !self.cx.playing {
+            let s = self.cx.sequence();
+            let (dur, last) = (s.duration(), (s.duration() - self.cx.rate().frame_duration()).max(Time::ZERO));
+            if dur > Time::ZERO && self.cx.playhead >= last {
+                self.seek(Time::ZERO);
+                self.timeline.reveal(Time::ZERO);
+            }
+        }
         self.cx.speed = speed;
         self.cx.playing = true;
         self.clock = Some((Instant::now(), self.cx.playhead, speed));
@@ -314,14 +327,28 @@ impl RazorApp {
         if self.cx.playing {
             let end = self.cx.sequence().duration();
             let engine_now = self.engine.as_mut().and_then(|e| e.clock());
-            let t = match (engine_now, self.clock) {
-                (Some(t), _) => t,
-                (None, Some((at, from, speed))) => from + Time::from_secs(at.elapsed().as_secs_f64() * speed),
-                _ => self.cx.playhead,
+            let (t, engine_stopped) = match (engine_now, self.clock) {
+                (Some((t, playing)), _) => (t, !playing),
+                (None, Some((at, from, speed))) => (from + Time::from_secs(at.elapsed().as_secs_f64() * speed), false),
+                _ => (self.cx.playhead, false),
             };
             let range = self.play_range.unwrap_or(TimeRange::new(Time::ZERO, end));
             let mut t = t.floor_frame(self.cx.rate());
-            if t >= range.end {
+            if engine_stopped && t < range.end && t > Time::ZERO {
+                // The engine stopped by itself on the last frame: so does the shell (looping
+                // starts the range again), so the next Play isn't spent pausing.
+                if self.cx.loop_playback && range.duration() > Time::ZERO {
+                    let speed = self.cx.speed;
+                    self.seek(range.start);
+                    self.play(speed);
+                    t = range.start;
+                } else {
+                    self.pause();
+                }
+            } else if engine_stopped && t <= Time::ZERO {
+                t = Time::ZERO;
+                self.pause();
+            } else if t >= range.end {
                 if self.cx.loop_playback && range.duration() > Time::ZERO {
                     self.seek(range.start);
                     t = range.start;
@@ -338,18 +365,41 @@ impl RazorApp {
         }
         if self.source.playing {
             let len = self.source_len();
-            if let Some((at, from)) = self.source_clock {
-                let mut t = from + Time::from_secs(at.elapsed().as_secs_f64());
-                let out = self.cx.source.and_then(|s| s.2).unwrap_or(len).min(len);
-                if t >= out {
-                    t = out;
-                    self.source.playing = false;
-                    self.source_clock = None;
+            match self.engine.as_mut().and_then(|e| e.source_clock()) {
+                // The source engine plays (with sound) and stops by itself at the out mark or
+                // the end.
+                Some((t, playing)) => {
+                    self.cx.source_time = t;
+                    if !playing {
+                        self.source.playing = false;
+                        self.source_clock = None;
+                    }
                 }
-                self.cx.source_time = t;
+                // No engine, or its play command is still on the way: the shell keeps time.
+                None => {
+                    if let Some((at, from)) = self.source_clock {
+                        let mut t = from + Time::from_secs(at.elapsed().as_secs_f64());
+                        let out = self.cx.source.and_then(|s| s.2).filter(|o| *o > from).unwrap_or(len).min(len);
+                        let last = (out - self.source_frame()).max(Time::ZERO);
+                        if t >= last {
+                            t = last;
+                            self.source_stop();
+                        }
+                        self.cx.source_time = t;
+                    }
+                }
             }
             ctx.request_repaint();
         }
+    }
+
+    /// One frame of the source clip (its own rate; the sequence's for stills and sound).
+    fn source_frame(&self) -> Time {
+        self.cx
+            .source
+            .and_then(|(m, _, _)| self.cx.project.media(m))
+            .and_then(|m| m.info.video.as_ref().filter(|_| m.info.kind == MediaKind::Video).map(|v| v.rate.frame_duration()))
+            .unwrap_or_else(|| self.cx.rate().frame_duration())
     }
 
     fn source_len(&self) -> Time {
@@ -364,8 +414,41 @@ impl RazorApp {
         if self.cx.source.is_none() {
             return;
         }
-        self.source.playing = !self.source.playing;
-        self.source_clock = self.source.playing.then(|| (Instant::now(), self.cx.source_time));
+        if self.source.playing {
+            self.source_stop();
+        } else {
+            self.source_play();
+        }
+    }
+
+    /// Play the source monitor (with its sound; pauses the program). At the out mark or the
+    /// end it starts over from the in mark (or the start), like Premiere.
+    pub fn source_play(&mut self) {
+        let Some((_, mark_in, mark_out)) = self.cx.source else { return };
+        if self.cx.playing {
+            self.pause();
+        }
+        let len = self.source_len();
+        let frame = self.source_frame();
+        let t = self.cx.source_time;
+        let stop = mark_out.filter(|o| t < *o).unwrap_or(len).min(len);
+        if len > Time::ZERO && t >= (stop - frame).max(Time::ZERO) {
+            let restart = mark_in.filter(|i| *i < (len - frame).max(Time::ZERO)).unwrap_or(Time::ZERO);
+            self.source_seek(restart);
+        }
+        self.source.playing = true;
+        self.source_clock = Some((Instant::now(), self.cx.source_time));
+        if let Some(e) = &mut self.engine {
+            e.source_transport(Transport::Play { speed: 1.0 });
+        }
+    }
+
+    pub fn source_stop(&mut self) {
+        self.source.playing = false;
+        self.source_clock = None;
+        if let Some(e) = &mut self.engine {
+            e.source_transport(Transport::Pause);
+        }
     }
 
     pub fn source_seek(&mut self, t: Time) {
@@ -373,6 +456,9 @@ impl RazorApp {
         self.cx.source_time = t.clamp(Time::ZERO, len);
         if self.source.playing {
             self.source_clock = Some((Instant::now(), self.cx.source_time));
+        }
+        if let Some(e) = &mut self.engine {
+            e.source_transport(Transport::Seek(self.cx.source_time));
         }
     }
 
@@ -397,9 +483,12 @@ impl RazorApp {
                 }
                 Command::OpenSource(m) => {
                     if self.cx.source.map(|s| s.0) != Some(m) {
+                        if self.source.playing {
+                            self.source_stop();
+                        }
+                        // The clip's own marks come back from the project (sync_source_marks).
                         self.cx.source = Some((m, None, None));
                         self.cx.source_time = Time::ZERO;
-                        self.source.playing = false;
                     }
                     self.focus = Focus::Source;
                     self.show_panel(pages::SOURCE);
@@ -723,6 +812,9 @@ impl RazorApp {
                     MonitorAction::ToOut => Some(Action::GoToOut),
                     MonitorAction::MarkIn => Some(Action::MarkIn),
                     MonitorAction::MarkOut => Some(Action::MarkOut),
+                    MonitorAction::ClearIn => Some(Action::ClearIn),
+                    MonitorAction::ClearOut => Some(Action::ClearOut),
+                    MonitorAction::ClearInOut => Some(Action::ClearInOut),
                     MonitorAction::ToggleLoop => Some(Action::ToggleLoop),
                     _ => None,
                 };
@@ -746,6 +838,9 @@ impl RazorApp {
                     MonitorAction::ToOut => Some(Action::GoToOut),
                     MonitorAction::MarkIn => Some(Action::MarkIn),
                     MonitorAction::MarkOut => Some(Action::MarkOut),
+                    MonitorAction::ClearIn => Some(Action::ClearIn),
+                    MonitorAction::ClearOut => Some(Action::ClearOut),
+                    MonitorAction::ClearInOut => Some(Action::ClearInOut),
                     MonitorAction::ToggleLoop => Some(Action::ToggleLoop),
                     MonitorAction::Insert => Some(Action::Insert),
                     MonitorAction::Overwrite => Some(Action::Overwrite),
@@ -1044,6 +1139,7 @@ impl eframe::App for RazorApp {
         if self.cx.project.revision != rev_before {
             self.cx.prune_selection();
         }
+        self.source.sync_source_marks(&mut self.cx);
         crate::wire::tick(self);
 
         // Quit with unsaved work asks first.
@@ -1056,7 +1152,8 @@ impl eframe::App for RazorApp {
         if let Some(wait) = self.io.autosave_tick(&self.cx.project, &ctx) {
             ctx.request_repaint_after(wait);
         }
-        if self.settings_dirty && !ctx.input(|i| i.pointer.any_down()) {
+        // Scripted runs (RAZOR_SHOT) leave the saved layout and shortcuts alone.
+        if self.settings_dirty && !ctx.input(|i| i.pointer.any_down()) && self.shooter.is_none() {
             self.save_settings();
         }
         if let Some(left) = self.status.remaining() {

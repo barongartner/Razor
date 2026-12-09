@@ -96,12 +96,14 @@ impl RazorApp {
             Action::ShuttleLeft => self.shuttle(-1),
             Action::ShuttleStop => {
                 self.shuttle(0);
-                self.source.playing = false;
+                if self.source.playing {
+                    self.source_stop();
+                }
             }
             Action::ShuttleRight => {
                 if src {
                     if !self.source.playing {
-                        self.source_toggle();
+                        self.source_play();
                     }
                 } else {
                     self.shuttle(1);
@@ -138,13 +140,12 @@ impl RazorApp {
                 }
             }
             Action::ToggleLoop => self.cx.loop_playback = !self.cx.loop_playback,
+            // Source marks are project edits too (undoable, labelled like the sequence's).
             Action::MarkIn => {
                 if src {
-                    if let Some(s) = &mut self.cx.source {
-                        s.1 = Some(self.cx.source_time);
-                        if s.2.map(|o| o <= self.cx.source_time).unwrap_or(false) {
-                            s.2 = None;
-                        }
+                    if let Some((_, _, o)) = self.cx.source {
+                        let t = self.cx.source_time;
+                        self.source.set_source_marks(&mut self.cx, "Mark In", Some(t), o.filter(|o| *o > t));
                     }
                 } else {
                     edit::mark_in(&mut self.cx);
@@ -152,15 +153,36 @@ impl RazorApp {
             }
             Action::MarkOut => {
                 if src {
-                    let t = self.cx.source_time + rate.frame_duration();
-                    if let Some(s) = &mut self.cx.source {
-                        s.2 = Some(t);
-                        if s.1.map(|i| i >= t).unwrap_or(false) {
-                            s.1 = None;
-                        }
+                    if let Some((_, i, _)) = self.cx.source {
+                        let t = self.cx.source_time + rate.frame_duration();
+                        self.source.set_source_marks(&mut self.cx, "Mark Out", i.filter(|i| *i < t), Some(t));
                     }
                 } else {
                     edit::mark_out(&mut self.cx);
+                }
+            }
+            Action::ClearIn => {
+                if src {
+                    if let Some((_, _, o)) = self.cx.source {
+                        self.source.set_source_marks(&mut self.cx, "Clear In", None, o);
+                    }
+                } else {
+                    let (seq, o) = (self.cx.seq, self.cx.sequence().mark_out);
+                    if self.cx.sequence().mark_in.is_some() {
+                        self.cx.edit("Clear In", |p| p.set_marks(seq, None, o));
+                    }
+                }
+            }
+            Action::ClearOut => {
+                if src {
+                    if let Some((_, i, _)) = self.cx.source {
+                        self.source.set_source_marks(&mut self.cx, "Clear Out", i, None);
+                    }
+                } else {
+                    let (seq, i) = (self.cx.seq, self.cx.sequence().mark_in);
+                    if self.cx.sequence().mark_out.is_some() {
+                        self.cx.edit("Clear Out", |p| p.set_marks(seq, i, None));
+                    }
                 }
             }
             Action::GoToIn => {
@@ -183,10 +205,7 @@ impl RazorApp {
             }
             Action::ClearInOut => {
                 if src {
-                    if let Some(s) = &mut self.cx.source {
-                        s.1 = None;
-                        s.2 = None;
-                    }
+                    self.source.set_source_marks(&mut self.cx, "Clear In and Out", None, None);
                 } else {
                     edit::clear_in_out(&mut self.cx);
                 }
