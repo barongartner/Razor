@@ -9,10 +9,12 @@
 //! - `timeline.rs`: split, overwrite, insert, remove, ripple, move, trim, roll, slip, slide,
 //!   rate stretch, speed, gaps, add clip
 //! - `effects.rs`: effects, params, keyframes, transitions, markers, tracks
+//! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
 //! - more files land here per feature (nest, multicam, captions, text edit) and are listed in
 //!   `lib.rs` docs as they arrive
 
 mod effects;
+mod reframe;
 mod timeline;
 
 pub use timeline::*;
