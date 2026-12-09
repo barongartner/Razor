@@ -2980,6 +2980,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "png",
  "razor-core",
  "razor-gpu",
  "wgpu",
