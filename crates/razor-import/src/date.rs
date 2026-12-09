@@ -33,6 +33,11 @@ impl Ymd {
     pub fn month_key(&self) -> String {
         format!("{:04}-{:02}", self.year, self.month)
     }
+
+    pub fn add_days(&self, n: i64) -> Ymd {
+        let (y, m, d) = civil_from_days(days_from_civil(self.year, self.month as u32, self.day as u32) + n);
+        Ymd::new(y, m as u8, d as u8)
+    }
 }
 
 impl fmt::Display for Ymd {
@@ -317,6 +322,8 @@ mod tests {
         assert!(r.touches_month(2026, 12));
         assert!(!r.touches_month(2026, 11));
         assert!(DateRange::new(Ymd::new(2026, 11, 30), Ymd::new(2026, 12, 1)).touches_month(2026, 11));
+        assert_eq!(Ymd::new(2026, 12, 31).add_days(1), Ymd::new(2027, 1, 1));
+        assert_eq!(Ymd::new(2028, 3, 1).add_days(-1), Ymd::new(2028, 2, 29));
     }
 
     #[test]

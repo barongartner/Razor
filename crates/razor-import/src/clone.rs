@@ -363,36 +363,41 @@ fn gb(b: u64) -> String {
     format!("{:.2} GB", b as f64 / 1e9)
 }
 
+fn disp(p: &Path) -> String {
+    p.display().to_string().replace('/', "\\")
+}
+
 fn report_text(r: &CloneReport, target: &Path, started: &str) -> String {
     let mine: Vec<&CloneFailure> = r.failed.iter().filter(|f| f.target.as_deref().is_none_or(|t| t == target)).collect();
     let mins = (r.seconds / 60.0).floor();
-    let mut s = String::new();
-    s += "Razor Clone Report\r\n\r\n";
-    s += &format!("Source: {}\r\n", r.source.display());
-    s += &format!("This copy: {}\r\n", target.display());
+    let mut l: Vec<String> = vec!["Razor Clone Report".into(), String::new()];
+    l.push(format!("Source: {}", disp(&r.source)));
+    l.push(format!("This copy: {}", disp(target)));
     if r.targets.len() > 1 {
-        let others: Vec<String> = r.targets.iter().filter(|t| t.as_path() != target).map(|t| t.display().to_string()).collect();
-        s += &format!("Other copies: {}\r\n", others.join(", "));
+        let others: Vec<String> = r.targets.iter().filter(|t| t.as_path() != target).map(|t| disp(t)).collect();
+        l.push(format!("Other copies: {}", others.join(", ")));
     }
-    s += &format!("Started: {started}, took {}m {:02}s\r\n\r\n", mins as u64, (r.seconds - mins * 60.0).round() as u64);
-    s += &format!("Files on the source: {} ({})\r\n", r.files, gb(r.total_bytes));
-    s += &format!("Copied and verified this run: {}\r\n", r.copied);
-    s += &format!("Already here and verified before: {}\r\n", r.already);
+    l.push(format!("Started: {started}, took {}m {:02}s", mins as u64, (r.seconds - mins * 60.0).round() as u64));
+    l.push(String::new());
+    l.push(format!("Files on the source: {} ({})", r.files, gb(r.total_bytes)));
+    l.push(format!("Copied and verified this run: {}", r.copied));
+    l.push(format!("Already here and verified before: {}", r.already));
     if r.retried > 0 {
-        s += &format!("Matched only on the second copy: {}\r\n", r.retried);
+        l.push(format!("Matched only on the second copy: {}", r.retried));
     }
-    s += &format!("Failed: {}\r\n", mine.len());
+    l.push(format!("Failed: {}", mine.len()));
+    l.push(String::new());
     if r.cancelled {
-        s += "\r\nCancelled before the end. Run the clone again to finish; it skips what's done.\r\n";
-    }
-    if mine.is_empty() && !r.cancelled {
-        s += "\r\nEvery file was read back from this drive and its XXH3-128 checksum matched the source.\r\n";
+        l.push("Cancelled before the end. Run the clone again to finish; it skips what's done.".into());
+    } else if mine.is_empty() {
+        l.push("Every file was read back from this drive and its XXH3-128 checksum matched the source.".into());
     }
     for f in mine {
-        s += &format!("\r\nFAILED {}: {}", f.rel, f.error);
+        l.push(format!("FAILED {}: {}", f.rel, f.error));
     }
-    s += &format!("\r\n\r\nChecksums for every file: {CLONE_STATE}\r\n");
-    s
+    l.push(String::new());
+    l.push(format!("Checksums for every file: {CLONE_STATE}"));
+    l.join("\r\n") + "\r\n"
 }
 
 #[cfg(test)]

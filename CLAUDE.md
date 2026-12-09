@@ -32,6 +32,7 @@ bash /f/Space/Razor/Toolchain/lowcargo.sh test -p <crate> -j 2
 | razor-analysis | Background analysis and helper jobs. |
 | razor-export | Render and encode, presets, queue, helper exports. |
 | razor-interchange | EDL, FCPXML, OTIO, SRT, VTT. |
+| razor-import | iPhone and camera import over USB (Shell, originals only, read-only on the device), checksum-verified copies and the import manifest, card offload (clone). |
 | razor-ai | MCP tools for Claude and the claude runner. |
 | razor-app | The `Razor.exe` UI. |
 

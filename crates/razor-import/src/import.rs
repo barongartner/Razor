@@ -314,7 +314,9 @@ pub fn run(
 ) -> anyhow::Result<ImportReport> {
     let started = Instant::now();
     let dest = opts.dest.clone();
-    std::fs::create_dir_all(&dest)?;
+    if !plan.copy.is_empty() {
+        std::fs::create_dir_all(&dest)?; // no empty folder when everything was already in
+    }
     remove_stale_parts(&dest);
     index.add_dir(&dest);
     let mut manifest = Manifest::load(&dest)?;
@@ -759,11 +761,14 @@ mod tests {
     fn date_range_by_listing_then_by_the_files_own_date() {
         let (_dir, root, mut opts) = setup("dates");
         opts.selection = Selection::Dates { range: DateRange::day(Ymd::new(2026, 12, 5)) };
-        // With device dates, the plan already knows.
+        // With device dates, the plan narrows it to the day plus a day of slack each side, and
+        // the files' own dates settle it.
         let (_, p, r) = import(&FolderDevice::new(&root, "Apple iPhone"), &opts);
         let paths: Vec<&str> = p.copy.iter().map(|i| i.path.as_str()).collect();
-        assert_eq!(paths, [r"Internal Storage\202612_a\IMG_0001.MOV", r"Internal Storage\202612_a\IMG_0002.HEIC"]);
-        assert_eq!(r.imported.len(), 2);
+        assert_eq!(paths, [r"Internal Storage\202612_a\IMG_0001.MOV", r"Internal Storage\202612_a\IMG_0002.HEIC", r"Internal Storage\202612_a\IMG_0003.JPG"]);
+        let kept: Vec<&str> = r.imported.iter().map(|e| e.source_path.as_str()).collect();
+        assert_eq!(kept, [r"Internal Storage\202612_a\IMG_0001.MOV", r"Internal Storage\202612_a\IMG_0002.HEIC"]);
+        assert!(r.skipped.iter().any(|s| s.reason == SkipReason::OutsideDates { date: Ymd::new(2026, 12, 6) }));
 
         // With only month folders to go on, December gets copied and the files' own dates decide.
         let (_dir2, root2, mut opts2) = setup("dates2");

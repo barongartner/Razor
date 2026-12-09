@@ -132,11 +132,11 @@ pub fn list_devices() -> anyhow::Result<Vec<DeviceSummary>> {
     let pc: IShellItem = unsafe { SHGetKnownFolderItem(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None) }.context("opening This PC")?;
     let mut out = Vec::new();
     for k in kids(&pc)? {
-        let attrs = unsafe { k.GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER) }?;
+        let Ok(attrs) = (unsafe { k.GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER) }) else { continue };
         if (attrs & SFGAO_FILESYSTEM).0 != 0 || (attrs & SFGAO_FOLDER).0 == 0 {
             continue;
         }
-        let id = take(unsafe { k.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) }?);
+        let Ok(id) = (unsafe { k.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) }).map(take) else { continue };
         if !id.contains(r"\\?\") {
             continue; // not a device (Network, Control Panel and the like)
         }
@@ -220,7 +220,8 @@ impl DeviceSource for ShellDevice {
 
     fn children(&self, folder: &Node) -> anyhow::Result<Vec<Node>> {
         let it: IShellItem = item(&folder.id)?;
-        kids(&it)?.iter().map(node).collect()
+        // An entry whose properties can't be read is left out rather than failing the folder.
+        Ok(kids(&it)?.iter().filter_map(|k| node(k).ok()).collect())
     }
 
     fn open(&self, file: &Node) -> anyhow::Result<Box<dyn Read + '_>> {

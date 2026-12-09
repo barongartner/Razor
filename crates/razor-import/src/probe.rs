@@ -213,10 +213,13 @@ pub fn parse(j: &Value, kind: ItemKind, file_size: u64) -> anyhow::Result<ProbeI
                 8
             }
         });
+        // A still's "frame rate" is whatever the demuxer made up; give it a normal one.
         let rate = s(v, "r_frame_rate")
             .and_then(ratio)
             .or_else(|| s(v, "avg_frame_rate").and_then(ratio))
-            .map(|(a, b)| Rate::from_f64(a as f64 / b as f64))
+            .map(|(a, b)| a as f64 / b as f64)
+            .filter(|fps| mkind != MediaKind::Image && *fps >= 1.0)
+            .map(Rate::from_f64)
             .unwrap_or(Rate::FPS_30);
         let rot = v
             .get("side_data_list")
@@ -262,7 +265,7 @@ pub fn parse(j: &Value, kind: ItemKind, file_size: u64) -> anyhow::Result<ProbeI
         timecode,
         file_size: num(format, "size").map(|x| x as u64).unwrap_or(file_size),
     };
-    Ok(ProbeInfo { duration: (mkind != MediaKind::Image).then(|| duration.secs()), info, codec, created, camera })
+    Ok(ProbeInfo { duration: if mkind == MediaKind::Image { None } else { dur }, info, codec, created, camera })
 }
 
 #[cfg(test)]

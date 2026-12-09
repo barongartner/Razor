@@ -103,6 +103,9 @@ pub struct Progress {
 impl Progress {
     /// 0.0 to 1.0: by bytes when the total is known, otherwise by files.
     pub fn fraction(&self) -> f64 {
+        if self.phase == Phase::Done {
+            return 1.0;
+        }
         match self.total_bytes {
             Some(t) if t > 0 => (self.done_bytes as f64 / t as f64).min(1.0),
             _ if self.items > 0 => {

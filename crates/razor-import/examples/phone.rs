@@ -47,7 +47,8 @@ fn main() -> anyhow::Result<()> {
             let l = scan(&*dev)?;
             println!("{}: {} items in {} folders", l.device, l.items.len(), l.folders.len());
             for f in &l.folders {
-                println!("  {}  {} videos, {} photos, {} other", f.path, f.videos, f.photos, f.other);
+                let path = if f.path.is_empty() { "(top level)" } else { f.path.as_str() };
+                println!("  {path}  {} videos, {} photos, {} audio, {} other", f.videos, f.photos, f.audio, f.other);
             }
             let live = l.items.iter().filter(|i| i.live_photo).count();
             if live > 0 {
@@ -61,7 +62,9 @@ fn main() -> anyhow::Result<()> {
             let dev = open(args.get(1).map(String::as_str).unwrap_or("iPhone"))?;
             let mut opts = ImportOptions::for_device(dev.name());
             if let Some(d) = arg(&args, "--dest") {
+                // Earlier imports are looked for next to the chosen folder.
                 opts.dest = PathBuf::from(d);
+                opts.media_root = None;
             }
             let from = arg(&args, "--from").and_then(|s| Ymd::parse(&s));
             let to = arg(&args, "--to").and_then(|s| Ymd::parse(&s));

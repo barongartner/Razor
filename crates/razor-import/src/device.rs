@@ -121,10 +121,12 @@ impl DeviceItem {
         }
     }
 
-    /// Could this item be in `range`? Unknown dates could be.
+    /// Could this item be in `range`? Unknown dates could be. A device's date gets a day of
+    /// slack either side (some drivers report local time as UTC); the file's own date, read
+    /// after copying, has the final say.
     pub fn may_be_in(&self, range: &DateRange) -> bool {
         match self.date_hint() {
-            DateHint::Day(d) => range.contains(d),
+            DateHint::Day(d) => DateRange::new(range.from.add_days(-1), range.to.add_days(1)).contains(d),
             DateHint::Month(y, m) => range.touches_month(y, m),
             DateHint::Unknown => true,
         }
@@ -141,6 +143,7 @@ pub struct DeviceFolder {
     pub month: Option<(i32, u8)>,
     pub videos: usize,
     pub photos: usize,
+    pub audio: usize,
     pub other: usize,
 }
 
@@ -212,12 +215,13 @@ impl Walk<'_> {
             .filter(|f| ItemKind::of(&f.name) == ItemKind::Photo)
             .map(|f| stem(&f.name).to_lowercase())
             .collect();
-        let mut df = DeviceFolder { id: folder.id.clone(), path: path.to_string(), name: folder.name.clone(), month, videos: 0, photos: 0, other: 0 };
+        let mut df = DeviceFolder { id: folder.id.clone(), path: path.to_string(), name: folder.name.clone(), month, videos: 0, photos: 0, audio: 0, other: 0 };
         for f in files {
             let kind = ItemKind::of(&f.name);
             match kind {
                 ItemKind::Video => df.videos += 1,
                 ItemKind::Photo => df.photos += 1,
+                ItemKind::Audio => df.audio += 1,
                 _ => df.other += 1,
             }
             self.out.items.push(DeviceItem {
