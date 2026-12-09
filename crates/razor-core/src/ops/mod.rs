@@ -30,12 +30,15 @@
 //!   types live at `razor_core::ops::smart` (not glob re-exported, to keep names apart).
 //! - `segment.rs`: AI masks (person and object mattes from `razor-segment`) on effect masks
 //! - `reframe.rs`: Auto Reframe keys on a clip's transform, copy a sequence onto a new canvas
+//! - `manage.rs`: unused media, merge duplicates, drop proxies and analysis, walk every file path
+//!   (razor-manage does the file side: collect, consolidate, archive, clean caches)
 
 pub(crate) mod common;
 mod captions;
 mod edit3pt;
 mod effects;
 mod items;
+mod manage;
 mod media;
 mod multicam;
 mod nest;
@@ -52,6 +55,7 @@ mod timeline;
 pub use captions::*;
 pub use edit3pt::*;
 pub use items::*;
+pub use manage::*;
 pub use media::*;
 pub use nest::*;
 pub use sequences::*;
