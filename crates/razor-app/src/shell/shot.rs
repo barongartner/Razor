@@ -5,11 +5,15 @@
 //!   `RAZOR_SHOT_PAGE=media|cut|edit|color|audio|export`, `RAZOR_SHOT_PROJECT=<file.razor>` or
 //!   `RAZOR_SHOT_DEMO=<cuts>` (build the demo edit), `RAZOR_SHOT_PLAYHEAD=<secs>`,
 //!   `RAZOR_SHOT_PPS=<pixels per second>`, `RAZOR_SHOT_SELECT=1` (select the clip under the
-//!   playhead), `RAZOR_SHOT_SAFE=1`, `RAZOR_SHOT_DRAG=move|trim` (freeze a drag mid-way),
+//!   playhead), `RAZOR_SHOT_SAFE=1`, `RAZOR_SHOT_DRAG=move|trim|drop` (freeze a drag mid-way;
+//!   `drop` holds a media bin clip over V2 to show the drop preview),
 //!   `RAZOR_SHOT_TOOL=<tool name>`, `RAZOR_SHOT_MENU=<File|Edit|...|Help>` (open that menu),
 //!   `RAZOR_SHOT_SEARCH=<text>` (type into Help search; opens Help).
-//! - `RAZOR_BENCH=<frames per phase>` runs scripted zoom sweeps, a clip drag and a live trim,
-//!   then writes frame times next to the screenshot path (or `RAZOR_BENCH_OUT`).
+//! - `RAZOR_BENCH=<frames per phase>` runs scripted zoom sweeps, a scroll, a clip drag, a live
+//!   trim, a middle-button pan and a zoom slider drag, then writes frame times next to the
+//!   screenshot path (or `RAZOR_BENCH_OUT`).
+//! - `RAZOR_TIMELINE_TRACE=1` logs every pan, zoom, scrub and playback frame of the timeline
+//!   (gap since the last frame, playhead, cost) to stderr.
 
 use super::pages::Page;
 use eframe::egui::{self, ColorImage};

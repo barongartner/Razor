@@ -274,6 +274,21 @@ impl MonitorView {
     fn scrub_bar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: Id, time: Time, duration: Time, marks: (Option<Time>, Option<Time>), out: &mut MonitorOut) {
         let total = duration.max(Time::from_secs(1.0));
         let x = |t: Time| r.left() + (t.secs() / total.secs()) as f32 * r.width();
+        // Take the pointer first, from the press on (no 6 px drag threshold), and draw the head
+        // where it is now: the shell only seeks after the panels have drawn.
+        let resp = ui.interact(r, id.with("scrub"), Sense::click_and_drag());
+        let mut time = time;
+        if resp.is_pointer_button_down_on() {
+            if let Some(pt) = ui.input(|i| i.pointer.latest_pos()) {
+                let k = ((pt.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
+                let t = Time::from_secs(total.secs() * k);
+                if t != time {
+                    time = t;
+                    out.actions.push(MonitorAction::Seek(t));
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         let mid = r.center().y;
         p.rect_filled(Rect::from_min_max(pos2(r.left(), mid - 1.5), pos2(r.right(), mid + 1.5)), CornerRadius::same(1), theme::BG3);
         if marks.0.is_some() || marks.1.is_some() {
@@ -281,16 +296,10 @@ impl MonitorView {
             let b = x(marks.1.unwrap_or(total));
             p.rect_filled(Rect::from_min_max(pos2(a, mid - 2.5), pos2(b, mid + 2.5)), CornerRadius::same(1), theme::alpha(theme::ACCENT, 0.5));
         }
-        let px = x(time.min(total));
-        p.add(Shape::convex_polygon(vec![pos2(px - 5.0, r.top()), pos2(px + 5.0, r.top()), pos2(px, r.top() + 7.0)], theme::ACCENT, Stroke::NONE));
-        p.vline(px, (r.top() + 6.0)..=r.bottom(), Stroke::new(1.0, theme::ACCENT));
-        let resp = ui.interact(r, id.with("scrub"), Sense::click_and_drag());
-        if resp.dragged() || resp.clicked() {
-            if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
-                let k = ((pt.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
-                out.actions.push(MonitorAction::Seek(Time::from_secs(total.secs() * k)));
-            }
-        }
+        // Same build as the timeline's playhead: a 2 px line on whole pixels under a head.
+        let px = (x(time.min(total)) * ui.ctx().pixels_per_point()).round() / ui.ctx().pixels_per_point();
+        p.vline(px, (r.top() + 6.0)..=r.bottom(), Stroke::new(2.0, theme::ACCENT));
+        p.add(Shape::convex_polygon(vec![pos2(px - 6.0, r.top()), pos2(px + 6.0, r.top()), pos2(px, r.top() + 8.0)], theme::ACCENT, Stroke::NONE));
     }
 
     /// Transform handles for the first selected video clip under the playhead.

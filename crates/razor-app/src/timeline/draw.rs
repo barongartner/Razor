@@ -2,8 +2,10 @@
 //! into one run per track, so a zoomed-out 30-minute edit costs about as much as a short one.
 
 use super::*;
-use eframe::egui::{Align2, Color32, CornerRadius, Mesh, Painter, Shape, Stroke, StrokeKind};
+use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
+use eframe::egui::{Align2, Color32, CornerRadius, FontId, Galley, Mesh, Painter, Shape, Stroke, StrokeKind};
 use razor_core::registry;
+use std::sync::Arc;
 
 const STRIP_H: f32 = 16.0;
 const INTRINSIC: [&str; 4] = ["razor.transform", "razor.opacity", "razor.volume", "razor.pan"];
@@ -29,22 +31,17 @@ impl TimelineView {
         if cx.sequence().items().next().is_none() && self.drag.is_none() {
             tp.text(reg.tracks.center(), Align2::CENTER_CENTER, "Drop footage here, or Ctrl+I to import", theme::body(13.0), theme::TEXT_FAINT);
         }
-        self.paint_file_drop(ui, &tp, cx, reg, map, rate);
+        let file_snap = self.paint_file_drop(ui, &tp, cx, reg, map, rate);
+        let bin_snap = self.paint_media_drop(ui, &tp, cx, reg, map);
+        let drop_snap = file_snap.or(bin_snap);
 
-        // Playhead and snap line through the tracks.
-        let px = map.x(cx.playhead);
-        if px >= reg.tracks.left() - 1.0 && px <= reg.tracks.right() + 1.0 {
-            tp.vline(px.round() + 0.5, reg.tracks.y_range(), Stroke::new(1.0, theme::ACCENT));
-        }
-        if let Some(s) = self.snap_at {
-            let x = map.x(s).round() + 0.5;
-            let full = Rect::from_min_max(pos2(reg.ruler.left(), reg.ruler.top()), reg.tracks.max);
-            let sp = painter.with_clip_rect(full);
-            sp.vline(x, full.y_range(), Stroke::new(1.0, theme::SNAP));
-            let y = reg.tracks.top();
-            sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x + 5.0, y), pos2(x, y + 6.0)], theme::SNAP, Stroke::NONE));
-            let y = reg.tracks.bottom();
-            sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x, y - 6.0), pos2(x + 5.0, y)], theme::SNAP, Stroke::NONE));
+        // Playhead through the tracks: a 2 px line on whole pixels, with a dark hairline each
+        // side so it reads over thumbnails and yellow or orange clips.
+        let ppp = ui.ctx().pixels_per_point();
+        let px = playhead_x(map, cx.playhead, ppp);
+        if px >= reg.tracks.left() - 2.0 && px <= reg.tracks.right() + 2.0 {
+            tp.vline(px, reg.tracks.y_range(), Stroke::new(4.0, theme::alpha(theme::BG0, 0.45)));
+            tp.vline(px, reg.tracks.y_range(), Stroke::new(2.0, theme::ACCENT));
         }
 
         let c = self.chrome;
@@ -65,8 +62,10 @@ impl TimelineView {
         if c.vscroll {
             self.paint_vscroll(&painter, reg);
         }
-        // Panel edges.
-        painter.hline(reg.all.x_range(), reg.ruler.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
+        // Panel edges. The horizontal ones start right of the tool column: they used to run
+        // straight through the tool buttons (one cut the active tool's box in half).
+        let right_of_tools = if c.tools { reg.tools.right() } else { reg.all.left() }..=reg.all.right();
+        painter.hline(right_of_tools.clone(), reg.ruler.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
         if c.headers {
             painter.vline(reg.headers.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
         }
@@ -74,8 +73,14 @@ impl TimelineView {
             painter.vline(reg.tools.right() - 0.5, reg.all.y_range(), Stroke::new(1.0, theme::LINE));
         }
         if c.nav {
-            painter.hline(reg.all.x_range(), reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
+            painter.hline(right_of_tools, reg.nav.top() + 0.5, Stroke::new(1.0, theme::LINE));
         }
+        // Snap lines run through the ruler too, so they go on after it.
+        for s in self.snap_at.into_iter().chain(drop_snap) {
+            snap_line(&painter, reg, map.x(s).round() + 0.5);
+        }
+        // The playhead's head goes on last so the ruler's bottom edge doesn't cut its point.
+        paint_playhead_head(&painter.with_clip_rect(reg.ruler), reg.ruler, px);
     }
 
     fn paint_rows_bg(&self, p: &Painter, cx: &AppCtx, reg: &Regions) {
@@ -143,7 +148,13 @@ impl TimelineView {
                     p.rect_filled(Rect::from_min_max(pos2(a, body.top()), pos2(b.max(a + 1.0), body.bottom())), CornerRadius::ZERO, c);
                 }
             };
-            for it in &track.items[first..] {
+            // Three passes per track (bodies, then what's inside, then names and borders), all
+            // through the one track-area painter with no per-clip clip rects. egui starts a
+            // new draw call whenever the clip rect or texture changes, so this turns about six
+            // draw calls per clip into a few per track plus one per thumbnail.
+            let mut shown = std::mem::take(&mut self.shown);
+            shown.clear();
+            for (i, it) in track.items[first..].iter().enumerate() {
                 if it.start > t1 {
                     break;
                 }
@@ -162,9 +173,17 @@ impl TimelineView {
                 }
                 flush(&mut run);
                 let r = Rect::from_min_max(pos2(x0, body.top()), pos2(x1, body.bottom()));
-                self.paint_item(p, cx, reg, map, it, r, track.kind, vis);
+                self.paint_body(p, cx, reg, it, r);
+                shown.push((first + i, r));
             }
             flush(&mut run);
+            for &(i, r) in &shown {
+                self.paint_content(p, cx, reg, map, &track.items[i], r, vis);
+            }
+            for &(i, r) in &shown {
+                self.paint_decor(p, cx, reg, map, &track.items[i], r);
+            }
+            self.shown = shown;
             for x in &track.transitions {
                 // Cheap reject on the cut first; transition_range walks the track's items.
                 if x.at + x.duration < t0 || x.at - x.duration > t1 {
@@ -181,20 +200,21 @@ impl TimelineView {
                 p.rect_stroke(r, CornerRadius::same(3), Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else { theme::LINE_STRONG }), StrokeKind::Inside);
                 if r.width() > 70.0 {
                     let name = registry::get(&x.kind).map(|d| d.name).unwrap_or("Transition");
-                    p.with_clip_rect(r.intersect(reg.tracks)).text(pos2(r.left() + 5.0, r.center().y), Align2::LEFT_CENTER, name, theme::medium(10.0), theme::TEXT);
+                    let x0 = r.left().max(reg.tracks.left()) + 5.0;
+                    if let Some(g) = fit_text(p, name, theme::medium(10.0), theme::TEXT, r.right().min(reg.tracks.right()) - 4.0 - x0) {
+                        p.galley(pos2(x0, r.center().y - g.size().y / 2.0), g, theme::TEXT);
+                    }
                 }
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn paint_item(&mut self, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap, it: &Item, r: Rect, kind: TrackKind, vis: &mut dyn ClipVisuals) {
-        let selected = self.sel.contains(&it.id);
-        let highlighted = self.hl.contains(&it.id);
+    /// (body, name strip, offline) colors for a clip, selection and disabled state applied.
+    fn item_colors(&self, cx: &AppCtx, it: &Item) -> (Color32, Color32, bool) {
         let offline = it.media().and_then(|m| cx.project.media(m)).map(|m| m.offline).unwrap_or(false);
         let mut base = if offline { theme::OFFLINE_CLIP } else { theme::clip_color(&it.kind, it.label) };
         let mut strip_c = theme::strip_color(base);
-        if selected {
+        if self.sel.contains(&it.id) {
             // Design.md: the selected body mixes 10% toward white.
             base = theme::lighten(base, 0.10);
             strip_c = theme::lighten(strip_c, 0.10);
@@ -203,10 +223,16 @@ impl TimelineView {
             base = theme::alpha(base, 0.35);
             strip_c = theme::alpha(strip_c, 0.35);
         }
-        let radius = CornerRadius::same(3);
-        p.rect_filled(r, radius, base);
+        (base, strip_c, offline)
+    }
+
+    /// Pass one: the clip's body.
+    fn paint_body(&self, p: &Painter, cx: &AppCtx, reg: &Regions, it: &Item, r: Rect) {
+        let (base, _, _) = self.item_colors(cx, it);
+        p.rect_filled(r, CornerRadius::same(3), base);
         if matches!(it.kind, ItemKind::Adjustment) {
-            // 45 degree hatch, white at 6%, 6 px apart.
+            // 45 degree hatch, white at 6%, 6 px apart. Adjustment clips are rare enough to
+            // keep their own clip rect.
             let hp = p.with_clip_rect(r.intersect(reg.tracks));
             let st = Stroke::new(1.0, Color32::from_white_alpha(15));
             let mut x = r.left().max(reg.tracks.left() - r.height()) - r.height();
@@ -216,36 +242,53 @@ impl TimelineView {
                 x += 6.0;
             }
         }
+    }
+
+    /// Pass two: thumbnails, waveform or title text, inside the clip below its name strip.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_content(&mut self, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap, it: &Item, r: Rect, vis: &mut dyn ClipVisuals) {
+        let (_, _, offline) = self.item_colors(cx, it);
         let vis_rect = r.intersect(reg.tracks);
         let tall = r.height() >= 26.0;
         let content = if tall { Rect::from_min_max(pos2(r.left(), r.top() + STRIP_H), r.max) } else { r };
-
-        // Inside the clip: thumbnails, waveform or title text.
-        if content.height() >= 10.0 && vis_rect.width() > 4.0 {
-            let cp = p.with_clip_rect(content.intersect(reg.tracks).shrink(1.0));
+        // What used to be the content clip rect: everything here stays inside it on its own.
+        let inner = content.intersect(reg.tracks).shrink(1.0);
+        if content.height() >= 10.0 && vis_rect.width() > 4.0 && inner.width() > 0.0 && inner.height() > 0.0 {
             match &it.kind {
                 ItemKind::Media { media, stream: Stream::Video, .. } if !offline => {
-                    self.paint_thumbs(&cp, map, it, *media, content, reg, vis);
+                    self.paint_thumbs(p, map, it, *media, content, inner, vis);
                 }
                 ItemKind::Media { media, stream: Stream::Audio { index }, .. } if !offline => {
-                    self.paint_wave(&cp, map, it, *media, *index, content, reg, base, vis);
+                    self.paint_wave(p, map, it, *media, *index, content, inner, vis);
                 }
                 // Short lanes show the name instead (the two would overlap).
                 ItemKind::Title(t) if tall && content.height() >= 14.0 => {
                     let x = r.left().max(reg.tracks.left()) + 6.0;
-                    cp.text(pos2(x, content.center().y), Align2::LEFT_CENTER, t.text.lines().next().unwrap_or(""), theme::semibold(11.5), theme::alpha(theme::TEXT, 0.75));
+                    let color = theme::alpha(theme::TEXT, 0.75);
+                    if let Some(g) = fit_text(p, t.text.lines().next().unwrap_or(""), theme::semibold(11.5), color, inner.right() - x) {
+                        p.galley(pos2(x, content.center().y - g.size().y / 2.0), g, color);
+                    }
                 }
                 _ => {}
             }
         }
         if offline {
-            p.with_clip_rect(vis_rect).text(pos2(r.left().max(reg.tracks.left()) + 6.0, content.center().y), Align2::LEFT_CENTER, "Media offline", theme::medium(10.0), theme::TEXT_ON_CLIP);
+            let x = r.left().max(reg.tracks.left()) + 6.0;
+            if let Some(g) = fit_text(p, "Media offline", theme::medium(10.0), theme::TEXT_ON_CLIP, vis_rect.right() - 2.0 - x) {
+                p.galley(pos2(x, content.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
+            }
         }
+    }
 
-        if tall {
+    /// Pass three: name strip, badges, clip markers, the border and Claude's highlight.
+    fn paint_decor(&self, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap, it: &Item, r: Rect) {
+        let (base, strip_c, _) = self.item_colors(cx, it);
+        let selected = self.sel.contains(&it.id);
+        let radius = CornerRadius::same(3);
+        let vis_rect = r.intersect(reg.tracks);
+        if r.height() >= 26.0 {
             let strip = Rect::from_min_max(r.min, pos2(r.right(), r.top() + STRIP_H));
             p.rect_filled(strip, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, strip_c);
-            let sp = p.with_clip_rect(strip.intersect(reg.tracks).shrink2(vec2(1.0, 0.0)));
             let mut right = r.right().min(reg.tracks.right()) - 4.0;
             // Badges: speed, then fx.
             if let Some(spd) = it.speed() {
@@ -255,29 +298,32 @@ impl TimelineView {
                     } else {
                         format!("{}{:.0}%", if spd.reverse { "-" } else { "" }, spd.rate * 100.0)
                     };
-                    let g = sp.layout_no_wrap(txt, theme::medium(10.0), theme::TEXT_ON_CLIP);
+                    let g = p.layout_no_wrap(txt, theme::medium(10.0), theme::TEXT_ON_CLIP);
                     let br = Rect::from_min_size(pos2(right - g.size().x - 6.0, strip.top() + 2.0), vec2(g.size().x + 6.0, STRIP_H - 4.0));
-                    sp.rect_filled(br, CornerRadius::same(2), Color32::from_black_alpha(90));
-                    sp.galley(pos2(br.left() + 3.0, br.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
+                    p.rect_filled(br, CornerRadius::same(2), Color32::from_black_alpha(90));
+                    p.galley(pos2(br.left() + 3.0, br.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
                     right = br.left() - 3.0;
                 }
             }
             let fx = it.effects.iter().any(|e| !INTRINSIC.contains(&e.kind.as_str()));
             if fx && r.width() > 40.0 {
                 let br = Rect::from_min_size(pos2(right - 15.0, strip.top() + 2.0), vec2(15.0, STRIP_H - 4.0));
-                sp.rect_filled(br, CornerRadius::same(2), theme::ACCENT);
-                sp.text(br.center(), Align2::CENTER_CENTER, "fx", theme::semibold(10.0), theme::TEXT_ON_ACCENT);
+                p.rect_filled(br, CornerRadius::same(2), theme::ACCENT);
+                p.text(br.center(), Align2::CENTER_CENTER, "fx", theme::semibold(10.0), theme::TEXT_ON_ACCENT);
                 right = br.left() - 3.0;
             }
             if r.width() > 18.0 {
                 let x = r.left().max(reg.tracks.left()) + 5.0;
-                let np = sp.with_clip_rect(Rect::from_min_max(pos2(x - 2.0, strip.top()), pos2(right, strip.bottom())).intersect(strip));
                 let color = if it.enabled { theme::TEXT_ON_CLIP } else { theme::TEXT_FAINT };
-                np.text(pos2(x, strip.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), color);
+                if let Some(g) = fit_text(p, &it.name, theme::body(11.0), color, right.min(strip.right() - 1.0) - x) {
+                    p.galley(pos2(x, strip.center().y - g.size().y / 2.0), g, color);
+                }
             }
         } else if r.width() > 24.0 && r.height() >= 13.0 {
             let x = r.left().max(reg.tracks.left()) + 4.0;
-            p.with_clip_rect(vis_rect.shrink2(vec2(2.0, 0.0))).text(pos2(x, r.center().y), Align2::LEFT_CENTER, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP);
+            if let Some(g) = fit_text(p, &it.name, theme::body(11.0), theme::TEXT_ON_CLIP, vis_rect.right() - 2.0 - x) {
+                p.galley(pos2(x, r.center().y - g.size().y / 2.0), g, theme::TEXT_ON_CLIP);
+            }
         }
 
         // Clip markers along the top edge.
@@ -297,16 +343,17 @@ impl TimelineView {
         } else {
             p.rect_stroke(r, radius, Stroke::new(1.0, theme::darken(base, 0.45)), StrokeKind::Inside);
         }
-        if highlighted {
+        if self.hl.contains(&it.id) {
             // Clips Claude touched: periwinkle outline and a soft outer glow.
             p.rect_stroke(r.expand(1.0), CornerRadius::same(4), Stroke::new(3.0, theme::alpha(theme::AI, 0.35)), StrokeKind::Outside);
             p.rect_stroke(r, radius, Stroke::new(1.0, theme::AI), StrokeKind::Inside);
         }
-        let _ = kind;
     }
 
+    /// Thumbnails across the clip, cropped to `inner` through their UVs rather than a clip
+    /// rect, so they draw with the track painter.
     #[allow(clippy::too_many_arguments)]
-    fn paint_thumbs(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, content: Rect, reg: &Regions, vis: &mut dyn ClipVisuals) {
+    fn paint_thumbs(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, content: Rect, inner: Rect, vis: &mut dyn ClipVisuals) {
         let h = content.height() - 2.0;
         if h < 14.0 {
             return;
@@ -314,35 +361,38 @@ impl TimelineView {
         let Some(first) = vis.thumbnail(media, it.source_time(Time::ZERO).unwrap_or(Time::ZERO)) else { return };
         let aspect = if first.size.y > 0.0 { first.size.x / first.size.y } else { 16.0 / 9.0 };
         let w = (h * aspect).max(8.0);
-        let a = content.left().max(reg.tracks.left() - w);
-        let start_i = ((a - content.left()) / w).floor().max(0.0) as i32;
-        let end_x = content.right().min(reg.tracks.right());
+        let start_i = ((inner.left() - content.left()) / w).floor().max(0.0) as i32;
+        let tint = Color32::from_white_alpha(220);
         let mut i = start_i;
         let mut n = 0;
         while n < 64 {
             let x = content.left() + i as f32 * w;
-            if x > end_x {
+            if x >= inner.right() {
                 break;
             }
             let local = map.time(x + w / 2.0) - it.start;
             let src = it.source_time(local.clamp(Time::ZERO, it.duration)).unwrap_or(Time::ZERO);
             if let Some(th) = vis.thumbnail(media, src) {
                 let r = Rect::from_min_size(pos2(x, content.top() + 1.0), vec2(w, h));
-                p.image(th.texture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(220));
+                let s = r.intersect(inner);
+                if s.width() > 0.0 && s.height() > 0.0 {
+                    let uv = Rect::from_min_max(pos2((s.left() - r.left()) / w, (s.top() - r.top()) / h), pos2((s.right() - r.left()) / w, (s.bottom() - r.top()) / h));
+                    p.image(th.texture, s, uv, tint);
+                }
             }
             i += 1;
             n += 1;
         }
     }
 
+    /// The waveform as one mesh, kept inside `inner` by its own geometry.
     #[allow(clippy::too_many_arguments)]
-    fn paint_wave(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, stream: u32, content: Rect, reg: &Regions, _base: Color32, vis: &mut dyn ClipVisuals) {
-        let a = content.left().max(reg.tracks.left());
-        let b = content.right().min(reg.tracks.right());
-        let cols = ((b - a).floor() as usize).clamp(1, 4096);
+    fn paint_wave(&mut self, p: &Painter, map: TimeMap, it: &Item, media: MediaId, stream: u32, content: Rect, inner: Rect, vis: &mut dyn ClipVisuals) {
+        let (a, b) = (inner.left(), inner.right());
         if b - a < 2.0 {
             return;
         }
+        let cols = ((b - a).floor() as usize).clamp(1, 4096);
         let la = (map.time(a) - it.start).clamp(Time::ZERO, it.duration);
         let lb = (map.time(b) - it.start).clamp(Time::ZERO, it.duration);
         let (Some(sa), Some(sb)) = (it.source_time(la), it.source_time(lb)) else { return };
@@ -351,14 +401,15 @@ impl TimelineView {
             return;
         }
         let mid = content.center().y;
-        let amp = content.height() * 0.46;
+        let amp = (content.height() * 0.46).min(inner.height() / 2.0 - 0.5).max(0.0);
         let color = theme::WAVEFORM;
         let mut mesh = Mesh::default();
         let step = (b - a) / cols as f32;
         for (i, (lo, hi)) in self.peaks.iter().take(cols).enumerate() {
             let x = a + i as f32 * step;
-            let r = Rect::from_min_max(pos2(x, mid - hi.clamp(-1.0, 1.0) * amp - 0.5), pos2(x + step.max(1.0), mid - lo.clamp(-1.0, 1.0) * amp + 0.5));
-            mesh.add_colored_rect(r, color);
+            let top = (mid - hi.clamp(-1.0, 1.0) * amp - 0.5).max(inner.top());
+            let bot = (mid - lo.clamp(-1.0, 1.0) * amp + 0.5).min(inner.bottom());
+            mesh.add_colored_rect(Rect::from_min_max(pos2(x, top), pos2((x + step.max(1.0)).min(b), bot)), color);
         }
         p.add(Shape::mesh(mesh));
     }
@@ -459,20 +510,73 @@ impl TimelineView {
         }
     }
 
-    fn paint_file_drop(&self, ui: &egui::Ui, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap, rate: Rate) {
+    /// Files dragged in from Explorer: where they'll be placed, snapped the way the drop is
+    /// (`drop_at`). Returns the snap point.
+    fn paint_file_drop(&self, ui: &egui::Ui, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap, rate: Rate) -> Option<Time> {
         let hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
         if !hovering {
-            return;
+            return None;
         }
-        let Some(pt) = ui.input(|i| i.pointer.hover_pos()) else { return };
-        if !reg.tracks.contains(pt) {
-            return;
-        }
-        let t = map.time(pt.x).max(Time::ZERO).round_frame(rate);
-        let x = map.x(t);
+        let pt = ui.input(|i| i.pointer.hover_pos())?;
+        let d = self.drop_at(cx, pt)?;
+        let x = map.x(d.at).round();
         p.vline(x, reg.tracks.y_range(), Stroke::new(2.0, theme::ACCENT));
-        drag_label(p, pt, &format!("Place at {}", t.timecode(rate)));
-        let _ = cx;
+        drag_label(p, pt, &format!("Place at {}", d.at.timecode(rate)));
+        d.snapped
+    }
+
+    /// Ghosts of where clips dragged from the media bin will land: the same tracks, time and
+    /// snapping the drop itself uses (`drop_at`, which `handle_panel_drops` goes through), one
+    /// ghost per piece of media laid end to end, picture and sound on their own tracks.
+    /// Returns the snap point, for the snap line.
+    fn paint_media_drop(&self, ui: &egui::Ui, p: &Painter, cx: &AppCtx, reg: &Regions, map: TimeMap) -> Option<Time> {
+        let drag = egui::DragAndDrop::payload::<crate::panels::MediaDrag>(ui.ctx())?;
+        let pt = match self.drop_probe {
+            Some(p) => p,
+            None => {
+                if !ui.rect_contains_pointer(reg.tracks) {
+                    return None;
+                }
+                ui.ctx().pointer_latest_pos()?
+            }
+        };
+        let d = self.drop_at(cx, pt)?;
+        let insert = ui.input(|i| i.modifiers.command);
+        let mut at = d.at;
+        let mut first = true;
+        for m in &drag.media {
+            let Some(media) = cx.project.media(*m) else { continue };
+            let info = &media.info;
+            let len = if info.duration >= Time::MAX { cx.project.default_still_duration() } else { info.duration };
+            let v = if info.video.is_some() { d.video } else { None };
+            let a = if !info.audio.is_empty() { d.audio } else { None };
+            if v.is_none() && a.is_none() {
+                continue;
+            }
+            for (track, color) in [(v, theme::VIDEO_CLIP), (a, theme::AUDIO_CLIP)] {
+                let Some(row) = track.and_then(|t| self.rows.of_track(t)) else { continue };
+                let rr = row_rect(reg, row, self.scroll_y);
+                let x0 = map.x(at).round();
+                let x1 = map.x(at + len).round().max(x0 + 2.0);
+                let r = Rect::from_min_max(pos2(x0, rr.top() + 1.0), pos2(x1, rr.bottom() - 2.0));
+                p.rect_filled(r, CornerRadius::same(3), theme::alpha(color, 0.55));
+                p.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, Color32::from_white_alpha(200)), StrokeKind::Inside);
+                if r.width() > 24.0 && r.height() >= 14.0 {
+                    let np = p.with_clip_rect(r.shrink2(vec2(4.0, 0.0)).intersect(reg.tracks));
+                    np.text(pos2(r.left().max(reg.tracks.left()) + 5.0, r.top() + 8.0), Align2::LEFT_CENTER, &media.name, theme::body(11.0), theme::TEXT_ON_CLIP);
+                }
+            }
+            if first && insert {
+                // Ctrl drops insert: everything after the point moves along.
+                p.vline(map.x(at).round(), reg.tracks.y_range(), Stroke::new(2.0, theme::ACCENT));
+            }
+            first = false;
+            at += len;
+        }
+        if first {
+            return None;
+        }
+        d.snapped
     }
 
     fn paint_headers(&self, p: &Painter, cx: &AppCtx, reg: &Regions) {
@@ -599,13 +703,7 @@ impl TimelineView {
                 p.with_clip_rect(clip).text(pos2(x + 7.0, y + 4.5), Align2::LEFT_CENTER, &m.name, theme::body(10.0), theme::alpha(c, 0.95));
             }
         }
-        // Playhead head.
-        let x = map.x(cx.playhead).round() + 0.5;
-        if x >= r.left() - 8.0 && x <= r.right() + 8.0 {
-            let top = r.top() + 15.0;
-            let pts = vec![pos2(x - 6.5, top), pos2(x + 6.5, top), pos2(x + 6.5, r.bottom() - 7.0), pos2(x, r.bottom()), pos2(x - 6.5, r.bottom() - 7.0)];
-            p.add(Shape::convex_polygon(pts, theme::ACCENT, Stroke::NONE));
-        }
+        // The playhead's head is drawn by `paint`, after the panel edges.
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
     }
 
@@ -624,24 +722,34 @@ impl TimelineView {
         p.vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, theme::LINE));
     }
 
+    /// The tool column (Design.md): 28 x 28 buttons, radius 4, the 16 px glyph centered on
+    /// whole pixels. The active tool is accent on `bg.active`; hover is `text.primary` on
+    /// `bg.hover`; at rest `text.secondary` with no box. Nothing else crosses the column.
     fn paint_tools(&self, ui: &egui::Ui, p: &Painter, reg: &Regions) {
         p.rect_filled(reg.tools, CornerRadius::ZERO, theme::BG1);
-        let hover = ui.input(|i| i.pointer.hover_pos());
-        let mut y = reg.tools.top() + 6.0;
-        for t in Tool::ALL {
-            let r = Rect::from_min_size(pos2(reg.tools.left() + 3.0, y), vec2(TOOLBAR_W - 6.0, 24.0));
+        let p = p.with_clip_rect(reg.tools);
+        let hover = ui.input(|i| i.pointer.hover_pos()).filter(|h| reg.tools.contains(*h));
+        let (rects, seps) = tool_layout(reg.tools);
+        for (t, r) in Tool::ALL.into_iter().zip(rects) {
             let active = self.tool == t;
+            let hot = hover.map(|h| r.contains(h)).unwrap_or(false);
             if active {
-                p.rect_filled(r, CornerRadius::same(3), theme::BG4);
-            } else if hover.map(|h| r.contains(h)).unwrap_or(false) {
-                p.rect_filled(r, CornerRadius::same(3), theme::BG3);
+                p.rect_filled(r, CornerRadius::same(4), theme::BG_ACTIVE);
+            } else if hot {
+                p.rect_filled(r, CornerRadius::same(4), theme::BG4);
             }
-            icons::draw(p, r.shrink2(vec2(5.0, 5.0)), t.icon(), if active { theme::ACCENT } else { theme::TEXT_DIM });
-            y += 26.0;
-            if matches!(t, Tool::TrackSelect | Tool::RateStretch | Tool::Razor | Tool::Slide | Tool::Zoom) {
-                p.hline((r.left() + 4.0)..=(r.right() - 4.0), y + 1.5, Stroke::new(1.0, theme::LINE));
-                y += 5.0;
-            }
+            let tint = if active {
+                theme::ACCENT
+            } else if hot {
+                theme::TEXT
+            } else {
+                theme::TEXT_DIM
+            };
+            icons::draw(&p, r.shrink(((r.width() - 16.0) / 2.0).max(0.0)), t.icon(), tint);
+        }
+        let (a, b) = (reg.tools.left() + 6.0, reg.tools.right() - 7.0);
+        for y in seps {
+            p.hline(a..=b, y, Stroke::new(1.0, theme::LINE));
         }
     }
 
@@ -665,19 +773,21 @@ impl TimelineView {
         for gx in [thumb.left() + 3.0, thumb.right() - 3.0] {
             p.vline(gx, (thumb.top() + 2.0)..=(thumb.bottom() - 2.0), Stroke::new(1.5, theme::TEXT_DIM));
         }
-        let ph = x(cx.playhead.secs());
-        p.vline(ph, r.y_range(), Stroke::new(1.0, theme::ACCENT));
+        let ph = x(cx.playhead.secs()).round();
+        p.vline(ph, r.y_range(), Stroke::new(2.0, theme::ACCENT));
     }
 
     fn paint_zoom(&self, p: &Painter, reg: &Regions) {
         let r = reg.zoom.shrink2(vec2(10.0, 3.0));
         p.rect_filled(reg.zoom, CornerRadius::ZERO, theme::BG1);
-        p.hline(r.x_range(), r.center().y, Stroke::new(2.0, theme::BG4));
-        let (lo, hi) = (geom::MIN_PPS.ln(), geom::MAX_PPS.ln());
-        let k = ((self.pps.ln() - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
-        let x = r.left() + k * r.width();
-        p.hline(r.left()..=x, r.center().y, Stroke::new(2.0, theme::TEXT_FAINT));
-        p.circle_filled(pos2(x, r.center().y), 4.0, theme::TEXT_DIM);
+        // 2 px track on whole pixels; the knob shows where the zoom is heading, so it stays
+        // under the pointer while the timeline glides after it.
+        let y = r.center().y.round();
+        p.hline(r.x_range(), y, Stroke::new(2.0, theme::BG4));
+        let (k, hot) = self.slider;
+        let x = (r.left() + k * r.width()).round();
+        p.hline(r.left()..=x, y, Stroke::new(2.0, if hot { theme::TEXT_DIM } else { theme::TEXT_FAINT }));
+        p.circle_filled(pos2(x, y), if hot { 5.0 } else { 4.0 }, if hot { theme::TEXT } else { theme::TEXT_DIM });
     }
 
     fn paint_vscroll(&self, p: &Painter, reg: &Regions) {
@@ -692,6 +802,67 @@ impl TimelineView {
         let t = Rect::from_min_size(pos2(reg.vscroll.left() + 2.0, y), vec2(VSCROLL_W - 4.0, h));
         p.rect_filled(t, CornerRadius::same(3), Color32::from_white_alpha(40));
     }
+}
+
+/// `text` on one line in at most `max_w` points, cut with an ellipsis when it doesn't fit, so
+/// clip names need no clip rect of their own (each clip rect was another draw call). A name
+/// that fits reuses egui's cached galley; a cut one rounds its width down to 4 px steps so a
+/// zoom doesn't lay it out again on every frame.
+fn fit_text(p: &Painter, text: &str, font: FontId, color: Color32, max_w: f32) -> Option<Arc<Galley>> {
+    if text.is_empty() || max_w < 8.0 {
+        return None;
+    }
+    let full = p.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if full.size().x <= max_w {
+        return Some(full);
+    }
+    let w = (max_w / 4.0).floor() * 4.0;
+    if w < 8.0 {
+        return None;
+    }
+    let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font, color));
+    job.wrap = TextWrapping::truncate_at_width(w);
+    Some(p.layout_job(job))
+}
+
+/// Screen x of the playhead, on a whole physical pixel: the 2 px line straddles it, so both
+/// of its pixels are solid at any scale.
+pub(super) fn playhead_x(map: TimeMap, t: Time, ppp: f32) -> f32 {
+    (map.x(t) * ppp).round() / ppp
+}
+
+/// The playhead's head (Design.md): 14 px of solid accent, 20 px tall from the ruler's bottom
+/// edge, the last 7 px narrowing to the point. Its outline sits on half pixels so the 1 px
+/// rim lands on whole pixels and the flat sides stay sharp.
+const HEAD_HALF_W: f32 = 7.5;
+const HEAD_H: f32 = 20.5;
+const HEAD_POINT: f32 = 7.0;
+
+/// The playhead's head: a pentagon on the ruler pointing down at the line, with a dark rim so
+/// it stays crisp against the ruler's labels and markers.
+fn paint_playhead_head(p: &Painter, ruler: Rect, x: f32) {
+    if x < ruler.left() - HEAD_HALF_W - 2.0 || x > ruler.right() + HEAD_HALF_W + 2.0 {
+        return;
+    }
+    let bottom = ruler.bottom();
+    let top = bottom - HEAD_H;
+    let shoulder = bottom - HEAD_POINT;
+    let w = HEAD_HALF_W;
+    let pts = vec![pos2(x - w, top), pos2(x + w, top), pos2(x + w, shoulder), pos2(x, bottom), pos2(x - w, shoulder)];
+    p.add(Shape::convex_polygon(pts, theme::ACCENT, Stroke::new(1.0, theme::alpha(theme::BG0, 0.6))));
+    // The line carries on through the head's point to the ruler's bottom edge.
+    p.vline(x, (shoulder)..=bottom, Stroke::new(2.0, theme::ACCENT));
+}
+
+/// Snap line: 1 px ice blue through the ruler and tracks, a 5 px triangle at each end.
+fn snap_line(painter: &Painter, reg: &Regions, x: f32) {
+    let full = Rect::from_min_max(pos2(reg.ruler.left(), reg.ruler.top()), reg.tracks.max);
+    let sp = painter.with_clip_rect(full);
+    sp.vline(x, full.y_range(), Stroke::new(1.0, theme::SNAP));
+    let y = reg.ruler.bottom();
+    sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x + 5.0, y), pos2(x, y + 6.0)], theme::SNAP, Stroke::NONE));
+    let y = reg.tracks.bottom();
+    sp.add(Shape::convex_polygon(vec![pos2(x - 5.0, y), pos2(x, y - 6.0), pos2(x + 5.0, y)], theme::SNAP, Stroke::NONE));
 }
 
 fn drag_label(p: &Painter, at: Pos2, text: &str) {

@@ -225,6 +225,7 @@ impl RazorApp {
         match plan.drag.as_deref() {
             Some("move") => self.timeline.script = Some(Script::new(ScriptKind::Move, 24, true)),
             Some("trim") => self.timeline.script = Some(Script::new(ScriptKind::Trim, 24, true)),
+            Some("drop") => self.timeline.script = Some(Script::new(ScriptKind::BinDrop, 24, true)),
             _ => {}
         }
         if let Some(n) = plan.bench {
@@ -233,6 +234,8 @@ impl RazorApp {
                 (ScriptKind::Scroll, format!("Scroll through the whole sequence ({n} frames)")),
                 (ScriptKind::Move, format!("Dragging a linked clip with snapping and ghosts ({n} frames)")),
                 (ScriptKind::Trim, format!("Live ripple trim, re-applied every frame ({n} frames)")),
+                (ScriptKind::Pan, format!("Middle-button pan, left and right ({n} frames)")),
+                (ScriptKind::ZoomSlider, format!("Zoom slider drag with the glide ({n} frames)")),
             ];
             self.bench_queue.reverse();
         }
@@ -403,6 +406,8 @@ impl RazorApp {
             match c {
                 Command::Seek(t) => {
                     self.seek(t);
+                    // Panels drew this frame before the seek; show it on the next one now.
+                    ctx.request_repaint();
                 }
                 Command::Play => self.play(1.0),
                 Command::Pause => self.pause(),
@@ -746,7 +751,10 @@ impl RazorApp {
         use crate::shell::keymap::Action;
         match (kind, a) {
             (MonitorKind::Source, MonitorAction::PlayPause) => self.source_toggle(),
-            (MonitorKind::Source, MonitorAction::Seek(t)) => self.source_seek(t),
+            (MonitorKind::Source, MonitorAction::Seek(t)) => {
+                self.source_seek(t);
+                ctx.request_repaint();
+            }
             (MonitorKind::Source, MonitorAction::Insert) => crate::timeline::edit::edit_source(&mut self.cx, false),
             (MonitorKind::Source, MonitorAction::Overwrite) => crate::timeline::edit::edit_source(&mut self.cx, true),
             (MonitorKind::Source, other) => {
@@ -770,6 +778,9 @@ impl RazorApp {
             (MonitorKind::Program, MonitorAction::Seek(t)) => {
                 self.seek(t);
                 self.timeline.reveal(t);
+                // The timeline drew before this seek: draw the next frame now, not on the
+                // next mouse move.
+                ctx.request_repaint();
             }
             (MonitorKind::Program, MonitorAction::PlayPause) => self.toggle_play(),
             (MonitorKind::Program, other) => {

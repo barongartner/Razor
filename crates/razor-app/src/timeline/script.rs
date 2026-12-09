@@ -9,6 +9,13 @@ pub enum ScriptKind {
     Scroll,
     Move,
     Trim,
+    /// A middle-button pan swinging left and right, through the same code as the mouse.
+    Pan,
+    /// The zoom slider dragged back and forth like a hand would, glides included.
+    ZoomSlider,
+    /// A clip held over V2 as if dragged in from the media bin (screenshots of the drop
+    /// preview): the real `MediaDrag` payload, at a fixed pointer position.
+    BinDrop,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +62,47 @@ impl TimelineView {
                 let visible = width / self.pps;
                 self.scroll = (k * (cx.sequence().duration().secs() - visible).max(0.0)).max(0.0);
             }
+            ScriptKind::Pan => {
+                let p0 = reg.tracks.center();
+                if s.origin.is_none() {
+                    // A working zoom (60 px a second, clips with thumbnails and waveforms)
+                    // centered on the playhead, whatever the phase before left behind.
+                    self.zoom_anim = None;
+                    self.pps = 60.0;
+                    let scroll = (cx.playhead.secs() - width / 2.0 / self.pps).max(width / self.pps);
+                    self.drag = Some(Drag::Hand { start: p0, scroll, scroll_y: self.scroll_y, button: PointerButton::Middle });
+                    s.origin = Some(p0);
+                } else if s.frame + 1 >= s.total && !s.hold {
+                    self.drag = None;
+                } else {
+                    let a = k * std::f64::consts::TAU;
+                    let p = p0 + vec2((a.sin() * width * 0.4) as f32, (a.sin() * 20.0) as f32);
+                    self.pan_to(p, reg);
+                }
+            }
+            ScriptKind::ZoomSlider => {
+                // The knob swings between 20% and 90% of the slider and back, retargeting the
+                // glide every frame the way a held drag does.
+                if s.frame == 0 {
+                    // Start from the same working zoom, the playhead in the middle.
+                    self.zoom_anim = None;
+                    self.pps = 60.0;
+                    self.scroll = (cx.playhead.secs() - width / 2.0 / self.pps).max(0.0);
+                }
+                let (lo, hi) = self.slider_range(cx, reg);
+                let sk = 0.55 + 0.35 * (k * std::f64::consts::TAU).sin();
+                let px = self.map(reg).x(cx.playhead);
+                let anchor = if px >= reg.tracks.left() && px <= reg.tracks.right() { px } else { reg.tracks.center().x };
+                self.zoom_to(reg.tracks.left(), anchor, (lo + (hi - lo) * sk).exp());
+            }
+            ScriptKind::BinDrop => {
+                let media = cx.project.media.iter().find(|m| m.info.video.is_some() && !m.info.audio.is_empty()).or(cx.project.media.first()).map(|m| m.id);
+                if let Some(m) = media {
+                    egui::DragAndDrop::set_payload(ui.ctx(), crate::panels::MediaDrag { media: vec![m] });
+                    let y = self.rows.of_index(TrackKind::Video, 1).map(|r| reg.tracks.top() + r.y - self.scroll_y + r.h / 2.0).unwrap_or(v1_y);
+                    self.drop_probe = Some(pos2(reg.tracks.left() + reg.tracks.width() * 0.55, y));
+                }
+            }
             ScriptKind::Move => {
                 let map = TimeMap { x0: reg.tracks.left(), scroll: self.scroll, pps: self.pps };
                 if s.origin.is_none() {
@@ -63,7 +111,7 @@ impl TimelineView {
                         if !cx.selection.items.contains(&item) {
                             cx.selection.items = cx.project.expand_linked(cx.seq, &[item]);
                         }
-                        self.start_move(cx, item, p0);
+                        self.start_move(cx, item, map.time(p0.x));
                         s.origin = Some(p0);
                     }
                 } else if s.frame + 1 >= s.total && !s.hold {
@@ -83,7 +131,7 @@ impl TimelineView {
                     let target = cx.sequence().video_tracks.first().and_then(|tr| tr.item_at(t).map(|i| tr.items[i].clone()));
                     if let Some(it) = target {
                         let p0 = pos2(map.x(it.end()) - 2.0, v1_y);
-                        self.start_live(cx, it.id, Live::Trim { edge: Edge::Tail, mode: TrimMode::Ripple }, p0, none);
+                        self.start_live(cx, it.id, Live::Trim { edge: Edge::Tail, mode: TrimMode::Ripple }, map.time(p0.x), none);
                         s.origin = Some(p0);
                     }
                 } else if s.frame + 1 >= s.total && !s.hold {
