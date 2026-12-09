@@ -25,6 +25,7 @@
 //! scene cuts.
 
 pub mod beat_cut;
+pub mod chapters;
 pub mod cleanup;
 pub mod grid;
 pub mod highlights;
@@ -33,12 +34,14 @@ pub mod ranges;
 pub mod remix;
 pub mod signal;
 pub mod silence;
+pub mod text;
 
 #[cfg(test)]
 mod integration;
 #[cfg(test)]
 mod testutil;
 
+pub use chapters::{Chapter, ChapterOptions, ChapterPlan, auto_chapters};
 pub use beat_cut::{Cut, CutSnap, MontageClip, MontageOptions, MontagePlan, SnapOptions, assemble_montage, snap_cuts, snap_track, track_cuts};
 pub use cleanup::{GapOptions, SpeechTrimOptions, find_gaps, remove_gaps_plan, scene_split_plan, scene_splits, speech_trims, trim_to_speech_plan};
 pub use grid::BeatGrid;
