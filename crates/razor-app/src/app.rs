@@ -1005,7 +1005,7 @@ impl eframe::App for RazorApp {
             } else {
                 "Not saved yet".to_string()
             };
-            let info = StatusInfo { page: self.page, frame_ms: self.frame_ms, timeline_ms: self.timeline.last_ms, gpu: &self.gpu, saved: &saved, busy: self.importer.busy() || self.io.busy() };
+            let info = StatusInfo { page: self.page, gpu: &self.gpu, saved: &saved, busy: self.importer.busy() || self.io.busy() };
             page_pick = status::bar(ui, &self.status, &info);
         });
         if let Some(p) = page_pick {

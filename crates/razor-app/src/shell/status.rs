@@ -1,5 +1,6 @@
 //! The bottom bar: status messages on the left, the page switcher in the middle (Resolve keeps
-//! its pages down here too), frame time, GPU and save state on the right.
+//! its pages down here too), GPU and save state on the right. No live debug numbers here:
+//! frame times go to the `RAZOR_PROFILE` log.
 
 use super::pages::Page;
 use crate::theme;
@@ -28,8 +29,6 @@ impl StatusLine {
 
 pub struct StatusInfo<'a> {
     pub page: Page,
-    pub frame_ms: f32,
-    pub timeline_ms: f32,
     pub gpu: &'a str,
     pub saved: &'a str,
     pub busy: bool,
@@ -84,7 +83,7 @@ pub fn bar(ui: &mut egui::Ui, status: &StatusLine, info: &StatusInfo) -> Option<
     }
 
     // Right side.
-    let right = format!("{}   UI {:.1} ms   timeline {:.1} ms   {}", info.saved, info.frame_ms, info.timeline_ms, info.gpu);
+    let right = format!("{}   {}", info.saved, info.gpu);
     let clip = Rect::from_min_max(pos2(rect.center().x + total / 2.0 + 10.0, rect.top()), rect.max);
     p.with_clip_rect(clip).text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, right, theme::body(11.0), theme::TEXT_FAINT);
     picked
