@@ -444,3 +444,30 @@ fn summaries_read_well() {
     assert_eq!(tools::summarize_call("trim", &json!({"item": "c4", "edge": "tail", "to": 3.0})), "trim c4 tail to 3.00s");
     assert_eq!(tools::summarize_call("batch", &json!({"calls": [{"tool": "split"}, {"tool": "delete"}]})), "batch: split, delete");
 }
+
+#[test]
+fn track_folders_and_groups() {
+    let f = fixture("track-folders");
+    let c = ctx(&f);
+    let r = call(&c, "track_folder", json!({"action": "create", "name": "Dialogue", "tracks": ["A1", "A2"]}));
+    let id = r["folder"].as_str().unwrap().to_string();
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert_eq!(s.track_folders.len(), 1);
+    assert_eq!(s.track_folders[0].tracks.len(), 2);
+    call(&c, "track_folder", json!({"action": "collapse", "folder": "Dialogue"}));
+    call(&c, "track_folder", json!({"action": "mute", "folder": id}));
+    let p = f.host.snapshot();
+    let s = p.sequence(f.seq).unwrap();
+    assert!(s.track_folders[0].collapsed);
+    assert!(s.audio_tracks[0].muted || s.track_folders[0].muted);
+    call(&c, "track_folder", json!({"action": "rename", "folder": "Dialogue", "name": "Voices"}));
+    let g = call(&c, "track_folder", json!({"action": "create", "kind": "group", "tracks": ["V1"]}));
+    let l = call(&c, "get_project", json!({}));
+    let names: Vec<&str> = l["track_folders"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Voices", "Group"]);
+    assert_eq!(l["track_folders"][1]["kind"], "group");
+    call(&c, "track_folder", json!({"action": "delete", "folder": g["folder"]}));
+    assert!(fails(&c, "track_folder", json!({"action": "rename", "folder": "Nope", "name": "x"})).contains("no track folder"));
+}
+

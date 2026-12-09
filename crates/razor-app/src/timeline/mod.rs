@@ -223,6 +223,9 @@ pub struct TimelineView {
     /// View > Show Waveforms and Show Thumbnails (saved in settings).
     pub show_waveforms: bool,
     pub show_thumbnails: bool,
+    /// The render bar under the ruler (Sequence > Render Previews): red needs rendering, yellow
+    /// has effects but may play, green plays from preview files. Set by `items::previews`.
+    pub render_bar: Vec<(razor_core::TimeRange, egui::Color32)>,
     /// Actions picked in context menus; the shell runs them after the frame.
     pub actions: Vec<Action>,
     pub last: Option<Geometry>,
@@ -307,6 +310,7 @@ impl Default for TimelineView {
             linked_selection: true,
             show_waveforms: true,
             show_thumbnails: true,
+            render_bar: Vec::new(),
             actions: Vec::new(),
             last: None,
             last_ms: 0.0,

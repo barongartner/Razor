@@ -10,6 +10,13 @@
 //!   until the file is written)
 //! - `prefs:<key>=<value>,...`: change the open Preferences dialog (autosave, versions, still,
 //!   cache, proxies, helper, host, width, height, res, device) and press OK
+//! - `bar`: print the render bar (and the engine's heavy and rendered ranges)
+//! - `autocap[:social]`: press Create Captions in the open Auto Captions dialog (doesn't wait)
+//! - `autocap-wait:<frames>`: wait up to that many frames for it to finish, then print the result
+//! - `transcript:<file.json>`: a finished transcript for the first media item (what the
+//!   helper's job leaves behind)
+//! - `aitool:<tool>:<json args>`: call an Ask AI tool through razor-ai's real tool server (as
+//!   Claude would) and print the reply; waits for it
 //! - `rename-target:clip|marker|media|sequence|track:<n>`: pick the dialog's target (track n
 //!   counts V1 up, then A1 up, from 1)
 
@@ -111,6 +118,74 @@ pub fn run(app: &mut RazorApp, step: &str, ctx: &egui::Context) -> Option<String
             }
             let msg = prefs::apply(app, d);
             eprintln!("script: prefs: {msg}");
+        }
+        "bar" => {
+            let f = |v: &[razor_core::TimeRange]| v.iter().map(|r| format!("{:.2}..{:.2}", r.start.secs(), r.end.secs())).collect::<Vec<_>>().join(" ");
+            if let Some(w) = &app.wire {
+                eprintln!("script: heavy [{}] rendered [{}] progress {:?} preview frames played {}", f(&w.rt.program().heavy_ranges()), f(&w.rt.program().rendered_ranges()), w.rt.program().stats().preview_progress, w.rt.program().stats().preview_frames);
+            }
+            let bar: Vec<String> = app.timeline.render_bar.iter().map(|(r, c)| format!("{:.2}..{:.2} {}", r.start.secs(), r.end.secs(), if *c == crate::theme::OK { "green" } else if *c == crate::theme::DANGER { "red" } else { "yellow" })).collect();
+            eprintln!("script: render bar [{}]", bar.join(", "));
+        }
+        "autocap" => {
+            if arg == "social" {
+                app.items.autocap.style = autocap::Style::Social;
+            }
+            if app.items.autocap.waiting.is_none() {
+                autocap::start(app);
+            }
+            if let Some(m) = autocap::step(app) {
+                app.items.autocap.last = Some(m);
+            }
+            eprintln!("script: autocap: {} | helper: {}", app.items.autocap.last.clone().unwrap_or_default(), autocap::helper_problem(app).unwrap_or_else(|| "answers".into()));
+        }
+        "autocap-wait" => {
+            let n: i64 = arg.parse().unwrap_or(0);
+            if app.items.autocap.waiting.is_some() && n > 0 {
+                autocap::frame(app, ctx);
+                return Some(format!("item:autocap-wait:{}", n - 1));
+            }
+            eprintln!("script: autocap: {} | helper: {}", app.items.autocap.last.clone().unwrap_or_default(), autocap::helper_problem(app).unwrap_or_else(|| "answers".into()));
+        }
+        "transcript" => {
+            if let Some(m) = app.cx.project.media.first_mut() {
+                m.analysis.insert(razor_core::AnalysisKind::Transcript, razor_core::AnalysisEntry { path: arg.to_string(), status: razor_core::JobStatus::Done, error: None });
+                app.cx.project.revision += 1;
+                eprintln!("script: transcript {arg} on {}", m.name);
+            }
+        }
+        "aitool" => {
+            let Some(tools) = app.wire.as_ref().and_then(|w| w.tools.clone()) else {
+                eprintln!("script: Ask AI isn't connected");
+                return None;
+            };
+            let (name, json) = arg.split_once(':').unwrap_or((arg, "{}"));
+            let args: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| {
+                eprintln!("script: aitool args: {e}");
+                serde_json::json!({})
+            });
+            let name = name.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let r = match tools.call(&name, args) {
+                    Ok(r) => format!("{name} ok: {}", r.text_content()),
+                    Err(e) => format!("{name} failed: {e}"),
+                };
+                let _ = tx.send(r);
+            });
+            app.items.ai_call = Some(rx);
+            return Some("item:aitool-wait".into());
+        }
+        "aitool-wait" => {
+            let Some(rx) = &app.items.ai_call else { return None };
+            match rx.try_recv() {
+                Ok(r) => {
+                    eprintln!("script: {r}");
+                    app.items.ai_call = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Some("item:aitool-wait".into()),
+                Err(_) => app.items.ai_call = None,
+            }
         }
         "rename-target" => {
             let s = app.cx.sequence();

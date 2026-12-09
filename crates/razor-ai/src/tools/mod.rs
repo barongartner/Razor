@@ -24,6 +24,7 @@ mod fx;
 mod keys;
 mod make;
 mod media;
+mod organize;
 mod read;
 mod smart;
 mod structure;
@@ -295,6 +296,8 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(read "export_timeline", make::ExportTimeline, make::export_timeline, "Interchange: write the sequence as FCPXML, EDL, OTIO or Premiere XML (xmeml) or its captions (srt, vtt) to a file."),
     tool!(read "export_queue", export::ExportQueueArgs, export::export_queue, "Export presets (ids) and the render queue's jobs with their state."),
     tool!(read "queue_export", export::QueueExport, export::queue_export, "Render the sequence (or a range) to a video or audio file on the export queue: a preset plus any custom codec, size, fps, CRF or bitrate, and audio settings. Runs on the render helper."),
+    // Track folders
+    tool!(edit "track_folder", organize::TrackFolderArgs, organize::track_folder, "Track folders (nest, collapse) and groups (shared mute/solo/lock): create, add/remove tracks, rename, collapse, expand, delete, mute, solo, lock. get_project lists them."),
     // Batch
     ToolDef { name: "batch", description: "Apply several edit calls in order as one step: all of them or none. Each call is {\"tool\": name, \"args\": {...}} using any edit tool above. Later calls see the results of earlier ones, so use times that are valid after the earlier edits (or use ripple_delete ranges, which handle that for you).", schema: schema::<Batch>, run: Run::Edit(batch) },
 ];

@@ -9,6 +9,7 @@ pub mod grade;
 pub mod hooks;
 pub mod monitor;
 pub mod perf;
+pub mod preview_enc;
 pub mod previews;
 pub mod recover;
 pub mod render;
@@ -120,7 +121,9 @@ pub fn install(app: &mut RazorApp, cc: &eframe::CreationContext<'_>, shared: Opt
         a.device = (!d.is_empty()).then(|| d.to_string());
     }
     cfg.engine.playback_scale = app.settings.playback_scale();
-    let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::new(cfg));
+    // Render previews (Sequence > Render Previews) encode through razor-export on this GPU.
+    let encoders: Arc<dyn razor_engine::PreviewEncoderFactory<GpuFrame>> = Arc::new(preview_enc::PreviewEncoders { gpu: gpu.clone() });
+    let rt: Arc<Runtime<GpuFrame>> = Arc::new(Runtime::with_previews(cfg, Some(encoders)));
     rt.set_compositor(razor_runtime::GpuCompositor::new(&gpu));
     // Enhance Speech / Isolate Voice audio rendered by razor-enhance plays from here.
     if let Some(a) = rt.program_audio() {
@@ -374,7 +377,16 @@ pub fn tick(app: &mut RazorApp) {
     if app.cx.project.revision != w.rev || cache_changed {
         w.rev = app.cx.project.revision;
         let p = Arc::new(app.cx.project.clone());
-        w.rt.set_project(p.clone());
+        // The engine keeps render previews under the project's cache folder; when that folder
+        // isn't on this PC (F: on another machine) it gets the one Razor uses instead.
+        let cache = w.cache.display().to_string();
+        if p.settings.cache_dir != cache {
+            let mut ep = (*p).clone();
+            ep.settings.cache_dir = cache;
+            w.rt.set_project(Arc::new(ep));
+        } else {
+            w.rt.set_project(p.clone());
+        }
         *w.snapshot.lock() = p.clone();
         w.visuals.sync(&p, &w.cache);
     }

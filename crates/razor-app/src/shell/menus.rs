@@ -332,7 +332,8 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
                     b.cmd_check(s.name.clone(), MenuCmd::OpenSequence(s.id), s.id == cx.seq);
                 }
             });
-            b.todo("Render Previews");
+            b.cmd("Render Previews", MenuCmd::Item(crate::items::Cmd::RenderPreviews), true);
+            b.cmd("Delete Render Files", MenuCmd::Item(crate::items::Cmd::DeleteRenderFiles), true);
             b.sep();
             b.act(Action::SplitAtPlayhead, true);
             b.act(Action::SplitAllTracks, true);
@@ -395,7 +396,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.cmd("Adjustment Layer", MenuCmd::AddAdjustmentLayer, true);
             b.sep();
             b.cmd("Captions", MenuCmd::ShowPanel(pages::CAPTIONS.into()), true);
-            b.todo("Auto Captions...");
+            b.cmd("Auto Captions...", MenuCmd::Item(crate::items::Cmd::AutoCaptions), !busy);
         }
         "Color" => {
             b.act_l(Action::PageColor, "Color Page", st.page != Page::Color);

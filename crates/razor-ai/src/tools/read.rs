@@ -220,6 +220,18 @@ pub(crate) fn get_project(ctx: &Ctx, args: J) -> Result<Reply, String> {
     let mut tracks: Vec<J> = s.video_tracks.iter().rev().map(|t| track_json(&p, t)).collect();
     tracks.extend(s.audio_tracks.iter().map(|t| track_json(&p, t)));
     o.insert("tracks".into(), J::Array(tracks));
+    if !s.track_folders.is_empty() {
+        let name = |t: &TrackId| s.track(*t).map(|t| t.name.clone()).unwrap_or_else(|| t.to_string());
+        let v: Vec<J> = s
+            .track_folders
+            .iter()
+            .map(|f| {
+                json!({"id": f.id.to_string(), "name": f.name, "kind": if f.kind == razor_core::ops::TrackFolderKind::Group { "group" } else { "folder" },
+                    "tracks": f.tracks.iter().map(name).collect::<Vec<_>>(), "parent": f.parent.map(|x| x.to_string()), "collapsed": f.collapsed})
+            })
+            .collect();
+        o.insert("track_folders".into(), J::Array(v));
+    }
     if !s.markers.is_empty() {
         o.insert(
             "markers".into(),
@@ -399,7 +411,11 @@ pub(crate) fn list_media(ctx: &Ctx, args: J) -> Result<Reply, String> {
         }
         out.push(J::Object(o));
     }
-    Ok(Reply::json(json!({"media": out})))
+    let mut r = json!({"media": out});
+    if !p.adjustment_layers.is_empty() {
+        r["adjustment_layers"] = J::Array(p.adjustment_layers.iter().map(|a| json!({"id": a.id.to_string(), "name": a.name, "duration": r3(a.duration.secs())})).collect());
+    }
+    Ok(Reply::json(r))
 }
 
 pub(crate) fn media_info(ctx: &Ctx, args: J) -> Result<Reply, String> {

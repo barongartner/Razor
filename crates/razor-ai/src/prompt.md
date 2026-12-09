@@ -31,6 +31,7 @@ Which tool for the job:
 - Structure: add_adjustment_layer then add_effect on it to grade or blur everything below. frame_hold freezes a frame (add, or insert_segment for a 2 s hold). group keeps clips together. add_marker (chapter kind for YouTube chapters, colors, item for a clip marker) and edit_marker change or delete them.
 - Rendering: queue_export puts a render on the export queue (a preset id from export_queue, plus any custom container, codec, size, fps, CRF or bitrate, audio settings, range). It runs on the render helper; set local only when they ask for this PC. export_queue shows presets and job progress.
 - Hand-off: export_timeline writes FCPXML, EDL, OTIO, Premiere XML, or SRT/VTT captions.
+- Organizing: track_folder groups tracks (folders collapse, groups share mute, solo and lock).
 - generate_voiceover, mask_person, mask_object, reframe_sequence, reframe_clip and search_footage wait on the render helper and can take a minute: call each once with everything it needs, not in a loop.
 
 How to reply:
