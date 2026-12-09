@@ -104,13 +104,24 @@ impl Project {
         Ok(())
     }
 
-    /// Copy every effect (and its values) from one item onto others (Paste Attributes).
+    /// Copy every effect (and its values) from one item onto others (Paste Attributes). Each
+    /// target takes the effects that belong on its kind of track: picture effects for video
+    /// tracks, sound effects for audio tracks. A target keeps its own effects of the other kind.
     pub fn paste_attributes(&mut self, seq: SequenceId, from: ItemId, to: &[ItemId]) -> EditResult<()> {
         let src = self.seq(seq)?.item(from).ok_or_else(|| not_found(from))?.effects.clone();
+        let is_audio = |kind: &str| registry::get(kind).map(|d| d.kind == registry::EffectKind::Audio).unwrap_or(false);
         for &t in to {
-            let fresh: Vec<EffectInstance> = src.iter().map(|e| EffectInstance { id: self.alloc(), ..e.clone() }).collect();
+            let track_kind = self.seq(seq)?.track_of(t).ok_or_else(|| not_found(t))?.kind;
+            let want_audio = track_kind == TrackKind::Audio;
+            let fresh: Vec<EffectInstance> = src
+                .iter()
+                .filter(|e| is_audio(&e.kind) == want_audio)
+                .map(|e| EffectInstance { id: self.alloc(), ..e.clone() })
+                .collect();
             let it = self.item_for_edit(seq, t)?;
+            let kept: Vec<EffectInstance> = it.effects.drain(..).filter(|e| is_audio(&e.kind) != want_audio).collect();
             it.effects = fresh;
+            it.effects.extend(kept);
         }
         Ok(())
     }
@@ -118,6 +129,9 @@ impl Project {
     /// Put a transition on a track at a cut (or an item's head/tail for a fade from or to black).
     pub fn add_transition(&mut self, seq: SequenceId, track: TrackId, at: Time, kind: &str, duration: Time, align: TransitionAlign) -> EditResult<TransitionId> {
         let d = registry::get(kind).ok_or_else(|| not_found(format!("transition {kind}")))?;
+        if duration <= Time::ZERO {
+            return Err(EditError::Invalid("a transition needs a length".into()));
+        }
         let id: TransitionId = self.alloc();
         let s = self.seq_mut(seq)?;
         let t = s.track_mut(track).ok_or_else(|| not_found(track))?;
@@ -154,6 +168,9 @@ impl Project {
     }
 
     pub fn set_transition(&mut self, seq: SequenceId, id: TransitionId, duration: Option<Time>, align: Option<TransitionAlign>, kind: Option<&str>) -> EditResult<()> {
+        if duration.map(|d| d <= Time::ZERO).unwrap_or(false) {
+            return Err(EditError::Invalid("a transition needs a length".into()));
+        }
         let defaults = match kind {
             Some(k) => Some(registry::get(k).ok_or_else(|| not_found(format!("transition {k}")))?.defaults()),
             None => None,
@@ -240,17 +257,39 @@ impl Project {
         Ok(())
     }
 
+    /// Change an item's non-timing fields. The change is checked on a copy first, so a refused
+    /// change leaves the project as it was.
     pub fn update_item(&mut self, seq: SequenceId, item: ItemId, f: impl FnOnce(&mut Item)) -> EditResult<()> {
+        let track_kind = self.seq(seq)?.track_of(item).ok_or_else(|| not_found(item))?.kind;
         let it = self.item_for_edit(seq, item)?;
-        let (start, dur) = (it.start, it.duration);
-        f(it);
-        if it.start != start || it.duration != dur {
+        let mut copy = it.clone();
+        f(&mut copy);
+        if copy.start != it.start || copy.duration != it.duration {
             return Err(EditError::Invalid("use move/trim ops to change timing".into()));
         }
+        if copy.id != it.id {
+            return Err(EditError::Invalid("an item's id can't change".into()));
+        }
+        if !crate::ops::item_fits_track(&copy, track_kind) {
+            return Err(EditError::Invalid("that kind of item doesn't belong on this track".into()));
+        }
+        *it = copy;
         Ok(())
     }
 
+    /// Link items so they move, trim and delete together. Linked items sit on different tracks.
     pub fn link_items(&mut self, seq: SequenceId, items: &[ItemId]) -> EditResult<LinkId> {
+        {
+            let s = self.seq(seq)?;
+            let mut tracks = Vec::new();
+            for id in items {
+                let t = s.track_of(*id).ok_or_else(|| not_found(id))?.id;
+                if tracks.contains(&t) {
+                    return Err(EditError::Invalid("linked items have to be on different tracks".into()));
+                }
+                tracks.push(t);
+            }
+        }
         let l: LinkId = self.alloc();
         let s = self.seq_mut(seq)?;
         for id in items {
