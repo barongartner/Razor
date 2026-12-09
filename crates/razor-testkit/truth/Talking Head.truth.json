@@ -1,0 +1,392 @@
+{
+ "voice": "Microsoft David Desktop",
+ "sample_rate": 48000,
+ "duration": 70.675,
+ "note": "Word starts come from SAPI SpeakProgress (corrected for its 16 kHz position bug), ends from the audio envelope; expect +-50 ms. Silences: under -40 dBFS for 300 ms or more.",
+ "phrases": [
+  {
+   "phrase": 1,
+   "text": "Hey, welcome back. Today I'm going to show you how I edit a reel in Razor.",
+   "start": 0.74,
+   "end": 5.92
+  },
+  {
+   "phrase": 2,
+   "text": "So, um, the first thing you do is drop your clips on the timeline.",
+   "start": 8.04,
+   "end": 12.309
+  },
+  {
+   "phrase": 3,
+   "text": "Uh, then you trim the dead air out, like this part right here.",
+   "start": 13.859,
+   "end": 17.559
+  },
+  {
+   "phrase": 4,
+   "text": "Okay. Um, where was I. Right, the captions.",
+   "start": 21.463,
+   "end": 26.474
+  },
+  {
+   "phrase": 5,
+   "text": "Razor makes captions from the transcript, so every word lines up with the audio.",
+   "start": 28.183,
+   "end": 32.873
+  },
+  {
+   "phrase": 6,
+   "text": "Uh, you can change the font, the color, and the size, and, um, it updates live.",
+   "start": 35.787,
+   "end": 41.907
+  },
+  {
+   "phrase": 7,
+   "text": "The music ducks under my voice automatically.",
+   "start": 44.382,
+   "end": 46.622
+  },
+  {
+   "phrase": 8,
+   "text": "Sorry, uh, lost my train of thought there.",
+   "start": 51.572,
+   "end": 54.521
+  },
+  {
+   "phrase": 9,
+   "text": "Last thing. Export goes to the helper, so your computer stays fast.",
+   "start": 56.136,
+   "end": 61.356
+  },
+  {
+   "phrase": 10,
+   "text": "That's it. Um, thanks for watching, and I'll see you in the next one.",
+   "start": 63.35,
+   "end": 68.341
+  }
+ ],
+ "pauses_designed": [
+  {
+   "after_phrase": 0,
+   "start": 0.0,
+   "seconds": 0.6
+  },
+  {
+   "after_phrase": 1,
+   "start": 6.7195,
+   "seconds": 1.2
+  },
+  {
+   "after_phrase": 2,
+   "start": 13.139,
+   "seconds": 0.6
+  },
+  {
+   "after_phrase": 3,
+   "start": 18.3535,
+   "seconds": 3.0
+  },
+  {
+   "after_phrase": 4,
+   "start": 27.273,
+   "seconds": 0.8
+  },
+  {
+   "after_phrase": 5,
+   "start": 33.6675,
+   "seconds": 2.0
+  },
+  {
+   "after_phrase": 6,
+   "start": 42.762,
+   "seconds": 1.5
+  },
+  {
+   "after_phrase": 7,
+   "start": 47.4415,
+   "seconds": 4.0
+  },
+  {
+   "after_phrase": 8,
+   "start": 55.326,
+   "seconds": 0.7
+  },
+  {
+   "after_phrase": 9,
+   "start": 62.2305,
+   "seconds": 1.0
+  },
+  {
+   "after_phrase": 10,
+   "start": 69.175,
+   "seconds": 1.5
+  }
+ ],
+ "silences": [
+  {
+   "start": 0.0,
+   "end": 0.74,
+   "seconds": 0.74
+  },
+  {
+   "start": 0.98,
+   "end": 1.4,
+   "seconds": 0.42
+  },
+  {
+   "start": 2.07,
+   "end": 3.07,
+   "seconds": 1.0
+  },
+  {
+   "start": 5.92,
+   "end": 8.04,
+   "seconds": 2.12
+  },
+  {
+   "start": 8.33,
+   "end": 8.76,
+   "seconds": 0.43
+  },
+  {
+   "start": 9.05,
+   "end": 9.51,
+   "seconds": 0.46
+  },
+  {
+   "start": 12.31,
+   "end": 13.85,
+   "seconds": 1.54
+  },
+  {
+   "start": 14.01,
+   "end": 14.46,
+   "seconds": 0.45
+  },
+  {
+   "start": 15.85,
+   "end": 16.34,
+   "seconds": 0.49
+  },
+  {
+   "start": 17.56,
+   "end": 21.46,
+   "seconds": 3.9
+  },
+  {
+   "start": 21.83,
+   "end": 22.75,
+   "seconds": 0.92
+  },
+  {
+   "start": 23.03,
+   "end": 23.48,
+   "seconds": 0.45
+  },
+  {
+   "start": 24.05,
+   "end": 24.96,
+   "seconds": 0.91
+  },
+  {
+   "start": 25.23,
+   "end": 25.74,
+   "seconds": 0.51
+  },
+  {
+   "start": 26.47,
+   "end": 28.18,
+   "seconds": 1.71
+  },
+  {
+   "start": 30.4,
+   "end": 30.86,
+   "seconds": 0.46
+  },
+  {
+   "start": 32.88,
+   "end": 35.78,
+   "seconds": 2.9
+  },
+  {
+   "start": 35.95,
+   "end": 36.38,
+   "seconds": 0.43
+  },
+  {
+   "start": 39.06,
+   "end": 39.52,
+   "seconds": 0.46
+  },
+  {
+   "start": 39.82,
+   "end": 40.28,
+   "seconds": 0.46
+  },
+  {
+   "start": 40.58,
+   "end": 41.01,
+   "seconds": 0.43
+  },
+  {
+   "start": 41.91,
+   "end": 44.38,
+   "seconds": 2.47
+  },
+  {
+   "start": 46.62,
+   "end": 51.57,
+   "seconds": 4.95
+  },
+  {
+   "start": 52.0,
+   "end": 52.43,
+   "seconds": 0.43
+  },
+  {
+   "start": 52.61,
+   "end": 53.03,
+   "seconds": 0.42
+  },
+  {
+   "start": 54.52,
+   "end": 56.13,
+   "seconds": 1.61
+  },
+  {
+   "start": 56.79,
+   "end": 57.74,
+   "seconds": 0.95
+  },
+  {
+   "start": 59.19,
+   "end": 59.63,
+   "seconds": 0.44
+  },
+  {
+   "start": 61.36,
+   "end": 63.35,
+   "seconds": 1.99
+  },
+  {
+   "start": 63.71,
+   "end": 64.71,
+   "seconds": 1.0
+  },
+  {
+   "start": 64.98,
+   "end": 65.46,
+   "seconds": 0.48
+  },
+  {
+   "start": 66.42,
+   "end": 66.86,
+   "seconds": 0.44
+  },
+  {
+   "start": 68.34,
+   "end": 70.675,
+   "seconds": 2.335
+  }
+ ],
+ "silences_over_1s": [
+  {
+   "start": 2.07,
+   "end": 3.07,
+   "seconds": 1.0
+  },
+  {
+   "start": 5.92,
+   "end": 8.04,
+   "seconds": 2.12
+  },
+  {
+   "start": 12.31,
+   "end": 13.85,
+   "seconds": 1.54
+  },
+  {
+   "start": 17.56,
+   "end": 21.46,
+   "seconds": 3.9
+  },
+  {
+   "start": 26.47,
+   "end": 28.18,
+   "seconds": 1.71
+  },
+  {
+   "start": 32.88,
+   "end": 35.78,
+   "seconds": 2.9
+  },
+  {
+   "start": 41.91,
+   "end": 44.38,
+   "seconds": 2.47
+  },
+  {
+   "start": 46.62,
+   "end": 51.57,
+   "seconds": 4.95
+  },
+  {
+   "start": 54.52,
+   "end": 56.13,
+   "seconds": 1.61
+  },
+  {
+   "start": 61.36,
+   "end": 63.35,
+   "seconds": 1.99
+  },
+  {
+   "start": 63.71,
+   "end": 64.71,
+   "seconds": 1.0
+  },
+  {
+   "start": 68.34,
+   "end": 70.675,
+   "seconds": 2.335
+  }
+ ],
+ "fillers": [
+  {
+   "text": "um,",
+   "start": 8.749,
+   "end": 9.05
+  },
+  {
+   "text": "Uh,",
+   "start": 13.839,
+   "end": 14.009
+  },
+  {
+   "text": "Um,",
+   "start": 22.727,
+   "end": 23.034
+  },
+  {
+   "text": "Uh,",
+   "start": 35.767,
+   "end": 35.957
+  },
+  {
+   "text": "um,",
+   "start": 40.271,
+   "end": 40.587
+  },
+  {
+   "text": "uh,",
+   "start": 52.425,
+   "end": 52.601
+  },
+  {
+   "text": "Um,",
+   "start": 64.684,
+   "end": 64.981
+  }
+ ],
+ "word_count": 122
+}

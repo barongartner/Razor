@@ -1,0 +1,19 @@
+# Multicam event commentary. Spoken by Microsoft Zira, joined with these pauses plus claps
+# and a crowd bed by generate.sh. All four camera angles share this audio at known offsets.
+[pause 1.0]
+And the puck drops. Mustangs win the faceoff and move it back to the point.
+[pause 0.9]
+Quick pass across, one timer, and it's stopped by the goalie.
+[pause 1.6]
+Rebound is loose in front. Scramble at the side of the net.
+[pause 0.5]
+He scores! The Mustangs take the lead with four minutes left in the second period.
+[pause 2.2]
+Line change on the fly. Fresh legs coming out for both teams.
+[pause 1.1]
+Big hit along the boards, and the crowd is loving it.
+[pause 1.4]
+Breakaway! He dekes, he shoots, off the post and out.
+[pause 2.0]
+That is the closest they have come all night.
+[pause 1.0]

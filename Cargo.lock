@@ -2958,7 +2958,6 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
- "winresource",
 ]
 
 [[package]]
@@ -2973,20 +2972,6 @@ dependencies = [
  "parking_lot 0.13.0",
  "razor-core",
  "rustfft",
-]
-
-[[package]]
-name = "razor-cli"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "ffmpeg-next",
- "png",
- "pollster",
- "razor-core",
- "serde",
- "serde_json",
- "wgpu",
 ]
 
 [[package]]
@@ -3016,9 +3001,11 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "parking_lot 0.13.0",
+ "razor-audio",
  "razor-core",
- "serde",
- "serde_json",
+ "razor-gpu",
+ "razor-media",
+ "razor-render",
 ]
 
 [[package]]
@@ -3085,15 +3072,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-reframe"
-version = "0.1.0"
-dependencies = [
- "razor-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "razor-render"
 version = "0.1.0"
 dependencies = [
@@ -3112,19 +3090,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "razor-segment"
-version = "0.1.0"
-dependencies = [
- "png",
- "razor-core",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "razor-smart"
+name = "razor-testkit"
 version = "0.1.0"
 dependencies = [
  "razor-core",
@@ -4724,15 +4690,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "winresource"
-version = "0.1.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
-dependencies = [
- "version_check",
 ]
 
 [[package]]
