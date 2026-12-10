@@ -65,7 +65,10 @@ impl Aspect {
     /// largest frame a sequence may have (the short side shrinks to keep the shape).
     pub fn canvas(self, from: &SequenceSettings) -> (u32, u32) {
         const MAX_SIDE: f64 = 16384.0;
-        let short = from.width.min(from.height).clamp(2, MAX_SIDE as u32) as f64;
+        let short = from.width.min(from.height).clamp(2, MAX_SIDE as u32);
+        // Between standard sizes (a 1920x1200 game capture), step down to the standard one, so
+        // a 9:16 copy is 1080x1920 as the apps expect, not 1200x2134.
+        let short = [4320, 2160, 1440, 1080, 720].into_iter().find(|s| short >= *s).unwrap_or(short) as f64;
         let r = self.ratio();
         // A zero side (only possible through serde) has no shape: keep the short side square.
         let r = if r.is_finite() && r > 0.0 { r } else { 1.0 };
@@ -192,6 +195,15 @@ mod tests {
         assert_eq!(Aspect::PORTRAIT.canvas(&hd), (1080, 1350));
         let v = SequenceSettings { width: 1080, height: 1920, ..Default::default() };
         assert_eq!(Aspect::WIDE.canvas(&v), (1920, 1080));
+        // A 1920x1200 game capture and a 4:5 post step down to standard sizes; 4K stays 4K.
+        let game = SequenceSettings { width: 1920, height: 1200, ..Default::default() };
+        assert_eq!(Aspect::VERTICAL.canvas(&game), (1080, 1920));
+        let post = SequenceSettings { width: 1080, height: 1350, ..Default::default() };
+        assert_eq!(Aspect::VERTICAL.canvas(&post), (1080, 1920));
+        let uhd = SequenceSettings { width: 3840, height: 2160, ..Default::default() };
+        assert_eq!(Aspect::VERTICAL.canvas(&uhd), (2160, 3840));
+        let small = SequenceSettings { width: 640, height: 360, ..Default::default() };
+        assert_eq!(Aspect::VERTICAL.canvas(&small), (360, 640));
         assert_eq!(Aspect::parse("9:16"), Some(Aspect::VERTICAL));
         assert_eq!(Aspect::parse("4x5"), Some(Aspect::PORTRAIT));
         assert_eq!(Aspect::parse("square"), Some(Aspect::SQUARE));
