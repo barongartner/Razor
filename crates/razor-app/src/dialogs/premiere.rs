@@ -428,7 +428,9 @@ mod tests {
         let imp = import(&f, cur.ids().peek(), &mut |_| {}, &|| false).unwrap();
         imp.project.validate().unwrap();
         assert_eq!(imp.project.media.len(), 2);
-        assert_eq!(imp.relinked.found_nearby, 2, "{:?}", imp.relinked);
+        // razor-prproj finds both through the project's RelativePath while it reads it, so
+        // they're re-probed where they are and the app's own nearby search has nothing left.
+        assert_eq!((imp.relinked.probed, imp.relinked.found_nearby), (2, 0), "{:?}", imp.relinked);
         assert_eq!(imp.relinked.missing, 0);
         assert!(imp.project.media.iter().all(|m| !m.offline && Path::new(&m.path).exists()));
         assert_eq!(imp.report.counts.media_offline, 0);

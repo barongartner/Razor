@@ -275,4 +275,4 @@ Release build on the R7, real files: a 1920x1200 game capture, Warm Up Nov 6 (iP
 
 1. Claude sometimes opens and closes a reel on the same clip, even with the prompt against it. It says so and offers the swap.
 2. Replies to big creative requests run about eight lines; the prompt asks for fewer.
-3. `dialogs::premiere::tests::real_project_imports_and_finds_its_media` fails in the F: worktree (media found where they are, not "nearby"). Not touched by this round.
+3. Fixed after the round: `real_project_imports_and_finds_its_media` expected the app's nearby search to find the media, but razor-prproj already relinks them through the project's RelativePath while reading it.
