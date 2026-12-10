@@ -229,7 +229,7 @@ pub fn import_captions(cx: &mut AppCtx, path: &Path) -> Toast {
     match made {
         Some(id) => {
             cx.selection.caption_track = Some(id);
-            let mut lines = vec![format!("{n} captions from {} on the new track \"{name}\"", file_name(path))];
+            let mut lines = vec![format!("{n} caption{} from {} on the new track \"{name}\"", if n == 1 { "" } else { "s" }, file_name(path))];
             lines.extend(parsed.warnings);
             Toast::ok("Captions imported", lines)
         }
@@ -252,7 +252,7 @@ pub fn export_captions(cx: &mut AppCtx, f: CaptionFormat, path: &Path) -> Toast 
     };
     let (n, name) = (t.cues.len(), t.name.clone());
     match std::fs::write(path, text) {
-        Ok(()) => Toast::ok("Captions exported", vec![format!("{n} captions from \"{name}\" to {}", file_name(path))]),
+        Ok(()) => Toast::ok("Captions exported", vec![format!("{n} caption{} from \"{name}\" to {}", if n == 1 { "" } else { "s" }, file_name(path))]),
         Err(e) => Toast::err("Couldn't export captions", vec![format!("{}: {e}", path.display())]),
     }
 }
