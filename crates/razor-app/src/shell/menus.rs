@@ -204,6 +204,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.sub("Import", |b| {
                 b.act_l(Action::Import, "Media...", true);
                 b.cmd("From iPhone or Camera...", MenuCmd::Dialog(crate::dialogs::Open::PhoneImport), true);
+                b.cmd("From iCloud Photos...", MenuCmd::Dialog(crate::dialogs::Open::ICloudImport), true);
                 b.cmd("Premiere Pro Project...", MenuCmd::Dialog(crate::dialogs::Open::Premiere), true);
                 b.sep();
                 b.cmd("Captions (SRT, VTT)...", MenuCmd::Xfer(Xfer::ImportCaptions), !busy);
