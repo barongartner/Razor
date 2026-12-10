@@ -289,6 +289,13 @@ pub(crate) fn review_cut(ctx: &Ctx, args: J) -> Result<Reply, String> {
     if beats.is_empty() {
         summary["music"]["note"] = json!("no music with beat analysis on this sequence");
     }
+    // The hook spending the payoff: the first and last shots come from the same file.
+    let media_of = |x: &Shot| x.item.and_then(|i| s.item(i)).and_then(|i| i.media());
+    if let (Some(a), Some(b)) = (real.first(), real.last()) {
+        if real.len() > 2 && media_of(a).is_some() && media_of(a) == media_of(b) {
+            summary["warnings"] = json!([format!("opens and closes on the same clip ({}): the hook gives away the ending", a.name)]);
+        }
+    }
     if !notes.is_empty() {
         summary["speech"]["notes"] = json!(notes);
     }
