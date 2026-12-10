@@ -26,7 +26,9 @@ mod keys;
 mod make;
 mod media;
 mod organize;
+mod ramp;
 mod read;
+mod review;
 mod smart;
 mod structure;
 mod text;
@@ -219,6 +221,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(read "find_beats", media::BeatsArgs, media::find_beats, "Musical beats (and downbeats, bpm) of music on the timeline in timeline seconds, for cutting on the beat. Pass `media` for source-time beats of one file."),
     tool!(read "loudness", media::LoudnessArgs, media::loudness, "Loudness of a media file: integrated LUFS, loudness range, true peak, and a short-term loudness curve (seconds, LUFS) downsampled to at most 120 points."),
     tool!(read "look", read::LookArgs, read::look, "Render frames of the sequence at timeline times and see them as images. Up to 8 times per call. width defaults to 480 px (max 768); keep it small unless you need detail. Use it to check framing, titles and what a shot shows before cutting."),
+    tool!(read "review_cut", review::ReviewArgs, review::review_cut, "Watch the cut like an editor: shot list, pacing, longest holds, cuts on and off the beat, speech, what sits on top, and a contact sheet (middle frame of each shot). Use before creative notes and taste edits, and after to check."),
     tool!(read "list_effects", read::ListEffects, read::list_effects, "Effects, transitions and generators you can use, with their ids, what they do, and every parameter (type, default, range, unit, choices, whether it can be keyframed). Filter by kind or a search word."),
     // Timeline edits
     tool!(edit "add_clip", edit::AddClip, edit::add_clip, "Put bin media on the timeline: picture on a video track and sound on an audio track, linked. Overwrite (default) replaces what is under it; insert pushes later material right on every sync-locked track."),
@@ -230,6 +233,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "slip", edit::Slip, edit::slip, "Show a different part of the source in the same timeline slot: `by` seconds moves the source in point (positive = later in the file). Linked items slip too."),
     tool!(edit "slide", edit::Slide, edit::slide, "Move an item between its neighbours: the previous item gets longer or shorter, the next one the opposite, total length unchanged. Linked items slide too."),
     tool!(edit "set_speed", edit::SetSpeed, edit::set_speed, "Change playback speed (1 = normal, 2 = twice as fast, 0.5 = half speed) and optionally reverse. The item's length changes to keep the same source range; ripple (default) moves later items, otherwise it is cut short at the next item. Linked audio changes too."),
+    tool!(edit "speed_ramp", ramp::SpeedRamp, ramp::speed_ramp, "Speed ramp a clip: a preset aimed at moment `at` (hit: dip to slow motion; punch: fast, slow, fast; slow_out; speed_up) or exact points. 240 fps stays smooth to 12.5%, 30 fps gets choppy under 50%."),
     tool!(edit "freeze_frame", edit::Freeze, edit::freeze_frame, "Hold the frame at a timeline time for `duration` seconds, inserted at that point (later material moves right)."),
     tool!(edit "rate_stretch", edit::RateStretch, edit::rate_stretch, "Make an item last `duration` seconds by changing its speed, keeping the same source range. Linked items stretch too."),
     tool!(edit "set_canvas", edit::SetCanvas, edit::set_canvas, "Change the sequence frame size and/or frame rate. Presets: 9:16 (1080x1920), 16:9 (1920x1080), 1:1 (1080x1080), 4:5 (1080x1350). Footage keeps its transform; set razor.transform fit to fill to make wide footage cover a vertical frame."),
@@ -290,7 +294,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool!(edit "reframe_clip", ai::ReframeClip, ai::reframe_clip, "Auto Reframe one clip: keyframe position and scale to follow its subject."),
     tool!(edit "mask_person", ai::MaskPerson, ai::mask_person, "AI mask of every person in a clip (render helper). Limits an effect to them, or cuts them out by default."),
     tool!(edit "mask_object", ai::MaskObject, ai::mask_object, "AI mask of one object picked by points or a box on one frame, tracked through the clip (render helper)."),
-    tool!(edit "normalize_loudness", ai::Normalize, ai::normalize_loudness, "Measure the mix (EBU R128) and set the master gain to hit a loudness target within a true peak ceiling."),
+    tool!(edit "normalize_loudness", ai::Normalize, ai::normalize_loudness, "Measure the mix (EBU R128) and set the master gain to hit a loudness target within a true peak ceiling (a master limiter makes up what peaks hold back)."),
     tool!(edit "enhance_speech", ai::EnhanceSpeech, ai::enhance_speech, "Clean noise, hum and room tone off dialogue (AI, rendered on the helper)."),
     tool!(edit "isolate_voice", ai::IsolateVoice, ai::isolate_voice, "Split clips into voice and background with AI and rebalance them (pull a voice out of music, or remove it)."),
     tool!(mixed "auto_color", color::AutoColor, color::auto_color, "Set clips' Basic Correction from their frames: neutral whites, blacks near 0, highlights near 100 IRE, faces unclipped."),
@@ -725,6 +729,10 @@ pub fn summarize_call(name: &str, input: &J) -> String {
             let times: Vec<String> = input.get("times").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).map(t).collect()).unwrap_or_default();
             format!("look at {}", times.join(", "))
         }
+        "review_cut" => match (f("start"), f("end")) {
+            (Some(a), Some(b)) => format!("review the cut {}-{}", t(a), t(b)),
+            _ => "review the cut".into(),
+        },
         "split" => format!("split at {}", f("at").map(t).unwrap_or_default()),
         "trim" => format!(
             "trim {} {} {}",

@@ -471,3 +471,47 @@ fn track_folders_and_groups() {
     assert!(fails(&c, "track_folder", json!({"action": "rename", "folder": "Nope", "name": "x"})).contains("no track folder"));
 }
 
+
+#[test]
+fn review_cut_lists_shots_pacing_beats_speech_and_a_contact_sheet() {
+    let f = fixture("review");
+    let c = ctx(&f);
+    // The song under everything on A2, and a 1 s cutaway on V2 at 4.25 (a beat: 0.25 + 0.5 n).
+    call(&c, "add_clip", json!({"media": s(f.song), "at": 0.0, "source_end": 32.0, "audio_track": "A2", "video": false}));
+    call(&c, "add_clip", json!({"media": s(f.talk2), "at": 4.25, "source_start": 6.0, "source_end": 7.0, "video_track": "V2", "audio": false}));
+    let reply: Reply = tools::call(&c, "review_cut", json!({"frames": 3, "width": 160})).unwrap();
+    let r: J = match &reply.blocks[0] {
+        Block::Text(t) => serde_json::from_str(t).unwrap(),
+        _ => panic!("first block is the summary"),
+    };
+    // Talk 1 0-4.25, cutaway 4.25-5.25, Talk 1 5.25-20, Talk 2 20-32.
+    let shots = r["shot_list"].as_array().unwrap();
+    let got: Vec<(f64, f64, &str)> = shots.iter().map(|x| (x["start"].as_f64().unwrap(), x["end"].as_f64().unwrap(), x["track"].as_str().unwrap())).collect();
+    // Times snap to 30 fps frames (4.25 lands on 4.267), still within the beat tolerance.
+    let want = [(0.0, 4.25, "V1"), (4.25, 5.25, "V2"), (5.25, 20.0, "V1"), (20.0, 32.0, "V1")];
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!(close(g.0, w.0) && close(g.1, w.1) && g.2 == w.2, "{got:?}");
+    }
+    assert_eq!(r["pacing"]["shots"], 4);
+    assert_eq!(r["pacing"]["cuts"], 3);
+    assert!(close(r["pacing"]["longest_holds"][0]["len"].as_f64().unwrap(), 14.75));
+    // Cuts at 4.25 and 5.25 are on the 120 bpm grid, 20.0 is a quarter beat off.
+    assert_eq!(r["music"]["cuts_in_music"], 3);
+    assert_eq!(r["music"]["cuts_on_beat"], 2);
+    assert!(close(r["music"]["off_beat_cuts"][0].as_f64().unwrap(), 20.0));
+    // Speech from both transcripts; the first word at 0.5.
+    assert!(close(r["speech"]["first_words_at"].as_f64().unwrap(), 0.5));
+    let share = r["speech"]["share"].as_f64().unwrap();
+    assert!(share > 0.4 && share < 0.9, "share {share}");
+    // Three frames picked evenly (first, middle, last shot), each with a label.
+    let images = reply.blocks.iter().filter(|b| matches!(b, Block::Image { .. })).count();
+    assert_eq!(images, 3);
+    assert!(reply.text_content().contains("shot 1 at 0.00s"));
+    assert!(reply.text_content().contains("shot 4 at 20.00s"));
+    // A window and numbers only.
+    let w = call(&c, "review_cut", json!({"start": 19.0, "end": 25.0, "frames": 0}));
+    assert_eq!(w["pacing"]["shots"], 2);
+    assert!(fails(&c, "review_cut", json!({"frames": 40})).contains("0 to 24"));
+    assert_eq!(tools::summarize_call("review_cut", &json!({})), "review the cut");
+}

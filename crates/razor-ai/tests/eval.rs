@@ -947,6 +947,23 @@ fn loudness_enhance_and_isolate() {
     assert!(near(again["measured_lufs"].as_f64().unwrap(), -16.0, 0.3), "{again}");
     assert!(near(again["gain_db"].as_f64().unwrap(), 0.0, 0.3), "{again}");
     e.valid();
+    // Past what the peaks allow (a -9 dBTP ceiling with a -5 LUFS target): a master limiter
+    // makes up the rest, the fader goes to 0, and measuring again finds it louder than the
+    // fader alone could get it, with the ceiling kept.
+    let r = e.call("normalize_loudness", json!({"target_lufs": -5.0, "true_peak": -9.0}));
+    assert!(r["limiter"].is_string(), "{r}");
+    let lim = e.s().master_effects.iter().find(|x| x.kind == "razor.audio.limiter").expect("limiter on the master").clone();
+    assert!(lim.param("input").unwrap().value.f() > 0.0);
+    assert_eq!(lim.param("ceiling").unwrap().value.f(), -9.0);
+    assert_eq!(e.s().master_volume_db, 0.0);
+    let check = e.call("normalize_loudness", json!({"target_lufs": -5.0, "true_peak": -9.0, "limit": false}));
+    assert!(check["true_peak_db"].as_f64().unwrap() <= -8.8, "{check}");
+    assert!(near(check["measured_lufs"].as_f64().unwrap(), r["reached_lufs"].as_f64().unwrap(), 0.5), "{r} {check}");
+    assert!(check["measured_lufs"].as_f64().unwrap() > -10.5, "louder than the fader alone: {check}");
+    // A second run reuses that limiter.
+    e.call("normalize_loudness", json!({"target_lufs": -5.0, "true_peak": -9.0}));
+    assert_eq!(e.s().master_effects.iter().filter(|x| x.kind == "razor.audio.limiter").count(), 1);
+    e.valid();
 
     let r = e.call("enhance_speech", json!({"items": [id(e.talk.0)], "strength": 65}));
     let it = e.s().item(e.talk.1).unwrap().clone();
