@@ -28,6 +28,28 @@ pub struct AskAi {
     focus_input: bool,
 }
 
+/// Screenshot runs: print the turn to stderr (reply text whole, one line per tool call and
+/// result), so a scripted Ask AI check can be read from the log.
+fn log_events(events: &[AiEvent]) {
+    for ev in events {
+        match ev {
+            AiEvent::TextDelta(t) => eprint!("{t}"),
+            AiEvent::UserText(t) => eprintln!("
+ai: user: {t}"),
+            AiEvent::ToolCall { summary, .. } => eprintln!("
+ai: tool {summary}"),
+            AiEvent::ToolResult { ok, detail, .. } => {
+                let one: String = detail.lines().next().unwrap_or("").chars().take(160).collect();
+                eprintln!("ai:   -> {}{one}", if *ok { "" } else { "ERROR " });
+            }
+            AiEvent::Done => eprintln!("
+ai: done"),
+            AiEvent::Error(e) => eprintln!("
+ai: error {e}"),
+        }
+    }
+}
+
 /// Fold runner events into the transcript.
 pub fn apply_events(entries: &mut Vec<Entry>, events: &mut Vec<AiEvent>) {
     for ev in events.drain(..) {
@@ -117,6 +139,9 @@ impl Panel for AskAi {
                 }
             }
             if !self.events.is_empty() {
+                if cx.script_log_ai {
+                    log_events(&self.events);
+                }
                 apply_events(&mut self.entries, &mut self.events);
             }
             if ai.running() {
@@ -126,6 +151,11 @@ impl Panel for AskAi {
         let connected = cx.panels.hooks.ai.is_some();
         let running = cx.panels.hooks.ai.as_ref().map(|a| a.running()).unwrap_or(false);
         let mut send: Option<String> = None;
+        // A screenshot script's `ask:` step, sent as if typed.
+        let busy = cx.panels.hooks.ai.as_ref().map(|ai| ai.running()).unwrap_or(true);
+        if !busy {
+            send = cx.script_ask.take();
+        }
         let mut stop = false;
         let mut undo = false;
         let mut new_session = false;

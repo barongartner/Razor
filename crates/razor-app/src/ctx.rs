@@ -71,6 +71,10 @@ pub struct AppCtx {
     /// "Sequence 1 is now 1920 x 1080 at 29.97 fps ...", set by the edit that reshaped it and
     /// added to the next status line.
     pub shape_note: Option<String>,
+    /// A screenshot script's `ask:` message, waiting for the Ask AI panel to send it.
+    pub script_ask: Option<String>,
+    /// Print Ask AI turns to stderr (screenshot runs).
+    pub script_log_ai: bool,
     pub commands: Vec<Command>,
 
     // Shell agent:
@@ -118,6 +122,8 @@ impl AppCtx {
             source: None,
             source_time: Time::ZERO,
             shape_note: None,
+            script_ask: None,
+            script_log_ai: false,
             commands: Vec::new(),
             saved_revision: rev,
             speed: 1.0,
