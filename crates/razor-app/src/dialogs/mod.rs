@@ -48,6 +48,7 @@ impl Default for Shared {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Open {
     PhoneImport,
+    ICloudImport,
     OffloadCard,
     Premiere,
     ProjectManager,
@@ -83,6 +84,7 @@ pub fn frame(app: &mut RazorApp, ctx: &egui::Context) {
     for o in asked {
         match o {
             Open::PhoneImport => app.dialogs.phone.open(ctx),
+            Open::ICloudImport => app.dialogs.phone.open_icloud(ctx),
             Open::OffloadCard => app.dialogs.offload.open(),
             Open::Premiere => app.dialogs.premiere.open(ctx),
             Open::ProjectManager => app.dialogs.manager.open(&app.cx),
@@ -201,11 +203,8 @@ pub fn progress(ui: &mut Ui, fraction: f32, line: &str) {
     ui.label(RichText::new(line).size(11.0).color(theme::TEXT_DIM));
 }
 
-/// Default folder for new things: F:\Space\Razor\<sub> on Windows, Razor's own folder elsewhere.
+/// Default folder for new things: under Razor's root (F:\Space\Razor on the main PC, Razor's
+/// AppData folder on a machine without that drive).
 pub fn default_dir(sub: &str) -> PathBuf {
-    if cfg!(windows) {
-        PathBuf::from(r"F:\Space\Razor").join(sub)
-    } else {
-        crate::shell::paths::root().join(sub)
-    }
+    crate::shell::paths::root().join(sub)
 }

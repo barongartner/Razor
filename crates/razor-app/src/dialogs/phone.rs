@@ -37,18 +37,41 @@ impl DeviceRef {
         match self {
             DeviceRef::Shell { storages, apple, .. } if storages.is_empty() && *apple => "Locked or not trusted: unlock it and tap Trust".into(),
             DeviceRef::Shell { storages, .. } => storages.join(", "),
+            DeviceRef::Folder { .. } if self.icloud() => "Your iCloud library. Clips that only live in iCloud download as they copy".into(),
             DeviceRef::Folder { path, .. } => path.display().to_string(),
         }
     }
+    /// The iCloud Photos folder iCloud for Windows keeps in sync.
+    pub fn icloud(&self) -> bool {
+        matches!(self, DeviceRef::Folder { name, .. } if name == ICLOUD)
+    }
+}
+
+/// What the iCloud Photos source is called in the dialog, folder names and manifests.
+pub const ICLOUD: &str = "iCloud Photos";
+
+/// The folder iCloud for Windows syncs iCloud Photos into, when it's installed with Photos on.
+/// Files there are placeholders until opened; opening one downloads it, so listing is free and
+/// only what gets copied comes down.
+pub fn icloud_photos_dir() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    [home.join("iCloudPhotos").join("Photos"), home.join("Pictures").join("iCloud Photos").join("Photos"), home.join("iCloudPhotos")].into_iter().find(|p| p.is_dir())
 }
 
 /// Phones and cameras plugged in now. Windows only; elsewhere there are none (pick a folder).
 fn list_devices() -> Result<Vec<DeviceRef>, String> {
     #[cfg(windows)]
     {
-        razor_import::list_devices()
+        let mut v: Vec<DeviceRef> = razor_import::list_devices()
             .map(|v| v.into_iter().map(|d| DeviceRef::Shell { id: d.id, name: d.name, apple: d.apple, storages: d.storages }).collect())
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{e:#}"))?;
+        if let Some(path) = icloud_photos_dir() {
+            v.push(DeviceRef::Folder { path, name: ICLOUD.into() });
+        }
+        Ok(v)
     }
     #[cfg(not(windows))]
     {
@@ -185,9 +208,10 @@ pub fn selection(pick: Pick, groups: &[DayGroup], checked: &HashSet<String>, fro
     }
 }
 
-/// Where imports go by default: `F:\Space\Razor\Media\<device> <today>` on Windows.
+/// Where imports go by default: `F:\Space\Razor\Media\<device> <today>` on the main PC, Razor's
+/// own Media folder on a machine without F:.
 pub fn default_dest(device: &str) -> PathBuf {
-    if cfg!(windows) {
+    if cfg!(windows) && Path::new(MEDIA_ROOT).parent().map(|p| p.is_dir()).unwrap_or(false) {
         razor_import::default_dest(device, razor_import::date::today())
     } else {
         super::default_dir("Media").join(format!("{} {}", razor_import::import::safe_name(device), razor_import::date::today()))
@@ -225,6 +249,8 @@ pub struct PhoneImport {
     report: Option<ImportReport>,
     run_error: Option<String>,
     ingested: Option<String>,
+    /// Check the newest day once the listing comes in (iCloud: never default to the whole library).
+    newest_day: bool,
 }
 
 impl Default for PhoneImport {
@@ -255,6 +281,7 @@ impl Default for PhoneImport {
             report: None,
             run_error: None,
             ingested: None,
+            newest_day: false,
         }
     }
 }
@@ -271,9 +298,25 @@ impl PhoneImport {
         self.devices_task = Some(Task::spawn("list-devices", Some(ctx.clone()), |_| list_devices()));
     }
 
+    /// File > Import > From iCloud Photos: open on the iCloud library, newest day's clips checked.
+    pub fn open_icloud(&mut self, ctx: &egui::Context) {
+        self.visible = true;
+        if self.run.is_some() {
+            return;
+        }
+        self.refresh(ctx);
+        if let Some(path) = icloud_photos_dir() {
+            self.add_named(path, ICLOUD.into(), ctx);
+        }
+    }
+
     /// Add a folder or card as a device and scan it (the screenshot script uses this too).
     pub fn add_folder(&mut self, path: PathBuf, ctx: &egui::Context) {
         let name = razor_import::folder::folder_label(&path);
+        self.add_named(path, name, ctx);
+    }
+
+    fn add_named(&mut self, path: PathBuf, name: String, ctx: &egui::Context) {
         let d = DeviceRef::Folder { path, name };
         let i = match self.devices.iter().position(|x| *x == d) {
             Some(i) => i,
@@ -294,6 +337,14 @@ impl PhoneImport {
         self.ingested = None;
         self.checked.clear();
         let d = self.devices[i].clone();
+        // A phone or card: everything on it. iCloud holds years of stuff: the newest day's clips.
+        let cloud = d.icloud();
+        self.videos = true;
+        self.photos = !cloud;
+        self.audio = !cloud;
+        self.live = false;
+        self.pick = if cloud { Pick::Days } else { Pick::All };
+        self.newest_day = cloud;
         self.dest = default_dest(d.name()).display().to_string();
         self.scan = Some(Task::spawn("device-scan", Some(ctx.clone()), move |_| with_device(&d, |dev| scan(dev).map_err(|e| format!("{e:#}"))).and_then(|r| r)));
     }
@@ -321,7 +372,7 @@ impl PhoneImport {
                 match t.take() {
                     Some(Ok(found)) => {
                         // Keep folders the person added; replace the phones.
-                        let folders: Vec<DeviceRef> = self.devices.iter().filter(|d| matches!(d, DeviceRef::Folder { .. })).cloned().collect();
+                        let folders: Vec<DeviceRef> = self.devices.iter().filter(|d| matches!(d, DeviceRef::Folder { .. }) && !found.contains(d)).cloned().collect();
                         let cur = self.picked.and_then(|i| self.devices.get(i)).cloned();
                         self.devices = found.into_iter().chain(folders).collect();
                         self.picked = cur.and_then(|c| self.devices.iter().position(|d| *d == c));
@@ -344,7 +395,14 @@ impl PhoneImport {
         if let Some(t) = &mut self.scan {
             if t.poll() {
                 match t.take() {
-                    Some(Ok(l)) => self.listing = Some(l),
+                    Some(Ok(l)) => {
+                        if std::mem::take(&mut self.newest_day) {
+                            if let Some(g) = group_by_day(&l, self.videos, self.photos, self.audio, self.live).into_iter().find(|g| !g.key.is_empty()) {
+                                self.checked.insert(g.key);
+                            }
+                        }
+                        self.listing = Some(l);
+                    }
                     Some(Err(e)) => self.scan_error = Some(e),
                     None => {}
                 }
@@ -485,7 +543,7 @@ impl PhoneImport {
         }
         let mut open = true;
         let mut start = false;
-        window("Import from iPhone or Camera", 640.0).open(&mut open).show(ctx, |ui| {
+        window("Import from iPhone, iCloud or Camera", 640.0).open(&mut open).show(ctx, |ui| {
             self.devices_ui(ui, ctx);
             if self.picked.is_some() {
                 ui.add_space(4.0);
@@ -518,6 +576,9 @@ impl PhoneImport {
         if let Some(e) = &self.device_error {
             error(ui, format!("Couldn't list devices: {e}"));
         }
+        if cfg!(windows) && self.devices_task.is_none() && !self.devices.iter().any(|d| d.icloud()) {
+            hint(ui, "No iCloud Photos here. Install iCloud for Windows, sign in and turn on Photos, then Refresh to pull clips straight from your library.");
+        }
         if self.devices.is_empty() {
             let (title, detail) = if self.devices_task.is_some() {
                 ("Looking for devices...", "")
@@ -546,6 +607,7 @@ impl PhoneImport {
             let kind = match d {
                 DeviceRef::Shell { apple: true, .. } => "iPhone",
                 DeviceRef::Shell { .. } => "Device",
+                DeviceRef::Folder { .. } if d.icloud() => "iCloud",
                 DeviceRef::Folder { .. } => "Folder",
             };
             ui.painter().text(rect.left_center() + vec2(10.0, -7.0), egui::Align2::LEFT_CENTER, d.name(), egui::FontId::proportional(12.0), theme::TEXT);

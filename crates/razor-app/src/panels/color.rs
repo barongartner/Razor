@@ -395,7 +395,7 @@ impl Default for ColorTools {
             look_adds: Vec::new(),
             look_many: None,
             browse: None,
-            lut_dir: PathBuf::from(r"F:\Space\Razor\LUTs"),
+            lut_dir: crate::shell::paths::root().join("LUTs"),
             luts: None,
             pick_dir: None,
             clipboard: Vec::new(),

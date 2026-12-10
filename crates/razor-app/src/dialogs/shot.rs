@@ -106,6 +106,7 @@ pub fn run(app: &mut RazorApp, ctx: &egui::Context, step: &mut Step) -> bool {
         Step::Dialog(d) => {
             let o = match d.to_ascii_lowercase().as_str() {
                 "phone" => super::Open::PhoneImport,
+                "icloud" => super::Open::ICloudImport,
                 "offload" => super::Open::OffloadCard,
                 "premiere" => super::Open::Premiere,
                 "manager" => super::Open::ProjectManager,
