@@ -514,4 +514,8 @@ fn review_cut_lists_shots_pacing_beats_speech_and_a_contact_sheet() {
     assert_eq!(w["pacing"]["shots"], 2);
     assert!(fails(&c, "review_cut", json!({"frames": 40})).contains("0 to 24"));
     assert_eq!(tools::summarize_call("review_cut", &json!({})), "review the cut");
+    // Talk 1 first and last: flagged as a hook that spends the ending.
+    call(&c, "add_clip", json!({"media": s(f.talk1), "at": 32.0, "source_start": 1.0, "source_end": 3.0, "audio": false}));
+    let r = call(&c, "review_cut", json!({"frames": 0}));
+    assert!(r["warnings"][0].as_str().unwrap().contains("same clip"), "{r}");
 }
