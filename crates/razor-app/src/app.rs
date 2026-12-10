@@ -605,6 +605,9 @@ impl RazorApp {
 
     fn run_commands(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cx.commands);
+        // The reshape note was already shown by edit's own status line; never tack it onto a
+        // later, unrelated one.
+        self.cx.shape_note = None;
         for c in cmds {
             match c {
                 Command::Seek(t) => {
@@ -732,7 +735,7 @@ impl RazorApp {
         match what {
             AfterConfirm::New => {
                 self.pause();
-                self.cx.replace_project(Project::new("Untitled"), None);
+                self.cx.replace_project(Project::new_blank("Untitled"), None);
                 self.io.reset_autosave(self.cx.project.revision);
                 self.timeline.tabs = Default::default();
                 self.timeline.fit();
@@ -892,7 +895,8 @@ impl RazorApp {
             });
             if let Some(ids) = placed {
                 self.cx.selection.items = ids;
-                self.cx.commands.push(Command::Status(format!("{label} at {}", at.timecode(self.cx.rate()))));
+                let msg = format!("{label} at {}", at.timecode(self.cx.rate()));
+                self.cx.status(msg);
             }
             ctx.request_repaint();
             return;

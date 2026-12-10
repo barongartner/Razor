@@ -114,7 +114,15 @@ impl RazorApp {
         // being edited.
         let set = self.cx.project.settings.default_sequence != razor_core::SequenceSettings::default();
         let like = (!set).then_some(self.cx.seq);
-        if let Some(id) = self.cx.edit("New Sequence", |p| p.new_sequence(None, like)) {
+        // Without a Preferences default, the first video clip on it sets its shape.
+        let edit = |p: &mut razor_core::Project| {
+            let id = p.new_sequence(None, like)?;
+            if !set {
+                p.set_shape_from_first_clip(id, true)?;
+            }
+            Ok(id)
+        };
+        if let Some(id) = self.cx.edit("New Sequence", edit) {
             self.show_sequence(id, None);
         }
     }

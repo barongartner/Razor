@@ -289,10 +289,10 @@ fn main() {
             Err(e) => {
                 eprintln!("Razor: couldn't open {}: {e}", p.display());
                 path = None;
-                Project::new("Untitled")
+                Project::new_blank("Untitled")
             }
         },
-        (None, None) => Project::new("Untitled"),
+        (None, None) => Project::new_blank("Untitled"),
     };
 
     let bench = shot.as_ref().map(|s| s.bench.is_some()).unwrap_or(false) || std::env::var_os("RAZOR_SHOT_PERF").is_some();

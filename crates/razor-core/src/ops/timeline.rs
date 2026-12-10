@@ -210,6 +210,15 @@ impl Project {
                 return Err(EditError::Invalid("a sequence can't be put inside itself".into()));
             }
         }
+        // Every other way a picture clip reaches an empty, fresh sequence (paste, plans, tool
+        // calls) shapes it too. add_clip and three-point edits do this earlier, before they
+        // snap anything to the sequence's rate.
+        if let ItemKind::Media { media, stream: Stream::Video, .. } = &item.kind {
+            let media = *media;
+            if self.seq(seq)?.track(track).map(|t| t.kind == TrackKind::Video).unwrap_or(false) {
+                self.shape_from_first_clip(seq, media)?;
+            }
+        }
         let ids = &self.next_id;
         let s = self.sequences.iter_mut().find(|s| s.id == seq).ok_or_else(|| not_found(seq))?;
         let kind_ok = {
@@ -823,6 +832,9 @@ impl Project {
         audio_track: Option<TrackId>,
         mode: PlaceMode,
     ) -> EditResult<Vec<ItemId>> {
+        if video_track.is_some() {
+            self.shape_from_first_clip(seq, media)?;
+        }
         let (v, a) = self.make_clip(media, range, at, video_track.is_some(), audio_track.is_some())?;
         let mut out = Vec::new();
         // Insert mode shifts everything once: do the first placement as insert, the linked

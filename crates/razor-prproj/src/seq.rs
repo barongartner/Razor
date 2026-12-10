@@ -239,6 +239,7 @@ fn build<'a>(c: &mut Ctx<'a>, s: El<'a>, any_links: bool) {
         auditions: Default::default(),
         item_roles: Default::default(),
         track_folders: Default::default(),
+        shape_from_first_clip: false,
     });
 }
 

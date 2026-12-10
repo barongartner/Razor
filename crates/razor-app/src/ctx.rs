@@ -68,6 +68,9 @@ pub struct AppCtx {
     /// Source monitor: media, in, out.
     pub source: Option<(MediaId, Option<Time>, Option<Time>)>,
     pub source_time: Time,
+    /// "Sequence 1 is now 1920 x 1080 at 29.97 fps ...", set by the edit that reshaped it and
+    /// added to the next status line.
+    pub shape_note: Option<String>,
     pub commands: Vec<Command>,
 
     // Shell agent:
@@ -93,6 +96,13 @@ pub struct AppCtx {
     pub compare: crate::gaps::compare::Compare,
 }
 
+/// "1920 x 1080 at 29.97 fps" for status lines.
+pub fn shape_label(st: &SequenceSettings) -> String {
+    let fps = format!("{:.3}", st.rate.fps());
+    let fps = fps.trim_end_matches('0').trim_end_matches('.');
+    format!("{} x {} at {fps} fps", st.width, st.height)
+}
+
 impl AppCtx {
     pub fn new(project: Project) -> AppCtx {
         let seq = project.active_sequence.expect("project has a sequence");
@@ -107,6 +117,7 @@ impl AppCtx {
             playing: false,
             source: None,
             source_time: Time::ZERO,
+            shape_note: None,
             commands: Vec::new(),
             saved_revision: rev,
             speed: 1.0,
@@ -121,8 +132,29 @@ impl AppCtx {
     }
     /// Run an edit as one undo step. Errors go to the status bar.
     pub fn edit<T>(&mut self, label: &str, f: impl FnOnce(&mut Project) -> EditResult<T>) -> Option<T> {
+        let fresh: Vec<(SequenceId, (u32, u32, Rate))> = self
+            .project
+            .sequences
+            .iter()
+            .filter(|s| s.shape_from_first_clip)
+            .map(|s| (s.id, (s.settings.width, s.settings.height, s.settings.rate)))
+            .collect();
         match self.history.apply(label, &mut self.project, f) {
-            Ok(v) => Some(v),
+            Ok(v) => {
+                // Say so when the first clip just reshaped a sequence, so a frame that turned
+                // wide doesn't look like a bug.
+                self.shape_note = None;
+                for (id, before) in fresh {
+                    let Some(s) = self.project.sequence(id) else { continue };
+                    let st = &s.settings;
+                    if !s.shape_from_first_clip && (st.width, st.height, st.rate) != before {
+                        let note = format!("{} is now {} to match its first clip", s.name, shape_label(st));
+                        self.commands.push(Command::Status(note.clone()));
+                        self.shape_note = Some(note);
+                    }
+                }
+                Some(v)
+            }
             Err(e) => {
                 self.commands.push(Command::Status(format!("{label}: {e}")));
                 None
@@ -136,7 +168,13 @@ impl AppCtx {
     // Shell agent helpers:
 
     pub fn status(&mut self, msg: impl Into<String>) {
-        self.commands.push(Command::Status(msg.into()));
+        let mut msg = msg.into();
+        // An edit that just reshaped a fresh sequence says so after its own message, which
+        // would otherwise replace the note.
+        if let Some(note) = self.shape_note.take() {
+            msg = if msg.is_empty() { note } else { format!("{msg}. {note}") };
+        }
+        self.commands.push(Command::Status(msg));
     }
     /// The project's name as the title bar shows it: the file's name once it has one (a file
     /// renamed outside Razor, or saved by path, keeps its old internal name), else the
