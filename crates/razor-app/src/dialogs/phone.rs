@@ -178,17 +178,36 @@ pub fn group_by_day(l: &DeviceListing, videos: bool, photos: bool, audio: bool, 
     v
 }
 
+/// A day's items, newest first.
+fn newest_first<'a>(l: &'a DeviceListing, paths: &[String]) -> Vec<&'a DeviceItem> {
+    let want: HashSet<&str> = paths.iter().map(|s| s.as_str()).collect();
+    let mut v: Vec<&DeviceItem> = l.items.iter().filter(|i| want.contains(i.path.as_str())).collect();
+    v.sort_by(|a, b| b.node.date.map(|d| d.as_utc_secs()).cmp(&a.node.date.map(|d| d.as_utc_secs())).then_with(|| b.path.cmp(&a.path)));
+    v
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
     All,
     Days,
     Range,
+    /// Clips ticked one by one in the thumbnail grid (folders and iCloud).
+    Clips,
 }
 
 /// The razor-import selection for the dialog's choice.
-pub fn selection(pick: Pick, groups: &[DayGroup], checked: &HashSet<String>, from: &str, to: &str) -> Result<Selection, String> {
+pub fn selection(pick: Pick, groups: &[DayGroup], checked: &HashSet<String>, clips: &HashSet<String>, from: &str, to: &str) -> Result<Selection, String> {
     match pick {
         Pick::All => Ok(Selection::All),
+        Pick::Clips => {
+            // In listing order, limited to what the kind switches show.
+            let paths: Vec<String> = groups.iter().flat_map(|g| g.paths.iter()).filter(|p| clips.contains(*p)).cloned().collect();
+            if paths.is_empty() {
+                Err("Pick at least one clip".into())
+            } else {
+                Ok(Selection::Items { paths })
+            }
+        }
         Pick::Days => {
             let paths: Vec<String> = groups.iter().filter(|g| checked.contains(&g.key)).flat_map(|g| g.paths.iter().cloned()).collect();
             if paths.is_empty() {
@@ -251,6 +270,11 @@ pub struct PhoneImport {
     ingested: Option<String>,
     /// Check the newest day once the listing comes in (iCloud: never default to the whole library).
     newest_day: bool,
+    /// Clips ticked in the grid (`Pick::Clips`), by razor-import item path.
+    clips: HashSet<String>,
+    grid: super::picker::Grid,
+    /// The clip playing in the preview, by item path.
+    player: Option<(String, super::picker::MiniPlayer)>,
 }
 
 impl Default for PhoneImport {
@@ -282,6 +306,9 @@ impl Default for PhoneImport {
             run_error: None,
             ingested: None,
             newest_day: false,
+            clips: HashSet::new(),
+            grid: Default::default(),
+            player: None,
         }
     }
 }
@@ -336,6 +363,8 @@ impl PhoneImport {
         self.run_error = None;
         self.ingested = None;
         self.checked.clear();
+        self.clips.clear();
+        self.player = None;
         let d = self.devices[i].clone();
         // A phone or card: everything on it. iCloud holds years of stuff: the newest day's clips.
         let cloud = d.icloud();
@@ -343,7 +372,7 @@ impl PhoneImport {
         self.photos = !cloud;
         self.audio = !cloud;
         self.live = false;
-        self.pick = if cloud { Pick::Days } else { Pick::All };
+        self.pick = if cloud { Pick::Clips } else { Pick::All };
         self.newest_day = cloud;
         self.dest = default_dest(d.name()).display().to_string();
         self.scan = Some(Task::spawn("device-scan", Some(ctx.clone()), move |_| with_device(&d, |dev| scan(dev).map_err(|e| format!("{e:#}"))).and_then(|r| r)));
@@ -355,7 +384,7 @@ impl PhoneImport {
         if self.dest.trim().is_empty() {
             return Err("Pick a destination folder".into());
         }
-        o.selection = selection(self.pick, &groups, &self.checked, &self.from, &self.to)?;
+        o.selection = selection(self.pick, &groups, &self.checked, &self.clips, &self.from, &self.to)?;
         o.videos = self.videos;
         o.photos = self.photos;
         o.audio = self.audio;
@@ -398,6 +427,14 @@ impl PhoneImport {
                     Some(Ok(l)) => {
                         if std::mem::take(&mut self.newest_day) {
                             if let Some(g) = group_by_day(&l, self.videos, self.photos, self.audio, self.live).into_iter().find(|g| !g.key.is_empty()) {
+                                self.clips.extend(g.paths.iter().cloned());
+                                // The screenshot script previews the newest clip.
+                                if std::env::var_os("RAZOR_SHOT_PREVIEW").is_some() {
+                                    if let Some(it) = newest_first(&l, &g.paths).into_iter().next() {
+                                        let file = PathBuf::from(&it.node.id);
+                                        self.player = Some((it.path.clone(), super::picker::MiniPlayer::open(file, ctx, true)));
+                                    }
+                                }
                                 self.checked.insert(g.key);
                             }
                         }
@@ -502,7 +539,14 @@ impl PhoneImport {
             return format!("{}; {}", r.summary().lines().next().unwrap_or(""), self.ingested.clone().unwrap_or_default());
         }
         match &self.listing {
-            Some(l) => format!("{} items in {} folders on {}", l.items.len(), l.folders.len(), l.device),
+            Some(l) => format!(
+                "{} items in {} folders on {}; {} clips picked; preview {}",
+                l.items.len(),
+                l.folders.len(),
+                l.device,
+                self.clips.len(),
+                self.player.as_ref().map(|(_, p)| p.describe()).unwrap_or_else(|| "none".into())
+            ),
             None => "nothing scanned".into(),
         }
     }
@@ -543,7 +587,8 @@ impl PhoneImport {
         }
         let mut open = true;
         let mut start = false;
-        window("Import from iPhone, iCloud or Camera", 640.0).open(&mut open).show(ctx, |ui| {
+        let width = if self.grid_device() { 1000.0 } else { 640.0 };
+        window("Import from iPhone, iCloud or Camera", width).open(&mut open).show(ctx, |ui| {
             self.devices_ui(ui, ctx);
             if self.picked.is_some() {
                 ui.add_space(4.0);
@@ -558,7 +603,13 @@ impl PhoneImport {
         }
         if !open {
             self.visible = false;
+            self.player = None;
         }
+    }
+
+    /// A folder, card or iCloud: files on disk, so the thumbnail grid can show them.
+    fn grid_device(&self) -> bool {
+        self.picked.and_then(|i| self.devices.get(i)).map(|d| matches!(d, DeviceRef::Folder { .. })).unwrap_or(false)
     }
 
     fn devices_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -646,9 +697,17 @@ impl PhoneImport {
                 ui.checkbox(&mut self.audio, "Audio");
                 ui.checkbox(&mut self.live, "Live Photo videos").on_hover_text("The few seconds of video behind each Live Photo");
             });
+            let grid = self.grid_device();
+            if grid && self.pick == Pick::Days {
+                self.pick = Pick::Clips;
+            }
             ui.horizontal(|ui| {
                 ui.radio_value(&mut self.pick, Pick::All, "Everything");
-                ui.radio_value(&mut self.pick, Pick::Days, "Chosen days");
+                if grid {
+                    ui.radio_value(&mut self.pick, Pick::Clips, "Chosen clips");
+                } else {
+                    ui.radio_value(&mut self.pick, Pick::Days, "Chosen days");
+                }
                 ui.radio_value(&mut self.pick, Pick::Range, "Date range");
                 if self.pick == Pick::Range {
                     ui.add(egui::TextEdit::singleline(&mut self.from).hint_text("2026-12-01").desired_width(84.0));
@@ -659,6 +718,8 @@ impl PhoneImport {
             let groups = group_by_day(l, self.videos, self.photos, self.audio, self.live);
             if groups.is_empty() {
                 hint(ui, "No photos or videos on this device match the switches above.");
+            } else if grid {
+                self.grid_ui(ui, l, &groups);
             } else {
                 ui.horizontal(|ui| {
                     hint(ui, format!("{} on {}", plural(groups.iter().map(|g| g.paths.len()).sum::<usize>(), "file"), plural(groups.iter().filter(|g| !g.key.is_empty()).count(), "day")));
@@ -679,6 +740,7 @@ impl PhoneImport {
                             Pick::All => true,
                             Pick::Days => self.checked.contains(&g.key),
                             Pick::Range => g.key.len() >= 7 && Ymd::parse(&g.key).map(|d| self.range_has(d)).unwrap_or(false),
+                            Pick::Clips => g.paths.iter().all(|p| self.clips.contains(p)),
                         };
                         ui.horizontal(|ui| {
                             let was = on;
@@ -721,6 +783,133 @@ impl PhoneImport {
             folder_field(ui, "Destination", &mut self.dest, &mut self.dest_pick, "Import destination");
         });
         self.listing = Some(listing);
+    }
+
+    /// Is this clip ticked, whichever way the choice is made?
+    fn clip_on(&self, path: &str, day: &str) -> bool {
+        match self.pick {
+            Pick::All => true,
+            Pick::Days => self.checked.contains(day),
+            Pick::Range => day.len() >= 7 && Ymd::parse(day).map(|d| self.range_has(d)).unwrap_or(false),
+            Pick::Clips => self.clips.contains(path),
+        }
+    }
+
+    /// The thumbnail grid on the left, the preview player on the right.
+    fn grid_ui(&mut self, ui: &mut Ui, l: &DeviceListing, groups: &[DayGroup]) {
+        let today = razor_import::date::today();
+        let days: Vec<super::picker::Day> = groups
+            .iter()
+            .map(|g| {
+                let mut parts = Vec::new();
+                if g.videos > 0 {
+                    parts.push(plural(g.videos, "video"));
+                }
+                if g.photos > 0 {
+                    parts.push(plural(g.photos, "photo"));
+                }
+                if g.audio > 0 {
+                    parts.push(plural(g.audio, "sound file"));
+                }
+                if let Some(b) = g.bytes.filter(|b| *b > 0) {
+                    parts.push(bytes(b));
+                }
+                let label = if g.key.is_empty() { "Undated".to_string() } else if g.key.len() == 10 { super::picker::day_label(&g.key, today) } else { g.label.clone() };
+                let tiles = newest_first(l, &g.paths)
+                    .into_iter()
+                    .map(|it| super::picker::Tile { key: it.path.clone(), file: PathBuf::from(&it.node.id), video: it.kind == ItemKind::Video, checked: self.clip_on(&it.path, &g.key) })
+                    .collect();
+                super::picker::Day { key: g.key.clone(), label, detail: parts.join(", "), tiles }
+            })
+            .collect();
+        let picked: usize = days.iter().map(|d| d.tiles.iter().filter(|t| t.checked).count()).sum();
+        ui.horizontal(|ui| {
+            hint(ui, format!("{} picked of {}. Click a clip to play it, click its circle (or double-click it) to pick it.", picked, plural(days.iter().map(|d| d.tiles.len()).sum(), "file")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Select None").clicked() {
+                    self.clips.clear();
+                    self.pick = Pick::Clips;
+                }
+            });
+        });
+        let height = (ui.ctx().content_rect().height() - 340.0).clamp(220.0, 520.0);
+        let side = 300.0;
+        let mut ev = super::picker::GridEvents::default();
+        let previewing = self.player.as_ref().map(|(k, _)| k.clone());
+        ui.horizontal_top(|ui| {
+            let gw = ui.available_width() - side - 12.0;
+            ui.allocate_ui(vec2(gw, height), |ui| {
+                ui.set_width(gw);
+                ev = self.grid.ui(ui, &days, previewing.as_deref(), height);
+            });
+            ui.add_space(12.0);
+            ui.allocate_ui(vec2(side, height), |ui| {
+                ui.set_width(side);
+                ui.vertical(|ui| self.preview_ui(ui, l, &days, side, height));
+            });
+        });
+        // Ticking one clip turns Everything or a range into the clips they stood for.
+        if !ev.toggled.is_empty() || ev.day_all.is_some() {
+            if self.pick != Pick::Clips {
+                self.clips = days.iter().flat_map(|d| d.tiles.iter()).filter(|t| t.checked).map(|t| t.key.clone()).collect();
+                self.pick = Pick::Clips;
+            }
+            for k in ev.toggled {
+                if !self.clips.remove(&k) {
+                    self.clips.insert(k);
+                }
+            }
+            if let Some((day, on)) = ev.day_all {
+                for t in days.iter().filter(|d| d.key == day).flat_map(|d| d.tiles.iter()) {
+                    if on {
+                        self.clips.insert(t.key.clone());
+                    } else {
+                        self.clips.remove(&t.key);
+                    }
+                }
+            }
+        }
+        if let Some((key, file)) = ev.preview {
+            self.player = Some((key, super::picker::MiniPlayer::open(file, ui.ctx(), true)));
+        }
+    }
+
+    fn preview_ui(&mut self, ui: &mut Ui, l: &DeviceListing, days: &[super::picker::Day], width: f32, height: f32) {
+        let Some((key, player)) = &mut self.player else {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, height.min(360.0)), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 4.0, theme::BG2);
+            ui.painter().text(rect.center() - vec2(0.0, 8.0), egui::Align2::CENTER_CENTER, "Preview", theme::semibold(14.0), theme::TEXT_DIM);
+            ui.painter().text(rect.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Click a clip to play it here", egui::FontId::proportional(12.0), theme::TEXT_FAINT);
+            return;
+        };
+        player.ui(ui, width, height - 96.0);
+        let key = key.clone();
+        let Some(it) = l.items.iter().find(|i| i.path == key) else { return };
+        ui.add_space(6.0);
+        ui.label(RichText::new(it.name()).font(theme::semibold(13.0)).color(theme::TEXT));
+        let mut info = Vec::new();
+        if let Some(d) = it.node.date {
+            info.push(format!("{} {:02}:{:02}", super::picker::day_label(&d.date().to_string(), razor_import::date::today()), d.hour, d.minute));
+        }
+        if let Some(b) = it.node.size {
+            info.push(bytes(b));
+        }
+        hint(ui, info.join("  |  "));
+        let day = days.iter().find(|d| d.tiles.iter().any(|t| t.key == key)).map(|d| d.key.clone()).unwrap_or_default();
+        let on = self.clip_on(&key, &day);
+        ui.add_space(4.0);
+        let label = if on { "Picked (click to remove)" } else { "Pick this clip" };
+        if ui.add(egui::Button::new(RichText::new(label).size(12.0).color(if on { theme::TEXT_ON_ACCENT } else { theme::TEXT })).fill(if on { theme::ACCENT } else { theme::BG3 }).min_size(vec2(width, 26.0))).clicked() {
+            if self.pick != Pick::Clips {
+                self.clips = days.iter().flat_map(|d| d.tiles.iter()).filter(|t| t.checked).map(|t| t.key.clone()).collect();
+                self.pick = Pick::Clips;
+            }
+            if on {
+                self.clips.remove(&key);
+            } else {
+                self.clips.insert(key);
+            }
+        }
     }
 
     fn range_has(&self, d: Ymd) -> bool {
@@ -1044,14 +1233,18 @@ mod tests {
             DayGroup { key: "2026-12-04".into(), label: String::new(), videos: 0, photos: 1, audio: 0, bytes: None, paths: vec!["b".into(), "c".into()] },
         ];
         let mut checked = HashSet::new();
-        assert!(selection(Pick::Days, &g, &checked, "", "").is_err());
+        assert!(selection(Pick::Days, &g, &checked, &HashSet::new(), "", "").is_err());
         checked.insert("2026-12-04".to_string());
-        assert_eq!(selection(Pick::Days, &g, &checked, "", "").unwrap(), Selection::Items { paths: vec!["b".into(), "c".into()] });
-        assert_eq!(selection(Pick::All, &g, &checked, "", "").unwrap(), Selection::All);
-        let r = selection(Pick::Range, &g, &checked, "2026-12-01", "").unwrap();
+        assert_eq!(selection(Pick::Days, &g, &checked, &HashSet::new(), "", "").unwrap(), Selection::Items { paths: vec!["b".into(), "c".into()] });
+        assert_eq!(selection(Pick::All, &g, &checked, &HashSet::new(), "", "").unwrap(), Selection::All);
+        let r = selection(Pick::Range, &g, &checked, &HashSet::new(), "2026-12-01", "").unwrap();
         assert_eq!(r, Selection::Dates { range: DateRange::new(Ymd::new(2026, 12, 1), Ymd::new(2026, 12, 1)) });
-        assert!(selection(Pick::Range, &g, &checked, "2026-12-09", "2026-12-01").is_err());
-        assert!(selection(Pick::Range, &g, &checked, "Dec 1", "").is_err());
+        assert!(selection(Pick::Range, &g, &checked, &HashSet::new(), "2026-12-09", "2026-12-01").is_err());
+        assert!(selection(Pick::Range, &g, &checked, &HashSet::new(), "Dec 1", "").is_err());
+        // Clips keep listing order and drop what the switches hide.
+        let clips: HashSet<String> = ["c".to_string(), "a".to_string(), "zz".to_string()].into();
+        assert_eq!(selection(Pick::Clips, &g, &checked, &clips, "", "").unwrap(), Selection::Items { paths: vec!["a".into(), "c".into()] });
+        assert!(selection(Pick::Clips, &g, &checked, &HashSet::new(), "", "").is_err());
     }
 
     /// Real (tiny) media razor-media can open: two PNG stills and a WAV.
