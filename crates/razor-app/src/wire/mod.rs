@@ -337,6 +337,7 @@ pub fn tick(app: &mut RazorApp) {
             match op {
                 ai::UiOp::Begin(label) => app.cx.history.begin(label, &app.cx.project),
                 ai::UiOp::Edit { label, edit, reply } => {
+                    let active_before = app.cx.project.active_sequence;
                     let r = if app.cx.history.in_transaction() {
                         let r = edit(&mut app.cx.project);
                         if r.is_ok() {
@@ -354,6 +355,14 @@ pub fn tick(app: &mut RazorApp) {
                         // reply (match_color after auto_color measures the new grade): give
                         // it the edited project, not the one from the start of this frame.
                         *w.snapshot.lock() = Arc::new(app.cx.project.clone());
+                        // Claude made or switched to another sequence (a copy to cut the reel
+                        // in): the timeline follows, or it looks like nothing happened.
+                        let now = app.cx.project.active_sequence;
+                        if now != active_before {
+                            if let Some(seq) = now.filter(|s| *s != app.cx.seq && app.cx.project.sequence(*s).is_some()) {
+                                app.cx.commands.push(crate::ctx::Command::ShowSequence { seq, at: None });
+                            }
+                        }
                     }
                     let _ = reply.send(r);
                 }
