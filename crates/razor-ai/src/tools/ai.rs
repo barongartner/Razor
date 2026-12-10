@@ -300,8 +300,26 @@ pub(crate) struct Normalize {
     /// Ceiling, dBTP. Default -1.
     #[serde(default)]
     true_peak: Option<f64>,
+    /// Master limiter past the peak limit. Default true.
+    #[serde(default)]
+    limit: Option<bool>,
     #[serde(default)]
     sequence: Option<String>,
+}
+
+/// The master limiter normalize uses (an existing one, or a new one last in the chain) and its
+/// input gain and ceiling, on `p`. Returns the limiter's effect id.
+fn master_limiter(p: &mut Project, seq: SequenceId, input_db: f64, ceiling: f64) -> Result<EffectId, String> {
+    use razor_core::ops::Bus;
+    let have = p.seq(seq).map_err(e2s)?.master_effects.iter().find(|e| e.kind == "razor.audio.limiter").map(|e| e.id);
+    let id = match have {
+        Some(id) => id,
+        None => p.add_bus_effect(seq, Bus::Master, "razor.audio.limiter", None).map_err(e2s)?,
+    };
+    p.set_bus_effect_enabled(seq, Bus::Master, id, true).map_err(e2s)?;
+    p.set_bus_param(seq, Bus::Master, id, "input", Value::Float(input_db.clamp(0.0, 24.0)), None).map_err(e2s)?;
+    p.set_bus_param(seq, Bus::Master, id, "ceiling", Value::Float(ceiling), None).map_err(e2s)?;
+    Ok(id)
 }
 
 pub(crate) fn normalize_loudness(ctx: &Ctx, args: J) -> Result<Op, String> {
@@ -328,6 +346,37 @@ pub(crate) fn normalize_loudness(ctx: &Ctx, args: J) -> Result<Op, String> {
     let before = s.master_volume_db as f64;
     let after = (before + gain).clamp(-96.0, 24.0);
     let (lufs, peak) = (rep.integrated_lufs, rep.true_peak_db);
+    // Held back by the peaks: the limiter sits before the master fader, so the fader goes to
+    // 0 dB and the limiter's input gain does the lifting. Measured again with the limiter in
+    // and corrected once, since limiting takes some loudness back.
+    if lufs + gain < target - 0.5 && a.limit.unwrap_or(true) {
+        let mut trial = (*p).clone();
+        let mut input = target - (lufs - before);
+        let mut reached = f64::NAN;
+        for _ in 0..2 {
+            master_limiter(&mut trial, seq, input, ceiling)?;
+            trial.set_master_volume(seq, 0.0).map_err(e2s)?;
+            let g = razor_core::resolve_audio(&trial, seq, range).ok_or("the sequence has no audio")?;
+            reached = razor_audio::loudness(&g, range, &*provider).integrated_lufs;
+            if !reached.is_finite() || (reached - target).abs() < 0.3 || input >= 24.0 {
+                break;
+            }
+            input = (input + (target - reached)).clamp(0.0, 24.0);
+        }
+        return Ok(Box::new(move |p: &mut Project| {
+            let id = master_limiter(p, seq, input, ceiling)?;
+            p.set_master_volume(seq, 0.0).map_err(e2s)?;
+            let mut d = Done::new(seq, format!("master limiter +{:.1} dB: {:.1} LUFS to {:.1}, peaks held at {ceiling} dBTP", input, lufs, reached))
+                .with("measured_lufs", json!(r3(lufs)))
+                .with("reached_lufs", json!(r3(reached)))
+                .with("limiter", json!(id.to_string()))
+                .with("limiter_input_db", json!(r3(input)));
+            if reached < target - 1.0 {
+                d = d.with("note", json!("still under target: the limiter is at its most; the mix is very dynamic"));
+            }
+            Ok(d)
+        }));
+    }
     Ok(Box::new(move |p: &mut Project| {
         p.set_master_volume(seq, after as f32).map_err(e2s)?;
         let mut d = Done::new(seq, format!("master {:+.1} dB: {:.1} LUFS to {:.1}", gain, lufs, lufs + gain))
@@ -336,7 +385,7 @@ pub(crate) fn normalize_loudness(ctx: &Ctx, args: J) -> Result<Op, String> {
             .with("gain_db", json!(r3(gain)))
             .with("master_db", json!(r3(after)));
         if lufs + gain < target - 0.5 {
-            d = d.with("note", json!(format!("held back by the {ceiling} dBTP peak ceiling; add a limiter on the master to get louder")));
+            d = d.with("note", json!(format!("held back by the {ceiling} dBTP peak ceiling (limit is off)")));
         }
         Ok(d)
     }))

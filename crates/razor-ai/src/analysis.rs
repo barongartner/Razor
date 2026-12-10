@@ -180,7 +180,7 @@ pub fn parse_transcript(v: &Value) -> Option<Transcript> {
     }
     if words.is_empty() {
         if let Some(segs) = find_array(v, &["segments", "cues", "results", "chunks"]) {
-            for seg in segs {
+            for seg in segs.iter().filter(|s| !hallucinated(s)) {
                 if let Some(ws) = seg.get("words").and_then(|w| w.as_array()) {
                     let before = words.len();
                     words.extend(ws.iter().filter_map(word_of));
@@ -202,10 +202,25 @@ pub fn parse_transcript(v: &Value) -> Option<Transcript> {
         }
     }
     if words.is_empty() {
-        return None;
+        // A transcript that found nobody talking (`"segments": []`, the usual result for
+        // crowd, rink and music audio) is a real answer, not an unreadable file.
+        let known = ["words", "segments", "cues", "results", "chunks"].iter().any(|k| v.get(*k).map(|x| x.is_array()).unwrap_or(false));
+        return known.then(|| Transcript { words, language });
     }
     words.sort_by(|a, b| a.start.total_cmp(&b.start));
     Some(Transcript { words, language })
+}
+
+/// Whisper invents speech in crowd noise, wind and music ("Thank you very much.", "Oh"): a
+/// segment it rated likely silent and wasn't confident about is dropped. Stricter than
+/// Whisper's own skip (0.6 and -1.0), because rink audio fools it often.
+fn hallucinated(seg: &Value) -> bool {
+    let f = |k: &str| seg.get(k).and_then(|x| x.as_f64());
+    match (f("no_speech_prob"), f("avg_logprob")) {
+        (Some(ns), Some(lp)) => ns > 0.5 && lp < -0.7,
+        (Some(ns), None) => ns > 0.8,
+        _ => false,
+    }
 }
 
 /// Silence ranges in source seconds, sorted.
@@ -449,6 +464,23 @@ pub fn merge_ranges(mut r: Vec<(f64, f64)>, gap: f64) -> Vec<(f64, f64)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn no_speech_is_an_empty_transcript_and_hallucinations_go() {
+        // faster-whisper on a rink clip: nobody talking.
+        let t = parse_transcript(&json!({"version": 1, "language": "en", "segments": [], "elapsed": 0.1})).unwrap();
+        assert!(t.words.is_empty());
+        // Crowd noise read as words (real outputs from Baron's clips) next to real speech.
+        let v = json!({"segments": [
+            {"start": 0.3, "end": 1.68, "text": "Thank you very much.", "no_speech_prob": 0.712, "avg_logprob": -0.852, "words": [{"start": 0.3, "end": 0.84, "text": "Thank"}]},
+            {"start": 3.48, "end": 5.12, "text": "This is setting up a step up.", "no_speech_prob": 0.519, "avg_logprob": -1.124, "words": [{"start": 3.48, "end": 3.92, "text": "This"}]},
+            {"start": 6.0, "end": 7.0, "text": "Let's go boys", "no_speech_prob": 0.02, "avg_logprob": -0.31, "words": [{"start": 6.0, "end": 6.4, "text": "Let's"}, {"start": 6.4, "end": 6.6, "text": "go"}, {"start": 6.6, "end": 7.0, "text": "boys"}]}
+        ]});
+        let t = parse_transcript(&v).unwrap();
+        assert_eq!(t.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["Let's", "go", "boys"]);
+        // Nothing transcript-like at all is still unreadable.
+        assert!(parse_transcript(&json!({"oops": 1})).is_none());
+    }
 
     #[test]
     fn transcript_shapes() {

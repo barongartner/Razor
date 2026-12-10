@@ -42,7 +42,8 @@
 //!   action name from the keymap (`MarkIn`, `Insert`, `Undo`, `PageColor`...) or one of
 //!   `seek:<secs>`, `source:<bin index>@<secs>`, `srcseek:<secs>`, `focus:source|timeline`, `select:V1@<secs>`
 //!   (`A1`, `V2`..., or `select:none`), `tool:<name>`, `panel:<name>`, `wait:<frames>`,
-//!   `play:<secs>`, `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll` (ripple takes the
+//!   `play:<secs>`, `ask:<message>` (a real Claude turn through the Ask AI panel, logged to
+//!   stderr, waits for it to end), `trim:V1@<secs>:in|out:<frames>:normal|ripple|roll` (ripple takes the
 //!   linked partners, captions and markers, as the Ripple tool does), `state:<label>`,
 //!   `save:<file>` (File > Save to that path), `drop:<file>|<file>` (a window file drop), `gap:<step>` (version history, workspaces,
 //!   compare, auto duck, voiceover recording: see `gaps/script.rs`), `item:<step>` (Rename,
@@ -111,6 +112,8 @@ enum Step {
     Holding(Instant),
     Ai(f64),
     AiWait(std::sync::mpsc::Receiver<String>),
+    /// `ask:` queued; wait until the panel has sent it and Claude's turn is over. Gives up at `until`.
+    AskWait { until: Instant },
     /// Media dialogs (dialogs/shot.rs).
     Media(crate::dialogs::shot::Step),
     /// Creative tools (templates, smart edits, voiceover, masks, reframe): `creative/shot.rs`.
@@ -589,6 +592,22 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 s.steps.push_front(Step::AiWait(rx));
                 return false;
             }
+            Step::AskWait { until } => {
+                let running = app.cx.panels.hooks.ai.as_ref().map(|ai| ai.running()).unwrap_or(false);
+                let pending = app.cx.script_ask.is_some();
+                if Instant::now() > until {
+                    eprintln!("
+script: ask: gave up waiting for Claude");
+                } else if pending || running {
+                    // The panel sends it on its next frame and `running` holds until the turn ends.
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    s.steps.push_front(Step::AskWait { until });
+                    return false;
+                } else {
+                    eprintln!("
+script: ask: turn over; undo top {:?}, {} items, {:.2}s long", app.cx.history.undo_label(), app.cx.sequence().items().count(), app.cx.sequence().duration().secs());
+                }
+            }
             Step::AiWait(rx) => match rx.try_recv() {
                 Ok(log) => {
                     eprintln!("script: Ask AI self-test: {log}");
@@ -657,7 +676,11 @@ fn run(app: &mut RazorApp, s: &mut Script, ctx: &egui::Context) -> bool {
                 return false;
             }
             Step::Holding(until) => {
-                if Instant::now() < until {
+                let now = Instant::now();
+                if now < until {
+                    // An idle window draws no frames on its own: wake it when the wait is over
+                    // (and now and then, so the log keeps up), or the walk stalls here.
+                    ctx.request_repaint_after((until - now).min(Duration::from_millis(250)));
                     s.steps.push_front(Step::Holding(until));
                     return false;
                 }
@@ -822,6 +845,20 @@ fn run_do(app: &mut RazorApp, d: &str, ctx: &egui::Context) -> Option<Step> {
             None => eprintln!("script: no tool {arg}"),
         },
         "panel" => app.show_panel(arg),
+        // `ask:<message>`: send it in the Ask AI panel as if typed (a real Claude turn on the
+        // claude CLI login), print the turn to stderr, and wait up to 10 minutes for it to end.
+        "ask" => {
+            if app.cx.panels.hooks.ai.is_none() {
+                eprintln!("script: ask: Claude isn't connected in this run");
+                return None;
+            }
+            app.cx.script_log_ai = true;
+            app.cx.script_ask = Some(arg.to_string());
+            app.show_panel("Ask AI");
+            eprintln!("
+script: ask: {arg}");
+            return Some(Step::AskWait { until: Instant::now() + Duration::from_secs(600) });
+        }
         "wait" => return Some(Step::Wait(arg.parse().unwrap_or(1))),
         // `sleep:<secs>`: stay open mid-walk (xdotool drives the window meanwhile).
         "sleep" => return Some(Step::Hold(arg.parse().unwrap_or(1.0))),

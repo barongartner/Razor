@@ -82,6 +82,7 @@ mod compare;
 mod extras;
 mod channels;
 mod clip_gain;
+mod first_clip;
 mod folders;
 mod frame_size;
 mod index;

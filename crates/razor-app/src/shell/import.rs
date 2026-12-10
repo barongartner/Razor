@@ -309,13 +309,18 @@ pub fn apply(cx: &mut AppCtx, done: ImportDone) -> Vec<MediaId> {
     let n = ok.len();
     let label = if done.place.is_some() { "Import and Place" } else { "Import" };
     let place = done.place;
-    let rate = cx.rate();
     let ids = cx.edit(label, |p| {
         let mut ids = Vec::new();
         for (path, info) in ok {
             ids.push(p.import_media(&path, info, None)?);
         }
         if let Some(pl) = place {
+            // A fresh sequence takes the first moving picture's shape before anything is
+            // measured in frames, so the clips are cut on the rate they'll play at.
+            if let Some(first) = ids.iter().copied().find(|id| p.first_clip_settings(seq, *id).is_some()) {
+                p.shape_from_first_clip(seq, first)?;
+            }
+            let rate = p.seq(seq)?.settings.rate;
             place_files(p, seq, &ids, pl, rate)?;
         }
         Ok(ids)

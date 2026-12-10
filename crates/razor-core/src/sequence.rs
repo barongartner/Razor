@@ -67,6 +67,11 @@ pub struct Sequence {
     /// Audio roles set on single items (they override the track's role).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_roles: Vec<crate::ops::ItemRole>,
+    /// The first video clip put on this empty sequence sets its frame size and rate (Final
+    /// Cut's "based on first video clip"). Cleared once that happens or when the settings are
+    /// set by hand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shape_from_first_clip: bool,
 }
 
 impl Sequence {

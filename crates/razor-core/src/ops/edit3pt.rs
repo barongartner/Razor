@@ -297,6 +297,11 @@ impl Project {
     }
 
     pub(crate) fn edit_with_plan(&mut self, seq: SequenceId, src: &SourceMarks, plan: &EditPlan, mode: PlaceMode) -> EditResult<Vec<ItemId>> {
+        // A fresh sequence takes the source's shape before the plan snaps to its rate.
+        let video_target = self.edit_targets(seq)?.0.is_some();
+        if let (true, true, Some(m)) = (src.video, video_target, self.edit_source_media(&src.source)) {
+            self.shape_from_first_clip(seq, m)?;
+        }
         let plan = &snap_plan(plan, self.seq(seq)?.settings.rate);
         let (v, a) = self.source_parts(seq, src, plan)?;
         let (vt, ats) = self.edit_targets(seq)?;

@@ -163,6 +163,7 @@ impl Project {
             auditions: Vec::new(),
             track_folders: Vec::new(),
             item_roles: Vec::new(),
+            shape_from_first_clip: false,
         });
 
         // The nested clips go where the selection was.

@@ -47,7 +47,10 @@ impl Project {
         if settings.rate.num == 0 || settings.rate.den == 0 || settings.sample_rate == 0 || settings.channels == 0 {
             return Err(invalid("rate, sample rate and channels must be above zero"));
         }
-        self.seq_mut(seq)?.settings = settings;
+        let s = self.seq_mut(seq)?;
+        s.settings = settings;
+        // Settings chosen by hand (or by a tool) win over the first clip's shape.
+        s.shape_from_first_clip = false;
         Ok(())
     }
 

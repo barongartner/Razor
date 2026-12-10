@@ -247,3 +247,32 @@ Built `razor-app` from cloud/app-next (about 35 branches merged) on Linux, `RAZO
 
 1. Caption text here rendered in a fallback font with wide gaps and dark digits; this container has none of SF Pro, Segoe UI or Arial, so likely not on Baron's PC, but not proven.
 2. File > Import and Save As dialogs can't be tried in this container.
+
+## Round 4 (Baron's PC, 2026-12-10): sequence shape, caption fonts, Ask AI as a creative editor
+
+Release build on the R7, real files: a 1920x1200 game capture, Warm Up Nov 6 (iPhone, rotated, 59.94), and four Mustangs clips (Baron Goal Nov 6, Walkout Nov 14, Nov 22 Final Buzzer, Warm Up) with a 128 BPM track.
+
+### Checked
+
+- New project, game capture dropped in: Sequence 1 became 1920x1200 at 29.97 (its probe says 359/12). The frame fills the program monitor; before, it sat letterboxed in 1080x1920.
+- Warm Up appended from the bin: the sequence stays 1080x1920 and takes 59.94. Undo empties the timeline and puts back 30 fps.
+- Caption fonts on Baron's PC: an SRT cue renders in SF Pro Display, clean spacing, no fallback. Round 3's rough spot 1 is closed.
+- Ask AI, three real Claude runs on "make this a hype reel for our insta, it's flat":
+  - Run 1 rebuilt 61 s into 20.4 s on the downbeats, opened on the dogpile, slipped the goal onto a downbeat, punched in, hard music stop. Asked for notes only, it gave five timecoded notes and edited nothing.
+  - Run 3 set the canvas to 9:16 first, used review_cut before and after (7 of 7 cuts on the beat, 2.5 s average shot), keyframed a push-in on the goal, teal and orange at 45% on an adjustment layer, -14 LUFS.
+
+### Fixed (one commit each)
+
+1. New sequences take their frame size and rate from the first video clip (Final Cut's rule). Import and Place shapes first and cuts on the new rate.
+2. "1 captions" in the caption import and export toasts.
+3. Screenshot walks stalled on `RAZOR_SHOT_SETTLE` and `sleep:` when the window was idle: holds now wake the window.
+4. `ask:<message>` script step: a real Claude turn through the Ask AI panel, logged to stderr.
+5. A transcript with no speech (`"segments": []`, most rink and crowd clips) was "unreadable" and broke every speech tool for the whole sequence. Whisper's crowd-noise inventions ("Thank you very much.", no_speech_prob 0.71) are dropped.
+6. Ask AI: review_cut (shot list, pacing, beats, speech, contact sheet), speed_ramp (hit, punch, slow_out, speed_up or points), normalize_loudness puts a master limiter in when peaks hold it back, and a creative direction section in the prompt.
+7. When Claude makes or switches to another sequence, the timeline opens it (it looked like nothing happened).
+
+### Still rough (ranked)
+
+1. Claude sometimes opens and closes a reel on the same clip, even with the prompt against it. It says so and offers the swap.
+2. Replies to big creative requests run about eight lines; the prompt asks for fewer.
+3. `dialogs::premiere::tests::real_project_imports_and_finds_its_media` fails in the F: worktree (media found where they are, not "nearby"). Not touched by this round.
