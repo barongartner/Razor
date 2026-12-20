@@ -89,6 +89,8 @@ jobs:
           mkdir -p "$out"
           cp "$rel/Razor.exe" "$out/"
           [ -f "$rel/razor-mcp.exe" ] && cp "$rel/razor-mcp.exe" "$out/"
+          # The import window's quick previews of iCloud clips run ffmpeg.exe from beside Razor.exe.
+          cp "$FFMPEG_BIN/ffmpeg.exe" "$out/"
           cp -r assets "$out/assets"
           [ -f packaging/install.ps1 ] && cp packaging/install.ps1 packaging/uninstall.ps1 "$out/"
 

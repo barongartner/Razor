@@ -56,14 +56,16 @@ objdump -h "$EXE" | grep -q '\.rsrc' || { echo "Razor.exe has no resources (icon
 
 mkdir -p "$OUT"
 # Clear only what this script puts there, so anything else in the folder survives.
-rm -f "$OUT/Razor.exe" "$OUT"/*.dll "$OUT/install.ps1" "$OUT/uninstall.ps1"
+rm -f "$OUT/Razor.exe" "$OUT/ffmpeg.exe" "$OUT"/*.dll "$OUT/install.ps1" "$OUT/uninstall.ps1"
 cp "$EXE" "$OUT/Razor.exe"
+# The import window's quick previews of iCloud clips run ffmpeg.exe from beside Razor.exe.
+cp "$FFBIN/ffmpeg.exe" "$OUT/ffmpeg.exe"
 cp "$REPO/packaging/install.ps1" "$REPO/packaging/uninstall.ps1" "$OUT/"
 
 # Walk the import tables. A DLL found in the FFmpeg or MinGW bin folders gets copied
 # and walked in turn; anything in System32 or an api-ms-win API set is Windows' own.
 declare -A seen=()
-queue=("Razor.exe")
+queue=("Razor.exe" "ffmpeg.exe")
 missing=()
 while [ ${#queue[@]} -gt 0 ]; do
     f="${queue[0]}"; queue=("${queue[@]:1}")
