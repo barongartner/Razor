@@ -275,6 +275,14 @@ pub struct PhoneImport {
     grid: super::picker::Grid,
     /// The clip playing in the preview, by item path.
     player: Option<(String, super::picker::MiniPlayer)>,
+    /// Quick previews of the iCloud clips on screen (iCloud only, and only with ffmpeg).
+    prefetch: Option<super::prefetch::Prefetch>,
+    /// Looked for ffmpeg already this time the window opened.
+    prefetch_tried: bool,
+    /// A clicked iCloud clip waiting for its quick preview: item path, file, since.
+    waiting: Option<(String, PathBuf, std::time::Instant)>,
+    /// A clip to preview on the next frame, as if clicked (the screenshot script).
+    click_next: Option<(String, PathBuf)>,
 }
 
 impl Default for PhoneImport {
@@ -309,6 +317,10 @@ impl Default for PhoneImport {
             clips: HashSet::new(),
             grid: Default::default(),
             player: None,
+            prefetch: None,
+            prefetch_tried: false,
+            waiting: None,
+            click_next: None,
         }
     }
 }
@@ -428,11 +440,16 @@ impl PhoneImport {
                         if std::mem::take(&mut self.newest_day) {
                             if let Some(g) = group_by_day(&l, self.videos, self.photos, self.audio, self.live).into_iter().find(|g| !g.key.is_empty()) {
                                 self.clips.extend(g.paths.iter().cloned());
-                                // The screenshot script previews the newest clip.
-                                if std::env::var_os("RAZOR_SHOT_PREVIEW").is_some() {
-                                    if let Some(it) = newest_first(&l, &g.paths).into_iter().next() {
-                                        let file = PathBuf::from(&it.node.id);
-                                        self.player = Some((it.path.clone(), super::picker::MiniPlayer::open(file, ctx, true)));
+                                // The screenshot script previews the newest clip
+                                // (RAZOR_SHOT_PREVIEW=1), or the one with that file name.
+                                if let Some(want) = std::env::var("RAZOR_SHOT_PREVIEW").ok().filter(|v| !v.trim().is_empty()) {
+                                    let it = if want.trim() == "1" {
+                                        newest_first(&l, &g.paths).into_iter().next()
+                                    } else {
+                                        l.items.iter().find(|i| i.name().eq_ignore_ascii_case(want.trim()))
+                                    };
+                                    if let Some(it) = it {
+                                        self.click_next = Some((it.path.clone(), PathBuf::from(&it.node.id)));
                                     }
                                 }
                                 self.checked.insert(g.key);
@@ -601,9 +618,15 @@ impl PhoneImport {
         if start {
             self.start_import(app, ctx);
         }
+        if let Some(p) = &self.prefetch {
+            p.pause(self.importing());
+        }
         if !open {
             self.visible = false;
             self.player = None;
+            self.waiting = None;
+            self.prefetch = None;
+            self.prefetch_tried = false;
         }
     }
 
@@ -834,6 +857,18 @@ impl PhoneImport {
         });
         let height = (ui.ctx().content_rect().height() - 340.0).clamp(220.0, 520.0);
         let side = 300.0;
+        // Quick previews, for the iCloud library only (folders and cards are on disk already).
+        if self.icloud_picked() {
+            self.ensure_prefetch(ui.ctx());
+        } else {
+            self.prefetch = None;
+        }
+        if let Some(p) = &self.prefetch {
+            p.set_order(days.iter().flat_map(|d| d.tiles.iter()).filter(|t| t.video).map(|t| t.file.clone()).collect());
+            self.grid.making = p.making();
+        } else {
+            self.grid.making.clear();
+        }
         let mut ev = super::picker::GridEvents::default();
         let previewing = self.player.as_ref().map(|(k, _)| k.clone());
         ui.horizontal_top(|ui| {
@@ -869,12 +904,95 @@ impl PhoneImport {
                 }
             }
         }
-        if let Some((key, file)) = ev.preview {
-            self.player = Some((key, super::picker::MiniPlayer::open(file, ui.ctx(), true)));
+        if let Some(p) = &self.prefetch {
+            p.set_visible(std::mem::take(&mut ev.visible));
+        }
+        if let Some((key, file)) = ev.preview.or_else(|| self.click_next.take()) {
+            self.preview_clip(key, file, ui.ctx());
+        }
+        self.poll_waiting(ui.ctx());
+    }
+
+    fn icloud_picked(&self) -> bool {
+        self.picked.and_then(|i| self.devices.get(i)).is_some_and(|d| d.icloud())
+    }
+
+    fn ensure_prefetch(&mut self, ctx: &egui::Context) {
+        if self.prefetch.is_some() || self.prefetch_tried {
+            return;
+        }
+        self.prefetch_tried = true;
+        let dir = crate::shell::paths::root().join("Cache").join("Import Previews");
+        match razor_import::preview::PreviewCache::new(dir) {
+            Some(c) => self.prefetch = Some(super::prefetch::Prefetch::start(c, ctx.clone())),
+            None => eprintln!("import previews: no ffmpeg.exe beside Razor.exe or on PATH, so iCloud clips play once downloaded"),
+        }
+    }
+
+    /// Play a clicked clip: its quick preview when it only lives in iCloud (made now if it
+    /// isn't ready), else the clip itself.
+    fn preview_clip(&mut self, key: String, file: PathBuf, ctx: &egui::Context) {
+        use super::prefetch::Status;
+        self.waiting = None;
+        if let Some(p) = &self.prefetch {
+            let ready = match p.status(&file) {
+                Status::Ready(prev) => Some(prev),
+                _ => p.cached(&file),
+            };
+            if let Some(prev) = ready {
+                self.player = Some((key, super::picker::MiniPlayer::open_quick(prev, ctx)));
+                return;
+            }
+            // Clicking again after iCloud failed it tries again.
+            if razor_import::cloud::is_cloud_only(&file) {
+                p.bump(file.clone());
+                self.player = None;
+                self.waiting = Some((key, file, std::time::Instant::now()));
+                return;
+            }
+        }
+        self.player = Some((key, super::picker::MiniPlayer::open(file, ctx, true)));
+    }
+
+    /// The clicked clip's quick preview came in (play it) or couldn't be made (play the clip).
+    fn poll_waiting(&mut self, ctx: &egui::Context) {
+        use super::prefetch::Status;
+        let (Some((key, file, _)), Some(p)) = (&self.waiting, &self.prefetch) else { return };
+        match p.status(file) {
+            Status::Ready(prev) => {
+                self.player = Some((key.clone(), super::picker::MiniPlayer::open_quick(prev, ctx)));
+                self.waiting = None;
+            }
+            // iCloud didn't send it: say so (playing the clip would only ask iCloud again).
+            // Anything else (ffmpeg couldn't read it): try the clip itself.
+            Status::Failed(e) if e.contains("didn't download from the cloud") => {
+                let msg = "iCloud didn't send this clip. If it was shot in the last few hours it may still be uploading from the iPhone. Click it again to retry.".to_string();
+                self.player = Some((key.clone(), super::picker::MiniPlayer::with_error(file.clone(), msg)));
+                self.waiting = None;
+            }
+            Status::Failed(_) => {
+                self.player = Some((key.clone(), super::picker::MiniPlayer::open(file.clone(), ctx, true)));
+                self.waiting = None;
+            }
+            _ => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
         }
     }
 
     fn preview_ui(&mut self, ui: &mut Ui, l: &DeviceListing, days: &[super::picker::Day], width: f32, height: f32) {
+        if self.player.is_none()
+            && let Some((key, _, since)) = &self.waiting
+        {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, height.min(360.0)), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 4.0, egui::Color32::BLACK);
+            let secs = since.elapsed().as_secs();
+            ui.painter().text(rect.center() - vec2(0.0, 8.0), egui::Align2::CENTER_CENTER, format!("Making a quick preview... {secs}s"), egui::FontId::proportional(12.0), theme::TEXT_DIM);
+            ui.painter().text(rect.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "iCloud sends the whole clip first", egui::FontId::proportional(11.0), theme::TEXT_FAINT);
+            if let Some(it) = l.items.iter().find(|i| &i.path == key) {
+                ui.add_space(6.0);
+                ui.label(RichText::new(it.name()).font(theme::semibold(13.0)).color(theme::TEXT));
+            }
+            return;
+        }
         let Some((key, player)) = &mut self.player else {
             let (rect, _) = ui.allocate_exact_size(vec2(width, height.min(360.0)), egui::Sense::hover());
             ui.painter().rect_filled(rect, 4.0, theme::BG2);
@@ -883,6 +1001,7 @@ impl PhoneImport {
             return;
         };
         player.ui(ui, width, height - 96.0);
+        let quick = player.quick;
         let key = key.clone();
         let Some(it) = l.items.iter().find(|i| i.path == key) else { return };
         ui.add_space(6.0);
@@ -893,6 +1012,9 @@ impl PhoneImport {
         }
         if let Some(b) = it.node.size {
             info.push(bytes(b));
+        }
+        if quick {
+            info.push("quick preview, import copies the full clip".into());
         }
         hint(ui, info.join("  |  "));
         let day = days.iter().find(|d| d.tiles.iter().any(|t| t.key == key)).map(|d| d.key.clone()).unwrap_or_default();

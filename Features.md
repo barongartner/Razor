@@ -21,6 +21,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | Proxies made on the helper for HEVC and 4K, with an on/off toggle | Core | |
 | Relink missing media | Core | |
 | iPhone and camera import over USB: originals only, checksum-verified, skips what's already in, bins by the day it was shot | Core | |
+| iCloud Photos import with quick previews: small copies made ahead for the clips on screen, originals given back to iCloud | Next | Yes |
 | Card offload: clone a card to several drives with checksums, resumable, with a report | Next | |
 | Project manager: collect files and copy, consolidate and trim with handles, remove unused, find duplicates, archive and restore, clean caches | Next | Yes |
 | Background analysis on the helper: transcript, silences, scene cuts, beats, loudness | Core | |
