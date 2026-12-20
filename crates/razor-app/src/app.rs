@@ -48,6 +48,8 @@ pub struct RazorApp {
     pub timeline: TimelineView,
     /// The Cut page's own viewer mode and timelines.
     pub cut: crate::cut::CutPage,
+    /// Window > Second Window: panels in a window of their own, for a second monitor.
+    pub second: crate::shell::second::SecondWindow,
     pub program: MonitorView,
     pub source: MonitorView,
     pub panels: Vec<Box<dyn Panel>>,
@@ -149,6 +151,7 @@ impl RazorApp {
             let saved = settings.layouts.get(p.key()).and_then(|v| serde_json::from_value::<DockState<String>>(v.clone()).ok());
             docks.insert(p, saved.unwrap_or_else(|| pages::default_layout(p)));
         }
+        let second = crate::shell::second::SecondWindow::load(&settings.second_window, &settings.second_layouts, &mut docks);
         let gpu = cc
             .wgpu_render_state
             .as_ref()
@@ -199,6 +202,7 @@ impl RazorApp {
             page,
             docks,
             dock_ui: dock::DockUi::default(),
+            second,
             focus: Focus::Timeline,
             status: StatusLine::default(),
             clock: None,
@@ -294,6 +298,15 @@ impl RazorApp {
         if plan.safe {
             self.program.safe_margins = true;
         }
+        if let Some(s) = &plan.second {
+            let page = self.page;
+            let names: Vec<String> =
+                if s.trim() == "1" { vec![crate::shell::second::default_panel(page).to_string()] } else { s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+            let main = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
+            for n in names {
+                self.second.take(page, main, &n);
+            }
+        }
         if let Some(t) = &plan.tool {
             if let Some(tool) = crate::timeline::Tool::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(t)) {
                 self.timeline.tool = tool;
@@ -324,6 +337,11 @@ impl RazorApp {
     }
 
     pub fn fullscreen_toggle(&mut self, ctx: &egui::Context) {
+        // F11 with the second window in front is that window's.
+        if ctx.viewport_id() == crate::shell::second::id() {
+            crate::shell::second::toggle_fullscreen(self, ctx);
+            return;
+        }
         self.fullscreen = !self.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
     }
@@ -750,7 +768,8 @@ impl RazorApp {
             }
             AfterConfirm::Quit => {
                 self.quit_confirmed = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                // The main window, even when the key was pressed in the second one.
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
         }
     }
@@ -982,6 +1001,16 @@ impl RazorApp {
 
     /// Bring a panel forward on the current page, adding it if the page doesn't have it.
     pub fn show_panel(&mut self, name: &str) {
+        // In the second window: bring it forward there.
+        let page = self.page;
+        if self.second.has(page, name)
+            && let Some(d) = self.second.docks.get_mut(&page)
+            && let Some(path) = d.find_tab(&name.to_string())
+        {
+            let _ = d.set_active_tab(path);
+            self.second.focus_next = true;
+            return;
+        }
         let dock = self.page_dock();
         if let Some(path) = dock.find_tab(&name.to_string()) {
             let _ = dock.set_active_tab(path);
@@ -1000,6 +1029,8 @@ impl RazorApp {
         self.settings.show_waveforms = self.timeline.show_waveforms;
         self.settings.show_thumbnails = self.timeline.show_thumbnails;
         self.settings.safe_margins = self.program.safe_margins;
+        self.second.save(&mut self.settings.second_layouts);
+        self.settings.second_window = crate::shell::second::Place { open: self.second.open, ..self.second.place.clone() };
         self.settings.layouts.clear();
         for (p, d) in &self.docks {
             if let Ok(v) = serde_json::to_value(d) {
@@ -1337,7 +1368,7 @@ impl eframe::App for RazorApp {
                 let rect = ui.max_rect();
                 let menus_right = ui.horizontal_centered(|ui| {
                     let names: Vec<(String, bool)> = self.panel_names().into_iter().map(|n| {
-                        let open = self.docks.get(&self.page).is_some_and(|d| d.find_tab(&n).is_some());
+                        let open = self.docks.get(&self.page).is_some_and(|d| d.find_tab(&n).is_some()) || self.second.has(self.page, &n);
                         (n, open)
                     }).collect();
                     let ws_names: Vec<String> = self.settings.workspaces.keys().cloned().collect();
@@ -1355,6 +1386,7 @@ impl eframe::App for RazorApp {
                         safe_margins: self.program.safe_margins,
                         loop_playback: self.cx.loop_playback,
                         fullscreen: self.fullscreen,
+                        second_window: self.second.open,
                         frame_times: self.show_frame_times,
                     };
                     menu_cmds = menus::menu_bar(ui, &self.cx, &self.keymap, &st, rect.bottom());
@@ -1411,12 +1443,24 @@ impl eframe::App for RazorApp {
                 monitor_actions: &mut monitor_actions,
                 cmds: Vec::new(),
                 maximized: false,
+                second: false,
             };
             dock_cmds = dock::show(ui, page, dock, &mut self.dock_ui, &mut viewer, style);
         });
+        {
+            let _s = crate::profile::span("second window");
+            crate::shell::second::frame(self, &ctx, &mut monitor_actions);
+        }
         for c in dock_cmds {
-            if c == dock::DockCmd::ResetLayout {
-                self.menu_cmd(&ctx, MenuCmd::ResetLayout);
+            match c {
+                dock::DockCmd::ResetLayout => self.menu_cmd(&ctx, MenuCmd::ResetLayout),
+                dock::DockCmd::ToSecond(name) => {
+                    let page = self.page;
+                    let main = self.docks.entry(page).or_insert_with(|| pages::default_layout(page));
+                    self.second.take(page, main, &name);
+                    self.settings_dirty = true;
+                }
+                _ => {}
             }
         }
         // Layouts are saved when they change (a drop, a resize, a menu pick), not just on exit.
@@ -1489,7 +1533,8 @@ impl eframe::App for RazorApp {
         // Screenshot / benchmark.
         if self.shooter.is_some() {
             let ready = self.bench_tick() && crate::wire::script::tick(self, &ctx);
-            let close = self.shooter.as_mut().map(|s| s.tick(&ctx, ready)).unwrap_or(false);
+            let second = self.second.open;
+            let close = self.shooter.as_mut().map(|s| s.tick(&ctx, ready, second)).unwrap_or(false);
             if close {
                 self.quit_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

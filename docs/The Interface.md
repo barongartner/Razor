@@ -34,7 +34,7 @@ The menu bar runs File, Edit, Clip, Sequence, Marker, Titles, Color, Audio, View
 | Color | The Color page and its panels: Color, Wheels, Curves, Scopes. |
 | Audio | The Audio page, the Audio Mixer, Apply Audio Transition. |
 | View | Timeline zoom, Safe Margins, Loop Playback. |
-| Window | Pages, every panel, Reset Layout, Full Screen. |
+| Window | Pages, every panel, Reset Layout, Full Screen, Second Window. |
 | Help | Help search, Keyboard Shortcuts, User Guide, About Razor. |
 
 The canvas choices in Project Settings and Sequence Settings are 16:9 HD (1920 x 1080), 16:9 4K UHD (3840 x 2160), 9:16 Vertical (1080 x 1920), 1:1 Square (1080 x 1080) and 4:5 Portrait (1080 x 1350).
@@ -75,7 +75,18 @@ Drop it back where it came from and nothing changes.
 
 ### Floating panels
 
-Hold **Ctrl** while you drag a tab, or drag it out of the window, to float it in its own window. That's handy for a second monitor. The floating window's tab strip is its title bar. Floating windows are remembered with the page's layout.
+Hold **Ctrl** while you drag a tab, or drag it off the panels, to float it over the page. The floating panel's tab strip is its title bar. Floating panels stay inside Razor's window and are remembered with the page's layout. To put a panel on another monitor, use the second window (below).
+
+### Second window
+
+**Window > Second Window** opens a second Razor window for another monitor. It opens maximized on a monitor the main window isn't on, with the page's most useful panel in it: the Program monitor on Edit, Cut and Export, Scopes on Color, the Audio Mixer on Audio, the Source monitor on Media.
+
+- **Move to Second Window** in a tab's right-click menu sends any panel there. In the second window, **Move to Main Window** sends it back. A panel is in one window at a time.
+- Each page keeps its own second-window panels, like its own layout.
+- Shortcuts work with either window in front. **F11** with the second window in front makes it full screen on its monitor: good for watching the Program monitor big, or a vertical reel on a monitor turned on its side.
+- Close the second window (its X, or **Window > Second Window** again) and its panels go back to the main window.
+- Razor remembers which monitor it was on and whether it was maximized or full screen, and opens it the same way next time.
+- Drag and drop doesn't cross between the windows: keep the media bin and the timeline in the same one, or use Insert and Overwrite from the Source monitor.
 
 ### The tab menu
 

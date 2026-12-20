@@ -328,6 +328,25 @@ impl RazorApp {
             Action::ToggleFullscreen => {
                 self.fullscreen_toggle(ctx);
             }
+            Action::ToggleSecondWindow => {
+                let page = self.page;
+                if self.second.open {
+                    self.second.close(&mut self.docks);
+                    self.status.set("Second window closed. Its panels are back in the main window.".into());
+                } else {
+                    // Open with something in it: the page's usual second-monitor panel.
+                    let empty = self.second.docks.get(&page).is_none_or(|d| d.iter_all_tabs().next().is_none());
+                    let main = self.docks.entry(page).or_insert_with(|| super::pages::default_layout(page));
+                    if empty {
+                        self.second.take(page, main, super::second::default_panel(page));
+                    } else {
+                        self.second.show();
+                    }
+                }
+                self.mark_settings_dirty();
+            }
+            // The second window's panels have no maximize (the main window's would toggle).
+            Action::MaximizePanel if ctx.viewport_id() == super::second::id() => {}
             Action::MaximizePanel => {
                 let page = self.page;
                 let pointer = ctx.pointer_hover_pos();

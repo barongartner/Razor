@@ -82,6 +82,8 @@ pub struct MenuState<'a> {
     pub loop_playback: bool,
     pub fullscreen: bool,
     pub frame_times: bool,
+    /// Window > Second Window is open.
+    pub second_window: bool,
     /// Saved workspace names and the current one (`crate::gaps::workspaces`).
     pub workspaces: &'a [String],
     pub workspace: &'a str,
@@ -471,6 +473,7 @@ pub fn build(name: &str, cx: &AppCtx, keymap: &Keymap, st: &MenuState) -> Vec<No
             b.cmd("Reset Layout", MenuCmd::ResetLayout, true);
             b.check(Action::ToggleFullscreen, "Full Screen", st.fullscreen);
             b.act(Action::MaximizePanel, true);
+            b.check(Action::ToggleSecondWindow, "Second Window", st.second_window);
         }
         "Help" => {
             b.act(Action::ShortcutEditor, true);
@@ -915,7 +918,7 @@ mod tests {
     use razor_core::Project;
 
     fn st<'a>(panels: &'a [(String, bool)]) -> MenuState<'a> {
-        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, waveforms: true, thumbnails: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false, workspaces: &[], workspace: "Default" }
+        MenuState { recent: &[], panels, page: Page::Edit, snapping: true, linked: true, waveforms: true, thumbnails: true, safe_margins: false, loop_playback: false, fullscreen: false, frame_times: false, second_window: false, workspaces: &[], workspace: "Default" }
     }
 
     #[test]

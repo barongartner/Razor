@@ -13,6 +13,7 @@ pub mod menus;
 pub mod pages;
 pub mod paths;
 pub mod project_io;
+pub mod second;
 pub mod sequences;
 pub mod shot;
 pub mod status;

@@ -79,6 +79,8 @@ pub struct DockViewer<'a> {
     pub cmds: Vec<DockCmd>,
     /// Showing one panel maximized (its menu offers Restore).
     pub maximized: bool,
+    /// Drawing the second window's panels (their menu offers Move to Main Window).
+    pub second: bool,
 }
 
 impl egui_dock::TabViewer for DockViewer<'_> {
@@ -123,11 +125,20 @@ impl egui_dock::TabViewer for DockViewer<'_> {
         pick(ui, "Close Panel", "Middle-click", DockCmd::Close(name.clone()), cmds);
         pick(ui, "Close Other Panels in Group", "", DockCmd::CloseOthers(name.clone()), cmds);
         ui.separator();
+        if self.second {
+            pick(ui, "Move to Main Window", "", DockCmd::ToMain(name.clone()), cmds);
+        } else {
+            pick(ui, "Move to Second Window", "", DockCmd::ToSecond(name.clone()), cmds);
+        }
         if path.surface.is_main() {
             pick(ui, "Float Panel", "Ctrl+drag", DockCmd::Float(name.clone()), cmds);
             pick(ui, "Undock Panel Group", "", DockCmd::FloatGroup(name.clone()), cmds);
         } else {
             pick(ui, "Dock Panel", "", DockCmd::Dock(name.clone()), cmds);
+        }
+        // Maximize and Reset are the main window's (the second one has no saved default).
+        if self.second {
+            return;
         }
         pick(ui, "Maximize Panel", "`  (grave)", DockCmd::Maximize(name), cmds);
         ui.separator();
@@ -282,6 +293,44 @@ pub fn show(ui: &mut egui::Ui, page: Page, dock: &mut DockState<String>, dui: &m
     back
 }
 
+/// Draw the second window's dock for a page. Its menu picks are applied here, except Move to
+/// Main Window, which is returned for the app.
+pub fn show_second(ui: &mut egui::Ui, page: Page, dock: &mut DockState<String>, viewer: &mut DockViewer, style: egui_dock::Style) -> Vec<DockCmd> {
+    let screen = ui.ctx().content_rect();
+    viewer.maximized = false;
+    egui_dock::DockArea::new(dock)
+        .id(Id::new(("razor-dock-second", page.key())))
+        .style(style)
+        .show_close_buttons(true)
+        .show_add_buttons(false)
+        .tab_context_menus(true)
+        .builtin_tab_menu(false)
+        .show_leaf_close_all_buttons(false)
+        .show_leaf_collapse_buttons(false)
+        .show_inside(ui, viewer);
+    let mut back = Vec::new();
+    for c in std::mem::take(&mut viewer.cmds) {
+        match c {
+            DockCmd::Maximize(_) | DockCmd::Restore | DockCmd::ResetLayout => {}
+            c => back.extend(apply(dock, c, screen)),
+        }
+    }
+    back
+}
+
+/// Add a panel to a dock: to its biggest leaf, or as the only tab of an empty one.
+pub fn add_tab(dock: &mut DockState<String>, name: String) {
+    match largest_leaf(dock) {
+        Some(leaf) => {
+            dock.main_surface_mut()[leaf].append_tab(name.clone());
+            if let Some(p) = dock.find_tab(&name) {
+                let _ = dock.set_active_tab(p);
+            }
+        }
+        None => dock.push_to_first_leaf(name),
+    }
+}
+
 /// A quiet note at the right of a maximized panel's tab strip.
 fn maximized_hint(ui: &egui::Ui, area: egui::Rect) {
     let at = egui::pos2(area.right() - 10.0, area.top() + 14.0);
@@ -303,6 +352,10 @@ pub enum DockCmd {
     Maximize(String),
     Restore,
     ResetLayout,
+    /// Move a panel to the second window (opening it).
+    ToSecond(String),
+    /// Move a panel from the second window back to the main one.
+    ToMain(String),
 }
 
 /// Size a panel floats at when it's floated from the menu.

@@ -130,6 +130,7 @@ actions! {
     ToggleCompare => "view.compare", "Before and After (Off, Wipe, Side by Side)", "View", false;
     ToggleFullscreen => "view.fullscreen", "Full Screen", "View", false;
     MaximizePanel => "window.maximize_panel", "Maximize or Restore Panel", "View", false;
+    ToggleSecondWindow => "window.second_window", "Second Window", "View", false;
     NewProject => "file.new_project", "New Project", "File", false;
     NewSequence => "file.new_sequence", "New Sequence", "File", false;
     NewAdjustmentLayer => "file.new_adjustment_layer", "New Adjustment Layer", "File", false;

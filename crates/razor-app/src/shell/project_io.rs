@@ -71,6 +71,12 @@ pub struct Settings {
     /// Windows: .razorproj files open in this Razor (checked at every start, HKCU only).
     #[serde(default = "yes")]
     pub register_file_type: bool,
+    /// Window > Second Window: whether it was open and which monitor it was on.
+    #[serde(default)]
+    pub second_window: crate::shell::second::Place,
+    /// The second window's panels per page.
+    #[serde(default)]
+    pub second_layouts: BTreeMap<String, serde_json::Value>,
 }
 
 fn autosave_minutes() -> f64 {
@@ -118,6 +124,8 @@ impl Default for Settings {
             playback_resolution: half(),
             audio_device: String::new(),
             register_file_type: true,
+            second_window: Default::default(),
+            second_layouts: BTreeMap::new(),
         }
     }
 }

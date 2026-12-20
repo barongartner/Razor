@@ -135,6 +135,7 @@ These are the basic features Premiere Pro, Final Cut Pro and DaVinci Resolve all
 | Pages like Resolve: Media, Cut, Edit, Color, Audio, Export | Core | |
 | Cut page: one viewer (source, source tape of the whole bin, or timeline), media strip, overview timeline that always fits plus a detail timeline that follows the playhead; smart insert, append, ripple overwrite, close up, place on top, blade, ripple delete (Delete ripples there), ripple trims, swap by dragging | Core | |
 | Dockable, resizable panels and saved workspaces | Core | |
+| Second window for a second monitor: any panel can move there, full screen on its own, remembers its monitor | Next | |
 | Flat dark theme | Core | |
 | Opens in under a second, 60 fps timeline, smooth playback (targets in Plan.md) | Core | |
 

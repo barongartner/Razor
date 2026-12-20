@@ -934,6 +934,7 @@ script: ask: {arg}");
                 loop_playback: app.cx.loop_playback,
                 fullscreen: false,
                 frame_times: false,
+                second_window: false,
                 workspaces: &[],
                 workspace: "",
             };

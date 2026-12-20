@@ -8,7 +8,10 @@
 //!   playhead), `RAZOR_SHOT_SAFE=1`, `RAZOR_SHOT_DRAG=move|trim|drop` (freeze a drag mid-way;
 //!   `drop` holds a media bin clip over V2 to show the drop preview),
 //!   `RAZOR_SHOT_TOOL=<tool name>`, `RAZOR_SHOT_MENU=<File|Edit|...|Help>` (open that menu),
-//!   `RAZOR_SHOT_SEARCH=<text>` (type into Help search; opens Help).
+//!   `RAZOR_SHOT_SEARCH=<text>` (type into Help search; opens Help),
+//!   `RAZOR_SHOT_SECOND=1|<panel>,<panel>` (open Window > Second Window with the page's usual
+//!   panel, or move those panels there; its picture is saved beside the main one as
+//!   `<name>-second.png`).
 //! - `RAZOR_BENCH=<frames per phase>` runs scripted zoom sweeps, a scroll, a clip drag, a live
 //!   trim, a middle-button pan and a zoom slider drag, then writes frame times next to the
 //!   screenshot path (or `RAZOR_BENCH_OUT`).
@@ -34,6 +37,7 @@ pub struct ShotPlan {
     pub tool: Option<String>,
     pub menu: Option<String>,
     pub search: Option<String>,
+    pub second: Option<String>,
     pub bench: Option<u32>,
     pub bench_out: Option<PathBuf>,
 }
@@ -62,6 +66,7 @@ impl ShotPlan {
             tool: env("RAZOR_SHOT_TOOL"),
             menu: env("RAZOR_SHOT_MENU"),
             search: env("RAZOR_SHOT_SEARCH"),
+            second: env("RAZOR_SHOT_SECOND"),
             bench,
             bench_out: env("RAZOR_BENCH_OUT").map(PathBuf::from),
         })
@@ -74,17 +79,20 @@ pub struct Shooter {
     pub frame: u32,
     requested: bool,
     image: Arc<Mutex<Option<Arc<ColorImage>>>>,
+    /// The second window's picture, when it's open.
+    second_image: Option<Arc<Mutex<Option<Arc<ColorImage>>>>>,
     pub done: bool,
 }
 
 impl Shooter {
     pub fn new(plan: ShotPlan) -> Shooter {
-        Shooter { plan, frame: 0, requested: false, image: Arc::new(Mutex::new(None)), done: false }
+        Shooter { plan, frame: 0, requested: false, image: Arc::new(Mutex::new(None)), second_image: None, done: false }
     }
 
     /// Call once per frame after drawing. `ready` says the app has finished its own setup
-    /// (benchmarks done). Returns true when the app should close.
-    pub fn tick(&mut self, ctx: &egui::Context, ready: bool) -> bool {
+    /// (benchmarks done); `second` that the second window is open, so it's captured too.
+    /// Returns true when the app should close.
+    pub fn tick(&mut self, ctx: &egui::Context, ready: bool, second: bool) -> bool {
         self.frame += 1;
         ctx.request_repaint();
         let Some(path) = self.plan.path.clone() else { return ready };
@@ -99,18 +107,45 @@ impl Shooter {
                 *slot.lock().unwrap() = Some(img);
                 c2.request_repaint();
             });
+            if second {
+                let slot = Arc::new(Mutex::new(None));
+                self.second_image = Some(slot.clone());
+                let c2 = ctx.clone();
+                let cb = egui::ScreenshotCallback::new(move |img| {
+                    *slot.lock().unwrap() = Some(img);
+                    c2.request_repaint();
+                });
+                ctx.send_viewport_cmd_to(super::second::id(), egui::ViewportCommand::Screenshot(cb));
+            }
         }
-        let img = self.image.lock().unwrap().take();
-        if let Some(img) = img {
-            match save_png(&img, &path) {
-                Ok(()) => eprintln!("Razor: screenshot saved to {}", path.display()),
-                Err(e) => eprintln!("Razor: screenshot failed: {e}"),
+        // Both pictures, when the second window is open.
+        let main_ready = self.image.lock().unwrap().is_some();
+        let second_ready = self.second_image.as_ref().is_none_or(|s| s.lock().unwrap().is_some());
+        if main_ready && second_ready {
+            if let Some(img) = self.image.lock().unwrap().take() {
+                match save_png(&img, &path) {
+                    Ok(()) => eprintln!("Razor: screenshot saved to {}", path.display()),
+                    Err(e) => eprintln!("Razor: screenshot failed: {e}"),
+                }
+            }
+            if let Some(img) = self.second_image.as_ref().and_then(|s| s.lock().unwrap().take()) {
+                let p2 = second_path(&path);
+                match save_png(&img, &p2) {
+                    Ok(()) => eprintln!("Razor: second window screenshot saved to {}", p2.display()),
+                    Err(e) => eprintln!("Razor: second window screenshot failed: {e}"),
+                }
             }
             self.done = true;
             return true;
         }
         false
     }
+}
+
+/// `shot.png` -> `shot-second.png`, beside it.
+fn second_path(main: &Path) -> PathBuf {
+    let stem = main.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "shot".into());
+    main.with_file_name(format!("{stem}-second.png"))
 }
 
 pub fn save_png(img: &ColorImage, path: &Path) -> Result<(), String> {
