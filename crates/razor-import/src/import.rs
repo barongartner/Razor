@@ -297,6 +297,10 @@ pub fn remove_stale_parts(dir: &Path) {
 /// Copy one item to `part`. Returns the copy and whether the source was hashed as it streamed
 /// (false when the device could only copy through the Windows copy engine).
 fn copy_item(dev: &dyn DeviceSource, item: &DeviceItem, part: &Path, bytes: &mut dyn FnMut(u64), cancel: &CancelToken) -> anyhow::Result<(Copied, bool)> {
+    // A clip that only lives in iCloud (a folder import of iCloud Photos) downloads first, with
+    // retries, because iCloud often times out on the first read of a big one. A phone's shell
+    // item isn't a path, so this does nothing there.
+    crate::cloud::download(Path::new(&item.node.id), cancel, bytes)?;
     match dev.open(&item.node) {
         Ok(mut src) => {
             let mut f = std::fs::File::create(part)?;
