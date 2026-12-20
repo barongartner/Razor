@@ -24,6 +24,7 @@
 //! that opened it (Shell COM objects live in that thread's apartment).
 
 pub mod clone;
+pub mod cloud;
 pub mod date;
 pub mod device;
 pub mod exif;

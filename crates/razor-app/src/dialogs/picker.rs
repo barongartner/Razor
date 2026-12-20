@@ -29,19 +29,9 @@ pub struct Thumb {
     pub duration: Option<f64>,
 }
 
-/// Windows file attributes that mean "the bytes aren't here; opening downloads them".
-#[cfg(windows)]
+/// The bytes aren't here: opening the file downloads them.
 fn cloud_only(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const OFFLINE: u32 = 0x1000;
-    const RECALL_ON_OPEN: u32 = 0x40000;
-    const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
-    std::fs::metadata(path).map(|m| m.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0).unwrap_or(false)
-}
-
-#[cfg(not(windows))]
-fn cloud_only(_path: &Path) -> bool {
-    false
+    razor_import::cloud::is_cloud_only(path)
 }
 
 /// The shell's cached thumbnail and the clip length, without opening the file.
@@ -431,6 +421,8 @@ fn decode_loop(path: &Path, w: u32, h: u32, still: bool, seeks: crossbeam_channe
 pub struct MiniPlayer {
     pub path: PathBuf,
     cloud: bool,
+    /// Stops an iCloud download nobody is waiting for any more (another clip was clicked).
+    cancel: razor_import::CancelToken,
     opening: Option<Task<(), Result<Opened, String>>>,
     live: Option<Live>,
     error: Option<String>,
@@ -438,17 +430,28 @@ pub struct MiniPlayer {
     since: std::time::Instant,
 }
 
+impl Drop for MiniPlayer {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 impl MiniPlayer {
     pub fn open(path: PathBuf, ctx: &egui::Context, autoplay: bool) -> MiniPlayer {
         let cloud = cloud_only(&path);
         let p = path.clone();
+        let cancel = razor_import::CancelToken::new();
+        let stop = cancel.clone();
         let opening = Task::spawn("import-preview-open", Some(ctx.clone()), move |_| {
+            // Download an iCloud-only clip before FFmpeg opens it: iCloud often times out on the
+            // first read of a big clip, and FFmpeg would only say "Invalid argument".
+            razor_import::cloud::download(&p, &stop, &mut |_| {}).map_err(|e| format!("{e:#}. Check iCloud for Windows is signed in and online, then click the clip again."))?;
             let info = razor_media::probe(&p).map_err(|e| e.to_string())?;
             let mut project = Project::new("preview");
             let media = project.import_media(&p.to_string_lossy(), info.clone(), None).map_err(|e| e.to_string())?;
             Ok(Opened { info, project, media })
         });
-        MiniPlayer { path, cloud, opening: Some(opening), live: None, error: None, autoplay, since: std::time::Instant::now() }
+        MiniPlayer { path, cloud, cancel, opening: Some(opening), live: None, error: None, autoplay, since: std::time::Instant::now() }
     }
 
     pub fn toggle(&mut self) {
