@@ -423,6 +423,8 @@ pub struct MiniPlayer {
     cloud: bool,
     /// Stops an iCloud download nobody is waiting for any more (another clip was clicked).
     cancel: razor_import::CancelToken,
+    /// Playing a quick preview (low quality), not the clip itself.
+    pub quick: bool,
     opening: Option<Task<(), Result<Opened, String>>>,
     live: Option<Live>,
     error: Option<String>,
@@ -451,7 +453,19 @@ impl MiniPlayer {
             let media = project.import_media(&p.to_string_lossy(), info.clone(), None).map_err(|e| e.to_string())?;
             Ok(Opened { info, project, media })
         });
-        MiniPlayer { path, cloud, cancel, opening: Some(opening), live: None, error: None, autoplay, since: std::time::Instant::now() }
+        MiniPlayer { path, cloud, cancel, quick: false, opening: Some(opening), live: None, error: None, autoplay, since: std::time::Instant::now() }
+    }
+
+    /// A player that only shows why the clip can't play.
+    pub fn with_error(path: PathBuf, error: String) -> MiniPlayer {
+        MiniPlayer { path, cloud: false, cancel: razor_import::CancelToken::new(), quick: false, opening: None, live: None, error: Some(error), autoplay: false, since: std::time::Instant::now() }
+    }
+
+    /// Play a quick preview (a small copy the import window made) in place of the clip.
+    pub fn open_quick(preview: PathBuf, ctx: &egui::Context) -> MiniPlayer {
+        let mut m = MiniPlayer::open(preview, ctx, true);
+        m.quick = true;
+        m
     }
 
     pub fn toggle(&mut self) {
@@ -606,6 +620,8 @@ pub struct GridEvents {
     pub toggled: Vec<String>,
     pub day_all: Option<(String, bool)>,
     pub preview: Option<(String, PathBuf)>,
+    /// The videos on screen, top to bottom (their quick previews are made first).
+    pub visible: Vec<PathBuf>,
 }
 
 const TILE: f32 = 104.0;
@@ -614,11 +630,13 @@ const HEADER: f32 = 30.0;
 
 pub struct Grid {
     pub thumbs: Thumbs,
+    /// The clips whose quick previews are being made: their tiles get a bar along the bottom.
+    pub making: Vec<PathBuf>,
 }
 
 impl Default for Grid {
     fn default() -> Self {
-        Grid { thumbs: Thumbs::default() }
+        Grid { thumbs: Thumbs::default(), making: Vec::new() }
     }
 }
 
@@ -673,6 +691,9 @@ impl Grid {
                             }
                             if visible {
                                 self.tile(ui, r, t, previewing == Some(t.key.as_str()), &mut ev);
+                                if t.video {
+                                    ev.visible.push(t.file.clone());
+                                }
                             }
                         }
                     }
@@ -734,6 +755,15 @@ impl Grid {
             _ => {
                 p.rect_filled(r.shrink(r.width() * 0.3), 3.0, theme::BG3);
             }
+        }
+        if self.making.contains(&t.file) {
+            // Its quick preview is being made: a bar that slides along the bottom.
+            let w = r.width() * 0.35;
+            let phase = (ui.input(|i| i.time) * 0.8).fract() as f32;
+            let x = r.left() + (r.width() + w) * phase - w;
+            let bar = Rect::from_min_max(egui::pos2(x.max(r.left()), r.bottom() - 3.0), egui::pos2((x + w).min(r.right()), r.bottom()));
+            p.rect_filled(bar, 1.0, theme::ACCENT);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         if previewing {
             p.rect_stroke(r, 3.0, egui::Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);

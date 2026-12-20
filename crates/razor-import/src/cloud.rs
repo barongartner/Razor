@@ -14,10 +14,15 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-/// ERROR_CLOUD_FILE_REQUEST_TIMEOUT: the provider didn't answer in time.
+/// ERROR_CLOUD_FILE_REQUEST_TIMEOUT: the provider didn't answer in time (Windows waits 60 s; on
+/// Baron's laptop iCloud sometimes needs that long the first time, then 3 s on the next try).
 const REQUEST_TIMEOUT: i32 = 426;
 /// ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING: iCloud is still starting up.
 const PROVIDER_NOT_RUNNING: i32 = 362;
+/// ERROR_CLOUD_FILE_INSUFFICIENT_RESOURCES, _NETWORK_UNAVAILABLE, _UNSUCCESSFUL and
+/// _REQUEST_ABORTED: iCloud for Windows gives these for a moment, with the PC online, and the
+/// next try works.
+const PASSING: [i32; 4] = [387, 388, 389, 393];
 
 /// The pause before each retry: four tries in all, 12 seconds of waiting.
 const WAITS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(8)];
@@ -37,9 +42,45 @@ pub fn is_cloud_only(_path: &Path) -> bool {
     false
 }
 
+/// Give a downloaded file back to the cloud, like Explorer's "Free up space": mark it unpinned,
+/// wait (at most `wait`) for the provider to make it cloud-only again, then clear the mark so
+/// the file is as it was before anything opened it. True when it's cloud-only again. iCloud for
+/// Windows does it in well under a second; a file someone has open stays where it is.
+#[cfg(windows)]
+pub fn release(path: &Path, wait: Duration) -> bool {
+    use std::os::windows::process::CommandExt;
+    // attrib.exe sets FILE_ATTRIBUTE_UNPINNED, which is what cloud providers listen for.
+    let attrib = |flags: &[&str]| {
+        std::process::Command::new("attrib")
+            .args(flags)
+            .arg(path)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flashing up from the GUI.
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !attrib(&["+U", "-P"]) {
+        return false;
+    }
+    let until = std::time::Instant::now() + wait;
+    let mut back = is_cloud_only(path);
+    while !back && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(150));
+        back = is_cloud_only(path);
+    }
+    attrib(&["-U"]);
+    back
+}
+
+#[cfg(not(windows))]
+pub fn release(_path: &Path, _wait: Duration) -> bool {
+    false
+}
+
 /// An error worth another try: the provider timed out or isn't up yet.
 pub fn retryable(e: &std::io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(REQUEST_TIMEOUT | PROVIDER_NOT_RUNNING))
+    e.raw_os_error().is_some_and(|c| c == REQUEST_TIMEOUT || c == PROVIDER_NOT_RUNNING || PASSING.contains(&c))
 }
 
 /// Make sure `path` is on this PC. A cloud-only file is read through once so the provider
@@ -47,11 +88,17 @@ pub fn retryable(e: &std::io::Error) -> bool {
 /// file at all, like a phone's shell item) returns at once. `on_bytes` gets the bytes read so
 /// far in the current try.
 pub fn download(path: &Path, cancel: &CancelToken, on_bytes: &mut dyn FnMut(u64)) -> anyhow::Result<()> {
+    download_with(path, cancel, on_bytes, WAITS.len())
+}
+
+/// [`download`] with at most `retries` retries. Each try can take Windows' whole 60 s
+/// deadline when iCloud stalls, so background work tries less than a person waiting does.
+pub fn download_with(path: &Path, cancel: &CancelToken, on_bytes: &mut dyn FnMut(u64), retries: usize) -> anyhow::Result<()> {
     if !is_cloud_only(path) {
         return Ok(());
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-    with_retries(&WAITS, cancel, &mut std::thread::sleep, || read_through(path, cancel, on_bytes))
+    with_retries(&WAITS[..retries.min(WAITS.len())], cancel, &mut std::thread::sleep, || read_through(path, cancel, on_bytes))
         .map_err(|e| if crate::hash::is_cancelled(&e) { e } else { e.context(format!("{name} didn't download from the cloud")) })
 }
 
@@ -129,6 +176,14 @@ mod tests {
         assert_eq!(calls, 4);
         assert_eq!(slept, W);
         assert!(format!("{e:#}").contains("gave up after 4 tries"), "{e:#}");
+    }
+
+    #[test]
+    fn passing_icloud_errors_are_retried_and_access_denied_is_not() {
+        assert!(retryable(&Error::from_raw_os_error(388)), "network unavailable, with the PC online");
+        assert!(retryable(&Error::from_raw_os_error(426)));
+        assert!(!retryable(&Error::from_raw_os_error(395)), "access denied won't change");
+        assert!(!retryable(&Error::from_raw_os_error(398)), "cancelled by the user");
     }
 
     #[test]

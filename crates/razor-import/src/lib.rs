@@ -31,6 +31,7 @@ pub mod exif;
 pub mod folder;
 pub mod hash;
 pub mod import;
+pub mod preview;
 pub mod manifest;
 pub mod probe;
 #[cfg(windows)]

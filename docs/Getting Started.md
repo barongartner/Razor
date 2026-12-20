@@ -80,6 +80,16 @@ What happens to your files:
 
 Cameras and Android phones work the same way. On Android, set USB to file transfer.
 
+### From iCloud Photos
+
+**File > Import > From iCloud Photos** opens your iCloud library (install iCloud for Windows, sign in and turn on Photos). Clips are grouped by day, newest first, and the newest day is picked for you. Browsing downloads nothing: the thumbnails come from Windows.
+
+Click a clip to play it. Most of your library only lives in iCloud, and iCloud for Windows hands out nothing but the full original, slowly (it downloads the iPhone's HEVC file and converts it first). So Razor makes **quick previews**: while the window is open it fetches the clips on screen in the background, two at a time, makes a small copy of each (360p) and gives the original back to iCloud, so browsing doesn't fill your disk. A clip with a quick preview plays at once, and the info under the player says "quick preview". Quick previews are kept (up to 3 GB), so a clip you've seen before plays at once next time too. Importing always copies the full-quality original.
+
+- A clip that has no quick preview yet shows "Making a quick preview" until it's ready. Its tile has a bar sliding along the bottom while it's made.
+- iCloud is sometimes slow (a minute) or fails a clip. Razor tries again by itself. Clips shot in the last few hours may not be ready on Apple's side yet: click them again later.
+- Quick previews need `ffmpeg.exe` beside `Razor.exe`. Without it, clips play once iCloud has downloaded them.
+
 ### From a card
 
 Card offload clones a card or folder to one or more drives in one pass, verifies every copy by checksum, and writes a report into each destination. It can resume. Use it to back up a shoot before you format the card.

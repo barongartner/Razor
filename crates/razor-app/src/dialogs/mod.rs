@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod manager;
 pub mod phone;
 pub mod picker;
+pub mod prefetch;
 pub mod premiere;
 pub mod search;
 pub mod shot;
